@@ -30,6 +30,9 @@ WGPUSurface create_surface(WGPUInstance instance, GLFWwindow* window) {
 #else
     info.System = "x11";
     info.RawDisplay = glfwGetX11Display();
+    // An X11 window is an integer ID; the helper's pointer field carries it and is cast straight
+    // back (imgui_impl_wgpu.cpp: `(uint64_t)info->RawWindow`), so this cast is the API's contract.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
     info.RawWindow = reinterpret_cast<void*>(static_cast<std::uintptr_t>(glfwGetX11Window(window)));
 #endif
     if (info.RawWindow == nullptr) {
