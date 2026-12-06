@@ -1,5 +1,7 @@
-add_executable(fuail-unit-tests i18n_test.cpp)
+add_executable(fuail-unit-tests avatar_test.cpp i18n_test.cpp)
 target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main)
+target_compile_definitions(fuail-unit-tests PRIVATE
+    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar")
 fuail_first_party_options(fuail-unit-tests)
 # doctest always includes <ciso646> under Clang, and libstdc++ 15 / libc++ flag that header with a
 # #warning in C++20; -Werror would turn it into an error. Test target only.

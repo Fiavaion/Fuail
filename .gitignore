@@ -13,3 +13,6 @@ docs/sessions/
 build/
 .scratch/
 __pycache__/
+
+# Python virtual environments of dev-only tools
+.venv/

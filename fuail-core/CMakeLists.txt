@@ -19,6 +19,7 @@ foreach(lang IN ITEMS en ga)
 endforeach()
 
 add_library(fuail-core STATIC
+    src/avatar/avatar.cpp
     src/i18n/i18n.cpp
     ${table_sources})
 add_library(fuail::core ALIAS fuail-core)

@@ -20,6 +20,17 @@
       "use": "test",
       "linkage": "static",
       "modified": false
+    },
+    {
+      "name": "makehuman-body",
+      "version": "mpfb2 3dd4b202ab5c2f1ac47e391d89302e0258ca3803",
+      "source": "https://github.com/makehumancommunity/mpfb2",
+      "license": "CC0-1.0",
+      "kind": "asset",
+      "use": "runtime",
+      "linkage": "none",
+      "modified": true,
+      "path": "assets/avatar"
     }
   ]
 }
