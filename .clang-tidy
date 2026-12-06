@@ -1,10 +1,13 @@
 # Run on first-party code only (fuail-*). CI runs it from the `lint` preset's compile database.
+# optin.core.EnumCastOutOfRange is off: it flags every combination of bit-flag enums, such as
+# wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, which WebGPU requires.
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   cert-err58-cpp,
   clang-analyzer-*,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
   cppcoreguidelines-init-variables,
   cppcoreguidelines-pro-type-member-init,
   cppcoreguidelines-slicing,

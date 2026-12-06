@@ -26,7 +26,7 @@ wrong, re-read this file before arguing. If you are genuinely unsure, ask. Never
 - Build and test, one command (configure, build, CTest): `cmake --workflow --preset windows`
   or `--preset macos`. Output in `build/<preset>/`. A single test: `ctest --preset windows -R <name>`.
 - Lint: `cmake --preset lint` + `cmake --build --preset lint` (Ninja; on Windows, inside a VS
-  2022 x64 dev shell), then `python tools/ci/run_clang_tidy.py --build-dir build/lint`.
+  2026 x64 dev shell; Windows needs VS 2026, see `docs/adr/0001`), then `python tools/ci/run_clang_tidy.py --build-dir build/lint`.
 - Repo checks CI runs (each is a plain script): `python tools/ci/check_licences.py`,
   `check_strings.py`, `check_format.py` (clang-format 23.1.2), and
   `python -m unittest discover -s tools/ci/tests` for the checkers themselves.

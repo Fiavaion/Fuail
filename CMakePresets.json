@@ -8,8 +8,8 @@
   "configurePresets": [
     {
       "name": "windows",
-      "displayName": "Windows x64 (Visual Studio 2022)",
-      "generator": "Visual Studio 17 2022",
+      "displayName": "Windows x64 (Visual Studio 2026)",
+      "generator": "Visual Studio 18 2026",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/windows",
       "condition": {
@@ -35,11 +35,11 @@
     },
     {
       "name": "lint",
-      "displayName": "Lint (Ninja, Debug, compile_commands.json)",
+      "displayName": "Lint (Ninja, RelWithDebInfo, compile_commands.json)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/lint",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     }

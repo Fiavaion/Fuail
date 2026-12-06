@@ -1,7 +1,10 @@
-# Script mode: cmake -DINPUT=<file> -DOUTPUT=<file.cpp> -DFUNCTION=<name> -P embed_file.cmake
-# Writes a .cpp defining fuail::i18n::detail::<FUNCTION>(), which returns the bytes of INPUT.
+# Script mode:
+#   cmake -DINPUT=<file> -DOUTPUT=<file.cpp> -DHEADER=<header> -DNAMESPACE=<ns> -DFUNCTION=<name>
+#         -P embed_file.cmake
+# Writes a .cpp that includes HEADER and defines <NAMESPACE>::<FUNCTION>(), which returns the bytes
+# of INPUT as a std::string_view. HEADER must declare that function.
 # A byte array, not a string literal: MSVC caps string literals at about 16 KB.
-foreach(var INPUT OUTPUT FUNCTION)
+foreach(var INPUT OUTPUT HEADER NAMESPACE FUNCTION)
     if(NOT DEFINED ${var})
         message(FATAL_ERROR "embed_file.cmake: ${var} is not set")
     endif()
@@ -18,9 +21,9 @@ string(REGEX REPLACE "(${line_of_bytes})" "\\1\n    " bytes "${bytes}")
 get_filename_component(input_name "${INPUT}" NAME)
 
 file(WRITE "${OUTPUT}" "// Generated from ${input_name} by cmake/embed_file.cmake. Do not edit.
-#include \"embedded_tables.hpp\"
+#include \"${HEADER}\"
 
-namespace fuail::i18n::detail {
+namespace ${NAMESPACE} {
 namespace {
 constexpr unsigned char data[] = {
     ${bytes}
@@ -30,5 +33,5 @@ constexpr unsigned char data[] = {
 std::string_view ${FUNCTION}() {
     return {reinterpret_cast<const char*>(data), sizeof(data)};
 }
-} // namespace fuail::i18n::detail
+} // namespace ${NAMESPACE}
 ")

@@ -13,7 +13,8 @@ measure a fabric, paint stiffness where interfacing would go, and export the res
 
 One command from a clean clone configures, builds and runs the tests.
 
-**Windows 11 x64**: needs Visual Studio 2022 (Desktop development with C++), CMake 3.25+, Git.
+**Windows 11 x64**: needs Visual Studio 2026 (Desktop development with C++, or the Build Tools
+with the C++ workload), CMake 4.2+, Git. Running the app needs a GPU with Direct3D 12.
 
 ```
 cmake --workflow --preset windows

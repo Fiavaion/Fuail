@@ -15,6 +15,11 @@ two parts:
 |---|---|---|---|---|
 | `nlohmann_json` | see manifest | runtime: string tables now, `project.json` later | MIT | https://github.com/nlohmann/json |
 | `doctest` | see manifest | unit tests only, not shipped | MIT | https://github.com/doctest/doctest |
+| `Dawn` | see manifest | runtime: WebGPU (D3), Google's prebuilt static Release archives; only `dawn::webgpu_dawn` is linked, DXC is not enabled | BSD-3-Clause | https://github.com/google/dawn |
+| `glfw` | see manifest | runtime: window and input (D4) | Zlib | https://github.com/glfw/glfw |
+| `imgui` | see manifest | runtime: UI shell with docking (D4), plus its GLFW and WebGPU backends | MIT | https://github.com/ocornut/imgui |
+| `stb` | see manifest | runtime: `stb_image_write.h` for PNG screenshots | MIT OR Unlicense (we elect MIT) | https://github.com/nothings/stb |
+| `noto_sans` | see manifest | runtime: UI font NotoSans-Regular.ttf, embedded; covers Irish orthography (NFR-UX-04) | OFL-1.1 | https://github.com/notofonts/notofonts.github.io (release site of https://github.com/notofonts/latin-greek-cyrillic) |
 
 Binary releases reproduce each runtime dependency's copyright and permission notice on the
 in-app credits screen (FR-APP-07) and in the installer.
@@ -47,16 +52,35 @@ licence detector reports NOASSERTION for several of these, so the text was read 
 | NVIDIA Warp | Newton's runtime | Apache-2.0 (CUDA components under NVIDIA terms) | `LICENSE.md`, github.com/NVIDIA/warp | Dev-only, never linked or shipped |
 | doctest | Unit-test framework | MIT | `LICENSE.txt`, github.com/doctest/doctest | Allowed (in use, tests only) |
 
+### Dawn prebuilt archives (closed 2026-12-06)
+
+The pinned release `v20261204.172925` (Dawn commit `46a766f6195ba35f28cf7aa1baa7e344cdfa1375`)
+was scanned: archive contents, CMake link lists and library symbols, cross-checked against
+Dawn's `DEPS` and `third_party/CMakeLists.txt` at that commit, with each licence read from the
+component's repository at the pinned revision. The archives are static libraries only and ship
+no licence files, so the notices below come from upstream.
+
+| Component inside `webgpu_dawn` | Platforms | Licence (SPDX) |
+|---|---|---|
+| Dawn and Tint | Windows, macOS, Linux | BSD-3-Clause |
+| abseil-cpp (Chromium fork `0ae72b8d`) | Windows, macOS, Linux | Apache-2.0, no NOTICE |
+| SPIRV-Tools `ce1291d6` | Windows, Linux | Apache-2.0, no NOTICE |
+| SPIRV-Headers `127dc5fe` | Windows, Linux | MIT (Khronos) |
+| Vulkan-Headers `d277a0a3`, Vulkan-Utility-Libraries `92ff93e9` | Windows, Linux | Apache-2.0 OR MIT; Apache-2.0 |
+| webgpu-headers `a1dc7740` | Windows, macOS, Linux | BSD-3-Clause |
+| Khronos `khrplatform.h` (EGL-Registry `aa39a347`) | Linux | MIT-style Khronos notice |
+
+Conditions: link only `dawn::webgpu_dawn`, never the package's `tint_*` component libraries
+(two of them pull in protobuf and glslang); never enable `DAWN_USE_BUILT_DXC` or bundle
+`dxcompiler.dll`/`dxil.dll`, because DirectXShaderCompiler is under the NCSA licence, which is
+not on the D14 list. The Vulkan loader and DXC are only loaded from the system at run time, and
+are not part of the archives. The macOS archive is arm64 only.
+
 ### Open items before adopting a component
 
 These were outside the spike's scope or could not be confirmed. Each must be closed before the
 component enters the build:
 
-- **Dawn `third_party`**: abseil-cpp and SPIRV-Tools are Apache-2.0, and VulkanMemoryAllocator
-  is MIT. glslang and DirectXShaderCompiler were not verified, so keep `DAWN_USE_BUILT_DXC` and
-  the GLSL path off until they are. The rest (vulkan-*, directx-headers, dragonbox, fp16,
-  highway, icu and others) should be confirmed with a licence scan of the actual Dawn build tree
-  when Dawn is added.
 - **PDFium `third_party`**: agg23, lcms, openjpeg, libtiff, libjpeg-turbo, libpng, zlib and ICU
   are permissive. NotoSansCJK fonts (OFL) were not read and only matter if bundled.
 - **OpenCV `3rdparty`**: ippicv (Intel binary) and the bundled FFmpeg are excluded by the build
@@ -70,6 +94,9 @@ component enters the build:
   (GLFW, nanosvg): reproduce the copyright and licence notice in the credits and installer.
 - Apache-2.0 (OpenCV, TinyUSDZ, abseil, SPIRV-Tools and other Apache code inside Dawn): ship the
   licence text and any `NOTICE` file contents.
+- Khronos MIT notices inside Dawn (SPIRV-Headers, Vulkan-Headers, `khrplatform.h`) and the
+  webgpu-headers BSD-3-Clause notice: reproduce them alongside Dawn's own.
+- SIL OFL-1.1 (Noto Sans): ship the font's copyright notice and the OFL text with the binary.
 - MPL-2.0 (Eigen, CDT): ship the licence text; the source of any modified MPL file must be
   published.
 - CC BY (assets, if any are reused): show the attribution text in the app (D12).
