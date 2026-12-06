@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -17,7 +18,7 @@
 
 namespace fuail::i18n {
 
-enum class Language : std::size_t { en, ga };
+enum class Language : std::uint8_t { en, ga };
 
 inline constexpr std::size_t language_count = 2;
 
