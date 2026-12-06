@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "dependencies": [
+    {
+      "name": "doctest",
+      "version": "2.4.11",
+      "source": "https://github.com/doctest/doctest",
+      "license": "MIT",
+      "kind": "library",
+      "use": "test",
+      "linkage": "header-only",
+      "modified": false
+    },
+    {
+      "name": "dawn",
+      "version": "chromium/7000",
+      "source": "https://dawn.googlesource.com/dawn",
+      "license": "BSD-3-Clause",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "static",
+      "modified": false
+    }
+  ]
+}

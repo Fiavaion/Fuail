@@ -23,8 +23,17 @@ wrong, re-read this file before arguing. If you are genuinely unsure, ask. Never
 - Evidence behind the decisions: `RESEARCH.md` (read on demand; the PRD wins on conflict).
 
 # Build & Test
-- No build yet. M0 delivers a one-command build per OS (NFR-ENG-04), CI on Windows and
-  macOS (NFR-ENG-01) and the first tests; record the real commands here when they exist.
+- Build and test, one command (configure, build, CTest): `cmake --workflow --preset windows`
+  or `--preset macos`. Output in `build/<preset>/`. A single test: `ctest --preset windows -R <name>`.
+- Lint: `cmake --preset lint` + `cmake --build --preset lint` (Ninja; on Windows, inside a VS
+  2022 x64 dev shell), then `python tools/ci/run_clang_tidy.py --build-dir build/lint`.
+- Repo checks CI runs (each is a plain script): `python tools/ci/check_licences.py`,
+  `check_strings.py`, `check_format.py` (clang-format 23.1.2), and
+  `python -m unittest discover -s tools/ci/tests` for the checkers themselves.
+- New dependencies: `FetchContent_Declare` in `cmake/dependencies.cmake`, pinned by SHA256, plus
+  an entry in `third_party/dependencies.json` and `THIRD_PARTY.md`.
+- String tables: `fuail-core/i18n/en.json` and `ga.json`, embedded at build time; every key in
+  both (D17).
 - Test layout is fixed by PRD §8: `tests/unit`, `tests/scenes` (analytic, oracle),
   `tests/golden`, `tests/corpus`. Every simulation feature lands with a headless CPU-solver
   test scene (D22).
