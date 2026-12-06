@@ -7,6 +7,8 @@
 #include <imgui_internal.h>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace fuail::app {
 
@@ -53,6 +55,20 @@ void Shell::draw(const render::Gpu& gpu) {
     ImGui::DockSpaceOverViewport(dockspace, ImGui::GetMainViewport());
     draw_pattern_panel();
     draw_garment_panel(gpu);
+}
+
+bool Shell::panels_docked_in_language(std::vector<ImGuiID>& dock_ids) const {
+    dock_ids.clear();
+    for (const auto [key, id] :
+         {std::pair{"app.panel.pattern", pattern_id}, std::pair{"app.panel.garment", garment_id}}) {
+        // "###" makes the identity the part after it, so the bare id finds the window.
+        const ImGuiWindow* const window = ImGui::FindWindowByName(id);
+        if (window == nullptr || window->DockId == 0 || label(tr_.get(key), id) != window->Name) {
+            return false;
+        }
+        dock_ids.push_back(window->DockId);
+    }
+    return true;
 }
 
 void Shell::draw_menu_bar() {

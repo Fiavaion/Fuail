@@ -1,7 +1,8 @@
 # FR-APP-02: fuail-app --screenshot writes a non-empty PNG whose size is the window's.
-# Script mode: cmake -DAPP=<fuail-app> -DOUTPUT=<file.png> -P app_screenshot_test.cmake
+# Script mode: cmake -DAPP=<fuail-app> -DOUTPUT=<file.png> -DLANG=<en|ga> -DSCALE=<1.0..2.0>
+#              -P app_screenshot_test.cmake
 # Prints "SKIP:" (the test's SKIP_REGULAR_EXPRESSION) when the app exits 77: no display or GPU.
-foreach(var APP OUTPUT)
+foreach(var APP OUTPUT LANG SCALE)
     if(NOT DEFINED ${var})
         message(FATAL_ERROR "app_screenshot_test.cmake: ${var} is not set")
     endif()
@@ -9,7 +10,7 @@ endforeach()
 
 file(REMOVE "${OUTPUT}")
 execute_process(
-    COMMAND "${APP}" --lang en --screenshot "${OUTPUT}" --frames 3
+    COMMAND "${APP}" --lang ${LANG} --ui-scale ${SCALE} --screenshot "${OUTPUT}" --frames 3
     RESULT_VARIABLE result
     OUTPUT_VARIABLE stdout
     ERROR_VARIABLE stderr)

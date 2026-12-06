@@ -76,10 +76,29 @@ bool read_rgba8(const Gpu& gpu, const wgpu::Texture& texture, std::vector<std::u
     destination.layout.rowsPerImage = height;
     const wgpu::Extent3D size = {width, height, 1};
 
+    // A copy that fails validation would otherwise leave the buffer zeroed and look like a black
+    // image, so catch it here.
+    gpu.device().PushErrorScope(wgpu::ErrorFilter::Validation);
     const wgpu::CommandEncoder encoder = gpu.device().CreateCommandEncoder();
     encoder.CopyTextureToBuffer(&source, &destination, &size);
     const wgpu::CommandBuffer commands = encoder.Finish();
     gpu.queue().Submit(1, &commands);
+    bool copy_failed = true;
+    std::string copy_message;
+    const wgpu::Future scope = gpu.device().PopErrorScope(
+        wgpu::CallbackMode::WaitAnyOnly,
+        [&](wgpu::PopErrorScopeStatus result, wgpu::ErrorType type, wgpu::StringView text) {
+            copy_failed =
+                result != wgpu::PopErrorScopeStatus::Success || type != wgpu::ErrorType::NoError;
+            copy_message = std::string(std::string_view(text));
+        });
+    if (!gpu.wait(scope, error)) {
+        return false;
+    }
+    if (copy_failed) {
+        error = "the copy to the readback buffer failed: " + copy_message;
+        return false;
+    }
 
     wgpu::MapAsyncStatus status = wgpu::MapAsyncStatus::Error;
     std::string message;

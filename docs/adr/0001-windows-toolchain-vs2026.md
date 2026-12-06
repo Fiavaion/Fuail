@@ -38,4 +38,9 @@ required toolset instead of failing at link time.
   Visual Studio, the toolset requirement moves with it. GitHub has announced deprecation of the
   `windows-2025-vs2026` label in favour of Visual Studio 2027 images, so the CI label will need
   revisiting.
+- The archive holds a Release build only (`/MD`, no iterator debugging), which cannot link into
+  an MSVC Debug build (`/MDd`). The `windows` preset therefore offers Release and RelWithDebInfo;
+  debug in RelWithDebInfo, which has full symbols.
+- Dawn's D3D12 backend uses FXC, the `d3dcompiler_47.dll` that ships with Windows, because DXC's
+  DLLs are not on the D14 list and are not shipped (`fuail-render/src/gpu.cpp`).
 - macOS and the Linux lint build are unaffected.

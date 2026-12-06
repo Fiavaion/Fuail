@@ -77,7 +77,8 @@ public:
 private:
     ExitCode start();
     ExitCode loop();
-    bool configure_surface(std::uint32_t width, std::uint32_t height, std::string& error);
+    // Empty on success, otherwise the string-table key of the error to report.
+    std::string_view configure_surface(std::uint32_t width, std::uint32_t height);
     void apply_scale(float content_scale) const;
     void render_frame(const wgpu::Texture& texture) const;
     ExitCode save_screenshot(const wgpu::Texture& texture, const std::string& path);
@@ -140,12 +141,15 @@ ExitCode Application::start() {
     const std::string title(product::display_name);
     window_ = glfwCreateWindow(window_width, window_height, title.c_str(), nullptr, nullptr);
     if (window_ == nullptr) {
-        return fail(ExitCode::unavailable, "app.error.no_display", {{"detail", last_glfw_error}});
+        // GLFW started, so there is a display: this is a real failure, not a skip.
+        return fail(ExitCode::failed, "app.error.window", {{"detail", last_glfw_error}});
     }
 
-    surface_ = wgpu::Surface::Acquire(create_surface(gpu_.instance().Get(), window_));
+    if (gpu_.instance() != nullptr) {
+        surface_ = wgpu::Surface::Acquire(create_surface(gpu_.instance().Get(), window_));
+    }
     if (surface_ == nullptr) {
-        return fail(ExitCode::failed, "app.error.gpu", {{"detail", "no window surface"}});
+        return fail(ExitCode::failed, "app.error.surface", {});
     }
     std::string error;
     render::GpuOptions gpu_options;
@@ -161,9 +165,10 @@ ExitCode Application::start() {
     int width = 0;
     int height = 0;
     glfwGetFramebufferSize(window_, &width, &height);
-    if (!configure_surface(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
-                           error)) {
-        return fail(ExitCode::failed, "app.error.gpu", {{"detail", error}});
+    if (const std::string_view key = configure_surface(static_cast<std::uint32_t>(width),
+                                                       static_cast<std::uint32_t>(height));
+        !key.empty()) {
+        return fail(ExitCode::failed, key, {});
     }
 
     IMGUI_CHECKVERSION();
@@ -183,7 +188,7 @@ ExitCode Application::start() {
     if (io.Fonts->AddFontFromMemoryTTF(const_cast<char*>(font.data()),
                                        static_cast<int>(font.size()), base_font_size,
                                        &font_config) == nullptr) {
-        return fail(ExitCode::failed, "app.error.gpu", {{"detail", "the UI font did not load"}});
+        return fail(ExitCode::failed, "app.error.font", {});
     }
     content_scale_ = ImGui_ImplGlfw_GetContentScaleForWindow(window_);
     apply_scale(content_scale_);
@@ -194,20 +199,17 @@ ExitCode Application::start() {
     init_info.RenderTargetFormat = static_cast<WGPUTextureFormat>(surface_config_.format);
     imgui_wgpu_ = ImGui_ImplWGPU_Init(&init_info);
     if (!imgui_glfw_ || !imgui_wgpu_) {
-        return fail(ExitCode::failed, "app.error.gpu", {{"detail", "Dear ImGui did not start"}});
+        return fail(ExitCode::failed, "app.error.ui_start", {});
     }
     return ExitCode::ok;
 }
 
-bool Application::configure_surface(std::uint32_t width, std::uint32_t height, std::string& error) {
-    if (width == 0 || height == 0) {
-        return true;
-    }
+std::string_view Application::configure_surface(std::uint32_t width, std::uint32_t height) {
+    // The format is chosen even while the window has no area, because ImGui needs it at start.
     if (surface_config_.device == nullptr) {
         wgpu::SurfaceCapabilities capabilities;
         if (surface_.GetCapabilities(gpu_.adapter(), &capabilities) != wgpu::Status::Success) {
-            error = "could not read the window surface's capabilities";
-            return false;
+            return "app.error.surface";
         }
         // Non-sRGB formats: ImGui's colours are already gamma-encoded.
         const std::span formats(capabilities.formats, capabilities.formatCount);
@@ -219,24 +221,25 @@ bool Application::configure_surface(std::uint32_t width, std::uint32_t height, s
             }
         }
         if (surface_config_.format == wgpu::TextureFormat::Undefined) {
-            error = "the window surface offers no 8-bit RGBA format";
-            return false;
+            return "app.error.surface";
         }
         surface_config_.usage = wgpu::TextureUsage::RenderAttachment;
         if (options_.screenshot) {
             if ((capabilities.usages & wgpu::TextureUsage::CopySrc) == wgpu::TextureUsage::None) {
-                error = "this window surface cannot be read back";
-                return false;
+                return "app.error.screenshot_unsupported";
             }
             surface_config_.usage |= wgpu::TextureUsage::CopySrc;
         }
         surface_config_.presentMode = wgpu::PresentMode::Fifo;
         surface_config_.device = gpu_.device();
     }
+    if (width == 0 || height == 0) {
+        return {};
+    }
     surface_config_.width = width;
     surface_config_.height = height;
     surface_.Configure(&surface_config_);
-    return true;
+    return {};
 }
 
 void Application::apply_scale(float content_scale) const {
@@ -278,8 +281,7 @@ ExitCode Application::save_screenshot(const wgpu::Texture& texture, const std::s
     const std::uint32_t width = texture.GetWidth();
     const std::uint32_t height = texture.GetHeight();
     if (!write_png(path, width, height, std::move(pixels))) {
-        return fail(ExitCode::failed, "app.error.screenshot",
-                    {{"path", path}, {"detail", "the PNG file could not be written"}});
+        return fail(ExitCode::failed, "app.error.screenshot_write", {{"path", path}});
     }
     std::cout << tr_.format("app.screenshot.saved", {{"width", std::to_string(width)},
                                                      {"height", std::to_string(height)},
@@ -298,7 +300,8 @@ ExitCode Application::loop() {
         last_frame = options_.frames;
     }
     int frame = 0;
-    std::string error;
+    // Smoke test: the panels' dock nodes before the language switch, to compare after it.
+    std::vector<ImGuiID> docks_before;
     while (glfwWindowShouldClose(window_) == GLFW_FALSE) {
         glfwPollEvents();
         int width = 0;
@@ -315,9 +318,11 @@ ExitCode Application::loop() {
         }
         const auto surface_width = static_cast<std::uint32_t>(width);
         const auto surface_height = static_cast<std::uint32_t>(height);
-        if ((surface_width != surface_config_.width || surface_height != surface_config_.height) &&
-            !configure_surface(surface_width, surface_height, error)) {
-            return fail(ExitCode::failed, "app.error.gpu", {{"detail", error}});
+        if (surface_width != surface_config_.width || surface_height != surface_config_.height) {
+            if (const std::string_view key = configure_surface(surface_width, surface_height);
+                !key.empty()) {
+                return fail(ExitCode::failed, key, {});
+            }
         }
 
         wgpu::SurfaceTexture surface_texture;
@@ -329,19 +334,23 @@ ExitCode Application::loop() {
         case wgpu::SurfaceGetCurrentTextureStatus::Timeout:
         case wgpu::SurfaceGetCurrentTextureStatus::Outdated:
         case wgpu::SurfaceGetCurrentTextureStatus::Lost:
-            if (!configure_surface(surface_width, surface_height, error)) {
-                return fail(ExitCode::failed, "app.error.gpu", {{"detail", error}});
+            if (const std::string_view key = configure_surface(surface_width, surface_height);
+                !key.empty()) {
+                return fail(ExitCode::failed, key, {});
             }
             continue;
         case wgpu::SurfaceGetCurrentTextureStatus::Error:
-            return fail(ExitCode::failed, "app.error.gpu",
-                        {{"detail", "the window surface failed"}});
+            return fail(ExitCode::failed, "app.error.surface", {});
         }
 
         ImGui_ImplWGPU_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         if (options_.smoke_test && frame == smoke_test_frames / 2) {
+            // As drawn in the previous frame, before the switch.
+            if (!shell_.panels_docked_in_language(docks_before)) {
+                return fail(ExitCode::failed, "app.error.smoke_layout", {});
+            }
             shell_.set_language(other_language(tr_.language()));
         }
         shell_.draw(gpu_);
@@ -367,9 +376,15 @@ ExitCode Application::loop() {
 
     if (options_.smoke_test) {
         const std::string frames = std::to_string(frame);
-        if (frame != last_frame || tr_.language() == first_language) {
+        if (frame != last_frame) {
             return fail(ExitCode::failed, "app.error.smoke_test",
                         {{"frames", frames}, {"total", std::to_string(last_frame)}});
+        }
+        // After the switch: titles in the other language, same dock nodes.
+        std::vector<ImGuiID> docks_after;
+        if (tr_.language() == first_language || !shell_.panels_docked_in_language(docks_after) ||
+            docks_after != docks_before) {
+            return fail(ExitCode::failed, "app.error.smoke_layout", {});
         }
         std::cout << tr_.format("app.smoke_test.passed", {{"frames", frames}}) << '\n';
     }

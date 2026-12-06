@@ -13,4 +13,7 @@ add_executable(fuail-render-clear-test render_clear_test.cpp)
 target_link_libraries(fuail-render-clear-test PRIVATE fuail::render)
 fuail_first_party_options(fuail-render-clear-test)
 add_test(NAME FR-VIS-05.render_clear_readback COMMAND fuail-render-clear-test)
-set_tests_properties(FR-VIS-05.render_clear_readback PROPERTIES SKIP_RETURN_CODE 77 LABELS gpu)
+set_tests_properties(FR-VIS-05.render_clear_readback PROPERTIES
+    SKIP_RETURN_CODE 77
+    TIMEOUT 60
+    LABELS gpu)

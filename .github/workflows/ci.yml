@@ -39,8 +39,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: app-screenshot-${{ matrix.preset }}
-          path: build/${{ matrix.preset }}/tests/app_screenshot.png
+          name: app-screenshots-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/tests/app_screenshot*.png
           if-no-files-found: ignore
           retention-days: 14
 

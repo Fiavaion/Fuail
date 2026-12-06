@@ -12,6 +12,9 @@
       "generator": "Visual Studio 18 2026",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/windows",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Release;RelWithDebInfo"
+      },
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",

@@ -137,7 +137,8 @@ GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
         },
         this);
     device_descriptor.SetDeviceLostCallback(
-        wgpu::CallbackMode::AllowSpontaneous,
+        // Delivered from ProcessEvents or a wait on this thread, never from another one.
+        wgpu::CallbackMode::AllowProcessEvents,
         [this](const wgpu::Device&, wgpu::DeviceLostReason reason, wgpu::StringView message) {
             // Destroyed and CallbackCancelled come from our own shutdown, not a fault.
             if (reason != wgpu::DeviceLostReason::Destroyed &&
