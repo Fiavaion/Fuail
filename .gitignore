@@ -1,0 +1,13 @@
+# Personal Claude Code files (shared rules in .claude/rules/ are tracked)
+.claude/settings.local.json
+.claude/worktrees/
+.claude/skills/
+CLAUDE.local.md
+
+# Private working notes (the continuity files in notes/ are tracked)
+notes/claude-*.md
+notes/bootstrap-log.md
+docs/sessions/
+
+# Scratch output
+.scratch/
