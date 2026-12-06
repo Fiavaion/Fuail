@@ -20,7 +20,7 @@ jobs:
         include:
           - os: windows-2022
             preset: windows
-          - os: macos-14
+          - os: macos-15
             preset: macos
     runs-on: ${{ matrix.os }}
     steps:
