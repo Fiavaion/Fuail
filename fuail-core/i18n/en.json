@@ -1,0 +1,14 @@
+{
+  "cli.description": "{product} command-line tool.",
+  "cli.error.hint": "Run {program} --help for usage.",
+  "cli.error.missing_value": "Option {option} needs a value.",
+  "cli.error.unknown_language": "Unknown language: {language}. Use en or ga.",
+  "cli.error.unknown_option": "Unknown option: {option}",
+  "cli.option.help": "Show this help and exit.",
+  "cli.option.lang": "Language for messages: en ({english}) or ga ({irish}). Default: en.",
+  "cli.option.version": "Show the version and exit.",
+  "cli.options": "Options:",
+  "cli.usage": "Usage: {program} [options]",
+  "language.en": "English",
+  "language.ga": "Irish"
+}

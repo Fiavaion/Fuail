@@ -9,5 +9,7 @@ notes/claude-*.md
 notes/bootstrap-log.md
 docs/sessions/
 
-# Scratch output
+# Build and scratch output
+build/
 .scratch/
+__pycache__/

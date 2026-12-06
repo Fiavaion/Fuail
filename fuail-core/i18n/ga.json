@@ -1,0 +1,14 @@
+{
+  "cli.description": "{product}: uirlis líne na n-orduithe.",
+  "cli.error.hint": "Rith {program} --help chun an úsáid a fheiceáil.",
+  "cli.error.missing_value": "Teastaíonn luach ón rogha {option}.",
+  "cli.error.unknown_language": "Teanga anaithnid: {language}. Úsáid en nó ga.",
+  "cli.error.unknown_option": "Rogha anaithnid: {option}",
+  "cli.option.help": "Taispeáin an chabhair seo agus scoir.",
+  "cli.option.lang": "Teanga na dteachtaireachtaí: en ({english}) nó ga ({irish}). Réamhshocrú: en.",
+  "cli.option.version": "Taispeáin an leagan agus scoir.",
+  "cli.options": "Roghanna:",
+  "cli.usage": "Úsáid: {program} [roghanna]",
+  "language.en": "Béarla",
+  "language.ga": "Gaeilge"
+}
