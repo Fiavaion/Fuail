@@ -12,4 +12,8 @@ FetchContent_Declare(doctest
     URL_HASH SHA256=73381c7aa4dee704bd935609668cf41880ea7f19fa0504a200e13b74999c2d70
     SYSTEM)
 
+FetchContent_Declare(gsl
+    URL https://ftp.gnu.org/gnu/gsl/gsl-2.8.tar.gz
+    SYSTEM)
+
 FetchContent_MakeAvailable(nlohmann_json doctest)

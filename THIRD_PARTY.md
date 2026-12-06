@@ -85,3 +85,5 @@ component enters the build:
 - **OpenCV**: ArUco and ChArUco are in the main repository (`objdetect`), not opencv_contrib.
 - **FFmpeg** is LGPL-2.1-or-later by default (GPL with optional components), which is why D18
   keeps it external.
+
+| `gsl` | 2.8 | demo only | GPL-3.0-or-later | https://www.gnu.org/software/gsl/ |
