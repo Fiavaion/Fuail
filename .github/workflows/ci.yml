@@ -35,6 +35,15 @@ jobs:
       - name: Configure, build and test (preset ${{ matrix.preset }})
         run: cmake --workflow --preset ${{ matrix.preset }}
 
+      - name: Keep the app screenshot for review
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-screenshot-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/tests/app_screenshot.png
+          if-no-files-found: ignore
+          retention-days: 14
+
   checks:
     name: Policy checks
     runs-on: ubuntu-latest

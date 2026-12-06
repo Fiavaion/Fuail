@@ -12,7 +12,9 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURC
 target_compile_definitions(imgui PUBLIC
     IMGUI_IMPL_WEBGPU_BACKEND_DAWN
     IMGUI_DISABLE_OBSOLETE_FUNCTIONS
-    IMGUI_DISABLE_DEMO_WINDOWS)
+    IMGUI_DISABLE_DEMO_WINDOWS
+    # Rendering is WebGPU only; stop glfw3.h pulling in OpenGL headers.
+    GLFW_INCLUDE_NONE)
 target_link_libraries(imgui PUBLIC dawn::webgpu_dawn glfw)
 if(APPLE)
     # The backend's surface helper uses CAMetalLayer, so it must build as Objective-C++.
