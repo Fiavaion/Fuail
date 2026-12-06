@@ -9,8 +9,6 @@
 
 namespace fuail::i18n {
 
-namespace {
-
 std::string substitute(std::string_view text, std::initializer_list<Arg> args) {
     std::string out;
     out.reserve(text.size());
@@ -22,6 +20,13 @@ std::string substitute(std::string_view text, std::initializer_list<Arg> args) {
             out.append(text.substr(pos));
             break;
         }
+        // In "a { b {x}" the first brace is literal text; the placeholder starts at the inner one.
+        const std::size_t inner = text.find('{', open + 1);
+        if (inner < close) {
+            out.append(text.substr(pos, inner - pos));
+            pos = inner;
+            continue;
+        }
         out.append(text.substr(pos, open - pos));
         const std::string_view name = text.substr(open + 1, close - open - 1);
         const auto* const match = std::find_if(args.begin(), args.end(),
@@ -31,6 +36,8 @@ std::string substitute(std::string_view text, std::initializer_list<Arg> args) {
     }
     return out;
 }
+
+namespace {
 
 std::string_view builtin_json(Language language) {
     return language == Language::ga ? detail::table_ga() : detail::table_en();

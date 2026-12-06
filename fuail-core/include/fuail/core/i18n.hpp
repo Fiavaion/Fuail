@@ -32,7 +32,8 @@ public:
     // and writes a description to `error`; never throws.
     static std::optional<StringTable> parse(std::string_view json, std::string& error);
 
-    // The text for `key`, or `key` itself when it is missing.
+    // The text for `key`, or `key` itself when it is missing. The result views either this
+    // table's storage or the caller's `key`, so it must not outlive both.
     [[nodiscard]] std::string_view get(std::string_view key) const;
     [[nodiscard]] bool contains(std::string_view key) const;
     [[nodiscard]] std::vector<std::string_view> keys() const;
@@ -47,6 +48,10 @@ struct Arg {
     std::string_view value;
 };
 
+// `text` with each {name} replaced by the matching argument. Unmatched placeholders and
+// unbalanced braces are kept as written, so gaps stay visible.
+[[nodiscard]] std::string substitute(std::string_view text, std::initializer_list<Arg> args);
+
 // Holds the built-in en and ga tables and the current language.
 class Translator {
 public:
@@ -57,9 +62,10 @@ public:
     void set_language(Language language) { language_ = language; }
     [[nodiscard]] Language language() const { return language_; }
 
-    // Text for `key` in the current language (the key itself when missing).
+    // Text for `key` in the current language (the key itself when missing; see StringTable::get
+    // for the lifetime of the result).
     [[nodiscard]] std::string_view get(std::string_view key) const;
-    // get(key) with each {name} replaced by the matching argument; unmatched ones are kept.
+    // substitute(get(key), args).
     [[nodiscard]] std::string format(std::string_view key, std::initializer_list<Arg> args) const;
 
     [[nodiscard]] const StringTable& table(Language language) const;

@@ -30,7 +30,7 @@ licence detector reports NOASSERTION for several of these, so the text was read 
 | Dawn | WebGPU, render and compute (D3) | BSD-3-Clause (Apache-2.0 only on non-shipped generator/tool files) | `LICENSE` and `README.chromium`, github.com/google/dawn | Allowed; ship notices for its `third_party` code |
 | GLFW | Window and input | Zlib | `LICENSE.md`, github.com/glfw/glfw | Allowed |
 | Dear ImGui (incl. WebGPU backend) | UI shell (D4) | MIT | `LICENSE.txt`, github.com/ocornut/imgui | Allowed |
-| Eigen | Maths, CPU reference solver | MPL-2.0 (some files BSD, Apache-2.0, MINPACK) | `COPYING.README`, github.com/eigen-mirror/eigen | Allowed if Eigen files stay unmodified; never enable the optional FFTW/MPFR C++ (GPL) backends |
+| Eigen | Maths, CPU reference solver | MPL-2.0 (some files BSD, Apache-2.0, MINPACK; older releases also LGPL) | `COPYING.README`, github.com/eigen-mirror/eigen (master) | Allowed only built with `EIGEN_MPL2_ONLY` defined (compile error on any non-MPL-2.0 file, which excludes MINPACK and LGPL code), Eigen files unmodified, and the optional FFTW/MPFR C++ (GPL) backends never enabled; re-check at the pinned release |
 | CDT | Constrained Delaunay triangulation | MPL-2.0 | `LICENSE`, github.com/artem-ogre/CDT | Allowed if unmodified |
 | nlohmann/json | JSON | MIT | `LICENSE.MIT`, github.com/nlohmann/json | Allowed (in use) |
 | stb | Image I/O | MIT OR Unlicense | `LICENSE`, github.com/nothings/stb | Allowed; we elect MIT |

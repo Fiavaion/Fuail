@@ -49,6 +49,15 @@ TEST_CASE("D17: placeholders are replaced by name") {
           "Language for messages: en (E) or ga (I). Default: en.");
 }
 
+TEST_CASE("D17: stray and unbalanced braces stay literal") {
+    using fuail::i18n::substitute;
+    CHECK(substitute("a { b {x}", {{"x", "1"}}) == "a { b 1");
+    CHECK(substitute("{{x}}", {{"x", "1"}}) == "{1}");
+    CHECK(substitute("open { only", {{"x", "1"}}) == "open { only");
+    CHECK(substitute("close } only {x}", {{"x", "1"}}) == "close } only 1");
+    CHECK(substitute("{x}{y}", {{"x", "1"}, {"y", "2"}}) == "12");
+}
+
 TEST_CASE("D17: a missing placeholder argument stays visible") {
     const Translator tr;
     CHECK(tr.format("cli.error.unknown_option", {}) == "Unknown option: {option}");

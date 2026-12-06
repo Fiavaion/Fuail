@@ -31,7 +31,10 @@ The first configure downloads the pinned third-party libraries listed in
 Output goes to `build/<preset>/`. To try the command-line tool after a build:
 
 ```
-build/windows/fuail-cli/Release/fuail-cli --version
+build\windows\fuail-cli\Release\fuail-cli.exe --version
+```
+
+```
 build/macos/fuail-cli/fuail-cli --lang ga --help
 ```
 

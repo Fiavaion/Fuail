@@ -26,5 +26,5 @@ add_library(fuail::core ALIAS fuail-core)
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
     PRIVATE src/i18n)
-target_link_libraries(fuail-core PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json)
 fuail_first_party_options(fuail-core)
