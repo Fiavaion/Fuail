@@ -63,6 +63,22 @@ class StringTableCheckTest(CheckerTest):
         self.assert_fails("placeholders of 'status.vertices' differ",
                           "['count', 'piece_name']", "['count', 'piece']")
 
+    def test_placeholder_outside_name_pattern_is_compared_and_rejected(self):
+        en = self.table("en")
+        en["menu.file"] = "Open {file2}"
+        self.write("en", en)
+        self.assert_fails(
+            "placeholder {file2} in 'menu.file': placeholder names are lower-case letters and "
+            "underscores",
+            "placeholders of 'menu.file' differ from en.json: expected ['file2'], found none")
+
+    def test_any_braced_text_counts_as_placeholder(self):
+        ga = self.table("ga")
+        ga["status.vertices"] = "{count} rinn in {piece_name} {Extra}"
+        self.write("ga", ga)
+        self.assert_fails("placeholders of 'status.vertices' differ",
+                          "placeholder {Extra} in 'status.vertices'")
+
     def test_duplicate_key_fails(self):
         (self.dir / "ga.json").write_text(
             '{\n  "app.title": "Fuáil",\n  "menu.file": "Comhad",\n  "menu.file": "Comhad 2",\n'

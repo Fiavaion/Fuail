@@ -1,38 +1,31 @@
 {
   "schema": 1,
-  "decision": "PRD D14: dependency licence allowlist",
-  "categories": {
-    "library": "code",
-    "tool": "code",
-    "asset": "content",
-    "dataset": "content",
-    "model": "content"
-  },
-  "allowed": {
-    "code": [
-      "MIT",
-      "BSD-2-Clause",
-      "BSD-3-Clause",
-      "Apache-2.0",
-      "Zlib",
-      "ISC",
-      "BSL-1.0",
-      "CC0-1.0",
-      "Unlicense"
-    ],
-    "content": [
-      "CC0-1.0",
-      "CC-BY-4.0",
-      "CC-BY-3.0",
-      "MIT",
-      "BSD-2-Clause",
-      "BSD-3-Clause",
-      "Apache-2.0",
-      "Zlib",
-      "ISC",
-      "BSL-1.0",
-      "Unlicense"
-    ]
+  "decision": "PRD D14 dependency licence allowlist; D12 datasets; D23 model weights",
+  "kinds": {
+    "library": {
+      "allowed": ["MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "Zlib", "ISC", "BSL-1.0",
+                  "CC0-1.0", "Unlicense"],
+      "unlisted": "not on the D14 code allowlist (permissive licences; MPL-2.0 unmodified; LGPL dynamic and approved)"
+    },
+    "tool": {
+      "allowed": ["MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "Zlib", "ISC", "BSL-1.0",
+                  "CC0-1.0", "Unlicense"],
+      "unlisted": "not on the D14 code allowlist (permissive licences; MPL-2.0 unmodified; LGPL dynamic and approved)"
+    },
+    "asset": {
+      "allowed": ["CC0-1.0", "CC-BY-3.0", "CC-BY-4.0"],
+      "unlisted": "not on the D14 asset list (CC0 or CC BY)"
+    },
+    "dataset": {
+      "allowed": ["CC0-1.0", "CC-BY-3.0", "CC-BY-4.0", "MIT", "BSD-2-Clause", "BSD-3-Clause",
+                  "Apache-2.0", "Zlib", "ISC", "BSL-1.0", "Unlicense"],
+      "unlisted": "not on the D12 dataset list (CC0, CC BY or a permissive code licence)"
+    },
+    "model": {
+      "allowed": ["MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "Zlib", "ISC", "BSL-1.0",
+                  "Unlicense", "CC0-1.0", "CC-BY-3.0", "CC-BY-4.0"],
+      "unlisted": "not on the D23 model-weights list (a permissive code licence, CC0 or CC BY)"
+    }
   },
   "allowed_exceptions": [
     "LLVM-exception"
@@ -40,6 +33,7 @@
   "conditional": [
     {
       "match": "^MPL-2\\.0$",
+      "kinds": ["library", "tool"],
       "requires": [
         {"field": "modified", "equals": false}
       ],
@@ -47,6 +41,7 @@
     },
     {
       "match": "^LGPL-(2\\.1|3\\.0)(-only|-or-later|\\+)?$",
+      "kinds": ["library", "tool"],
       "requires": [
         {"field": "linkage", "equals": "dynamic"},
         {"field": "exception_approved", "non_empty": true}
@@ -63,5 +58,8 @@
       "match": "^CC-.*-(NC|ND)(-|$)",
       "reason": "non-commercial (NC) and no-derivatives (ND) Creative Commons terms are denied by D14"
     }
+  ],
+  "system_packages": [
+    "Threads"
   ]
 }

@@ -20,7 +20,10 @@ control. CI rejects a pull request if any of its commits lacks a sign-off.
 - Read `PRD.md`. Section 3 lists binding design decisions (D1 to D23); a change that deviates
   from one needs an agreed amendment first.
 - Cite requirement IDs (`FR-…`, `NFR-…`) in commit messages and test names.
-- New dependencies, assets, datasets and model weights must use a licence on the D14 allowlist.
-  Record them in `third_party/dependencies.json` and `THIRD_PARTY.md`. CI enforces this.
+- New dependencies, assets, datasets and model weights must use a licence on the D14 allowlist
+  (assets: CC0 or CC BY only). Record them in `third_party/dependencies.json` and
+  `THIRD_PARTY.md`. Fetched libraries go in `cmake/dependencies.cmake` as `FetchContent_Declare`
+  pinned by `URL_HASH SHA256` (or a commit SHA); vendored folders under `third_party/` or
+  `assets/` need a manifest entry with a `"path"`. CI rejects any other way of adding one.
 - Every user-facing string goes in both `en` and `ga` string tables (D17). CI enforces this.
 - Format C++ with clang-format 23.1.2 (`.clang-format`); CI checks it.

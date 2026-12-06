@@ -18,7 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = "en"
 REQUIRED_TRANSLATIONS = ("ga",)
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
-PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
+PLACEHOLDER_NAME_RE = re.compile(r"^[a-z_]+$")
 
 
 def report(path, line, message):
@@ -75,6 +76,14 @@ def load_table(path, label, failures):
             usable = False
         elif not value.strip():
             failures.append((label, line, f"value of '{key}' is empty"))
+        else:
+            for name in PLACEHOLDER_RE.findall(value):
+                if not PLACEHOLDER_NAME_RE.match(name):
+                    failures.append((
+                        label, line,
+                        f"placeholder {{{name}}} in '{key}': placeholder names are lower-case "
+                        "letters and underscores",
+                    ))
         if not KEY_RE.match(key):
             failures.append((
                 label, line,
