@@ -6,7 +6,6 @@
   "cli.error.unknown_option": "Rogha anaithnid: {option}",
   "cli.option.help": "Taispeáin an chabhair seo agus scoir.",
   "cli.option.lang": "Teanga na dteachtaireachtaí: en ({english}) nó ga ({irish}). Réamhshocrú: en.",
-  "cli.option.version": "Taispeáin an leagan agus scoir.",
   "cli.options": "Roghanna:",
   "cli.usage": "Úsáid: {program} [roghanna]",
   "language.en": "Béarla",
