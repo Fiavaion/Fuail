@@ -1,0 +1,14 @@
+# Store and check out text as LF on every platform (CI runs on Windows and macOS).
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets.
+*.png binary
+*.exr binary
+*.jpg binary
+*.ttf binary
+*.otf binary
+*.fuail binary
