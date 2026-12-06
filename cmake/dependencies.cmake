@@ -68,4 +68,8 @@ FetchContent_MakeAvailable(nlohmann_json doctest Dawn glfw imgui stb noto_sans)
 
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)
-find_package(Dawn CONFIG REQUIRED PATHS ${dawn_SOURCE_DIR} NO_DEFAULT_PATH)
+# The Linux archive keeps its package config in lib64/, which CMake does not search on Debian-based
+# systems, so that directory is named explicitly.
+find_package(Dawn CONFIG REQUIRED
+    PATHS ${dawn_SOURCE_DIR} ${dawn_SOURCE_DIR}/lib64/cmake/Dawn
+    NO_DEFAULT_PATH)

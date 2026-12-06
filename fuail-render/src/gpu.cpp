@@ -7,9 +7,35 @@
 #include <utility>
 #include <webgpu/webgpu_cpp_print.h>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <array>
+#include <dawn/native/DawnNative.h>
+#include <windows.h>
+#endif
+
 namespace fuail::render {
 
 namespace {
+
+#ifdef _WIN32
+// Dawn's D3D12 backend loads the FXC shader compiler, d3dcompiler_47.dll, from its runtime search
+// paths with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, which needs a full path, so its default bare-name
+// entry never succeeds. The compiler ships with Windows in System32; name that directory.
+std::string system_directory() {
+    std::array<char, MAX_PATH> buffer{};
+    const UINT length = GetSystemDirectoryA(buffer.data(), static_cast<UINT>(buffer.size()));
+    if (length == 0 || length >= buffer.size()) {
+        return {};
+    }
+    return std::string(buffer.data(), length) + '\\';
+}
+#endif
 
 std::string to_string(wgpu::StringView text) {
     return std::string(std::string_view(text));
@@ -54,6 +80,15 @@ Gpu::Gpu() {
     wgpu::InstanceDescriptor descriptor;
     descriptor.requiredFeatureCount = std::size(features);
     descriptor.requiredFeatures = features;
+#ifdef _WIN32
+    const std::string system_dir = system_directory();
+    std::string_view search_path = system_dir;
+    dawn::native::DawnInstanceDescriptor dawn_descriptor;
+    if (!system_dir.empty()) {
+        dawn_descriptor.additionalRuntimeSearchPaths = {&search_path, 1};
+        descriptor.nextInChain = &dawn_descriptor;
+    }
+#endif
     instance_ = wgpu::CreateInstance(&descriptor);
 }
 
@@ -63,7 +98,16 @@ GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
         return GpuStatus::failed;
     }
 
+    // D3D12 compiles shaders with FXC from Windows, not DXC: DXC's DLLs are under the NCSA licence,
+    // which is not on the D14 list, so they are not shipped (THIRD_PARTY.md). Other backends
+    // ignore this toggle.
+    static constexpr const char* disabled_toggles[] = {"use_dxc"};
+    wgpu::DawnTogglesDescriptor toggles;
+    toggles.disabledToggleCount = std::size(disabled_toggles);
+    toggles.disabledToggles = disabled_toggles;
+
     wgpu::RequestAdapterOptions adapter_options;
+    adapter_options.nextInChain = &toggles;
     adapter_options.powerPreference = wgpu::PowerPreference::HighPerformance;
     adapter_options.compatibleSurface = options.compatible_surface;
     AdapterResult result = request_adapter(*this, adapter_options, adapter_, error);
