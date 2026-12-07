@@ -1,0 +1,11 @@
+{
+  "source": "Valentina 0.7.53, export DXF-ASTM (format 25), details only; drafted in sources/valentina_triangle_inch.val (inch): right triangle 120 x 90 mm",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 120,
+      "height": 90,
+      "perimeter": 360.0
+    }
+  ]
+}

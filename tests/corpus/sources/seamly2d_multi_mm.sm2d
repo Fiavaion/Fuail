@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pattern>
+    <version>0.6.8</version>
+    <unit>mm</unit>
+    <description>Fuail import corpus: three pieces: rectangle, triangle, bodice. CC0 1.0.</description>
+    <notes/>
+    <measurements/>
+    <increments/>
+    <draftBlock name="Corpus">
+        <calculation>
+            <point id="2" mx="1" my="1" name="P2" type="single" x="0" y="0"/>
+            <point id="4" mx="1" my="1" name="P4" type="single" x="100" y="0"/>
+            <point id="6" mx="1" my="1" name="P6" type="single" x="100" y="200"/>
+            <point id="8" mx="1" my="1" name="P8" type="single" x="0" y="200"/>
+            <point id="11" mx="1" my="1" name="P11" type="single" x="150" y="0"/>
+            <point id="13" mx="1" my="1" name="P13" type="single" x="270" y="0"/>
+            <point id="15" mx="1" my="1" name="P15" type="single" x="150" y="90"/>
+            <point id="18" mx="1" my="1" name="P18" type="single" x="320" y="60"/>
+            <point id="20" mx="1" my="1" name="P20" type="single" x="390" y="0"/>
+            <point id="22" mx="1" my="1" name="P22" type="single" x="510" y="30"/>
+            <point id="24" mx="1" my="1" name="P24" type="single" x="520" y="180"/>
+            <point id="26" mx="1" my="1" name="P26" type="single" x="510" y="420"/>
+            <point id="28" mx="1" my="1" name="P28" type="single" x="460" y="420"/>
+            <point id="30" mx="1" my="1" name="P30" type="single" x="440" y="300"/>
+            <point id="32" mx="1" my="1" name="P32" type="single" x="420" y="420"/>
+            <point id="34" mx="1" my="1" name="P34" type="single" x="320" y="420"/>
+        </calculation>
+        <modeling>
+            <point id="1" idObject="2" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="3" idObject="4" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="5" idObject="6" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="7" idObject="8" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="10" idObject="11" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="12" idObject="13" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="14" idObject="15" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="17" idObject="18" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="19" idObject="20" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="21" idObject="22" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="23" idObject="24" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="25" idObject="26" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="27" idObject="28" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="29" idObject="30" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="31" idObject="32" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="33" idObject="34" inUse="true" mx="1" my="1" type="modeling"/>
+        </modeling>
+        <pieces>
+            <piece closed="1" id="9" mx="0" my="0" name="Rectangle" seamAllowance="0" version="2" width="10"><data annotation="" foldPosition="" fontSize="0" height="" letter="" mx="0" my="0" onFold="false" orientation="" quantity="1" rotation="" rotationWay="" tilt="" visible="false" width=""/><patternInfo fontSize="0" height="" mx="0" my="0" rotation="" visible="false" width=""/><grainline arrows="0" length="" mx="0" my="0" rotation="" visible="false"/><nodes><node idObject="1" type="NodePoint"/><node idObject="3" type="NodePoint"/><node idObject="5" type="NodePoint"/><node idObject="7" type="NodePoint"/></nodes></piece>
+            <piece closed="1" id="16" mx="0" my="0" name="Triangle" seamAllowance="0" version="2" width="10"><data annotation="" foldPosition="" fontSize="0" height="" letter="" mx="0" my="0" onFold="false" orientation="" quantity="1" rotation="" rotationWay="" tilt="" visible="false" width=""/><patternInfo fontSize="0" height="" mx="0" my="0" rotation="" visible="false" width=""/><grainline arrows="0" length="" mx="0" my="0" rotation="" visible="false"/><nodes><node idObject="10" type="NodePoint"/><node idObject="12" type="NodePoint"/><node idObject="14" type="NodePoint"/></nodes></piece>
+            <piece closed="1" id="35" mx="0" my="0" name="Bodice" seamAllowance="0" version="2" width="10"><data annotation="" foldPosition="" fontSize="0" height="" letter="" mx="0" my="0" onFold="false" orientation="" quantity="1" rotation="" rotationWay="" tilt="" visible="false" width=""/><patternInfo fontSize="0" height="" mx="0" my="0" rotation="" visible="false" width=""/><grainline arrows="0" length="" mx="0" my="0" rotation="" visible="false"/><nodes><node idObject="17" type="NodePoint"/><node idObject="19" type="NodePoint"/><node idObject="21" type="NodePoint"/><node idObject="23" type="NodePoint"/><node idObject="25" type="NodePoint"/><node idObject="27" type="NodePoint"/><node idObject="29" type="NodePoint"/><node idObject="31" type="NodePoint"/><node idObject="33" type="NodePoint"/></nodes></piece>
+        </pieces>
+    </draftBlock>
+</pattern>

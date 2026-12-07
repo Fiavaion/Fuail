@@ -1,0 +1,21 @@
+{
+  "source": "Inkscape 1.4.4 (dcaf3e7), opened and saved as Inkscape SVG; source sources/inkscape_multi_layers_mm.svg",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 200,
+      "height": 420,
+      "perimeter": 1359.740321
+    },
+    {
+      "width": 100,
+      "height": 200,
+      "perimeter": 600.0
+    },
+    {
+      "width": 120,
+      "height": 90,
+      "perimeter": 360.0
+    }
+  ]
+}

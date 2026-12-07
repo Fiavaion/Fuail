@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="500mm" height="450mm" viewBox="0 0 500 450">
+  <title>Fuail import corpus, CC0 1.0</title>
+  <g inkscape:groupmode="layer" inkscape:label="Front" id="front">
+    <path d="M 10,70 L 80,10 L 200,40 L 210,190 L 200,430 L 150,430 L 130,310 L 110,430 L 10,430 L 10,70 Z" fill="none" stroke="#000"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Back" id="back">
+    <path d="M 230,10 L 330,10 L 330,210 L 230,210 L 230,10 Z" fill="none" stroke="#000"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Facing" id="facing" transform="translate(350,10)">
+    <path d="M 0,0 L 120,0 L 0,90 L 0,0 Z" fill="none" stroke="#000"/>
+  </g>
+</svg>
