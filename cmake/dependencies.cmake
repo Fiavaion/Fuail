@@ -64,6 +64,14 @@ FetchContent_Declare(stb
     URL_HASH SHA256=87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9
     SYSTEM)
 
+# CDT, constrained Delaunay triangulation for the mesher (FR-SIM-01). Header-only and unmodified:
+# D14 allows MPL-2.0 for unmodified files only. Its CMake project is in the archive's CDT folder.
+FetchContent_Declare(CDT
+    URL https://github.com/artem-ogre/CDT/archive/refs/tags/2.1.0.tar.gz
+    URL_HASH SHA256=4b17289c589fbaf3a961f250809f55a9e6ceccc627fbc36ded3a151c81fa7d43
+    SOURCE_SUBDIR CDT
+    SYSTEM)
+
 # Noto Sans Regular (NotoSans-v2.015) from the notofonts release site; covers Irish orthography
 # (NFR-UX-04). A single file, so it is not extracted.
 FetchContent_Declare(noto_sans
@@ -81,7 +89,7 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 # Linux builds only for the lint job (D19 targets Windows and macOS); X11 alone is enough there.
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(nlohmann_json miniz pugixml doctest Dawn glfw imgui stb noto_sans)
+FetchContent_MakeAvailable(nlohmann_json miniz pugixml doctest Dawn glfw imgui stb noto_sans CDT)
 
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)
