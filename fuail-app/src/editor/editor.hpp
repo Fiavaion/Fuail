@@ -1,0 +1,289 @@
+// The pattern window's editing logic (FR-PAT-02 to 08, 11, 12): the document, selection, active
+// tool, view and snapping. It takes abstract input (pointer events at pattern positions, key
+// presses, typed values) and turns it into named edit commands run through the document, so it
+// can be tested without a window. No ImGui, GLFW or Dawn here.
+#pragma once
+
+#include "view.hpp"
+
+#include <fuail/core/commands.hpp>
+#include <fuail/core/construction.hpp>
+#include <fuail/core/container.hpp>
+#include <fuail/core/message.hpp>
+#include <fuail/core/pattern.hpp>
+#include <fuail/core/uuid.hpp>
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace fuail::app::editor {
+
+enum class Tool : std::uint8_t {
+    select,
+    rectangle,
+    circle,
+    polygon,
+    add_point,
+    dart,
+    notch,
+    grainline,
+    internal_line,
+    internal_point,
+    hole,
+    fold,
+    mirror,
+    tape,
+};
+
+struct ToolInfo {
+    Tool tool;
+    const char* name_key; // string-table key of the tool's name
+    char shortcut;        // upper-case letter
+};
+
+// Every tool, in menu order.
+[[nodiscard]] std::span<const ToolInfo> tools();
+
+// Shortcut letters of actions that are not tools.
+inline constexpr char toggle_curve_shortcut = 'K';
+inline constexpr char unfold_shortcut = 'U';
+
+struct Modifiers {
+    bool shift = false; // while pointing: no snapping
+    bool ctrl = false;
+};
+
+enum class Key : std::uint8_t {
+    letter, // with the letter given separately
+    escape,
+    enter,
+    space,
+    backspace,
+    del,
+    tab,
+    left,
+    right,
+    up,
+    down,
+    zoom_in,
+    zoom_out,
+    fit_all,
+};
+
+enum class SelectionKind : std::uint8_t { none, piece, node, edge, notch, point, internal, hole };
+
+// What is selected. `item` is the node, the edge's start node, the notch, point, internal line or
+// hole; for a piece it is unused.
+struct Selection {
+    SelectionKind kind = SelectionKind::none;
+    Uuid piece;
+    Uuid item;
+
+    friend bool operator==(const Selection&, const Selection&) = default;
+};
+
+struct ToolOptions {
+    double rectangle_width = 400.0; // mm, for a rectangle placed with one click
+    double rectangle_height = 500.0;
+    double circle_radius = 100.0;
+    double dart_width = 20.0; // along the edge
+    pattern::NotchKind notch_kind = pattern::NotchKind::slit;
+    pattern::PathKind line_kind = pattern::PathKind::mark;
+    pattern::PointKind point_kind = pattern::PointKind::drill;
+    bool mirror_linked = true;
+};
+
+struct SnapOptions {
+    bool points = true;
+    bool edges = true;
+    bool grid = false;
+    bool angle = false; // from the previous point, in 15 degree steps
+    double grid_mm = 10.0;
+};
+
+// A tape-measure reading (FR-PAT-07).
+struct TapeReading {
+    Vec2 start;
+    Vec2 end;
+    double straight = 0.0;
+    // Anticlockwise along the outline, when both ends are on the outline of the same piece.
+    std::optional<double> along;
+};
+
+// A place on an outline, hole or internal line close to the pointer.
+struct EdgeHit {
+    Uuid piece;
+    Uuid edge; // the start node of the segment
+    double fraction = 0.0;
+    Vec2 position;
+    bool outline = true;
+    Uuid owner; // the hole or internal line, when not on the outline
+};
+
+// A Bézier handle of the selected segment, shown and dragged with the select tool.
+struct Handle {
+    Uuid node;       // the node whose segment the handle shapes
+    bool out = true; // handle_out (true) or handle_in
+    Vec2 position;
+    Vec2 anchor; // the node the handle is drawn from
+};
+
+// A node of the piece's outline, holes or internal lines; nullptr if absent.
+[[nodiscard]] const pattern::Node* find_any_node(const pattern::Piece& piece, const Uuid& id);
+// Where a notch sits.
+[[nodiscard]] Vec2 notch_position(const pattern::Piece& piece, const pattern::Notch& notch);
+// Whether `p` is inside the piece and not in one of its holes.
+[[nodiscard]] bool inside_piece(const pattern::Piece& piece, Vec2 p);
+
+// What is being dragged with the select tool.
+enum class DragKind : std::uint8_t { none, piece, node, handle_out, handle_in, notch, point };
+
+class Editor {
+public:
+    Editor();
+
+    // --- document -------------------------------------------------------------------------
+    // The committed project.
+    [[nodiscard]] const pattern::Project& project() const { return doc_.project(); }
+    // What to draw: the project with any drag in progress applied.
+    [[nodiscard]] const pattern::Project& display() const;
+    [[nodiscard]] bool can_undo() const { return doc_.can_undo(); }
+    [[nodiscard]] bool can_redo() const { return doc_.can_redo(); }
+    bool undo();
+    bool redo();
+    // The project differs from the one last opened or saved.
+    [[nodiscard]] bool dirty() const { return doc_.project() != saved_; }
+    [[nodiscard]] const std::optional<std::string>& path() const { return path_; }
+    void new_project();
+    std::optional<Message> open(const std::string& path);
+    std::optional<Message> save(const std::string& path);
+    // "Piece {number}" in the current language, for new pieces.
+    void set_piece_name_format(std::string format) { piece_name_format_ = std::move(format); }
+
+    // --- tools, options, view -------------------------------------------------------------
+    [[nodiscard]] Tool tool() const { return tool_; }
+    void set_tool(Tool tool);
+    ToolOptions& options() { return options_; }
+    [[nodiscard]] const ToolOptions& options() const { return options_; }
+    SnapOptions& snapping() { return snapping_; }
+    [[nodiscard]] const SnapOptions& snapping() const { return snapping_; }
+    View& view() { return view_; }
+    [[nodiscard]] const View& view() const { return view_; }
+    Unit unit = Unit::mm;
+    // The radius of a pointer target, in screen pixels (from the font size and UI scale).
+    void set_hit_radius(double pixels) { hit_radius_px_ = pixels; }
+    [[nodiscard]] double hit_radius_mm() const { return hit_radius_px_ / view_.scale(); }
+    // Shows every piece; applied on the next call to fit_if_pending() if the canvas is unknown.
+    void fit_all();
+    void fit_if_pending();
+
+    // --- input ----------------------------------------------------------------------------
+    void pointer_down(Vec2 at, Modifiers mods = {});
+    void pointer_move(Vec2 at, Modifiers mods = {});
+    void pointer_up(Vec2 at, Modifiers mods = {});
+    // A click with the active tool: pointer_down then pointer_up at the same place.
+    void click(Vec2 at, Modifiers mods = {});
+    // Returns true when the key was used.
+    bool key_press(Key key, Modifiers mods = {}, char letter = 0);
+
+    // --- selection and its numeric properties ---------------------------------------------
+    [[nodiscard]] const Selection& selection() const { return selection_; }
+    void select(Selection s);
+    [[nodiscard]] const pattern::Piece* selected_piece() const;
+    // The outline edge of the selection (an edge, or an outline node's outgoing edge).
+    [[nodiscard]] std::optional<Uuid> selected_edge() const;
+    // The dart whose point or leg is the selected node.
+    [[nodiscard]] const pattern::Dart* selected_dart() const;
+
+    bool set_piece_name(const std::string& name);
+    bool set_piece_quantity(int quantity);
+    bool set_piece_seam_allowance(double mm);
+    bool set_edge_seam_allowance(double mm);
+    bool set_edge_length(double mm);
+    bool set_node_position(Vec2 position);
+    bool set_point_position(Vec2 position);
+    bool set_notch_fraction(double fraction);
+    bool delete_selection();
+    bool toggle_curve();
+    bool unfold();
+    bool clear_fold();
+    bool clear_grainline();
+    bool unlink();
+
+    // --- feedback -------------------------------------------------------------------------
+    // The last refusal or failure, cleared by the next successful edit or tool change.
+    [[nodiscard]] const std::optional<Message>& status() const { return status_; }
+    // The string-table key of what the active tool wants next.
+    [[nodiscard]] const char* hint() const;
+    // Where the pointer would snap to, for the marker.
+    [[nodiscard]] const std::optional<pattern::Snap>& snap_marker() const { return snap_; }
+    // The pointer (or keyboard cursor) position, snapped.
+    [[nodiscard]] Vec2 cursor() const { return cursor_; }
+    [[nodiscard]] bool keyboard_cursor() const { return keyboard_cursor_; }
+    // Points placed so far by a multi-click tool, and the edge chosen for a dart.
+    [[nodiscard]] const std::vector<Vec2>& pending_points() const { return points_; }
+    [[nodiscard]] const std::optional<EdgeHit>& pending_edge() const { return pending_edge_; }
+    [[nodiscard]] const std::optional<TapeReading>& tape() const { return tape_; }
+    [[nodiscard]] DragKind dragging() const { return drag_.moved ? drag_.kind : DragKind::none; }
+    // The handles of the selected segment (and, for a node, of the segment ending there).
+    [[nodiscard]] std::vector<Handle> handles() const;
+
+private:
+    struct Drag {
+        DragKind kind = DragKind::none;
+        Selection target;
+        Uuid node; // for handles: the node whose segment it is
+        Vec2 start;
+        Vec2 current;
+        bool moved = false;
+    };
+
+    bool run(std::string_view name, const std::string& args_json);
+    void after_change();
+    void cancel_tool();
+    [[nodiscard]] Vec2 snapped(Vec2 at, Modifiers mods, std::optional<Vec2> from);
+    [[nodiscard]] std::optional<EdgeHit> edge_at(Vec2 at, bool outline_only) const;
+    [[nodiscard]] const pattern::Piece* piece_at(Vec2 at) const;
+    [[nodiscard]] Selection hit_test(Vec2 at, Drag& drag) const;
+    void tool_click(Vec2 raw, Vec2 press, Modifiers mods);
+    void finish_path();
+    [[nodiscard]] std::optional<std::string> drag_command(std::string& name) const;
+    void update_preview();
+    void cycle(bool backwards);
+    void nudge(Vec2 d);
+    [[nodiscard]] std::string new_piece_name() const;
+
+    pattern::Document doc_;
+    std::map<std::string, std::vector<std::uint8_t>> files_; // other container entries
+    pattern::Project saved_;
+    std::optional<std::string> path_;
+    UuidSource ids_;
+    std::string piece_name_format_ = "{number}";
+
+    Tool tool_ = Tool::select;
+    ToolOptions options_;
+    SnapOptions snapping_;
+    View view_;
+    double hit_radius_px_ = 12.0;
+    bool fit_pending_ = false;
+
+    Selection selection_;
+    Drag drag_;
+    std::optional<pattern::Project> preview_;
+    std::optional<Vec2> press_; // where a drawing tool's pointer went down
+    std::vector<Vec2> points_;
+    Uuid target_piece_; // the piece a multi-click tool works on
+    std::optional<EdgeHit> pending_edge_;
+    std::optional<TapeReading> tape_;
+    std::optional<Message> status_;
+    std::optional<pattern::Snap> snap_;
+    Vec2 cursor_;
+    bool keyboard_cursor_ = false;
+};
+
+} // namespace fuail::app::editor
