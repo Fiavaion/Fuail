@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
@@ -338,40 +339,63 @@ TEST_CASE("FR-PAT-11: undo and redo; a new command discards the redo list") {
 
 namespace {
 
-// One random command that is usually valid for the current project (M1 criterion A3).
-std::pair<std::string, json> random_command(const Project& project, std::mt19937_64& rng) {
+// Arguments for `name` that are usually valid for the current project (M1 criterion A3). When
+// the command needs something the piece lacks (a notch to delete, a fold to unfold), the
+// command that adds it is returned instead, so the next draw can succeed.
+std::pair<std::string, json> command_for(std::string name, const Project& project,
+                                         std::mt19937_64& rng) {
     const auto uniform = [&rng](double lo, double hi) {
         return std::uniform_real_distribution<double>(lo, hi)(rng);
     };
     const auto index = [&rng](std::size_t n) {
         return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng);
     };
-    if (project.pieces.empty() || index(10) == 0) {
-        switch (index(3)) {
-        case 0:
-            return {"piece.create_rectangle",
-                    {{"name", "R"},
-                     {"origin", pt(uniform(-500, 500), uniform(-500, 500))},
-                     {"width", uniform(20, 300)},
-                     {"height", uniform(20, 300)}}};
-        case 1:
-            return {"piece.create_circle",
-                    {{"name", "C"},
-                     {"centre", pt(uniform(-500, 500), uniform(-500, 500))},
-                     {"radius", uniform(10, 150)}}};
-        default: {
-            json points = json::array();
-            const std::size_t n = 3 + index(6);
-            const double r = uniform(20, 200);
-            for (std::size_t i = 0; i < n; ++i) {
-                const double a =
-                    2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
-                points.push_back(pt(r * std::cos(a), r * std::sin(a)));
-            }
-            return {"piece.create_polygon", {{"name", "P"}, {"points", points}}};
-        }
-        }
+    const auto pick = [&index](const auto& list) {
+        return list[index(list.size())].id.to_string();
+    };
+    if (project.pieces.empty() && !name.starts_with("piece.create") &&
+        !name.starts_with("background.")) {
+        name = "piece.create_rectangle";
     }
+    if (name == "piece.create_rectangle") {
+        return {name,
+                {{"name", "R"},
+                 {"origin", pt(uniform(-500, 500), uniform(-500, 500))},
+                 {"width", uniform(20, 300)},
+                 {"height", uniform(20, 300)}}};
+    }
+    if (name == "piece.create_circle") {
+        return {name,
+                {{"name", "C"},
+                 {"centre", pt(uniform(-500, 500), uniform(-500, 500))},
+                 {"radius", uniform(10, 150)}}};
+    }
+    if (name == "piece.create_polygon") {
+        json points = json::array();
+        const std::size_t n = 3 + index(6);
+        const double r = uniform(20, 200);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double a =
+                2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
+            points.push_back(pt(r * std::cos(a), r * std::sin(a)));
+        }
+        return {name, {{"name", "P"}, {"points", points}}};
+    }
+    const auto near_origin = [&](double r) { return pt(uniform(-r, r), uniform(-r, r)); };
+    if (name.starts_with("background.")) {
+        if (name == "background.add" || project.backgrounds.empty()) {
+            return {"background.add",
+                    {{"image", "maps/bg.png"},
+                     {"origin", near_origin(100)},
+                     {"mm_per_pixel", uniform(0.1, 1)}}};
+        }
+        const std::string bg = pick(project.backgrounds);
+        if (name == "background.set") {
+            return {name, {{"background", bg}, {"opacity", uniform(0, 1)}, {"locked", true}}};
+        }
+        return {name, {{"background", bg}}};
+    }
+
     const Piece& p = project.pieces[index(project.pieces.size())];
     const std::string piece = p.id.to_string();
     const Node& node = p.outline[index(p.outline.size())];
@@ -379,91 +403,164 @@ std::pair<std::string, json> random_command(const Project& project, std::mt19937
     const auto near = [&](Vec2 v, double r) {
         return pt(v.x + uniform(-r, r), v.y + uniform(-r, r));
     };
-    switch (index(20)) {
-    case 0:
-        return {"piece.move",
-                {{"piece", piece}, {"offset", pt(uniform(-50, 50), uniform(-50, 50))}}};
-    case 1:
-        return {"piece.rotate",
+    // A straight outline edge, for darts and folds; the random node when there is none.
+    std::vector<std::size_t> lines;
+    for (std::size_t i = 0; i < p.outline.size(); ++i) {
+        if (p.outline[i].segment == SegmentKind::line) {
+            lines.push_back(i);
+        }
+    }
+    const std::size_t straight = lines.empty() ? 0 : lines[index(lines.size())];
+
+    if (name == "piece.move") {
+        return {name, {{"piece", piece}, {"offset", pt(uniform(-50, 50), uniform(-50, 50))}}};
+    }
+    if (name == "piece.rotate") {
+        return {name,
                 {{"piece", piece},
                  {"centre", near(node.position, 10)},
                  {"degrees", uniform(-180, 180)}}};
-    case 2:
-        return {"node.insert",
-                {{"piece", piece}, {"node", nid}, {"fraction", uniform(0.05, 0.95)}}};
-    case 3:
-        return {"node.move",
-                {{"piece", piece}, {"node", nid}, {"position", near(node.position, 5)}}};
-    case 4:
-        return {"node.delete", {{"piece", piece}, {"node", nid}}};
-    case 5:
-        return {"segment.set_kind",
+    }
+    if (name == "piece.delete" || name == "piece.unlink" || name == "fold.clear" ||
+        name == "grainline.clear") {
+        if (name == "piece.unlink" && !p.symmetry) {
+            name = "piece.mirror";
+        } else if (name == "fold.clear" && !p.fold_edge) {
+            name = "fold.set";
+        } else if (name == "grainline.clear" && !p.grainline) {
+            name = "grainline.set";
+        } else {
+            return {name, {{"piece", piece}}};
+        }
+    }
+    if (name == "piece.mirror") {
+        double right = -1e9;
+        for (const Node& n : p.outline) {
+            right = std::max(right, n.position.x);
+        }
+        return {name,
+                {{"piece", piece},
+                 {"axis_start", pt(right + 20, 0)},
+                 {"axis_end", pt(right + 20, 1)},
+                 {"linked", index(2) == 0}}};
+    }
+    if (name == "piece.unfold") {
+        if (p.fold_edge && !p.symmetry) {
+            return {name, {{"piece", piece}}};
+        }
+        name = "fold.set";
+    }
+    if (name == "fold.set") {
+        return {name, {{"piece", piece}, {"edge", p.outline[straight].id.to_string()}}};
+    }
+    if (name == "grainline.set") {
+        return {name,
+                {{"piece", piece},
+                 {"start", near(node.position, 20)},
+                 {"end", near(node.position, 80)}}};
+    }
+    if (name == "piece.set_name") {
+        return {name, {{"piece", piece}, {"name", "Piece áéíóú"}}};
+    }
+    if (name == "piece.set_quantity") {
+        return {name, {{"piece", piece}, {"quantity", 1 + static_cast<int>(index(4))}}};
+    }
+    if (name == "piece.set_seam_allowance") {
+        return {name, {{"piece", piece}, {"seam_allowance", uniform(0, 20)}}};
+    }
+    if (name == "node.insert") {
+        return {name, {{"piece", piece}, {"node", nid}, {"fraction", uniform(0.05, 0.95)}}};
+    }
+    if (name == "node.move") {
+        return {name, {{"piece", piece}, {"node", nid}, {"position", near(node.position, 5)}}};
+    }
+    if (name == "node.delete") {
+        return {name, {{"piece", piece}, {"node", nid}}};
+    }
+    if (name == "segment.set_kind") {
+        return {name,
                 {{"piece", piece}, {"node", nid}, {"kind", index(2) == 0 ? "line" : "cubic"}}};
-    case 6: {
+    }
+    if (name == "segment.set_handles") {
         // Aim at a curved segment when the piece has one; a straight one is refused.
         const auto cubic = std::find_if(p.outline.begin(), p.outline.end(), [](const Node& n) {
             return n.segment == SegmentKind::cubic;
         });
-        const Node& target = cubic == p.outline.end() ? node : *cubic;
-        return {"segment.set_handles",
+        if (cubic == p.outline.end()) {
+            return {"segment.set_kind", {{"piece", piece}, {"node", nid}, {"kind", "cubic"}}};
+        }
+        return {name,
                 {{"piece", piece},
-                 {"node", target.id.to_string()},
-                 {"handle_out", near(target.handle_out, 3)},
-                 {"handle_in", near(target.handle_in, 3)}}};
+                 {"node", cubic->id.to_string()},
+                 {"handle_out", near(cubic->handle_out, 3)},
+                 {"handle_in", near(cubic->handle_in, 3)}}};
     }
-    case 7:
-        return {"edge.set_length", {{"piece", piece}, {"node", nid}, {"length", uniform(10, 300)}}};
-    case 8:
-        return {"edge.set_seam_allowance",
-                {{"piece", piece}, {"edge", nid}, {"seam_allowance", uniform(0, 30)}}};
-    case 9:
+    if (name == "edge.set_length") {
+        return {name, {{"piece", piece}, {"node", nid}, {"length", uniform(10, 300)}}};
+    }
+    if (name == "edge.set_seam_allowance") {
+        return {name, {{"piece", piece}, {"edge", nid}, {"seam_allowance", uniform(0, 30)}}};
+    }
+    if (name == "dart.delete" && !p.darts.empty()) {
+        return {name, {{"piece", piece}, {"dart", pick(p.darts)}}};
+    }
+    if (name.starts_with("dart.")) {
+        // A dart a fifth of the edge wide, its apex inside the piece (left of the edge).
+        const Node& a = p.outline[straight];
+        const Vec2 b = p.outline[(straight + 1) % p.outline.size()].position;
+        const Vec2 d = b - a.position;
+        const Vec2 mid = a.position + 0.5 * d;
+        return {"dart.add",
+                {{"piece", piece},
+                 {"edge", a.id.to_string()},
+                 {"fraction", 0.5},
+                 {"width", 0.2 * std::hypot(d.x, d.y)},
+                 {"apex", pt(mid.x - 0.3 * d.y, mid.y + 0.3 * d.x)}}};
+    }
+    if (name == "notch.move" && !p.notches.empty()) {
+        return {name,
+                {{"piece", piece},
+                 {"notch", pick(p.notches)},
+                 {"edge", nid},
+                 {"fraction", uniform(0, 1)}}};
+    }
+    if (name == "notch.delete" && !p.notches.empty()) {
+        return {name, {{"piece", piece}, {"notch", pick(p.notches)}}};
+    }
+    if (name.starts_with("notch.")) {
         return {"notch.add",
                 {{"piece", piece}, {"edge", nid}, {"fraction", uniform(0, 1)}, {"kind", "v"}}};
-    case 10:
-        if (!p.notches.empty()) {
-            return {"notch.move",
-                    {{"piece", piece},
-                     {"notch", p.notches[index(p.notches.size())].id.to_string()},
-                     {"edge", nid},
-                     {"fraction", uniform(0, 1)}}};
-        }
-        return {"piece.set_name", {{"piece", piece}, {"name", "Notchless"}}};
-    case 11:
-        return {"grainline.set",
-                {{"piece", piece},
-                 {"start", near(node.position, 20)},
-                 {"end", near(node.position, 80)}}};
-    case 12:
-        return {"fold.set", {{"piece", piece}, {"edge", nid}}};
-    case 13:
+    }
+    if (name == "internal.delete" && !p.internals.empty()) {
+        return {name, {{"piece", piece}, {"internal", pick(p.internals)}}};
+    }
+    if (name.starts_with("internal.")) {
         return {"internal.add",
                 {{"piece", piece},
                  {"kind", "mark"},
                  {"points", json::array({near(node.position, 30), near(node.position, 30)})}}};
-    case 14:
+    }
+    if (name == "point.move" && !p.points.empty()) {
+        return {
+            name,
+            {{"piece", piece}, {"point", pick(p.points)}, {"position", near(node.position, 20)}}};
+    }
+    if (name == "point.delete" && !p.points.empty()) {
+        return {name, {{"piece", piece}, {"point", pick(p.points)}}};
+    }
+    if (name.starts_with("point.")) {
         return {"point.add",
                 {{"piece", piece}, {"position", near(node.position, 20)}, {"kind", "mark"}}};
-    case 15: {
-        const Vec2 c = node.position;
-        return {"hole.add",
-                {{"piece", piece},
-                 {"points", json::array({pt(c.x, c.y), pt(c.x + 5, c.y), pt(c.x, c.y + 5)})}}};
     }
-    case 16:
-        return {"piece.set_quantity",
-                {{"piece", piece}, {"quantity", 1 + static_cast<int>(index(4))}}};
-    case 17:
-        return {"piece.set_name", {{"piece", piece}, {"name", "Piece áéíóú"}}};
-    case 18:
-        return {"background.add",
-                {{"image", "maps/bg.png"},
-                 {"origin", near(node.position, 100)},
-                 {"mm_per_pixel", uniform(0.1, 1)}}};
-    default:
-        return {"piece.delete", {{"piece", piece}}};
+    if (name == "hole.delete" && !p.holes.empty()) {
+        return {name, {{"piece", piece}, {"hole", pick(p.holes)}}};
     }
+    // hole.add, and hole.delete on a piece without holes.
+    const Vec2 c = node.position;
+    return {"hole.add",
+            {{"piece", piece},
+             {"points", json::array({pt(c.x, c.y), pt(c.x + 5, c.y), pt(c.x, c.y + 5)})}}};
 }
-
 } // namespace
 
 TEST_CASE("FR-PAT-11: 200 commands, 200 undos and 200 redos are byte-identical (M1 A3)") {
@@ -472,19 +569,27 @@ TEST_CASE("FR-PAT-11: 200 commands, 200 undos and 200 redos are byte-identical (
     std::vector<std::string> states{to_json(doc.project())};
     std::size_t attempts = 0;
     std::map<std::string, int> succeeded;
+    std::vector<std::string> names;
+    for (const CommandInfo& c : list_commands()) {
+        names.push_back(c.name);
+    }
     while (doc.undo_count() < 200 && attempts < 20'000) {
         ++attempts;
-        const auto [name, args] = random_command(doc.project(), rng);
+        // Every other draw favours a command that has not yet succeeded, so all are covered.
+        std::vector<std::string> pending;
+        std::copy_if(names.begin(), names.end(), std::back_inserter(pending),
+                     [&](const std::string& n) { return succeeded[n] == 0; });
+        const std::vector<std::string>& pool = !pending.empty() && rng() % 2 == 0 ? pending : names;
+        const std::string wanted = pool[rng() % pool.size()];
+        const auto [name, args] = command_for(wanted, doc.project(), rng);
         if (!doc.run(name, args.dump())) {
             states.push_back(to_json(doc.project()));
             ++succeeded[name];
         }
     }
     REQUIRE(doc.undo_count() == 200);
-    for (const char* name : {"node.insert", "node.delete", "node.move", "segment.set_kind",
-                             "segment.set_handles", "edge.set_length", "notch.add", "notch.move",
-                             "piece.rotate", "hole.add", "piece.delete"}) {
-        INFO(std::string(name));
+    for (const std::string& name : names) {
+        INFO(name);
         CHECK(succeeded[name] > 0);
     }
     MESSAGE("200 commands from " << attempts << " attempts; final project " << states.back().size()
