@@ -3,15 +3,19 @@
 // from the string tables (D17); --lang switches them (FR-APP-03).
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
+#include <fuail/core/dxf.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/product.hpp>
+#include <fuail/core/svg.hpp>
+#include <fuail/core/uuid.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -57,6 +61,7 @@ struct Options {
     std::optional<std::string_view> in;
     std::optional<std::string_view> out;
     std::optional<std::string_view> distance;
+    std::optional<std::string_view> scale;
 };
 
 void print_help(const Translator& tr, std::string_view program) {
@@ -69,14 +74,20 @@ void print_help(const Translator& tr, std::string_view program) {
               << tr.get("cli.commands") << '\n';
     const std::string project(tr.get("cli.arg.project"));
     const std::string script(tr.get("cli.arg.script"));
+    const std::string source(tr.get("cli.arg.pattern"));
+    const std::string svg(tr.get("cli.arg.svg"));
     row("commands", "cli.command.commands");
     row("new " + project, "cli.command.new");
     row("info " + project, "cli.command.info");
     row("mesh " + project + " [--distance <mm>]", "cli.command.mesh");
     row("run " + script + " --out " + project + " [--in " + project + "]", "cli.command.run");
+    row("import " + source + " --out " + project + " [--in " + project + "] [--scale <factor>]",
+        "cli.command.import");
+    row("export-svg " + project + " --out " + svg, "cli.command.export_svg");
     std::cout << '\n' << tr.get("cli.options") << '\n';
     row("--distance <mm>", "cli.option.distance");
     row("--force", "cli.option.force");
+    row("--scale <factor>", "cli.option.scale");
     row("--help", "cli.option.help");
     row("--version", "cli.option.version");
     std::cout << "  --lang en|ga" << std::string(22, ' ')
@@ -198,8 +209,8 @@ public:
         return false;
     }
 
-    int save(const std::string& path, const pattern::ProjectFile& file,
-             std::size_t commands) const {
+    // Writes the project; reports a failure but not success, which each command words itself.
+    int save(const std::string& path, const pattern::ProjectFile& file) const {
         Message error;
         const std::optional<std::vector<std::uint8_t>> bytes =
             pattern::write_container(file, error);
@@ -209,10 +220,14 @@ public:
         if (!write_file(path, *bytes)) {
             return fail("cli.error.write", {{"path", path}});
         }
-        std::cout << tr_.format("cli.saved",
-                                {{"path", path}, {"commands", std::to_string(commands)}})
-                  << '\n';
         return 0;
+    }
+
+    int create(const std::string& path, bool force) const {
+        if (!may_write(path, std::nullopt, force)) {
+            return 1;
+        }
+        return saved(path, save(path, {}), 0);
     }
 
     static int list_commands() {
@@ -337,11 +352,126 @@ public:
             }
         }
         file.project = doc.project();
-        return save(out, file, script.size());
+        return saved(out, save(out, file), script.size());
+    }
+
+    // Imports an SVG or DXF-AAMA file's pieces into a new or existing project (FR-IMP-01,
+    // FR-IMP-02). The scale used is reported; --scale multiplies it, which is the command-line
+    // form of the scale confirmation step.
+    int import_pattern(const std::string& source, const std::optional<std::string>& in,
+                       const std::string& out, std::optional<double> scale, bool force) const {
+        if (!may_write(out, in, force)) {
+            return 1;
+        }
+        pattern::ProjectFile file;
+        if (in) {
+            int status = 0;
+            std::optional<pattern::ProjectFile> opened = open(*in, status);
+            if (!opened) {
+                return status;
+            }
+            file = std::move(*opened);
+        }
+        const std::optional<std::vector<std::uint8_t>> bytes = read_file(source);
+        if (!bytes) {
+            return fail("cli.error.read", {{"path", source}});
+        }
+        const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+        std::string extension = to_path(source).extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        fuail::UuidSource ids;
+        Message error;
+        std::vector<pattern::Piece> pieces;
+        std::vector<Message> warnings;
+        double mm_per_unit = 1.0;
+        bool from_file = false;
+        if (extension == ".svg") {
+            std::optional<fuail::io::SvgImport> r =
+                fuail::io::import_svg(text, ids, error, tr_.language());
+            if (r) {
+                pieces = std::move(r->pieces);
+                warnings = std::move(r->warnings);
+                mm_per_unit = r->mm_per_user_unit;
+                from_file = r->scale_from_file;
+            }
+        } else if (extension == ".dxf") {
+            std::optional<pattern::DxfImport> r =
+                pattern::import_dxf(text, ids, error, tr_.language());
+            if (r) {
+                pieces = std::move(r->pieces);
+                warnings = std::move(r->warnings);
+                mm_per_unit = r->mm_per_unit;
+                from_file = r->units_from_file;
+            }
+        } else {
+            return fail("cli.error.format", {{"path", source}});
+        }
+        if (!error.key.empty()) {
+            return fail("cli.error.file", {{"path", source}, {"reason", tr_.format(error)}});
+        }
+        if (scale) {
+            fuail::io::rescale(pieces, *scale);
+            mm_per_unit *= *scale;
+        }
+        const std::size_t count = pieces.size();
+        file.project.pieces.insert(file.project.pieces.end(),
+                                   std::make_move_iterator(pieces.begin()),
+                                   std::make_move_iterator(pieces.end()));
+        if (const int status = save(out, file); status != 0) {
+            return status;
+        }
+        for (const Message& w : warnings) {
+            std::cout << tr_.format("cli.import.warning", {{"warning", tr_.format(w)}}) << '\n';
+        }
+        std::cout << tr_.format("cli.import.result",
+                                {{"path", source}, {"out", out}, {"pieces", std::to_string(count)}})
+                  << '\n'
+                  << tr_.format(from_file || scale ? "cli.import.scale"
+                                                   : "cli.import.scale_assumed",
+                                {{"scale", precise(mm_per_unit)}})
+                  << '\n';
+        return 0;
+    }
+
+    // Writes a project's pieces as an SVG in millimetres (FR-EXP-05).
+    int export_pattern(const std::string& path, const std::string& out, bool force) const {
+        if (!may_write(out, std::nullopt, force)) {
+            return 1;
+        }
+        int status = 0;
+        const std::optional<pattern::ProjectFile> file = open(path, status);
+        if (!file) {
+            return status;
+        }
+        const std::string svg = fuail::io::export_svg(file->project);
+        if (!write_file(out, std::vector<std::uint8_t>(svg.begin(), svg.end()))) {
+            return fail("cli.error.write", {{"path", out}});
+        }
+        std::cout << tr_.format(
+                         "cli.exported",
+                         {{"path", out}, {"pieces", std::to_string(file->project.pieces.size())}})
+                  << '\n';
+        return 0;
     }
 
 private:
     const Translator& tr_;
+
+    int saved(const std::string& path, int status, std::size_t commands) const {
+        if (status == 0) {
+            std::cout << tr_.format("cli.saved",
+                                    {{"path", path}, {"commands", std::to_string(commands)}})
+                      << '\n';
+        }
+        return status;
+    }
+
+    static std::string precise(double value) {
+        std::array<char, 64> buffer{};
+        std::snprintf(buffer.data(), buffer.size(), "%.6g", value);
+        return buffer.data();
+    }
 
     // The smallest interior angle of a triangle, in degrees.
     static double smallest_angle(pattern::Vec2 a, pattern::Vec2 b, pattern::Vec2 c) {
@@ -377,6 +507,17 @@ std::optional<double> parse_distance(std::optional<std::string_view> text) {
     return value;
 }
 
+// The --scale factor: a positive finite number; nullopt otherwise.
+std::optional<double> parse_scale(std::string_view text) {
+    const std::string s(text);
+    char* end = nullptr;
+    const double value = std::strtod(s.c_str(), &end);
+    if (s.empty() || end != s.c_str() + s.size() || !(value > 0.0) || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
 int run(Translator& tr, const std::vector<std::string>& argv) {
     const std::vector<std::string_view> args(argv.begin(), argv.end());
     const std::string program = std::string(fuail::product::identifier) + "-cli";
@@ -389,8 +530,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     };
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
-        const bool takes_value =
-            arg == "--lang" || arg == "--in" || arg == "--out" || arg == "--distance";
+        const bool takes_value = arg == "--lang" || arg == "--in" || arg == "--out" ||
+                                 arg == "--distance" || arg == "--scale";
         if (takes_value && i + 1 == args.size()) {
             fail({"cli.error.missing_value", "option", arg});
         } else if (arg == "--help") {
@@ -412,6 +553,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.out = args[++i];
         } else if (arg == "--distance") {
             options.distance = args[++i];
+        } else if (arg == "--scale") {
+            options.scale = args[++i];
         } else if (arg.starts_with("--")) {
             fail({"cli.error.unknown_option", "option", arg});
         } else {
@@ -422,18 +565,20 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     // Each command and the number of positional arguments it takes.
     const std::string_view command = options.words.empty() ? "" : options.words[0];
     const std::size_t positional = options.words.empty() ? 0 : options.words.size() - 1;
-    const bool known = command == "commands" || command == "new" || command == "info" ||
-                       command == "mesh" || command == "run";
+    const bool writes = command == "run" || command == "import" || command == "export-svg";
+    const bool known = writes || command == "commands" || command == "new" || command == "info" ||
+                       command == "mesh";
     if (!error && !options.help && !options.version) {
         if (command.empty()) {
             options.help = true;
         } else if (!known) {
             fail({"cli.error.unknown_command", "command", command});
         } else if (positional != (command == "commands" ? 0U : 1U) ||
-                   (command == "run") != options.out.has_value() ||
-                   (command != "run" && options.in.has_value()) ||
-                   (command != "run" && command != "new" && options.force) ||
-                   (command != "mesh" && options.distance.has_value())) {
+                   writes != options.out.has_value() ||
+                   (command != "run" && command != "import" && options.in.has_value()) ||
+                   (!writes && command != "new" && options.force) ||
+                   (command != "mesh" && options.distance.has_value()) ||
+                   (command != "import" && options.scale.has_value())) {
             fail({"cli.error.arguments", "command", command});
         }
     }
@@ -457,7 +602,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     }
     const std::string target(options.words[1]);
     if (command == "new") {
-        return cli.may_write(target, std::nullopt, options.force) ? cli.save(target, {}, 0) : 1;
+        return cli.create(target, options.force);
     }
     if (command == "info") {
         return cli.info(target);
@@ -472,12 +617,26 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         }
         return cli.mesh(target, *distance);
     }
+    // run, import and export-svg always have --out: checked with the other arguments above.
+    const std::string out(options.out.value_or(""));
+    if (command == "export-svg") {
+        return cli.export_pattern(target, out, options.force);
+    }
     std::optional<std::string> in;
     if (options.in) {
         in = std::string(*options.in);
     }
-    // run always has --out: checked with the other arguments above.
-    return cli.run_script(target, in, std::string(options.out.value_or("")), options.force);
+    if (command == "import") {
+        std::optional<double> scale;
+        if (options.scale) {
+            scale = parse_scale(*options.scale);
+            if (!scale) {
+                return cli.fail("cli.error.scale", {{"value", *options.scale}});
+            }
+        }
+        return cli.import_pattern(target, in, out, scale, options.force);
+    }
+    return cli.run_script(target, in, out, options.force);
 }
 
 // The arguments after the program name, as UTF-8. Windows passes argv in the ANSI code page, so

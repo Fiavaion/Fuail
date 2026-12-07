@@ -91,3 +91,30 @@ cli(1 run "${WORK}/deep.json" --out "${WORK}/deep.fuail")
 if(EXISTS "${WORK}/deep.fuail" OR NOT out MATCHES "nested more than 64")
     message(FATAL_ERROR "a deeply nested script must be refused:\n${out}")
 endif()
+
+# Import and export from the command line (FR-IMP-01, FR-IMP-02, FR-EXP-05). The SVG is in
+# millimetres, so its scale comes from the file; --scale 2 doubles each length.
+file(WRITE "${WORK}/front.svg" [=[<svg xmlns="http://www.w3.org/2000/svg" width="200mm" height="100mm" viewBox="0 0 200 100">
+<path id="Yoke" d="M10 10 H110 V60 H10 Z"/></svg>
+]=])
+cli(0 import "${WORK}/front.svg" --out "${WORK}/imported.fuail")
+if(NOT out MATCHES "Imported 1 pieces" OR NOT out MATCHES "Scale: 1 mm per drawing unit\\.")
+    message(FATAL_ERROR "unexpected import output:\n${out}")
+endif()
+cli(0 import "${WORK}/front.svg" --in "${WORK}/imported.fuail" --out "${WORK}/imported.fuail"
+    --scale 2)
+cli(0 info "${WORK}/imported.fuail")
+if(NOT out MATCHES "2 pieces" OR NOT out MATCHES "Yoke: cut 1, 4 points, area 5000.0 mm"
+   OR NOT out MATCHES "area 20000.0 mm")
+    message(FATAL_ERROR "unexpected info after import:\n${out}")
+endif()
+cli(0 export-svg "${WORK}/imported.fuail" --out "${WORK}/exported.svg")
+cli(0 import "${WORK}/exported.svg" --out "${WORK}/round.fuail")
+cli(0 info "${WORK}/round.fuail")
+if(NOT out MATCHES "area 5000.0 mm" OR NOT out MATCHES "area 20000.0 mm")
+    message(FATAL_ERROR "export then import changed the pieces:\n${out}")
+endif()
+cli(1 export-svg "${WORK}/imported.fuail" --out "${WORK}/exported.svg")
+cli(1 import "${WORK}/sleeve.json" --out "${WORK}/wrong.fuail")
+cli(1 import "${WORK}/front.svg" --out "${WORK}/scaled.fuail" --scale -1)
+cli(2 info "${WORK}/two.fuail" --scale 2)
