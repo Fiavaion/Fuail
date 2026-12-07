@@ -4,10 +4,22 @@
 
 namespace spike {
 
-void CpuVbd::step(const StepSettings& settings) {
+template <typename T>
+CpuVbdT<T>::CpuVbdT(const Model& model) : model_(model) {
+    const State initial = initial_state(model);
+    for (const Vec3& p : initial.x) {
+        state_.x.push_back(convert<T>(p));
+    }
+    state_.v.assign(initial.v.size(), V3<T>{});
+    for (const Vec3& a : initial.a_prev) {
+        state_.a_prev.push_back(convert<T>(a));
+    }
+}
+
+template <typename T> void CpuVbdT<T>::step(const StepSettings& settings) {
     const std::size_t n = model_.vertex_count();
-    const float h = settings.frame_dt / static_cast<float>(settings.substeps);
-    const Vec3 g{0, 0, -model_.gravity};
+    const T h = static_cast<T>(settings.frame_dt) / static_cast<T>(settings.substeps);
+    const V3<T> g{0, 0, -static_cast<T>(model_.gravity)};
     prev_.resize(n);
     target_.resize(n);
     auto& [x, v, a_prev] = state_;
@@ -28,59 +40,80 @@ void CpuVbd::step(const StepSettings& settings) {
             case Init::adaptive: {
                 // Chen et al. (2024): keep only the part of last step's acceleration that points
                 // along gravity, clamped to [0, g].
-                const float along = std::clamp(-a_prev[i].z, 0.0F, model_.gravity);
-                x[i] = x[i] + h * v[i] + (h * h) * Vec3{0, 0, -along};
+                const T along = std::clamp(-a_prev[i].z, T(0), static_cast<T>(model_.gravity));
+                x[i] = x[i] + h * v[i] + (h * h) * V3<T>{0, 0, -along};
                 break;
             }
             }
         }
+        const float rho = settings.chebyshev_rho;
+        if (rho > 0) {
+            km1_ = x;
+            km2_.resize(n);
+        }
+        float omega = 1;
         for (int it = 0; it < settings.iterations; ++it) {
             for (std::size_t c = 0; c + 1 < model_.color_offset.size(); ++c) {
                 for (std::uint32_t k = model_.color_offset[c]; k < model_.color_offset[c + 1]; ++k) {
                     const std::uint32_t i = model_.color_vertices[k];
-                    const float m = model_.mass[i];
+                    const T m = model_.mass[i];
                     if (m == 0) {
                         continue;
                     }
-                    const float inertia = m / (h * h);
-                    Vec3 gradient = inertia * (x[i] - target_[i]);
-                    Sym3 hessian;
+                    const T inertia = m / (h * h);
+                    V3<T> gradient = inertia * (x[i] - target_[i]);
+                    S3<T> hessian;
                     add_diagonal(hessian, inertia);
                     accumulate_vertex(model_, x, i, gradient, hessian);
-                    Vec3 d;
-                    if (!solve(hessian, -1.0F * gradient, d)) {
+                    V3<T> d;
+                    if (!solve(hessian, T(-1) * gradient, d)) {
                         continue;
                     }
                     if (!settings.line_search) {
                         x[i] = x[i] + d;
                         continue;
                     }
-                    auto local = [&](Vec3 p) {
+                    auto local = [&](V3<T> p) {
                         x[i] = p;
-                        const Vec3 r = p - target_[i];
+                        const V3<T> r = p - target_[i];
                         return vertex_energy(model_, x, i) + 0.5 * inertia * dot(r, r);
                     };
-                    const Vec3 start = x[i];
+                    const V3<T> start = x[i];
                     const double e0 = local(start);
                     bool moved = false;
                     for (int halving = 0; halving <= 8 && !moved; ++halving) {
                         moved = local(start + d) < e0;
-                        d = 0.5F * d;
+                        d = T(0.5) * d;
                     }
                     if (!moved) {
                         x[i] = start;
                     }
                 }
             }
+            if (rho > 0) {
+                omega = chebyshev_omega(it + 1, rho, omega);
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (model_.mass[i] == 0) {
+                        continue;
+                    }
+                    const V3<T> accelerated = it == 0 ? x[i] : omega * (x[i] - km2_[i]) + km2_[i];
+                    km2_[i] = km1_[i];
+                    km1_[i] = accelerated;
+                    x[i] = accelerated;
+                }
+            }
         }
-        const float keep = 1.0F / (1.0F + model_.damping * h);
+        const T keep = T(1) / (T(1) + static_cast<T>(model_.damping) * h);
         for (std::size_t i = 0; i < n; ++i) {
-            const Vec3 v_new = (1.0F / h) * (x[i] - prev_[i]);
-            a_prev[i] = (1.0F / h) * (v_new - v[i]);
+            const V3<T> v_new = (T(1) / h) * (x[i] - prev_[i]);
+            a_prev[i] = (T(1) / h) * (v_new - v[i]);
             v[i] = keep * v_new;
         }
     }
 }
+
+template class CpuVbdT<float>;
+template class CpuVbdT<double>;
 
 float max_speed(const Model& model, const std::vector<Vec3>& v) {
     float best = 0;

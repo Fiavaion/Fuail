@@ -28,6 +28,16 @@ Scene cantilever(float cell, float stretch_scale) {
         }
     }
     scene.model = build_model(grid, fabric, pinned);
+    // A hinge on the clamp line (both edge vertices pinned, one wing free) stands for only half
+    // a cell of free cloth, so it carries twice the stiffness. Without this the root rotates
+    // twice too far and the strip is too floppy by a first-order error of about 2 * cell /
+    // overhang in deflection (Spike A2).
+    for (Hinge& h : scene.model.hinges) {
+        const auto fixed = [&](std::uint32_t v) { return scene.model.mass[v] == 0; };
+        if (fixed(h.v[2]) && fixed(h.v[3]) && fixed(h.v[0]) != fixed(h.v[1])) {
+            h.k *= 2;
+        }
+    }
     scene.overhang = overhang;
     return scene;
 }

@@ -1,6 +1,8 @@
 #include "vbd_gpu.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace spike {
@@ -71,7 +73,11 @@ GpuVbd::GpuVbd(fuail::render::Gpu& gpu, const Model& model) : GpuSolver(gpu, mod
     index_ = make_buffer(gpu, index, storage, "spike index");
     tris_ = make_buffer(gpu, tris, storage, "spike triangles");
     hinges_ = make_buffer(gpu, hinges, storage, "spike hinges");
-    params_ = make_buffer(gpu, nullptr, param_stride * (colors() + 1),
+    km1_ = make_buffer(gpu, zero, storage, "spike chebyshev k-1");
+    km2_ = make_buffer(gpu, zero, storage, "spike chebyshev k-2");
+    // Uniform slots: [0] whole mesh, [1, colours] one per colour, then one per Chebyshev
+    // iteration k = 0 (start) to max_iterations.
+    params_ = make_buffer(gpu, nullptr, param_stride * (colors() + 2 + max_iterations),
                           wgpu::BufferUsage::Uniform, "spike params");
     program_ = make_program(gpu, vbd_wgsl(),
                             {params_, x_, prev_, vel_, aux_, index_, tris_, hinges_},
@@ -79,11 +85,16 @@ GpuVbd::GpuVbd(fuail::render::Gpu& gpu, const Model& model) : GpuSolver(gpu, mod
     predict_ = program_.pipeline(gpu, "predict");
     solve_ = program_.pipeline(gpu, "solve");
     finish_ = program_.pipeline(gpu, "finish");
+    chebyshev_program_ =
+        make_program(gpu, chebyshev_wgsl(), {params_, x_, km1_, km2_}, sizeof(GpuParams), 3);
+    chebyshev_ = chebyshev_program_.pipeline(gpu, "chebyshev");
 }
 
 std::size_t GpuVbd::dispatches_per_frame(const StepSettings& s) const {
+    const std::size_t per_iteration = colors() + (s.chebyshev_rho > 0 ? 1 : 0);
+    const std::size_t start = s.chebyshev_rho > 0 ? 1 : 0;
     return static_cast<std::size_t>(s.substeps) *
-           (2 + static_cast<std::size_t>(s.iterations) * colors());
+           (2 + start + static_cast<std::size_t>(s.iterations) * per_iteration);
 }
 
 void GpuVbd::step(const StepSettings& settings) {
@@ -91,27 +102,61 @@ void GpuVbd::step(const StepSettings& settings) {
     const auto incidence_base = n + 1;
     GpuParams base = base_params(settings);
     base.bases = {incidence_base + static_cast<std::uint32_t>(model_.incidence.size()), 0, 0, 0};
+    const bool accelerate = settings.chebyshev_rho > 0;
+    const int iterations = settings.iterations;
+    if (accelerate && iterations > max_iterations) {
+        std::fprintf(stderr, "FAIL: Chebyshev on the GPU supports at most %d iterations\n",
+                     max_iterations);
+        std::abort();
+    }
     std::vector<GpuParams> params(colors() + 1, base);
     params[0].counts = {0, n, n, incidence_base};
     for (std::size_t c = 1; c <= colors(); ++c) {
         const std::uint32_t start = model_.color_offset[c - 1];
         params[c].counts = {start, model_.color_offset[c] - start, n, incidence_base};
     }
+    const std::size_t chebyshev_base = params.size();
+    if (accelerate) {
+        float omega = 1;
+        for (int k = 0; k <= iterations; ++k) {
+            GpuParams p = params[0];
+            if (k > 0) {
+                omega = chebyshev_omega(k, settings.chebyshev_rho, omega);
+            }
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &omega, sizeof(bits));
+            p.bases[1] = bits;
+            p.bases[2] = k == 0 ? 0U : (k == 1 ? 1U : 2U);
+            params.push_back(p);
+        }
+    }
     write_params(params);
 
     const wgpu::CommandEncoder encoder = gpu_.device().CreateCommandEncoder();
     const wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
     const std::uint32_t whole = 0;
+    auto chebyshev = [&](int k) {
+        const auto offset = static_cast<std::uint32_t>(param_stride * (chebyshev_base + k));
+        pass.SetPipeline(chebyshev_);
+        pass.SetBindGroup(0, chebyshev_program_.bind_group, 1, &offset);
+        pass.DispatchWorkgroups(groups(n));
+    };
     for (int sub = 0; sub < settings.substeps; ++sub) {
         pass.SetPipeline(predict_);
         pass.SetBindGroup(0, program_.bind_group, 1, &whole);
         pass.DispatchWorkgroups(groups(n));
-        pass.SetPipeline(solve_);
-        for (int it = 0; it < settings.iterations; ++it) {
+        if (accelerate) {
+            chebyshev(0);
+        }
+        for (int it = 0; it < iterations; ++it) {
+            pass.SetPipeline(solve_);
             for (std::size_t c = 1; c <= colors(); ++c) {
                 const auto offset = static_cast<std::uint32_t>(param_stride * c);
                 pass.SetBindGroup(0, program_.bind_group, 1, &offset);
                 pass.DispatchWorkgroups(groups(params[c].counts[1]));
+            }
+            if (accelerate) {
+                chebyshev(it + 1);
             }
         }
         pass.SetPipeline(finish_);

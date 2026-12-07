@@ -31,7 +31,7 @@ fn move_by(i: u32, d: vec3<f32>) {
     X[i] = vec4<f32>(x.xyz + d, x.w);
 }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(32)
 fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
     if (i < P.counts.w) {
@@ -49,7 +49,7 @@ fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(32)
 fn project(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= P.counts.y) {
         return;
@@ -120,7 +120,7 @@ fn push_out(x: vec3<f32>, closest: vec3<f32>, radius: f32) -> vec3<f32> {
     return x;
 }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(32)
 fn collide(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
     if (i >= P.counts.z) {
@@ -137,7 +137,7 @@ fn collide(@builtin(global_invocation_id) id: vec3<u32>) {
     X[i] = vec4<f32>(x, x4.w);
 }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(32)
 fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
     if (i >= P.counts.z) {

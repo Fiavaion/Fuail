@@ -9,6 +9,10 @@ namespace spike {
 
 std::string_view vbd_wgsl();  // embedded vbd.wgsl
 std::string_view xpbd_wgsl(); // embedded xpbd.wgsl
+std::string_view chebyshev_wgsl(); // embedded chebyshev.wgsl
+
+// Most VBD iterations per substep the uniform buffer has room for.
+inline constexpr int max_iterations = 128;
 
 // Common uniform block; each shader reads the fields it needs.
 struct GpuParams {
@@ -57,9 +61,9 @@ public:
     [[nodiscard]] std::size_t colors() const override { return model_.color_offset.size() - 1; }
 
 private:
-    wgpu::Buffer aux_, index_, tris_, hinges_;
-    ComputeProgram program_;
-    wgpu::ComputePipeline predict_, solve_, finish_;
+    wgpu::Buffer aux_, index_, tris_, hinges_, km1_, km2_;
+    ComputeProgram program_, chebyshev_program_;
+    wgpu::ComputePipeline predict_, solve_, finish_, chebyshev_;
 };
 
 class GpuXpbd final : public GpuSolver {

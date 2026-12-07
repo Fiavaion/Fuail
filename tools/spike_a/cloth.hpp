@@ -5,28 +5,43 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace spike {
 
-struct Vec3 {
-    float x = 0, y = 0, z = 0;
+// The scalar type is a template parameter so the CPU solver can also run in double precision
+// (Spike A2: float32 positions limit how finely a stiff membrane is resolved). The GPU and
+// everything else use float.
+template <typename T> struct V3 {
+    T x = 0, y = 0, z = 0;
 };
-inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-inline Vec3 operator*(float s, Vec3 a) { return {s * a.x, s * a.y, s * a.z}; }
-inline Vec3 operator-(Vec3 a) { return {-a.x, -a.y, -a.z}; }
-inline float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline Vec3 cross(Vec3 a, Vec3 b) {
+using Vec3 = V3<float>;
+using Vec3d = V3<double>;
+template <typename T> V3<T> operator+(V3<T> a, V3<T> b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+template <typename T> V3<T> operator-(V3<T> a, V3<T> b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+template <typename T, typename S>
+    requires std::is_arithmetic_v<S>
+V3<T> operator*(S s, V3<T> a) {
+    const T t = static_cast<T>(s);
+    return {t * a.x, t * a.y, t * a.z};
+}
+template <typename T> V3<T> operator-(V3<T> a) { return {-a.x, -a.y, -a.z}; }
+template <typename T> T dot(V3<T> a, V3<T> b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+template <typename T> V3<T> cross(V3<T> a, V3<T> b) {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
-inline float length(Vec3 a) { return std::sqrt(dot(a, a)); }
+template <typename T> T length(V3<T> a) { return std::sqrt(dot(a, a)); }
+template <typename To, typename From> V3<To> convert(V3<From> a) {
+    return {static_cast<To>(a.x), static_cast<To>(a.y), static_cast<To>(a.z)};
+}
 
 // Symmetric 3x3: xx, yy, zz, xy, xz, yz.
-struct Sym3 {
-    float xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
+template <typename T> struct S3 {
+    T xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
 };
-inline void add_outer(Sym3& h, float s, Vec3 a) {
+using Sym3 = S3<float>;
+template <typename T> void add_outer(S3<T>& h, T s, V3<T> a) {
     h.xx += s * a.x * a.x;
     h.yy += s * a.y * a.y;
     h.zz += s * a.z * a.z;
@@ -34,13 +49,13 @@ inline void add_outer(Sym3& h, float s, Vec3 a) {
     h.xz += s * a.x * a.z;
     h.yz += s * a.y * a.z;
 }
-inline void add_diagonal(Sym3& h, float s) {
+template <typename T> void add_diagonal(S3<T>& h, T s) {
     h.xx += s;
     h.yy += s;
     h.zz += s;
 }
 // Solves h * d = f. False if h is (near) singular.
-bool solve(const Sym3& h, Vec3 f, Vec3& d);
+template <typename T> bool solve(const S3<T>& h, V3<T> f, V3<T>& d);
 
 // Calico, PRD §4.5.1 row 1 (provisional), in SI. Stretch is Spike B's provisional firm-woven
 // default; shear uses the same value, compression is not softened (ratio 1).
@@ -126,25 +141,42 @@ struct StepSettings {
     // Backtracking on each vertex's local energy (CPU only): halve the Newton step until the
     // energy falls, up to 8 times, else keep the vertex where it is.
     bool line_search = false;
+    // Chebyshev semi-iterative acceleration (Spike A2): assumed spectral radius of one VBD
+    // iteration; 0 turns it off.
+    float chebyshev_rho = 0;
 };
 
+// Chebyshev weight for iteration k (1-based), given the previous weight.
+inline float chebyshev_omega(int k, float rho, float previous) {
+    if (k == 1) {
+        return 1.0F;
+    }
+    if (k == 2) {
+        return 2.0F / (2.0F - rho * rho);
+    }
+    return 4.0F / (4.0F - rho * rho * previous);
+}
+
 // State both solvers share.
-struct State {
-    std::vector<Vec3> x, v, a_prev;
+template <typename T> struct StateT {
+    std::vector<V3<T>> x, v, a_prev;
 };
+using State = StateT<float>;
 State initial_state(const Model& model);
 
 // Per-vertex gradient and Gauss–Newton Hessian of the elastic and contact energies.
-void accumulate_vertex(const Model& model, const std::vector<Vec3>& x, std::uint32_t vertex,
-                       Vec3& gradient, Sym3& hessian);
+template <typename T>
+void accumulate_vertex(const Model& model, const std::vector<V3<T>>& x, std::uint32_t vertex,
+                       V3<T>& gradient, S3<T>& hessian);
 
 // Total membrane and bending energy (J), for finite-difference checks of accumulate_vertex.
-double elastic_energy(const Model& model, const std::vector<Vec3>& x);
+template <typename T> double elastic_energy(const Model& model, const std::vector<V3<T>>& x);
 // Energy of the elements and contacts touching one vertex (J): moving only that vertex changes
 // the total energy by exactly the change in this. For the line search.
-double vertex_energy(const Model& model, const std::vector<Vec3>& x, std::uint32_t vertex);
+template <typename T>
+double vertex_energy(const Model& model, const std::vector<V3<T>>& x, std::uint32_t vertex);
 
 // Hinge angle and its gradient with respect to the four vertices.
-float hinge_angle(const std::array<Vec3, 4>& p, std::array<Vec3, 4>* gradient);
+template <typename T> T hinge_angle(const std::array<V3<T>, 4>& p, std::array<V3<T>, 4>* gradient);
 
 } // namespace spike

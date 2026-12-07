@@ -22,7 +22,7 @@ TEST_CASE("Spike A: hinge angle gradient matches finite differences") {
             float* m = &minus[v].x + axis;
             *p += eps;
             *m -= eps;
-            const float fd = (spike::hinge_angle(plus, nullptr) - spike::hinge_angle(minus, nullptr)) /
+            const float fd = (spike::hinge_angle<float>(plus, nullptr) - spike::hinge_angle<float>(minus, nullptr)) /
                              (2 * eps);
             const float analytic = (&gradient[v].x)[axis];
             CHECK(analytic == doctest::Approx(fd).epsilon(2e-3).scale(1.0));
@@ -91,6 +91,37 @@ TEST_CASE("Spike A: grid hinges reproduce plate bending energy along warp and we
     }
 }
 
+// Spike A2: with every diagonal one way, a grain hinge's angle is a * (kappa - twist), so a
+// cantilever lowers its energy by twisting and comes out about 10% too floppy.
+TEST_CASE("Spike A2: grid hinges do not couple bending to twist") {
+    spike::Fabric fabric;
+    fabric.stretch_warp = fabric.stretch_weft = fabric.shear = 0;
+    const int n = 21;
+    const float cell = 0.005F;
+    auto energy = [&](float kappa_u, float kappa_v, float twist) {
+        spike::Grid grid = spike::make_grid(n, n, cell);
+        for (std::size_t i = 0; i < grid.positions.size(); ++i) {
+            const float u = grid.uv[i][0];
+            const float v = grid.uv[i][1];
+            grid.positions[i].z =
+                0.5F * kappa_u * u * u + 0.5F * kappa_v * v * v + twist * u * v;
+        }
+        const spike::Model model =
+            spike::build_model(grid, fabric, std::vector<bool>(grid.positions.size()));
+        return spike::elastic_energy(model, grid.positions);
+    };
+    // Small, so the hinge angle's nonlinear terms (relative size slope², about 1e-4 here) stay
+    // under the tolerance. The one-way mesh fails this by a factor of about 500.
+    const float kappa = 0.1F; // 1/m
+    for (const bool along_warp : {true, false}) {
+        const float ku = along_warp ? kappa : 0.0F;
+        const float kv = along_warp ? 0.0F : kappa;
+        const double cross = 0.25 * (energy(ku, kv, kappa) - energy(ku, kv, -kappa));
+        const double scale = std::sqrt(energy(ku, kv, 0) * energy(0, 0, kappa));
+        CHECK(std::abs(cross) < 1e-3 * scale);
+    }
+}
+
 TEST_CASE("Spike A: no element has two vertices of one colour (VBD and XPBD)") {
     const spike::Scene scene = spike::drape(40);
     const spike::Model& model = scene.model;
@@ -138,4 +169,20 @@ TEST_CASE("Spike A: elastica reproduces Spike B's cantilever reference") {
     const double drop = spike::elastica_drop(overhang / c) * overhang;
     CHECK(drop * 1e3 == doctest::Approx(26.5).epsilon(0.01));
     CHECK(spike::elastica_bending_length(overhang, drop) == doctest::Approx(c).epsilon(1e-3));
+}
+
+TEST_CASE("Spike A2: Chebyshev weights start at 1 and tend to the optimal over-relaxation") {
+    for (const float rho : {0.9F, 0.99F}) {
+        float omega = 1;
+        for (int k = 1; k <= 200; ++k) {
+            omega = spike::chebyshev_omega(k, rho, omega);
+            if (k == 1) {
+                CHECK(omega == 1.0F);
+            }
+            CHECK(omega >= 1.0F);
+            CHECK(omega < 2.0F);
+        }
+        const float optimal = 2.0F / (1.0F + std::sqrt(1.0F - rho * rho));
+        CHECK(omega == doctest::Approx(optimal).epsilon(1e-3));
+    }
 }

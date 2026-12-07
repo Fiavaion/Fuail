@@ -48,7 +48,7 @@ fn contact(x: vec3<f32>, closest: vec3<f32>, radius: f32, grad: ptr<function, ve
     *hess = *hess + outer(P.misc.y, n);
 }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(32)
 fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
     if (i >= P.counts.z) {
@@ -78,7 +78,7 @@ fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
     X[i] = vec4<f32>(x0, m);
 }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(32)
 fn solve(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= P.counts.y) {
         return;
@@ -192,7 +192,7 @@ fn solve(@builtin(global_invocation_id) id: vec3<u32>) {
     X[i] = vec4<f32>(xi + d, m);
 }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(32)
 fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
     if (i >= P.counts.z) {
