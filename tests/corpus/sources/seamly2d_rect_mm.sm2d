@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pattern>
+    <version>0.6.8</version>
+    <unit>mm</unit>
+    <description>Fuail import corpus: rectangle 100 x 200 mm. CC0 1.0.</description>
+    <notes/>
+    <measurements/>
+    <increments/>
+    <draftBlock name="Corpus">
+        <calculation>
+            <point id="2" mx="1" my="1" name="P2" type="single" x="0" y="0"/>
+            <point id="4" mx="1" my="1" name="P4" type="single" x="100" y="0"/>
+            <point id="6" mx="1" my="1" name="P6" type="single" x="100" y="200"/>
+            <point id="8" mx="1" my="1" name="P8" type="single" x="0" y="200"/>
+        </calculation>
+        <modeling>
+            <point id="1" idObject="2" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="3" idObject="4" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="5" idObject="6" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="7" idObject="8" inUse="true" mx="1" my="1" type="modeling"/>
+        </modeling>
+        <pieces>
+            <piece closed="1" id="9" mx="0" my="0" name="Rectangle" seamAllowance="0" version="2" width="10"><data annotation="" foldPosition="" fontSize="0" height="" letter="" mx="0" my="0" onFold="false" orientation="" quantity="1" rotation="" rotationWay="" tilt="" visible="false" width=""/><patternInfo fontSize="0" height="" mx="0" my="0" rotation="" visible="false" width=""/><grainline arrows="0" length="" mx="0" my="0" rotation="" visible="false"/><nodes><node idObject="1" type="NodePoint"/><node idObject="3" type="NodePoint"/><node idObject="5" type="NodePoint"/><node idObject="7" type="NodePoint"/></nodes></piece>
+        </pieces>
+    </draftBlock>
+</pattern>

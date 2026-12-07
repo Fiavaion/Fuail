@@ -55,9 +55,11 @@ translate them.
   registry fills them in before running the command and stores the filled-in arguments. So redo
   and replay give the same UUIDs.
 - Undo restores a snapshot: the history keeps, for each command, a copy of the project from
-  before it. Restoring is exact by construction (criterion A3). Patterns are small (kilobytes
-  per piece), so unlimited history costs little memory. Raster backgrounds are kept by
-  reference, outside the snapshots.
+  before it. Restoring is exact by construction (criterion A3). Snapshots share every piece
+  unchanged since the step before, so a step costs only the pieces it changed. Undo has no step
+  limit; pieces imported from DXF can hold thousands of nodes, so if the changed-piece copies pass
+  a memory budget (512 MiB by default) the oldest steps are forgotten, never the latest (amended
+  at the M1 review). Raster backgrounds are kept by reference, outside the snapshots.
 
 ## Options considered
 

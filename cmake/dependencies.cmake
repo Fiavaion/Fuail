@@ -7,6 +7,27 @@ FetchContent_Declare(nlohmann_json
     URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
     SYSTEM)
 
+# miniz: zip reading and writing for the .fuail container (D13). The release archive holds the
+# amalgamated miniz.c/miniz.h, built by fuail-core.
+FetchContent_Declare(miniz
+    URL https://github.com/richgel999/miniz/releases/download/3.1.2/miniz-3.1.2.zip
+    URL_HASH SHA256=f0446d863f9c19926ad9483c523fdc42e42b8d4a6a431d27e09d49c79a140d9a
+    SYSTEM)
+
+# pugixml: XML reader for SVG import (FR-IMP-01). XPath is not needed.
+FetchContent_Declare(pugixml
+    URL https://github.com/zeux/pugixml/releases/download/v1.16/pugixml-1.16.tar.gz
+    URL_HASH SHA256=4cee1ca4aad395170f4c7a07824f3bdd41f28316c6e1e1090a1425b278ec0b4b
+    SYSTEM)
+
+# fast_float: locale-independent from_chars for doubles (SVG and DXF numbers). Apple's libc++
+# has no floating-point std::from_chars. Header-only; used under its MIT licence.
+set(FASTFLOAT_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(fast_float
+    URL https://github.com/fastfloat/fast_float/archive/refs/tags/v8.4.0.tar.gz
+    URL_HASH SHA256=0bf4277827259720028bbef6c11d400f07482608bea5952b289baaef6af141a4
+    SYSTEM)
+
 FetchContent_Declare(doctest
     URL https://github.com/doctest/doctest/archive/refs/tags/v2.4.12.tar.gz
     URL_HASH SHA256=73381c7aa4dee704bd935609668cf41880ea7f19fa0504a200e13b74999c2d70
@@ -51,12 +72,23 @@ FetchContent_Declare(stb
     URL_HASH SHA256=87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9
     SYSTEM)
 
+# CDT, constrained Delaunay triangulation for the mesher (FR-SIM-01). Header-only and unmodified:
+# D14 allows MPL-2.0 for unmodified files only. Its CMake project is in the archive's CDT folder.
+FetchContent_Declare(CDT
+    URL https://github.com/artem-ogre/CDT/archive/refs/tags/2.1.0.tar.gz
+    URL_HASH SHA256=4b17289c589fbaf3a961f250809f55a9e6ceccc627fbc36ded3a151c81fa7d43
+    SOURCE_SUBDIR CDT
+    SYSTEM)
+
 # Noto Sans Regular (NotoSans-v2.015) from the notofonts release site; covers Irish orthography
 # (NFR-UX-04). A single file, so it is not extracted.
 FetchContent_Declare(noto_sans
     URL https://github.com/notofonts/notofonts.github.io/raw/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts/NotoSans/unhinted/ttf/NotoSans-Regular.ttf
     URL_HASH SHA256=f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8
     DOWNLOAD_NO_EXTRACT TRUE)
+
+set(PUGIXML_NO_XPATH ON CACHE BOOL "" FORCE)
+set(PUGIXML_INSTALL OFF CACHE BOOL "" FORCE)
 
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -65,7 +97,7 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 # Linux builds only for the lint job (D19 targets Windows and macOS); X11 alone is enough there.
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(nlohmann_json doctest Dawn glfw imgui stb noto_sans)
+FetchContent_MakeAvailable(nlohmann_json miniz pugixml fast_float doctest Dawn glfw imgui stb noto_sans CDT)
 
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)

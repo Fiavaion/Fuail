@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <set>
 #include <string>
+#include <string_view>
 
 namespace fuail::pattern {
 
@@ -18,8 +21,9 @@ Message problem(const char* key, std::string path) {
     return Message{key, {{"path", std::move(path)}}};
 }
 
+// Finite and within max_coordinate (NaN fails both comparisons).
 bool finite(Vec2 v) {
-    return std::isfinite(v.x) && std::isfinite(v.y);
+    return std::abs(v.x) <= max_coordinate && std::abs(v.y) <= max_coordinate;
 }
 
 class Checker {
@@ -75,7 +79,8 @@ bool consecutive(const std::vector<Node>& outline, const Dart& d) {
     const std::ptrdiff_t a = at(d.leg_a);
     const std::ptrdiff_t b = at(d.apex);
     const std::ptrdiff_t c = at(d.leg_b);
-    return a < size && b < size && c < size && b == (a + 1) % size && c == (b + 1) % size;
+    return size >= 3 && a < size && b < size && c < size && b == (a + 1) % size &&
+           c == (b + 1) % size;
 }
 
 void check_piece(Checker& check, const Piece& piece, const std::string& path) {
@@ -83,12 +88,15 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
     if (piece.quantity < 1 || piece.quantity > max_quantity) {
         check.fail(problem("project.error.bad_value", path + ".quantity"));
     }
+    if (!is_utf8(piece.name)) {
+        check.fail(problem("project.error.bad_value", path + ".name"));
+    }
     check.nodes(piece.outline, path + ".outline", true);
     if (check.found) {
         return; // the geometry below needs finite nodes
     }
     const double area = signed_area(piece.outline);
-    if (std::abs(area) < min_area) {
+    if (!(std::abs(area) >= min_area)) {
         check.fail(problem("project.error.degenerate", path + ".outline"));
     } else if (area < 0.0) {
         check.fail(problem("project.error.winding", path + ".outline"));
@@ -99,7 +107,7 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
         check.nodes(piece.holes[h].nodes, at + ".nodes", false);
         if (!check.found) {
             const double hole_area = signed_area(piece.holes[h].nodes);
-            if (std::abs(hole_area) < min_area) {
+            if (!(std::abs(hole_area) >= min_area)) {
                 check.fail(problem("project.error.degenerate", at));
             } else if (hole_area > 0.0) {
                 check.fail(problem("project.error.winding", at));
@@ -113,6 +121,10 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
         check.nodes(p.nodes, at + ".nodes", false);
         if (p.closed != (p.kind == PathKind::region)) {
             check.fail(problem("project.error.bad_value", at + ".closed"));
+        }
+        // An open path ends at its last node: no segment starts there.
+        if (!p.closed && !p.nodes.empty() && p.nodes.back().segment != SegmentKind::line) {
+            check.fail(problem("project.error.bad_value", at + ".nodes"));
         }
     }
     for (std::size_t i = 0; i < piece.points.size(); ++i) {
@@ -175,18 +187,80 @@ const Piece* find_piece(const Project& project, const Uuid& id) {
     return find_piece_in(project, id);
 }
 
+bool is_utf8(std::string_view text) {
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        std::size_t length = 0;
+        std::uint32_t code = 0;
+        std::uint32_t least = 0; // the smallest code point this length may encode
+        if (lead < 0x80) {
+            ++i;
+            continue;
+        }
+        if ((lead & 0xE0U) == 0xC0) {
+            length = 2;
+            code = lead & 0x1FU;
+            least = 0x80;
+        } else if ((lead & 0xF0U) == 0xE0) {
+            length = 3;
+            code = lead & 0x0FU;
+            least = 0x800;
+        } else if ((lead & 0xF8U) == 0xF0) {
+            length = 4;
+            code = lead & 0x07U;
+            least = 0x10000;
+        } else {
+            return false;
+        }
+        if (text.size() - i < length) {
+            return false;
+        }
+        for (std::size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xC0U) != 0x80) {
+                return false;
+            }
+            code = (code << 6U) | (next & 0x3FU);
+        }
+        if (code < least || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+            return false;
+        }
+        i += length;
+    }
+    return true;
+}
 std::optional<Message> validate(const Project& project) {
     Checker check;
     for (std::size_t i = 0; i < project.pieces.size(); ++i) {
         check_piece(check, project.pieces[i], "pieces[" + std::to_string(i) + "]");
     }
+    // Linked symmetric pairs name each other, share their axis, and the axis is a line.
+    for (std::size_t i = 0; i < project.pieces.size() && !check.found; ++i) {
+        const Piece& piece = project.pieces[i];
+        if (!piece.symmetry) {
+            continue;
+        }
+        const std::string at = "pieces[" + std::to_string(i) + "].symmetry";
+        const Symmetry& s = *piece.symmetry;
+        if (!finite(s.axis_start) || !finite(s.axis_end) || s.axis_start == s.axis_end) {
+            check.fail(problem("project.error.bad_value", at + ".axis"));
+            continue;
+        }
+        const Piece* partner = s.partner == piece.id ? nullptr : find_piece(project, s.partner);
+        if (partner == nullptr || !partner->symmetry || partner->symmetry->partner != piece.id ||
+            partner->symmetry->axis_start != s.axis_start ||
+            partner->symmetry->axis_end != s.axis_end) {
+            check.fail(problem("project.error.bad_reference", at + ".partner"));
+        }
+    }
     for (std::size_t i = 0; i < project.backgrounds.size(); ++i) {
         const Background& b = project.backgrounds[i];
         const std::string at = "backgrounds[" + std::to_string(i) + "]";
         check.id(b.id, at);
-        if (b.image.empty() || !finite(b.origin) || !std::isfinite(b.rotation_degrees) ||
-            !(b.mm_per_pixel > 0.0) || !std::isfinite(b.mm_per_pixel) ||
-            !(b.opacity >= 0.0 && b.opacity <= 1.0)) {
+        if (b.image.empty() || !is_utf8(b.image) || !finite(b.origin) ||
+            !std::isfinite(b.rotation_degrees) || !(b.mm_per_pixel > 0.0) ||
+            !std::isfinite(b.mm_per_pixel) || !(b.opacity >= 0.0 && b.opacity <= 1.0)) {
             check.fail(problem("project.error.bad_value", at));
         }
     }

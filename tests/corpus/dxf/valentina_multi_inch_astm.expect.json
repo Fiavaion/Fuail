@@ -1,0 +1,27 @@
+{
+  "source": "Valentina 0.7.53, export DXF-ASTM (format 25), details only; drafted in sources/valentina_multi_inch.val (inch): three pieces: rectangle, curve, circle",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 100,
+      "height": 200,
+      "perimeter": 600.0,
+      "area": 20000.0,
+      "holes": 0
+    },
+    {
+      "width": 200,
+      "height": 173.094011,
+      "perimeter": 726.951954,
+      "area": 30000.0,
+      "holes": 0
+    },
+    {
+      "width": 150.0,
+      "height": 150.0,
+      "perimeter": 471.238898,
+      "area": 17671.4587,
+      "holes": 0
+    }
+  ]
+}

@@ -9,9 +9,14 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fuail::pattern {
+
+// The largest coordinate a valid project holds, in mm (10 km, far beyond any pattern). Bounding
+// coordinates keeps every area and length finite.
+inline constexpr double max_coordinate = 1e7;
 
 struct Vec2 {
     double x = 0.0;
@@ -113,6 +118,17 @@ struct Grainline {
     friend bool operator==(const Grainline&, const Grainline&) = default;
 };
 
+// A linked symmetric pair (FR-PAT-05): a piece kept as the mirror image of partner in the line
+// axis_start-axis_end. Both pieces of a pair carry it, naming each other, with the same axis.
+// Every identity in one piece is the other's XOR-ed with the two pieces' ids XOR-ed together.
+struct Symmetry {
+    Uuid partner;
+    Vec2 axis_start;
+    Vec2 axis_end;
+
+    friend bool operator==(const Symmetry&, const Symmetry&) = default;
+};
+
 struct Piece {
     Uuid id;
     std::string name;
@@ -125,6 +141,7 @@ struct Piece {
     std::vector<Dart> darts;
     std::optional<Grainline> grainline;
     std::optional<Uuid> fold_edge; // a straight outline edge cut on the fold
+    std::optional<Symmetry> symmetry;
 
     friend bool operator==(const Piece&, const Piece&) = default;
 };
@@ -157,7 +174,12 @@ struct Project {
 [[nodiscard]] const Piece* find_piece(const Project& project, const Uuid& id);
 
 // Checks every rule of ADR 0002 and docs/formats/project.md: finite numbers, unique UUIDs,
-// valid references, winding, non-degenerate outlines. Returns the first problem found.
+// valid references, winding, non-degenerate outlines, names and image paths in valid UTF-8.
+// Returns the first problem found.
 [[nodiscard]] std::optional<Message> validate(const Project& project);
+
+// True when 	ext is well-formed UTF-8 (no overlong forms, surrogates or code points past
+// U+10FFFF), the encoding project.json requires.
+[[nodiscard]] bool is_utf8(std::string_view text);
 
 } // namespace fuail::pattern

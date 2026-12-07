@@ -1,0 +1,13 @@
+{
+  "source": "Inkscape 1.4.4 (dcaf3e7), opened and saved as plain SVG; source sources/inkscape_hole_mm.svg",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 200,
+      "height": 150,
+      "perimeter": 700.0,
+      "area": 30000.0,
+      "holes": 1
+    }
+  ]
+}

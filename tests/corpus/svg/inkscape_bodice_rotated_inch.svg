@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="12in"
+   height="24in"
+   viewBox="0 0 12 24"
+   version="1.1"
+   id="svg1"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs1" />
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="in" />
+  <title
+     id="title1">Fuail import corpus, CC0 1.0</title>
+  <g
+     inkscape:groupmode="layer"
+     inkscape:label="Pattern"
+     id="pattern">
+    <g
+       transform="translate(1,6) rotate(-15)"
+       id="g1">
+      <path
+         d="M 0,2.3622047244 L 2.7559055118,0 L 7.4803149606,1.1811023622 L 7.874015748,7.0866141732 L 7.4803149606,16.5354330709 L 5.5118110236,16.5354330709 L 4.7244094488,11.811023622 L 3.937007874,16.5354330709 L 0,16.5354330709 L 0,2.3622047244 Z"
+         fill="none"
+         stroke="#000"
+         id="path1" />
+    </g>
+  </g>
+</svg>

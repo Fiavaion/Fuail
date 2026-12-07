@@ -1,0 +1,12 @@
+{
+  "source": "Seamly2D 2026.12.7.131, export DXF-AAMA 2004 (format 24), details only; drafted in sources/seamly2d_hole_cm.sm2d (cm): rectangle 200 x 150 mm with a 60 x 40 mm cut-out",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 200,
+      "height": 150,
+      "perimeter": 700.0,
+      "area": 30000.0
+    }
+  ]
+}

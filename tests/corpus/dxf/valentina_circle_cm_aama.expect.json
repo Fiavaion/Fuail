@@ -1,0 +1,13 @@
+{
+  "source": "Valentina 0.7.53, export DXF-AAMA (format 16), details only; drafted in sources/valentina_circle_cm.val (cm): circle radius 75 mm",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 150.0,
+      "height": 150.0,
+      "perimeter": 471.238898,
+      "area": 17671.4587,
+      "holes": 0
+    }
+  ]
+}

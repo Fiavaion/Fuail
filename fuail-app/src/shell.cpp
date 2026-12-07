@@ -1,8 +1,10 @@
 #include "shell.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <string>
@@ -18,14 +20,20 @@ namespace {
 // dock layout and open menus survive a language switch.
 constexpr const char* dockspace_id = "###dockspace";
 constexpr const char* pattern_id = "###pattern";
+constexpr const char* properties_id = "###properties";
 constexpr const char* garment_id = "###garment";
-constexpr const char* language_menu_id = "###language";
+constexpr const char* open_dialog_id = "###open_dialog";
+constexpr const char* save_dialog_id = "###save_dialog";
+constexpr const char* unsaved_dialog_id = "###unsaved_dialog";
 
-// Pattern paper and the ink drawn on it: contrast about 13:1 (WCAG AA needs 4.5:1).
-constexpr ImU32 paper_colour = IM_COL32(0xF4, 0xF1, 0xEA, 0xFF);
-constexpr ImU32 ink_colour = IM_COL32(0x2B, 0x2B, 0x2B, 0xFF);
 // The empty 3D viewport's background: a neutral grey.
 constexpr render::Colour garment_background{0.32, 0.33, 0.35, 1.0};
+// Problems in the status line: a light red on the dark theme (contrast 7:1), always with a
+// text prefix too, so colour is not the only signal.
+constexpr ImVec4 problem_colour{1.0F, 0.62F, 0.58F, 1.0F};
+
+constexpr float pattern_share = 0.5F;     // of the window width
+constexpr float properties_share = 0.55F; // of the rest
 
 std::string label(std::string_view text, const char* id) {
     return std::string(text) + id;
@@ -37,15 +45,41 @@ void build_default_layout(ImGuiID dockspace) {
     ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
     ImGuiID left = 0;
     ImGuiID right = 0;
-    ImGui::DockBuilderSplitNode(dockspace, ImGuiDir_Left, 0.5F, &left, &right);
+    ImGui::DockBuilderSplitNode(dockspace, ImGuiDir_Left, pattern_share, &left, &right);
+    ImGuiID middle = 0;
+    ImGuiID far_right = 0;
+    ImGui::DockBuilderSplitNode(right, ImGuiDir_Left, properties_share, &middle, &far_right);
     ImGui::DockBuilderDockWindow(pattern_id, left);
-    ImGui::DockBuilderDockWindow(garment_id, right);
+    ImGui::DockBuilderDockWindow(properties_id, middle);
+    ImGui::DockBuilderDockWindow(garment_id, far_right);
     ImGui::DockBuilderFinish(dockspace);
 }
 
 } // namespace
 
+Shell::Shell(i18n::Translator& translator) : tr_(translator) {
+    editor_.set_piece_name_format(std::string(tr_.get("app.piece.default_name")));
+}
+
+void Shell::set_language(i18n::Language language) {
+    tr_.set_language(language);
+    editor_.set_piece_name_format(std::string(tr_.get("app.piece.default_name")));
+}
+
+std::optional<Message> Shell::open_project(const std::string& path) {
+    return editor_.open(path);
+}
+
+bool Shell::may_close() {
+    if (!editor_.dirty() || quit_) {
+        return true;
+    }
+    request(Pending::quit);
+    return false;
+}
+
 void Shell::draw(const render::Gpu& gpu) {
+    handle_shortcuts();
     draw_menu_bar();
     const ImGuiID dockspace = ImGui::GetID(dockspace_id);
     if (!layout_built_) {
@@ -54,7 +88,9 @@ void Shell::draw(const render::Gpu& gpu) {
     }
     ImGui::DockSpaceOverViewport(dockspace, ImGui::GetMainViewport());
     draw_pattern_panel();
+    draw_properties_panel();
     draw_garment_panel(gpu);
+    draw_dialogs();
 }
 
 bool Shell::panels_docked_in_language(std::vector<ImGuiID>& dock_ids) const {
@@ -71,11 +107,198 @@ bool Shell::panels_docked_in_language(std::vector<ImGuiID>& dock_ids) const {
     return true;
 }
 
+// --- files -------------------------------------------------------------------------------------
+
+void Shell::request(Pending action) {
+    if (editor_.dirty()) {
+        pending_ = action;
+        open_popup_ = unsaved_dialog_id;
+    } else {
+        carry_out(action);
+    }
+}
+
+void Shell::carry_out(Pending action) {
+    pending_ = Pending::none;
+    switch (action) {
+    case Pending::none:
+        break;
+    case Pending::new_project:
+        editor_.new_project();
+        break;
+    case Pending::open:
+        begin_path_dialog(open_dialog_id);
+        break;
+    case Pending::quit:
+        quit_ = true;
+        break;
+    }
+}
+
+void Shell::begin_path_dialog(const char* id) {
+    path_.fill('\0');
+    if (const std::optional<std::string>& path = editor_.path()) {
+        std::memcpy(path_.data(), path->data(), std::min(path->size(), path_.size() - 1));
+    }
+    dialog_error_.clear();
+    focus_path_ = true;
+    open_popup_ = id;
+}
+
+void Shell::save() {
+    if (!editor_.path()) {
+        begin_path_dialog(save_dialog_id);
+        return;
+    }
+    if (const std::optional<Message> error = editor_.save(*editor_.path())) {
+        begin_path_dialog(save_dialog_id);
+        dialog_error_ = tr_.format(*error);
+    }
+}
+
+// --- menus and shortcuts -----------------------------------------------------------------------
+
+void Shell::handle_shortcuts() {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        return;
+    }
+    if (io.KeyCtrl && !io.KeyAlt) {
+        if (ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+            request(Pending::new_project);
+        } else if (ImGui::IsKeyPressed(ImGuiKey_O, false)) {
+            request(Pending::open);
+        } else if (ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+            if (io.KeyShift) {
+                begin_path_dialog(save_dialog_id);
+            } else {
+                save();
+            }
+        }
+        for (const ImGuiKey key : {ImGuiKey_Z, ImGuiKey_Y}) {
+            if (ImGui::IsKeyPressed(key, true)) {
+                editor_.key_press(editor::Key::letter, {.shift = io.KeyShift, .ctrl = true},
+                                  key == ImGuiKey_Z ? 'Z' : 'Y');
+            }
+        }
+        return;
+    }
+    if (io.KeyAlt) {
+        return;
+    }
+    // Tool and action letters, wherever the focus is (except in a text field).
+    for (int k = ImGuiKey_A; k <= ImGuiKey_Z; ++k) {
+        if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false)) {
+            editor_.key_press(editor::Key::letter, {}, static_cast<char>('A' + (k - ImGuiKey_A)));
+        }
+    }
+}
+
 void Shell::draw_menu_bar() {
     if (!ImGui::BeginMainMenuBar()) {
         return;
     }
-    if (ImGui::BeginMenu(label(tr_.get("app.menu.language"), language_menu_id).c_str())) {
+    const auto ctrl = [this](const char* key) {
+        return tr_.format("app.key.ctrl", {{"key", key}});
+    };
+    if (ImGui::BeginMenu(label(tr_.get("app.menu.file"), "###file").c_str())) {
+        if (ImGui::MenuItem(label(tr_.get("app.file.new"), "###new").c_str(), ctrl("N").c_str())) {
+            request(Pending::new_project);
+        }
+        if (ImGui::MenuItem(label(tr_.get("app.file.open"), "###open").c_str(),
+                            ctrl("O").c_str())) {
+            request(Pending::open);
+        }
+        if (ImGui::MenuItem(label(tr_.get("app.file.save"), "###save").c_str(),
+                            ctrl("S").c_str())) {
+            save();
+        }
+        if (ImGui::MenuItem(label(tr_.get("app.file.save_as"), "###save_as").c_str(),
+                            tr_.format("app.key.ctrl_shift", {{"key", "S"}}).c_str())) {
+            begin_path_dialog(save_dialog_id);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(label(tr_.get("app.file.exit"), "###exit").c_str())) {
+            request(Pending::quit);
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(label(tr_.get("app.menu.edit"), "###edit").c_str())) {
+        if (ImGui::MenuItem(label(tr_.get("app.edit.undo"), "###undo").c_str(), ctrl("Z").c_str(),
+                            false, editor_.can_undo())) {
+            editor_.undo();
+        }
+        if (ImGui::MenuItem(label(tr_.get("app.edit.redo"), "###redo").c_str(), ctrl("Y").c_str(),
+                            false, editor_.can_redo())) {
+            editor_.redo();
+        }
+        ImGui::Separator();
+        const bool selected = editor_.selected_piece() != nullptr;
+        if (ImGui::MenuItem(label(tr_.get("app.edit.delete"), "###delete").c_str(),
+                            std::string(tr_.get("app.key.delete")).c_str(), false, selected)) {
+            editor_.delete_selection();
+        }
+        if (ImGui::MenuItem(label(tr_.get("app.edit.toggle_curve"), "###curve").c_str(),
+                            std::string(1, editor::toggle_curve_shortcut).c_str(), false,
+                            selected)) {
+            editor_.toggle_curve();
+        }
+        if (ImGui::MenuItem(label(tr_.get("app.edit.unfold"), "###unfold").c_str(),
+                            std::string(1, editor::unfold_shortcut).c_str(), false, selected)) {
+            editor_.unfold();
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(label(tr_.get("app.menu.tools"), "###tools").c_str())) {
+        for (const editor::ToolInfo& t : editor::tools()) {
+            const std::string id = std::string("###tool") + t.name_key;
+            if (ImGui::MenuItem(label(tr_.get(t.name_key), id.c_str()).c_str(),
+                                std::string(1, t.shortcut).c_str(), editor_.tool() == t.tool)) {
+                editor_.set_tool(t.tool);
+            }
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(label(tr_.get("app.menu.view"), "###view").c_str())) {
+        if (ImGui::MenuItem(label(tr_.get("app.view.zoom_in"), "###zoom_in").c_str(),
+                            std::string(tr_.get("app.key.plus")).c_str())) {
+            editor_.key_press(editor::Key::zoom_in);
+        }
+        if (ImGui::MenuItem(label(tr_.get("app.view.zoom_out"), "###zoom_out").c_str(),
+                            std::string(tr_.get("app.key.minus")).c_str())) {
+            editor_.key_press(editor::Key::zoom_out);
+        }
+        if (ImGui::MenuItem(label(tr_.get("app.view.fit"), "###fit").c_str(),
+                            std::string(tr_.get("app.key.home")).c_str())) {
+            editor_.key_press(editor::Key::fit_all);
+        }
+        ImGui::Separator();
+        if (ImGui::BeginMenu(label(tr_.get("app.view.units"), "###units").c_str())) {
+            for (const auto [unit, key] : {std::pair{editor::Unit::mm, "app.units.mm"},
+                                           std::pair{editor::Unit::cm, "app.units.cm"},
+                                           std::pair{editor::Unit::inch, "app.units.inch"}}) {
+                if (ImGui::MenuItem(label(tr_.get(key), key).c_str(), nullptr,
+                                    editor_.unit == unit)) {
+                    editor_.unit = unit;
+                }
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu(label(tr_.get("app.view.snap"), "###snap").c_str())) {
+            editor::SnapOptions& snap = editor_.snapping();
+            ImGui::MenuItem(label(tr_.get("app.snap.points"), "###points").c_str(), nullptr,
+                            &snap.points);
+            ImGui::MenuItem(label(tr_.get("app.snap.edges"), "###edges").c_str(), nullptr,
+                            &snap.edges);
+            ImGui::MenuItem(label(tr_.get("app.snap.grid"), "###grid").c_str(), nullptr,
+                            &snap.grid);
+            ImGui::MenuItem(label(tr_.get("app.snap.angle"), "###angle").c_str(), nullptr,
+                            &snap.angle);
+            ImGui::EndMenu();
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(label(tr_.get("app.menu.language"), "###language").c_str())) {
         for (const auto [language, key] : {std::pair{i18n::Language::en, "language.endonym.en"},
                                            std::pair{i18n::Language::ga, "language.endonym.ga"}}) {
             const std::string item(tr_.get(key));
@@ -88,24 +311,55 @@ void Shell::draw_menu_bar() {
     ImGui::EndMainMenuBar();
 }
 
-void Shell::draw_pattern_panel() {
-    if (ImGui::Begin(label(tr_.get("app.panel.pattern"), pattern_id).c_str())) {
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        const ImVec2 size = ImGui::GetContentRegionAvail();
-        if (size.x > 0.0F && size.y > 0.0F) {
-            ImDrawList* const draw_list = ImGui::GetWindowDrawList();
-            const ImVec2 end(origin.x + size.x, origin.y + size.y);
-            draw_list->AddRectFilled(origin, end, paper_colour);
+// --- panels ------------------------------------------------------------------------------------
 
-            const std::string hint(tr_.get("app.pattern.empty"));
-            const float margin = ImGui::GetFontSize();
-            const float wrap_width = std::max(size.x - 2.0F * margin, margin);
-            const ImVec2 text = ImGui::CalcTextSize(hint.c_str(), nullptr, false, wrap_width);
-            const ImVec2 at(std::floor(origin.x + (size.x - text.x) * 0.5F),
-                            std::floor(origin.y + (size.y - text.y) * 0.5F));
-            draw_list->AddText(nullptr, 0.0F, at, ink_colour, hint.c_str(), nullptr, wrap_width);
-            ImGui::Dummy(size);
+void Shell::draw_pattern_panel() {
+    // The canvas handles its own keys (Tab, arrows, Escape), so ImGui navigation stays out of
+    // this window; Ctrl+Tab and the menu bar (Alt) still reach the other panels.
+    // ImGui's flag type is a plain int, so the bitwise OR is on signed values by design.
+    // NOLINTNEXTLINE(bugprone-signed-bitwise)
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoScrollbar |
+                                   ImGuiWindowFlags_NoScrollWithMouse;
+    if (ImGui::Begin(label(tr_.get("app.panel.pattern"), pattern_id).c_str(), nullptr, flags)) {
+        // The status line: what the tool wants next, any problem, and the pointer position.
+        const std::string hint(tr_.get(editor_.hint()));
+        std::string problem;
+        if (const std::optional<Message>& status = editor_.status()) {
+            problem = tr_.format("app.status.problem", {{"message", tr_.format(*status)}});
         }
+        const editor::Unit unit = editor_.unit;
+        std::string position =
+            tr_.format("app.status.cursor", {{"x", editor::format_length(editor_.cursor().x, unit)},
+                                             {"y", editor::format_length(editor_.cursor().y, unit)},
+                                             {"unit", tr_.get(editor::unit_symbol_key(unit))}});
+        if (editor_.dirty()) {
+            position = tr_.format("app.status.unsaved", {{"status", position}});
+        }
+        const float wrap = ImGui::GetContentRegionAvail().x;
+        const ImGuiStyle& style = ImGui::GetStyle();
+        float reserve = style.ItemSpacing.y;
+        for (const std::string* line :
+             std::array<const std::string*, 3>{&hint, &problem, &position}) {
+            if (!line->empty()) {
+                reserve += ImGui::CalcTextSize(line->c_str(), nullptr, false, wrap).y +
+                           style.ItemSpacing.y;
+            }
+        }
+        draw_pattern_canvas(editor_, tr_, canvas_, reserve);
+        ImGui::TextWrapped("%s", hint.c_str());
+        if (!problem.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, problem_colour);
+            ImGui::TextWrapped("%s", problem.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::TextWrapped("%s", position.c_str());
+    }
+    ImGui::End();
+}
+
+void Shell::draw_properties_panel() {
+    if (ImGui::Begin(label(tr_.get("app.panel.properties"), properties_id).c_str())) {
+        properties_.draw(editor_, tr_);
     }
     ImGui::End();
 }
@@ -128,6 +382,98 @@ void Shell::draw_garment_panel(const render::Gpu& gpu) {
     }
     ImGui::End();
     ImGui::PopStyleVar();
+}
+
+// --- dialogs -----------------------------------------------------------------------------------
+
+void Shell::draw_dialogs() {
+    if (open_popup_ != nullptr) {
+        ImGui::OpenPopup(open_popup_);
+        open_popup_ = nullptr;
+    }
+    path_dialog(open_dialog_id, "app.file.open_title", "app.file.open_action", false);
+    path_dialog(save_dialog_id, "app.file.save_title", "app.file.save_action", true);
+
+    const float width = 28.0F * ImGui::GetFontSize();
+    ImGui::SetNextWindowSize({width, 0.0F});
+    if (ImGui::BeginPopupModal(label(tr_.get("app.file.unsaved_title"), unsaved_dialog_id).c_str(),
+                               nullptr, ImGuiWindowFlags_NoResize)) {
+        ImGui::TextWrapped("%s", std::string(tr_.get("app.file.unsaved_text")).c_str());
+        bool close = false;
+        if (ImGui::Button(label(tr_.get("app.file.save"), "###save").c_str())) {
+            close = true;
+            const Pending action = pending_;
+            if (editor_.path() && !editor_.save(*editor_.path())) {
+                carry_out(action);
+            } else {
+                begin_path_dialog(save_dialog_id); // then carries on with `pending_`
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(label(tr_.get("app.file.discard"), "###discard").c_str())) {
+            close = true;
+            carry_out(pending_);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(label(tr_.get("app.file.cancel"), "###cancel").c_str()) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            close = true;
+            pending_ = Pending::none;
+        }
+        if (close) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void Shell::path_dialog(const char* id, const char* title_key, const char* action_key,
+                        bool saving) {
+    const float width = 32.0F * ImGui::GetFontSize();
+    ImGui::SetNextWindowSize({width, 0.0F});
+    if (!ImGui::BeginPopupModal(label(tr_.get(title_key), id).c_str(), nullptr,
+                                ImGuiWindowFlags_NoResize)) {
+        return;
+    }
+    ImGui::TextUnformatted(std::string(tr_.get("app.file.path")).c_str());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (focus_path_) {
+        ImGui::SetKeyboardFocusHere();
+        focus_path_ = false;
+    }
+    const bool entered = ImGui::InputText("###path", path_.data(), path_.size(),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    if (!dialog_error_.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, problem_colour);
+        ImGui::TextWrapped("%s",
+                           tr_.format("app.status.problem", {{"message", dialog_error_}}).c_str());
+        ImGui::PopStyleColor();
+    }
+    bool close = false;
+    if ((ImGui::Button(label(tr_.get(action_key), "###action").c_str()) || entered) &&
+        path_.front() != '\0') {
+        const std::string path(path_.data());
+        const std::optional<Message> error = saving ? editor_.save(path) : editor_.open(path);
+        if (error) {
+            dialog_error_ = tr_.format(*error);
+            focus_path_ = true;
+        } else {
+            close = true;
+            if (saving && pending_ != Pending::none) {
+                carry_out(pending_);
+            }
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(label(tr_.get("app.file.cancel"), "###cancel").c_str()) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        close = true;
+        pending_ = Pending::none;
+    }
+    if (close) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 } // namespace fuail::app

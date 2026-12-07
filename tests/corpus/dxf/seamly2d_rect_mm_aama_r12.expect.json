@@ -1,0 +1,13 @@
+{
+  "source": "Seamly2D 2026.12.7.131, export DXF-AAMA R11/12 (format 20), details only; drafted in sources/seamly2d_rect_mm.sm2d (mm): rectangle 100 x 200 mm",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 100,
+      "height": 200,
+      "perimeter": 600.0,
+      "area": 20000.0,
+      "holes": 0
+    }
+  ]
+}

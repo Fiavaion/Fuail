@@ -23,6 +23,8 @@ struct Options {
     // Draw `frames` frames, save the last as a PNG here, exit.
     std::optional<std::string> screenshot;
     int frames = default_frames;
+    // A project file to open at start (FR-APP-01).
+    std::optional<std::string> open;
 };
 
 enum class ExitCode : std::uint8_t {

@@ -1,0 +1,13 @@
+{
+  "source": "Seamly2D 2026.12.7.131, export DXF-AAMA 2000 (format 23), details only; drafted in sources/seamly2d_curve_inch.sm2d (inch): piece with one cubic Bezier hem",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 200,
+      "height": 173.094011,
+      "perimeter": 726.951954,
+      "area": 30000.0,
+      "holes": 0
+    }
+  ]
+}

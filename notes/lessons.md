@@ -93,3 +93,24 @@ Entry format:
 **Fix:** Every gate setting and nearest miss timed again, interleaved, three rounds in one session; the report compares only within a round.
 **Prevention:** When a decision compares timings, run the compared settings interleaved in one session, repeat in rounds, and keep the raw output. Treat a difference smaller than the round-to-round drift as no difference.
 **Location:** `docs/spikes/spike-a4-patch.md` · **Impact:** medium
+
+#### LESSON-BUILD-005: Apple's libc++ lacks floating-point `from_chars`; clang warns on partial designated initializers
+**Problem:** PR #12 was green on Windows and failed on macOS twice: `std::from_chars` for `double` is deleted in Apple's libc++, and `Node{{}, first}` tripped `-Wmissing-field-initializers` under `-Werror`.
+**Root cause:** MSVC accepts both. The Mac build was first exercised only after eight slices had been merged together.
+**Fix:** Parse with fast_float (MIT, header-only); build such structs field by field.
+**Prevention:** Push a slice branch early so CI builds it on macOS. Before pushing, run the lint preset and a clang warning scan locally (`clang-tidy -p build/lint "--checks=-*,boost-use-to-string" --extra-arg=-Wextra --extra-arg=-Wmissing-field-initializers <file>`). Never use `std::from_chars` for floating point.
+**Location:** `fuail-core/src/io/svg_import.cpp`, `dxf_import.cpp` · **Impact:** medium
+
+#### LESSON-BUILD-006: An incremental build after a header-changing merge can crash at run time
+**Problem:** After merging slices that changed shared headers, the unit tests crashed with SIGSEGV. A clean build passed.
+**Root cause:** Object files built against the old struct layouts were linked with new ones.
+**Fix:** Rebuilt with `--clean-first`.
+**Prevention:** After a merge that changes a public header in `fuail-core/include/`, build with `--clean-first` before trusting a test failure. A crash that appears only after a merge is a stale build until proven otherwise.
+**Location:** build tree · **Impact:** low
+
+#### LESSON-TEST-004: Gate a mesher on real exported files, not only on drawn shapes
+**Problem:** The M1 A4 gate (99% of triangles at 25° or more) passed on the drawn test garment but failed on the real import corpus at 30 mm (90.2%).
+**Root cause:** DXF and traced outlines are dense polylines, and the mesher made every outline node a boundary vertex. At a large target edge length that forced slivers.
+**Fix:** Sample the boundary between feature nodes only (corners turning 30° or more, dart, fold, forced-edge and seam-allowance-change nodes).
+**Prevention:** Run each geometric gate on the real corpus as well as on synthetic input, at both ends of the parameter range, from the slice's first test.
+**Location:** `fuail-core/src/mesh/mesher.cpp` · **Impact:** medium

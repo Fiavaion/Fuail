@@ -1,0 +1,11 @@
+{
+  "source": "hand-written R12 AAMA file in inches ($INSUNITS 1), placed by a rotated INSERT",
+  "synthetic": true,
+  "pieces": [
+    {
+      "width": 203.2,
+      "height": 254.0,
+      "perimeter": 914.4
+    }
+  ]
+}

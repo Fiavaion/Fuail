@@ -11,7 +11,7 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
   saves to the same bytes.
 - **Lengths are millimetres** (D10) in one 2D layout space shared by all pieces, with y up.
 - A point is a two-element array `[x, y]`.
-- Identifiers are lower-case UUIDs (version 4) in the 8-4-4-4-12 form. Each is unique in the
+- Identifiers are UUIDs (version 4) in the 8-4-4-4-12 form, written in lower case; readers also accept upper case, and ids compare by value. Each is unique in the
   file and never changes while its object exists.
 - Readers reject:
   - unknown keys and missing keys;
@@ -63,6 +63,7 @@ are arc-length fractions in [0, 1], not Bézier parameters.
 | `darts` | array of `{id, leg_a, apex, leg_b}` | three consecutive outline nodes in outline order (FR-PAT-04) |
 | `grainline` | `{start, end}`, optional | the warp direction, from start to end; the two points differ (FR-PAT-08) |
 | `fold_edge` | UUID, optional | a straight outline edge cut on the fold |
+| `symmetry` | `{partner, axis}`, optional | a linked symmetric pair (FR-PAT-05): `partner` is the other piece's UUID, `axis` the mirror line as two distinct points. The partner names this piece back with the same axis. The partner is the mirror image of this piece, and every UUID in it is this piece's UUID XOR-ed with one mask (the two pieces' ids XOR-ed together, version and variant bits zero), so a node and its mirror can be found from each other. An edit to either piece rebuilds the other |
 
 ## Background
 
@@ -94,3 +95,33 @@ by the reader, usually `{path}`, a location such as `pieces[0].outline[3].p`:
 | `project.error.bad_reference` | a UUID that names nothing, or the wrong kind of thing |
 | `project.error.winding` | an outline running clockwise, or a hole anticlockwise |
 | `project.error.degenerate` | too few nodes, or no area |
+
+## The `.fuail` container
+
+A saved project is a zip archive (D13), read and written by `read_container` and
+`write_container` (`fuail-core/include/fuail/core/container.hpp`).
+
+- `project.json` is the first entry; the other entries follow in name order. Entries are
+  deflated and every timestamp is zero, so saving the same project gives the same bytes.
+- Entry names are relative paths of 1 to 255 bytes in UTF-8, with `/` between segments. No
+  segment is empty, `.` or `..`, and names contain no `\`, `:` or control characters. Folder
+  entries are ignored when reading.
+- Every background's `image` must name an entry. Entries nobody refers to are kept as they are.
+- Limits: 4096 entries, 256 MiB per entry, 1 GiB in all, and no entry may claim to inflate to
+  more than 1032 times its compressed size (deflate's maximum). Encrypted entries and
+  compression methods other than stored and deflate are refused.
+- Simulation caches live beside the project, not inside it (D13).
+
+| Key | Meaning |
+|---|---|
+| `container.error.not_zip` | not a zip archive |
+| `container.error.no_project` | a zip with no `project.json` |
+| `container.error.bad_name` | an entry name that breaks the rules above (`{name}`) |
+| `container.error.duplicate` | two entries with the same name (`{name}`) |
+| `container.error.missing_file` | a background image that is not in the archive (`{name}`) |
+| `container.error.too_large` | a limit exceeded, or a size that cannot be true |
+| `container.error.unsupported` | an encrypted entry or an unknown compression method (`{name}`) |
+| `container.error.damaged` | an entry that fails to inflate or its CRC check (`{name}`) |
+| `container.error.write` | the archive could not be assembled |
+
+`project.json` problems inside a container are reported with the `project.error.*` keys above.

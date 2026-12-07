@@ -14,11 +14,15 @@ two parts:
 | Name (manifest) | Version | Use | Licence | Upstream |
 |---|---|---|---|---|
 | `nlohmann_json` | see manifest | runtime: string tables now, `project.json` later | MIT | https://github.com/nlohmann/json |
+| `miniz` | see manifest | runtime: reading and writing the `.fuail` zip container (D13); amalgamated `miniz.c` built unmodified with `MINIZ_NO_STDIO` and `MINIZ_NO_TIME` | MIT (`LICENSE` read 2026-12-07) | https://github.com/richgel999/miniz |
+| `pugixml` | see manifest | runtime: XML reader for SVG pattern import (FR-IMP-01), built without XPath | MIT | https://github.com/zeux/pugixml |
+| `fast_float` | see manifest | runtime, header-only: locale-independent number parsing for SVG and DXF import (Apple's libc++ has no floating-point `std::from_chars`) | MIT (also offered under Apache-2.0 and BSL-1.0) | https://github.com/fastfloat/fast_float |
 | `doctest` | see manifest | unit tests only, not shipped | MIT | https://github.com/doctest/doctest |
 | `Dawn` | see manifest | runtime: WebGPU (D3), Google's prebuilt static Release archives; only `dawn::webgpu_dawn` is linked, DXC is not enabled | BSD-3-Clause | https://github.com/google/dawn |
 | `glfw` | see manifest | runtime: window and input (D4) | Zlib | https://github.com/glfw/glfw |
 | `imgui` | see manifest | runtime: UI shell with docking (D4), plus its GLFW and WebGPU backends | MIT | https://github.com/ocornut/imgui |
 | `stb` | see manifest | runtime: `stb_image_write.h` for PNG screenshots | MIT OR Unlicense (we elect MIT) | https://github.com/nothings/stb |
+| `CDT` | see manifest | runtime: constrained Delaunay triangulation in the mesher (FR-SIM-01), header-only, files unmodified. CDT's own code is MPL-2.0 (`LICENSE`); it bundles `predicates.h` (BSD-3-Clause, `LICENSE-predicates.txt`) and `portable_nth_element.hpp` from LLVM (Apache-2.0 WITH LLVM-exception, `LICENSE-LLVM.txt`). Checked from the 2.1.0 archive, 2026-12-07 | MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception | https://github.com/artem-ogre/CDT |
 | `noto_sans` | see manifest | runtime: UI font NotoSans-Regular.ttf, embedded; covers Irish orthography (NFR-UX-04) | OFL-1.1 | https://github.com/notofonts/notofonts.github.io (release site of https://github.com/notofonts/latin-greek-cyrillic) |
 | `makehuman-body` | see manifest | runtime: parametric body `assets/avatar/body.fuavatar`, baked by `tools/bake_avatar` from MakeHuman base mesh, rig, weights and macro targets (D11) | CC0-1.0 | https://github.com/makehumancommunity/mpfb2 |
 
@@ -51,6 +55,8 @@ licence detector reports NOASSERTION for several of these, so the text was read 
 | FFmpeg | Video encoding, external executable (D18) | LGPL-2.1-or-later by default; GPL with `--enable-gpl` | `LICENSE.md`, github.com/FFmpeg/FFmpeg | Not shipped: run as a separate process found via settings or `PATH`; never bundled or auto-downloaded |
 | Newton | Development-time oracle (D21) | Apache-2.0 (docs CC-BY-4.0) | `LICENSE.md`, github.com/newton-physics/newton | Dev-only, never linked or shipped |
 | NVIDIA Warp | Newton's runtime | Apache-2.0 (CUDA components under NVIDIA terms) | `LICENSE.md`, github.com/NVIDIA/warp | Dev-only, never linked or shipped |
+| pugixml | XML for SVG import (M1) | MIT | `LICENSE.md`, github.com/zeux/pugixml (read at release v1.16, 2026-12-07) | Allowed (in use) |
+| fast_float | Number parsing for SVG and DXF import (M1) | MIT, Apache-2.0 or BSL-1.0, used under MIT | `LICENSE-MIT`, github.com/fastfloat/fast_float (read at release v8.4.0, 2026-12-07) | Allowed (in use) |
 | doctest | Unit-test framework | MIT | `LICENSE.txt`, github.com/doctest/doctest | Allowed (in use, tests only) |
 
 ### Dawn prebuilt archives (closed 2026-12-06)
@@ -103,7 +109,7 @@ component enters the build:
 
 ### Attribution obligations when shipping
 
-- BSD-3-Clause (Dawn, PDFium, Alembic, Imath), MIT (Dear ImGui, nlohmann/json, stb, ufbx), Zlib
+- BSD-3-Clause (Dawn, PDFium, Alembic, Imath), MIT (Dear ImGui, nlohmann/json, pugixml, stb, ufbx), Zlib
   (GLFW, nanosvg): reproduce the copyright and licence notice in the credits and installer.
 - Apache-2.0 (OpenCV, TinyUSDZ, abseil, SPIRV-Tools and other Apache code inside Dawn): ship the
   licence text and any `NOTICE` file contents.

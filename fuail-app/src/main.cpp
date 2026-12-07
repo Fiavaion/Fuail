@@ -70,6 +70,7 @@ void print_help(const Translator& tr, std::string_view program) {
               << '\n'
               << "  --ui-scale S          "
               << tr.format("app.option.ui_scale", {{"min", min_scale}, {"max", max_scale}}) << '\n'
+              << "  --open <file>         " << tr.get("app.option.open") << '\n'
               << "  --smoke-test          " << tr.get("app.option.smoke_test") << '\n'
               << "  --screenshot <file>   " << tr.get("app.option.screenshot") << '\n'
               << "  --frames N            "
@@ -107,7 +108,8 @@ ExitCode run(std::span<char* const> argv) {
             options.smoke_test = true;
             continue;
         }
-        if (arg != "--lang" && arg != "--ui-scale" && arg != "--screenshot" && arg != "--frames") {
+        if (arg != "--lang" && arg != "--ui-scale" && arg != "--screenshot" && arg != "--frames" &&
+            arg != "--open") {
             fail({"cli.error.unknown_option", arg, {}});
             continue;
         }
@@ -134,6 +136,8 @@ ExitCode run(std::span<char* const> argv) {
             } else {
                 fail({"app.error.invalid_value", arg, value});
             }
+        } else if (arg == "--open") {
+            options.open = std::string(value);
         } else {
             options.screenshot = std::string(value);
         }

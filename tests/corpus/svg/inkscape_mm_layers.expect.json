@@ -1,0 +1,21 @@
+{
+  "source": "hand-written, Inkscape-style document (mm, layers)",
+  "synthetic": true,
+  "pieces": [
+    {
+      "width": 120,
+      "height": 150.0,
+      "perimeter": 484.9275
+    },
+    {
+      "width": 220.0,
+      "height": 60.0,
+      "perimeter": 560.0
+    },
+    {
+      "width": 90.1388,
+      "height": 66.1438,
+      "perimeter": 242.2112
+    }
+  ]
+}

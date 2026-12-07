@@ -1,0 +1,13 @@
+{
+  "source": "Seamly2D 2026.12.7.131, export DXF-AAMA R10 (format 19), details only; drafted in sources/seamly2d_triangle_cm.sm2d (cm): right triangle 120 x 90 mm",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 120,
+      "height": 90,
+      "perimeter": 360.0,
+      "area": 5400.0,
+      "holes": 0
+    }
+  ]
+}

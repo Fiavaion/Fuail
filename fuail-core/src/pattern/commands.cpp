@@ -1,0 +1,1630 @@
+#include <fuail/core/commands.hpp>
+#include <fuail/core/construction.hpp>
+#include <fuail/core/geometry.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <numbers>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace fuail::pattern {
+
+namespace {
+
+using nlohmann::json;
+
+// --- argument specifications ----------------------------------------------------------------
+
+enum class Type : std::uint8_t {
+    uuid,      // an existing object
+    new_uuid,  // a new object; filled in when absent
+    new_uuids, // new objects, as many as `count` says; filled in when absent
+    number,
+    integer,
+    text,
+    point,  // [x, y]
+    points, // [[x, y], ...]
+    boolean,
+    choice, // one of `choices`
+};
+
+using Count = std::size_t (*)(const json& args);
+
+struct Arg {
+    const char* name;
+    Type type;
+    bool required = true;
+    std::vector<const char*> choices = {};
+    std::optional<double> minimum = std::nullopt;
+    std::optional<double> maximum = std::nullopt;
+    bool exclusive = false; // minimum and maximum are exclusive
+    std::size_t min_items = 0;
+    Count count = nullptr;
+};
+
+constexpr std::size_t max_points = 100'000;
+
+// The arguments of one call, already checked against the command's specification, so reads
+// cannot fail.
+struct Call {
+    std::string_view command;
+    const json& args;
+    Project& project;
+
+    [[nodiscard]] Message fail(const char* key, std::string_view field) const {
+        return Message{key, {{"command", std::string(command)}, {"field", std::string(field)}}};
+    }
+    [[nodiscard]] bool has(const char* f) const { return args.contains(f); }
+    [[nodiscard]] Uuid id(const char* f) const {
+        return Uuid::parse(args.at(f).get<std::string>()).value_or(Uuid{});
+    }
+    [[nodiscard]] std::vector<Uuid> ids(const char* f) const {
+        std::vector<Uuid> out;
+        for (const json& v : args.at(f)) {
+            out.push_back(Uuid::parse(v.get<std::string>()).value_or(Uuid{}));
+        }
+        return out;
+    }
+    [[nodiscard]] double number(const char* f) const { return args.at(f).get<double>(); }
+    [[nodiscard]] int integer(const char* f) const { return args.at(f).get<int>(); }
+    [[nodiscard]] bool boolean(const char* f) const { return args.at(f).get<bool>(); }
+    [[nodiscard]] std::string text(const char* f) const { return args.at(f).get<std::string>(); }
+    [[nodiscard]] static Vec2 to_point(const json& v) {
+        return {v[0].get<double>(), v[1].get<double>()};
+    }
+    [[nodiscard]] Vec2 point(const char* f) const { return to_point(args.at(f)); }
+    [[nodiscard]] std::vector<Vec2> points(const char* f) const {
+        std::vector<Vec2> out;
+        for (const json& v : args.at(f)) {
+            out.push_back(to_point(v));
+        }
+        return out;
+    }
+};
+
+using Run = std::optional<Message> (*)(const Call&);
+
+struct Command {
+    const char* name;
+    std::vector<Arg> args;
+    Run run;
+};
+
+// --- helpers ---------------------------------------------------------------------------------
+
+template <typename E>
+struct Choice {
+    E value;
+    const char* name;
+};
+
+constexpr Choice<SegmentKind> segment_kinds[] = {{SegmentKind::line, "line"},
+                                                 {SegmentKind::cubic, "cubic"}};
+constexpr Choice<PathKind> path_kinds[] = {{PathKind::mark, "mark"},
+                                           {PathKind::fold, "fold"},
+                                           {PathKind::pleat, "pleat"},
+                                           {PathKind::placement, "placement"},
+                                           {PathKind::region, "region"}};
+constexpr Choice<PointKind> point_kinds[] = {{PointKind::drill, "drill"},
+                                             {PointKind::mark, "mark"}};
+constexpr Choice<NotchKind> notch_kinds[] = {{NotchKind::slit, "slit"}, {NotchKind::v, "v"}};
+
+template <typename E, std::size_t N>
+std::vector<const char*> names(const Choice<E> (&list)[N]) {
+    std::vector<const char*> out;
+    for (const auto& c : list) {
+        out.push_back(c.name);
+    }
+    return out;
+}
+
+template <typename E, std::size_t N>
+E pick(const Choice<E> (&list)[N], const std::string& name) {
+    for (const auto& c : list) {
+        if (name == c.name) {
+            return c.value;
+        }
+    }
+    return list[0].value; // unreachable: the argument check allows only listed names
+}
+
+template <typename T>
+auto find_by_id(std::vector<T>& list, const Uuid& id) {
+    return std::find_if(list.begin(), list.end(), [&id](const T& item) { return item.id == id; });
+}
+
+// A node inside an outline, hole or internal path.
+struct NodeRef {
+    std::vector<Node>* nodes;
+    std::size_t index;
+    bool closed;
+    bool outline;
+
+    [[nodiscard]] Node& node() const { return (*nodes)[index]; }
+    // Whether a segment starts at this node (the last node of an open path has none).
+    [[nodiscard]] bool has_segment() const { return closed || index + 1 < nodes->size(); }
+    [[nodiscard]] std::size_t next() const { return (index + 1) % nodes->size(); }
+    [[nodiscard]] std::optional<std::size_t> previous() const {
+        if (index > 0) {
+            return index - 1;
+        }
+        return closed ? std::optional<std::size_t>(nodes->size() - 1) : std::nullopt;
+    }
+};
+
+std::optional<NodeRef> find_node(Piece& piece, const Uuid& id) {
+    const auto in = [&id](std::vector<Node>& nodes, bool closed,
+                          bool outline) -> std::optional<NodeRef> {
+        const auto it = find_by_id(nodes, id);
+        if (it == nodes.end()) {
+            return std::nullopt;
+        }
+        return NodeRef{&nodes, static_cast<std::size_t>(it - nodes.begin()), closed, outline};
+    };
+    if (auto ref = in(piece.outline, true, true)) {
+        return ref;
+    }
+    for (Hole& h : piece.holes) {
+        if (auto ref = in(h.nodes, true, false)) {
+            return ref;
+        }
+    }
+    for (Path& p : piece.internals) {
+        if (auto ref = in(p.nodes, p.closed, false)) {
+            return ref;
+        }
+    }
+    return std::nullopt;
+}
+
+Node* find_edge(Piece& piece, const Uuid& id) {
+    const auto it = find_by_id(piece.outline, id);
+    return it == piece.outline.end() ? nullptr : &*it;
+}
+
+bool in_dart(const Piece& piece, const Uuid& node) {
+    return std::any_of(piece.darts.begin(), piece.darts.end(), [&node](const Dart& d) {
+        return d.leg_a == node || d.apex == node || d.leg_b == node;
+    });
+}
+
+// The edge starting at `node` is a dart leg.
+bool dart_edge(const Piece& piece, const Uuid& node) {
+    return std::any_of(piece.darts.begin(), piece.darts.end(),
+                       [&node](const Dart& d) { return d.leg_a == node || d.apex == node; });
+}
+
+bool is_fold(const Piece& piece, const Uuid& edge) {
+    return piece.fold_edge && *piece.fold_edge == edge;
+}
+
+void set_line(Node& n) {
+    n.segment = SegmentKind::line;
+    n.handle_out = {};
+    n.handle_in = {};
+}
+
+template <typename F>
+void map_nodes(std::vector<Node>& nodes, F f) {
+    for (Node& n : nodes) {
+        n.position = f(n.position);
+        if (n.segment == SegmentKind::cubic) {
+            n.handle_out = f(n.handle_out);
+            n.handle_in = f(n.handle_in);
+        }
+    }
+}
+
+// Applies a rigid motion to everything in a piece.
+template <typename F>
+void map_piece(Piece& p, F f) {
+    map_nodes(p.outline, f);
+    for (Hole& h : p.holes) {
+        map_nodes(h.nodes, f);
+    }
+    for (Path& path : p.internals) {
+        map_nodes(path.nodes, f);
+    }
+    for (InternalPoint& pt : p.points) {
+        pt.position = f(pt.position);
+    }
+    if (p.grainline) {
+        p.grainline->start = f(p.grainline->start);
+        p.grainline->end = f(p.grainline->end);
+    }
+}
+
+double polygon_area(const std::vector<Vec2>& points) {
+    double area = 0.0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        area += cross(points[i], points[(i + 1) % points.size()]);
+    }
+    return 0.5 * area;
+}
+
+std::vector<Node> line_nodes(const std::vector<Vec2>& points, const std::vector<Uuid>& ids) {
+    std::vector<Node> nodes;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        Node n;
+        n.id = ids[i];
+        n.position = points[i];
+        nodes.push_back(n);
+    }
+    return nodes;
+}
+
+// Points in the winding asked for: anticlockwise when `anticlockwise`, else clockwise.
+std::vector<Vec2> wound(std::vector<Vec2> points, bool anticlockwise) {
+    if ((polygon_area(points) > 0.0) != anticlockwise) {
+        std::reverse(points.begin(), points.end());
+    }
+    return points;
+}
+
+Piece new_piece(const Call& c, std::vector<Node> outline) {
+    Piece p;
+    p.id = c.id("id");
+    p.name = c.text("name");
+    p.outline = std::move(outline);
+    return p;
+}
+
+// --- piece commands --------------------------------------------------------------------------
+
+std::optional<Message> create_rectangle(const Call& c) {
+    const Vec2 o = c.point("origin");
+    const double w = c.number("width");
+    const double h = c.number("height");
+    c.project.pieces.push_back(new_piece(
+        c, line_nodes({o, {o.x + w, o.y}, {o.x + w, o.y + h}, {o.x, o.y + h}}, c.ids("node_ids"))));
+    return std::nullopt;
+}
+
+std::optional<Message> create_circle(const Call& c) {
+    // Four cubic quarter arcs; the handle length 4/3 tan(pi/8) keeps the radius within 0.03%.
+    const Vec2 centre = c.point("centre");
+    const double r = c.number("radius");
+    const double k = 4.0 / 3.0 * std::tan(std::numbers::pi / 8.0) * r;
+    const std::vector<Uuid> ids = c.ids("node_ids");
+    std::vector<Node> outline;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const double a = static_cast<double>(i) * std::numbers::pi / 2.0;
+        const double b = a + std::numbers::pi / 2.0;
+        const Vec2 from{centre.x + r * std::cos(a), centre.y + r * std::sin(a)};
+        const Vec2 to{centre.x + r * std::cos(b), centre.y + r * std::sin(b)};
+        Node n;
+        n.id = ids[i];
+        n.position = from;
+        n.segment = SegmentKind::cubic;
+        n.handle_out = from + k * Vec2{-std::sin(a), std::cos(a)};
+        n.handle_in = to - k * Vec2{-std::sin(b), std::cos(b)};
+        outline.push_back(n);
+    }
+    c.project.pieces.push_back(new_piece(c, std::move(outline)));
+    return std::nullopt;
+}
+
+std::optional<Message> create_polygon(const Call& c) {
+    c.project.pieces.push_back(
+        new_piece(c, line_nodes(wound(c.points("points"), true), c.ids("node_ids"))));
+    return std::nullopt;
+}
+
+Piece* piece_of(const Call& c) {
+    return find_piece(c.project, c.id("piece"));
+}
+
+std::optional<Message> delete_piece(const Call& c) {
+    const auto it = find_by_id(c.project.pieces, c.id("piece"));
+    if (it == c.project.pieces.end()) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    c.project.pieces.erase(it);
+    return std::nullopt;
+}
+
+std::optional<Message> move_piece(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const Vec2 d = c.point("offset");
+    map_piece(*p, [d](Vec2 v) { return v + d; });
+    return std::nullopt;
+}
+
+std::optional<Message> rotate_piece(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const Vec2 o = c.point("centre");
+    const double a = c.number("degrees") * std::numbers::pi / 180.0;
+    const double cs = std::cos(a);
+    const double sn = std::sin(a);
+    map_piece(*p, [o, cs, sn](Vec2 v) {
+        const Vec2 r = v - o;
+        return o + Vec2{cs * r.x - sn * r.y, sn * r.x + cs * r.y};
+    });
+    return std::nullopt;
+}
+
+std::optional<Message> set_piece_name(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    p->name = c.text("name");
+    return std::nullopt;
+}
+
+std::optional<Message> set_piece_quantity(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    p->quantity = c.integer("quantity");
+    return std::nullopt;
+}
+
+std::optional<Message> set_piece_seam_allowance(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    for (Node& n : p->outline) {
+        n.seam_allowance = c.number("seam_allowance");
+    }
+    return std::nullopt;
+}
+
+// --- node and segment commands ---------------------------------------------------------------
+
+// Looks up the piece and the node named by the "node" argument.
+struct Located {
+    Piece* piece = nullptr;
+    NodeRef ref;
+};
+
+std::variant<Located, Message> locate(const Call& c, const char* field) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const std::optional<NodeRef> ref = find_node(*p, c.id(field));
+    if (!ref) {
+        return c.fail("command.error.not_found", field);
+    }
+    return Located{p, *ref};
+}
+
+// Splits the segment that starts at `ref` at an arc-length fraction f in (0, 1), inserting a node
+// with id `added_id` after it. The two halves retrace the segment exactly; on an outline, notches
+// keep their place on the curve, their fractions rescaled onto the halves.
+void split_segment(Piece& piece, const NodeRef& ref, double f, const Uuid& added_id) {
+    Node& from = ref.node();
+    const Uuid edge = from.id;
+    const Cubic curve = segment_curve(from, (*ref.nodes)[ref.next()]);
+    const double t = parameter_at_fraction(curve, f);
+    Node added;
+    added.id = added_id;
+    added.seam_allowance = from.seam_allowance;
+    if (from.segment == SegmentKind::line) {
+        added.position = point_at(curve, t);
+    } else {
+        const auto [first, second] = split(curve, t);
+        from.handle_out = first.p1;
+        from.handle_in = first.p2;
+        added.position = second.p0;
+        added.segment = SegmentKind::cubic;
+        added.handle_out = second.p1;
+        added.handle_in = second.p2;
+    }
+    if (ref.outline) {
+        for (Notch& n : piece.notches) {
+            if (n.edge == edge && n.fraction > f) {
+                n.edge = added.id;
+                n.fraction = (n.fraction - f) / (1.0 - f);
+            } else if (n.edge == edge) {
+                n.fraction /= f;
+            }
+        }
+    }
+    ref.nodes->insert(ref.nodes->begin() + static_cast<std::ptrdiff_t>(ref.index + 1), added);
+}
+
+// Removes the node at `ref`, merging the segments either side into one from the previous node to
+// the next (two lines give a line; otherwise a cubic keeping the outer handles). On an outline,
+// notches on either segment move onto the merged one at the same arc-length position.
+void remove_node(Piece& piece, const NodeRef& ref) {
+    std::vector<Node>& nodes = *ref.nodes;
+    const Uuid id = ref.node().id;
+    const std::optional<std::size_t> prev = ref.previous();
+    if (prev && ref.has_segment()) {
+        Node& p = nodes[*prev];
+        const Node& x = nodes[ref.index];
+        const Node& next = nodes[ref.next()];
+        const Cubic in = segment_curve(p, x);
+        const Cubic out = segment_curve(x, next);
+        if (ref.outline) {
+            const double l1 = length(in);
+            const double l2 = length(out);
+            const double total = l1 + l2;
+            for (Notch& n : piece.notches) {
+                if (n.edge == p.id) {
+                    n.fraction = total > 0.0 ? n.fraction * l1 / total : 0.0;
+                } else if (n.edge == id) {
+                    n.edge = p.id;
+                    n.fraction = total > 0.0 ? (l1 + n.fraction * l2) / total : 0.0;
+                }
+            }
+        }
+        if (p.segment == SegmentKind::line && x.segment == SegmentKind::line) {
+            set_line(p);
+        } else {
+            p.segment = SegmentKind::cubic;
+            p.handle_out = in.p1;
+            p.handle_in = out.p2;
+        }
+    } else if (prev) {
+        set_line(nodes[*prev]); // the last node of an open path: its predecessor becomes last
+    }
+    nodes.erase(nodes.begin() + static_cast<std::ptrdiff_t>(ref.index));
+}
+
+std::optional<Message> insert_node(const Call& c) {
+    auto found = locate(c, "node");
+    if (auto* m = std::get_if<Message>(&found)) {
+        return *m;
+    }
+    auto& [piece, ref] = std::get<Located>(found);
+    if (!ref.has_segment()) {
+        return c.fail("command.error.bad_value", "node");
+    }
+    const Uuid edge = ref.node().id;
+    if (ref.outline && dart_edge(*piece, edge)) {
+        return c.fail("command.error.dart", "node");
+    }
+    if (ref.outline && is_fold(*piece, edge)) {
+        return c.fail("command.error.fold", "node");
+    }
+    split_segment(*piece, ref, c.number("fraction"), c.id("id"));
+    return std::nullopt;
+}
+
+std::optional<Message> move_node(const Call& c) {
+    auto found = locate(c, "node");
+    if (auto* m = std::get_if<Message>(&found)) {
+        return *m;
+    }
+    const auto& [piece, ref] = std::get<Located>(found);
+    Node& n = ref.node();
+    const Vec2 d = c.point("position") - n.position;
+    n.position = n.position + d;
+    // The handles either side of the node travel with it, so the curves keep their shape.
+    if (n.segment == SegmentKind::cubic) {
+        n.handle_out = n.handle_out + d;
+    }
+    if (const auto prev = ref.previous()) {
+        Node& p = (*ref.nodes)[*prev];
+        if (p.segment == SegmentKind::cubic) {
+            p.handle_in = p.handle_in + d;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> delete_node(const Call& c) {
+    auto found = locate(c, "node");
+    if (auto* m = std::get_if<Message>(&found)) {
+        return *m;
+    }
+    auto& [piece, ref] = std::get<Located>(found);
+    std::vector<Node>& nodes = *ref.nodes;
+    const Uuid id = ref.node().id;
+    if (ref.outline && in_dart(*piece, id)) {
+        return c.fail("command.error.dart", "node");
+    }
+    const std::optional<std::size_t> prev = ref.previous();
+    if (ref.outline && (is_fold(*piece, id) || (prev && is_fold(*piece, nodes[*prev].id)))) {
+        return c.fail("command.error.fold", "node");
+    }
+    remove_node(*piece, ref);
+    return std::nullopt;
+}
+
+std::optional<Message> set_segment_kind(const Call& c) {
+    auto found = locate(c, "node");
+    if (auto* m = std::get_if<Message>(&found)) {
+        return *m;
+    }
+    const auto& [piece, ref] = std::get<Located>(found);
+    if (!ref.has_segment()) {
+        return c.fail("command.error.bad_value", "node");
+    }
+    Node& n = ref.node();
+    const SegmentKind kind = pick(segment_kinds, c.text("kind"));
+    if (kind == n.segment) {
+        return std::nullopt;
+    }
+    if (kind == SegmentKind::line) {
+        set_line(n);
+        return std::nullopt;
+    }
+    if (ref.outline && is_fold(*piece, n.id)) {
+        return c.fail("command.error.fold", "node");
+    }
+    // The straight segment as a cubic, handles at thirds: the shape does not change.
+    const Cubic curve = segment_curve(n, (*ref.nodes)[ref.next()]);
+    n.segment = SegmentKind::cubic;
+    n.handle_out = curve.p1;
+    n.handle_in = curve.p2;
+    return std::nullopt;
+}
+
+std::optional<Message> set_segment_handles(const Call& c) {
+    auto found = locate(c, "node");
+    if (auto* m = std::get_if<Message>(&found)) {
+        return *m;
+    }
+    const auto& [piece, ref] = std::get<Located>(found);
+    Node& n = ref.node();
+    if (!ref.has_segment() || n.segment != SegmentKind::cubic) {
+        return c.fail("command.error.not_cubic", "node");
+    }
+    n.handle_out = c.point("handle_out");
+    n.handle_in = c.point("handle_in");
+    return std::nullopt;
+}
+
+std::optional<Message> set_edge_length(const Call& c) {
+    // Scales the segment about its start node (FR-PAT-02 numeric entry). A similarity keeps the
+    // segment's shape, so its length changes by exactly the scale factor; the end node moves and
+    // the next segment follows it.
+    auto found = locate(c, "node");
+    if (auto* m = std::get_if<Message>(&found)) {
+        return *m;
+    }
+    const auto& [piece, ref] = std::get<Located>(found);
+    if (!ref.has_segment()) {
+        return c.fail("command.error.bad_value", "node");
+    }
+    Node& n = ref.node();
+    Node& end = (*ref.nodes)[ref.next()];
+    if (&n == &end) {
+        return c.fail("command.error.bad_value", "node");
+    }
+    const double current =
+        n.segment == SegmentKind::line
+            ? std::hypot(end.position.x - n.position.x, end.position.y - n.position.y)
+            : length(segment_curve(n, end));
+    if (current <= 0.0) {
+        return c.fail("command.error.bad_value", "node");
+    }
+    const double s = c.number("length") / current;
+    const Vec2 o = n.position;
+    const auto scale = [o, s](Vec2 v) { return o + s * (v - o); };
+    if (n.segment == SegmentKind::cubic) {
+        n.handle_out = scale(n.handle_out);
+        n.handle_in = scale(n.handle_in);
+    }
+    const Vec2 d = scale(end.position) - end.position;
+    end.position = end.position + d;
+    if (end.segment == SegmentKind::cubic) {
+        end.handle_out = end.handle_out + d;
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> set_edge_seam_allowance(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    Node* edge = find_edge(*p, c.id("edge"));
+    if (edge == nullptr) {
+        return c.fail("command.error.not_found", "edge");
+    }
+    edge->seam_allowance = c.number("seam_allowance");
+    return std::nullopt;
+}
+
+// --- notches, grainline, fold ----------------------------------------------------------------
+
+std::optional<Message> add_notch(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    if (find_edge(*p, c.id("edge")) == nullptr) {
+        return c.fail("command.error.not_found", "edge");
+    }
+    p->notches.push_back(
+        Notch{c.id("id"), c.id("edge"), c.number("fraction"), pick(notch_kinds, c.text("kind"))});
+    return std::nullopt;
+}
+
+std::optional<Message> move_notch(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const auto it = find_by_id(p->notches, c.id("notch"));
+    if (it == p->notches.end()) {
+        return c.fail("command.error.not_found", "notch");
+    }
+    if (find_edge(*p, c.id("edge")) == nullptr) {
+        return c.fail("command.error.not_found", "edge");
+    }
+    it->edge = c.id("edge");
+    it->fraction = c.number("fraction");
+    return std::nullopt;
+}
+
+template <typename T, std::vector<T> Piece::* List>
+std::optional<Message> delete_from_piece(const Call& c, const char* field) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    std::vector<T>& list = p->*List;
+    const auto it = find_by_id(list, c.id(field));
+    if (it == list.end()) {
+        return c.fail("command.error.not_found", field);
+    }
+    list.erase(it);
+    return std::nullopt;
+}
+
+std::optional<Message> delete_notch(const Call& c) {
+    return delete_from_piece<Notch, &Piece::notches>(c, "notch");
+}
+
+std::optional<Message> set_grainline(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    p->grainline = Grainline{c.point("start"), c.point("end")};
+    return std::nullopt;
+}
+
+std::optional<Message> clear_grainline(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    p->grainline.reset();
+    return std::nullopt;
+}
+
+std::optional<Message> set_fold(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const Node* edge = find_edge(*p, c.id("edge"));
+    if (edge == nullptr) {
+        return c.fail("command.error.not_found", "edge");
+    }
+    if (edge->segment != SegmentKind::line) {
+        return c.fail("command.error.bad_value", "edge"); // a fold line is straight
+    }
+    p->fold_edge = edge->id;
+    return std::nullopt;
+}
+
+std::optional<Message> clear_fold(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    p->fold_edge.reset();
+    return std::nullopt;
+}
+
+// --- internal lines, points, holes -----------------------------------------------------------
+
+std::optional<Message> add_internal(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const PathKind kind = pick(path_kinds, c.text("kind"));
+    const std::vector<Vec2> points = c.points("points");
+    if (kind == PathKind::region && points.size() < 3) {
+        return c.fail("command.error.bad_value", "points");
+    }
+    p->internals.push_back(
+        Path{c.id("id"), kind, kind == PathKind::region, line_nodes(points, c.ids("node_ids"))});
+    return std::nullopt;
+}
+
+std::optional<Message> delete_internal(const Call& c) {
+    return delete_from_piece<Path, &Piece::internals>(c, "internal");
+}
+
+std::optional<Message> add_point(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    p->points.push_back(
+        InternalPoint{c.id("id"), c.point("position"), pick(point_kinds, c.text("kind"))});
+    return std::nullopt;
+}
+
+std::optional<Message> move_point(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const auto it = find_by_id(p->points, c.id("point"));
+    if (it == p->points.end()) {
+        return c.fail("command.error.not_found", "point");
+    }
+    it->position = c.point("position");
+    return std::nullopt;
+}
+
+std::optional<Message> delete_point(const Call& c) {
+    return delete_from_piece<InternalPoint, &Piece::points>(c, "point");
+}
+
+std::optional<Message> add_hole(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    p->holes.push_back(
+        Hole{c.id("id"), line_nodes(wound(c.points("points"), false), c.ids("node_ids"))});
+    return std::nullopt;
+}
+
+std::optional<Message> delete_hole(const Call& c) {
+    return delete_from_piece<Hole, &Piece::holes>(c, "hole");
+}
+
+// --- darts and symmetry ----------------------------------------------------------------------
+
+std::optional<Message> add_dart(const Call& c) {
+    // A dart of `width` (measured along the edge) centred at `fraction`, its point at `apex`
+    // (FR-PAT-04). The legs run from the edge to the apex in straight lines.
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const auto it = find_by_id(p->outline, c.id("edge"));
+    if (it == p->outline.end()) {
+        return c.fail("command.error.not_found", "edge");
+    }
+    const Uuid edge = it->id;
+    if (dart_edge(*p, edge)) {
+        return c.fail("command.error.dart", "edge");
+    }
+    if (is_fold(*p, edge)) {
+        return c.fail("command.error.fold", "edge");
+    }
+    const NodeRef ref{&p->outline, static_cast<std::size_t>(it - p->outline.begin()), true, true};
+    const double total = length(segment_curve(ref.node(), p->outline[ref.next()]));
+    const double f = c.number("fraction");
+    const double half = 0.5 * c.number("width") / total;
+    const double fa = f - half;
+    const double fb = f + half;
+    if (!(fa > 0.0 && fb < 1.0)) {
+        return c.fail("command.error.bad_value", "width"); // the dart must fit on the edge
+    }
+    if (std::any_of(p->notches.begin(), p->notches.end(), [&](const Notch& n) {
+            return n.edge == edge && n.fraction >= fa && n.fraction <= fb;
+        })) {
+        return c.fail("command.error.bad_value", "fraction"); // a notch inside the dart opening
+    }
+    const std::vector<Uuid> ids = c.ids("node_ids");
+    split_segment(*p, ref, fb, ids[2]);      // leg_b
+    split_segment(*p, ref, fa / fb, ids[0]); // leg_a, on the first part [0, fb]
+    Node& leg_a = p->outline[ref.index + 1];
+    set_line(leg_a);
+    Node apex;
+    apex.id = ids[1];
+    apex.position = c.point("apex");
+    apex.seam_allowance = leg_a.seam_allowance;
+    p->outline.insert(p->outline.begin() + static_cast<std::ptrdiff_t>(ref.index + 2), apex);
+    p->darts.push_back(Dart{c.id("id"), ids[0], ids[1], ids[2]});
+    return std::nullopt;
+}
+
+std::optional<Message> delete_dart(const Call& c) {
+    // Removes the dart's point and its second leg node, closing the opening into one edge.
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const auto it = find_by_id(p->darts, c.id("dart"));
+    if (it == p->darts.end()) {
+        return c.fail("command.error.not_found", "dart");
+    }
+    const Dart dart = *it;
+    if (is_fold(*p, dart.leg_b)) {
+        return c.fail("command.error.fold", "dart");
+    }
+    p->darts.erase(it);
+    for (const Uuid& id : {dart.apex, dart.leg_b}) {
+        if (in_dart(*p, id)) {
+            return c.fail("command.error.dart", "dart"); // shared with another dart
+        }
+        if (const std::optional<NodeRef> ref = find_node(*p, id)) {
+            remove_node(*p, *ref);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> mirror_piece(const Call& c) {
+    // A mirror image of the piece in the axis line, optionally linked so that editing either
+    // piece changes the other (FR-PAT-05).
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const Vec2 a = c.point("axis_start");
+    const Vec2 b = c.point("axis_end");
+    if (a == b) {
+        return c.fail("command.error.bad_value", "axis_end");
+    }
+    const Uuid mask = xor_uuid(p->id, c.id("id"));
+    if (uuid_mask(mask) != mask) {
+        return c.fail("command.error.bad_value", "id"); // not a version 4 UUID
+    }
+    const bool linked = c.boolean("linked");
+    if (linked && p->symmetry) {
+        return c.fail("command.error.bad_value", "piece"); // already one of a pair
+    }
+    Piece copy = mirrored(*p, a, b, mask);
+    copy.symmetry.reset();
+    if (linked) {
+        copy.symmetry = Symmetry{p->id, a, b};
+        p->symmetry = Symmetry{copy.id, a, b};
+    }
+    c.project.pieces.push_back(std::move(copy)); // invalidates p
+    return std::nullopt;
+}
+
+std::optional<Message> unlink_piece(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    if (p->symmetry) {
+        if (Piece* partner = find_piece(c.project, p->symmetry->partner)) {
+            partner->symmetry.reset();
+        }
+        p->symmetry.reset();
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> unfold_piece(const Call& c) {
+    // Opens a piece cut on the fold into the whole piece: the outline continues past the fold
+    // line into its mirror image, and everything on the piece is copied across (FR-PAT-05). The
+    // old fold line stays as an internal mark; notches on it become marked points.
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    if (!p->fold_edge || p->symmetry) {
+        return c.fail("command.error.bad_value", "piece");
+    }
+    const Uuid mask = uuid_mask(c.id("id"));
+    const std::vector<Node>& old = p->outline;
+    const std::size_t n = old.size();
+    const auto fold_at =
+        static_cast<std::size_t>(find_by_id(p->outline, *p->fold_edge) - p->outline.begin());
+    const std::size_t after = (fold_at + 1) % n;
+    const Vec2 a = old[fold_at].position;
+    const Vec2 b = old[after].position;
+    const auto m = [a, b](Vec2 v) { return reflect(v, a, b); };
+    const auto image = [&](const Uuid& id) {
+        return id == old[fold_at].id || id == old[after].id ? id : xor_uuid(id, mask);
+    };
+
+    // The original from the node after the fold round to the fold's start node...
+    std::vector<Node> outline;
+    for (std::size_t k = 1; k <= n; ++k) {
+        outline.push_back(old[(fold_at + k) % n]);
+    }
+    // ...whose segment now runs on round the mirror image, backwards: the image of each edge
+    // (k-1 -> k) starts at the image of node k.
+    for (std::size_t k = n; k >= 2; --k) {
+        const Node& prev = old[(fold_at + k - 1) % n]; // the edge prev -> node
+        Node& start = k == n ? outline.back() : outline.emplace_back();
+        if (k != n) {
+            const Node& node = old[(fold_at + k) % n];
+            start.id = xor_uuid(node.id, mask);
+            start.position = m(node.position);
+        }
+        start.segment = prev.segment;
+        start.seam_allowance = prev.seam_allowance;
+        start.handle_out = prev.segment == SegmentKind::cubic ? m(prev.handle_in) : Vec2{};
+        start.handle_in = prev.segment == SegmentKind::cubic ? m(prev.handle_out) : Vec2{};
+    }
+
+    Piece out = *p;
+    out.outline = std::move(outline);
+    out.fold_edge.reset();
+    out.notches.clear();
+    for (const Notch& notch : p->notches) {
+        if (notch.edge == *p->fold_edge) {
+            const Cubic cv = segment_curve(old[fold_at], old[after]);
+            out.points.push_back(
+                InternalPoint{notch.id, point_at(cv, parameter_at_fraction(cv, notch.fraction)),
+                              PointKind::mark});
+            continue;
+        }
+        out.notches.push_back(notch);
+        // The image of edge (k -> k+1) starts at the image of node k+1.
+        const auto at = find_by_id(p->outline, notch.edge);
+        const Uuid next = old[(static_cast<std::size_t>(at - p->outline.begin()) + 1) % n].id;
+        out.notches.push_back(
+            Notch{xor_uuid(notch.id, mask), image(next), 1.0 - notch.fraction, notch.kind});
+    }
+    for (const Dart& d : p->darts) {
+        out.darts.push_back(
+            Dart{xor_uuid(d.id, mask), image(d.leg_b), image(d.apex), image(d.leg_a)});
+    }
+    const Piece copy = mirrored(*p, a, b, mask);
+    out.holes.insert(out.holes.end(), copy.holes.begin(), copy.holes.end());
+    out.internals.insert(out.internals.end(), copy.internals.begin(), copy.internals.end());
+    out.points.insert(out.points.end(), copy.points.begin(), copy.points.end());
+    Path centre;
+    centre.id = xor_uuid(p->id, mask);
+    centre.nodes =
+        line_nodes({a, b}, {xor_uuid(old[fold_at].id, mask), xor_uuid(old[after].id, mask)});
+    out.internals.push_back(centre);
+    *p = std::move(out);
+    return std::nullopt;
+}
+
+// Keeps linked symmetric pairs in step after a command (FR-PAT-05): when one piece of a pair has
+// changed, its partner is rebuilt as its mirror image, keeping the partner's own name and
+// quantity. A pair whose partner was deleted is unlinked.
+void sync_symmetry(const Project& before, Project& next) {
+    std::vector<Uuid> synced;
+    for (std::size_t i = 0; i < next.pieces.size(); ++i) {
+        Piece& p = next.pieces[i];
+        if (!p.symmetry || std::find(synced.begin(), synced.end(), p.id) != synced.end()) {
+            continue;
+        }
+        Piece* q = find_piece(next, p.symmetry->partner);
+        if (q == nullptr) {
+            p.symmetry.reset();
+            continue;
+        }
+        const Piece* was = find_piece(before, p.id);
+        if (was != nullptr && *was == p) {
+            continue; // unchanged; if the partner changed, its own turn rebuilds this one
+        }
+        const Symmetry axis = *p.symmetry;
+        Piece rebuilt = mirrored(p, axis.axis_start, axis.axis_end, xor_uuid(p.id, q->id));
+        rebuilt.name = q->name;
+        rebuilt.quantity = q->quantity;
+        rebuilt.symmetry = Symmetry{p.id, axis.axis_start, axis.axis_end};
+        synced.push_back(p.id);
+        synced.push_back(q->id);
+        *q = std::move(rebuilt);
+    }
+}
+
+// --- background layers -----------------------------------------------------------------------
+std::optional<Message> add_background(const Call& c) {
+    Background b;
+    b.id = c.id("id");
+    b.image = c.text("image");
+    b.origin = c.point("origin");
+    b.mm_per_pixel = c.number("mm_per_pixel");
+    if (c.has("rotation_degrees")) {
+        b.rotation_degrees = c.number("rotation_degrees");
+    }
+    if (c.has("opacity")) {
+        b.opacity = c.number("opacity");
+    }
+    c.project.backgrounds.push_back(b);
+    return std::nullopt;
+}
+
+std::optional<Message> set_background(const Call& c) {
+    const auto it = find_by_id(c.project.backgrounds, c.id("background"));
+    if (it == c.project.backgrounds.end()) {
+        return c.fail("command.error.not_found", "background");
+    }
+    if (c.has("origin")) {
+        it->origin = c.point("origin");
+    }
+    if (c.has("mm_per_pixel")) {
+        it->mm_per_pixel = c.number("mm_per_pixel");
+    }
+    if (c.has("rotation_degrees")) {
+        it->rotation_degrees = c.number("rotation_degrees");
+    }
+    if (c.has("opacity")) {
+        it->opacity = c.number("opacity");
+    }
+    if (c.has("locked")) {
+        it->locked = c.boolean("locked");
+    }
+    if (c.has("visible")) {
+        it->visible = c.boolean("visible");
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> delete_background(const Call& c) {
+    const auto it = find_by_id(c.project.backgrounds, c.id("background"));
+    if (it == c.project.backgrounds.end()) {
+        return c.fail("command.error.not_found", "background");
+    }
+    c.project.backgrounds.erase(it);
+    return std::nullopt;
+}
+
+// --- the registry ----------------------------------------------------------------------------
+
+std::size_t three(const json& /*args*/) {
+    return 3;
+}
+std::size_t four(const json& /*args*/) {
+    return 4;
+}
+std::size_t one_per_point(const json& args) {
+    return args.at("points").size();
+}
+
+Arg piece_arg() {
+    return {.name = "piece", .type = Type::uuid};
+}
+Arg new_id() {
+    return {.name = "id", .type = Type::new_uuid, .required = false};
+}
+Arg node_ids(Count count) {
+    return {.name = "node_ids", .type = Type::new_uuids, .required = false, .count = count};
+}
+Arg positive(const char* name) {
+    return {.name = name,
+            .type = Type::number,
+            .minimum = 0.0,
+            .maximum = max_coordinate,
+            .exclusive = true};
+}
+Arg seam_allowance() {
+    return {.name = "seam_allowance", .type = Type::number, .minimum = 0.0, .maximum = 100.0};
+}
+
+const std::vector<Command>& registry() {
+    static const std::vector<Command> commands = [] {
+        std::vector<Command> list{
+            {"background.add",
+             {new_id(),
+              {.name = "image", .type = Type::text},
+              {.name = "origin", .type = Type::point},
+              positive("mm_per_pixel"),
+              {.name = "rotation_degrees", .type = Type::number, .required = false},
+              {.name = "opacity",
+               .type = Type::number,
+               .required = false,
+               .minimum = 0.0,
+               .maximum = 1.0}},
+             add_background},
+            {"background.delete", {{.name = "background", .type = Type::uuid}}, delete_background},
+            {"background.set",
+             {{.name = "background", .type = Type::uuid},
+              {.name = "origin", .type = Type::point, .required = false},
+              {.name = "mm_per_pixel",
+               .type = Type::number,
+               .required = false,
+               .minimum = 0.0,
+               .exclusive = true},
+              {.name = "rotation_degrees", .type = Type::number, .required = false},
+              {.name = "opacity",
+               .type = Type::number,
+               .required = false,
+               .minimum = 0.0,
+               .maximum = 1.0},
+              {.name = "locked", .type = Type::boolean, .required = false},
+              {.name = "visible", .type = Type::boolean, .required = false}},
+             set_background},
+            {"dart.add",
+             {piece_arg(),
+              new_id(),
+              node_ids(three),
+              {.name = "edge", .type = Type::uuid},
+              {.name = "fraction",
+               .type = Type::number,
+               .minimum = 0.0,
+               .maximum = 1.0,
+               .exclusive = true},
+              positive("width"),
+              {.name = "apex", .type = Type::point}},
+             add_dart},
+            {"dart.delete", {piece_arg(), {.name = "dart", .type = Type::uuid}}, delete_dart},
+            {"edge.set_length",
+             {piece_arg(), {.name = "node", .type = Type::uuid}, positive("length")},
+             set_edge_length},
+            {"edge.set_seam_allowance",
+             {piece_arg(), {.name = "edge", .type = Type::uuid}, seam_allowance()},
+             set_edge_seam_allowance},
+            {"fold.clear", {piece_arg()}, clear_fold},
+            {"fold.set", {piece_arg(), {.name = "edge", .type = Type::uuid}}, set_fold},
+            {"grainline.clear", {piece_arg()}, clear_grainline},
+            {"grainline.set",
+             {piece_arg(),
+              {.name = "start", .type = Type::point},
+              {.name = "end", .type = Type::point}},
+             set_grainline},
+            {"hole.add",
+             {piece_arg(),
+              new_id(),
+              node_ids(one_per_point),
+              {.name = "points", .type = Type::points, .min_items = 3}},
+             add_hole},
+            {"hole.delete", {piece_arg(), {.name = "hole", .type = Type::uuid}}, delete_hole},
+            {"internal.add",
+             {piece_arg(),
+              new_id(),
+              node_ids(one_per_point),
+              {.name = "kind", .type = Type::choice, .choices = names(path_kinds)},
+              {.name = "points", .type = Type::points, .min_items = 2}},
+             add_internal},
+            {"internal.delete",
+             {piece_arg(), {.name = "internal", .type = Type::uuid}},
+             delete_internal},
+            {"node.delete", {piece_arg(), {.name = "node", .type = Type::uuid}}, delete_node},
+            {"node.insert",
+             {piece_arg(),
+              new_id(),
+              {.name = "node", .type = Type::uuid},
+              {.name = "fraction",
+               .type = Type::number,
+               .minimum = 0.0,
+               .maximum = 1.0,
+               .exclusive = true}},
+             insert_node},
+            {"node.move",
+             {piece_arg(),
+              {.name = "node", .type = Type::uuid},
+              {.name = "position", .type = Type::point}},
+             move_node},
+            {"notch.add",
+             {piece_arg(),
+              new_id(),
+              {.name = "edge", .type = Type::uuid},
+              {.name = "fraction", .type = Type::number, .minimum = 0.0, .maximum = 1.0},
+              {.name = "kind", .type = Type::choice, .choices = names(notch_kinds)}},
+             add_notch},
+            {"notch.delete", {piece_arg(), {.name = "notch", .type = Type::uuid}}, delete_notch},
+            {"notch.move",
+             {piece_arg(),
+              {.name = "notch", .type = Type::uuid},
+              {.name = "edge", .type = Type::uuid},
+              {.name = "fraction", .type = Type::number, .minimum = 0.0, .maximum = 1.0}},
+             move_notch},
+            {"piece.create_circle",
+             {new_id(),
+              node_ids(four),
+              {.name = "name", .type = Type::text},
+              {.name = "centre", .type = Type::point},
+              positive("radius")},
+             create_circle},
+            {"piece.create_polygon",
+             {new_id(),
+              node_ids(one_per_point),
+              {.name = "name", .type = Type::text},
+              {.name = "points", .type = Type::points, .min_items = 3}},
+             create_polygon},
+            {"piece.create_rectangle",
+             {new_id(),
+              node_ids(four),
+              {.name = "name", .type = Type::text},
+              {.name = "origin", .type = Type::point},
+              positive("width"),
+              positive("height")},
+             create_rectangle},
+            {"piece.delete", {piece_arg()}, delete_piece},
+            {"piece.mirror",
+             {piece_arg(),
+              new_id(),
+              {.name = "axis_start", .type = Type::point},
+              {.name = "axis_end", .type = Type::point},
+              {.name = "linked", .type = Type::boolean}},
+             mirror_piece},
+            {"piece.move", {piece_arg(), {.name = "offset", .type = Type::point}}, move_piece},
+            {"piece.rotate",
+             {piece_arg(),
+              {.name = "centre", .type = Type::point},
+              {.name = "degrees", .type = Type::number}},
+             rotate_piece},
+            {"piece.set_name", {piece_arg(), {.name = "name", .type = Type::text}}, set_piece_name},
+            {"piece.set_quantity",
+             {piece_arg(),
+              {.name = "quantity", .type = Type::integer, .minimum = 1.0, .maximum = 1000.0}},
+             set_piece_quantity},
+            {"piece.set_seam_allowance", {piece_arg(), seam_allowance()}, set_piece_seam_allowance},
+            {"piece.unfold", {piece_arg(), new_id()}, unfold_piece},
+            {"piece.unlink", {piece_arg()}, unlink_piece},
+            {"point.add",
+             {piece_arg(),
+              new_id(),
+              {.name = "position", .type = Type::point},
+              {.name = "kind", .type = Type::choice, .choices = names(point_kinds)}},
+             add_point},
+            {"point.delete", {piece_arg(), {.name = "point", .type = Type::uuid}}, delete_point},
+            {"point.move",
+             {piece_arg(),
+              {.name = "point", .type = Type::uuid},
+              {.name = "position", .type = Type::point}},
+             move_point},
+            {"segment.set_handles",
+             {piece_arg(),
+              {.name = "node", .type = Type::uuid},
+              {.name = "handle_out", .type = Type::point},
+              {.name = "handle_in", .type = Type::point}},
+             set_segment_handles},
+            {"segment.set_kind",
+             {piece_arg(),
+              {.name = "node", .type = Type::uuid},
+              {.name = "kind", .type = Type::choice, .choices = names(segment_kinds)}},
+             set_segment_kind},
+        };
+        std::sort(list.begin(), list.end(), [](const Command& a, const Command& b) {
+            return std::string_view(a.name) < std::string_view(b.name);
+        });
+        return list;
+    }();
+    return commands;
+}
+
+const Command* find_command(std::string_view name) {
+    for (const Command& c : registry()) {
+        if (name == c.name) {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+
+// --- argument checking and schemas -----------------------------------------------------------
+
+bool finite_coordinate(const json& v) {
+    return v.is_number() && std::isfinite(v.get<double>()) &&
+           std::abs(v.get<double>()) <= max_coordinate;
+}
+
+bool is_point(const json& v) {
+    return v.is_array() && v.size() == 2 && finite_coordinate(v[0]) && finite_coordinate(v[1]);
+}
+
+bool is_uuid(const json& v) {
+    if (!v.is_string()) {
+        return false;
+    }
+    const std::optional<Uuid> id = Uuid::parse(v.get<std::string>());
+    return id && !id->is_nil();
+}
+
+bool in_range(const Arg& a, double v) {
+    if (a.minimum && (a.exclusive ? v <= *a.minimum : v < *a.minimum)) {
+        return false;
+    }
+    return !a.maximum || (a.exclusive ? v < *a.maximum : v <= *a.maximum);
+}
+
+// Checks one present argument: "" if it is fine, else the message key.
+const char* check_value(const Arg& a, const json& v, const json& args) {
+    switch (a.type) {
+    case Type::uuid:
+    case Type::new_uuid:
+        return is_uuid(v)
+                   ? ""
+                   : (v.is_string() ? "command.error.bad_value" : "command.error.wrong_type");
+    case Type::new_uuids: {
+        if (!v.is_array()) {
+            return "command.error.wrong_type";
+        }
+        if (v.size() != a.count(args) || !std::all_of(v.begin(), v.end(), is_uuid)) {
+            return "command.error.bad_value";
+        }
+        return "";
+    }
+    case Type::number:
+        if (!v.is_number()) {
+            return "command.error.wrong_type";
+        }
+        return std::isfinite(v.get<double>()) && in_range(a, v.get<double>())
+                   ? ""
+                   : "command.error.bad_value";
+    case Type::integer:
+        if (!v.is_number_integer()) {
+            return "command.error.wrong_type";
+        }
+        return in_range(a, v.get<double>()) ? "" : "command.error.bad_value";
+    case Type::text:
+        return v.is_string() ? "" : "command.error.wrong_type";
+    case Type::point:
+        if (!v.is_array()) {
+            return "command.error.wrong_type";
+        }
+        return is_point(v) ? "" : "command.error.bad_value";
+    case Type::points:
+        if (!v.is_array()) {
+            return "command.error.wrong_type";
+        }
+        if (v.size() < a.min_items || v.size() > max_points ||
+            !std::all_of(v.begin(), v.end(), is_point)) {
+            return "command.error.bad_value";
+        }
+        return "";
+    case Type::boolean:
+        return v.is_boolean() ? "" : "command.error.wrong_type";
+    case Type::choice:
+        if (!v.is_string()) {
+            return "command.error.wrong_type";
+        }
+        return std::any_of(a.choices.begin(), a.choices.end(),
+                           [&v](const char* c) { return v.get<std::string>() == c; })
+                   ? ""
+                   : "command.error.bad_value";
+    }
+    return "command.error.wrong_type";
+}
+
+// Checks `args` against the command and fills in UUIDs for new objects. New-UUID lists come
+// last, because their length depends on the other arguments.
+std::optional<Message> check_args(const Command& cmd, json& args, UuidSource& ids) {
+    const auto fail = [&cmd](const char* key, std::string_view field) {
+        return Message{key, {{"command", cmd.name}, {"field", std::string(field)}}};
+    };
+    if (!args.is_object()) {
+        return fail("command.error.wrong_type", "");
+    }
+    for (const auto& [key, value] : args.items()) {
+        if (std::none_of(cmd.args.begin(), cmd.args.end(),
+                         [&key](const Arg& a) { return key == a.name; })) {
+            return fail("command.error.unknown_field", key);
+        }
+    }
+    for (const bool lists : {false, true}) {
+        for (const Arg& a : cmd.args) {
+            if ((a.type == Type::new_uuids) != lists) {
+                continue;
+            }
+            if (!args.contains(a.name)) {
+                if (a.type == Type::new_uuid) {
+                    args[a.name] = ids.next().to_string();
+                } else if (a.type == Type::new_uuids) {
+                    json list = json::array();
+                    for (std::size_t i = 0; i < a.count(args); ++i) {
+                        list.push_back(ids.next().to_string());
+                    }
+                    args[a.name] = std::move(list);
+                } else if (a.required) {
+                    return fail("command.error.missing", a.name);
+                }
+                continue;
+            }
+            const char* problem = check_value(a, args[a.name], args);
+            if (*problem != '\0') {
+                return fail(problem, a.name);
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+json uuid_schema() {
+    return {{"type", "string"}, {"format", "uuid"}};
+}
+json point_schema() {
+    return {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}};
+}
+
+json arg_schema(const Arg& a) {
+    json s;
+    switch (a.type) {
+    case Type::uuid:
+    case Type::new_uuid:
+        s = uuid_schema();
+        break;
+    case Type::new_uuids:
+        s = {{"type", "array"}, {"items", uuid_schema()}};
+        break;
+    case Type::number:
+    case Type::integer:
+        s = {{"type", a.type == Type::number ? "number" : "integer"}};
+        if (a.minimum) {
+            s[a.exclusive ? "exclusiveMinimum" : "minimum"] = *a.minimum;
+        }
+        if (a.maximum) {
+            s[a.exclusive ? "exclusiveMaximum" : "maximum"] = *a.maximum;
+        }
+        break;
+    case Type::text:
+        s = {{"type", "string"}};
+        break;
+    case Type::point:
+        s = point_schema();
+        break;
+    case Type::points:
+        s = {{"type", "array"},
+             {"items", point_schema()},
+             {"minItems", a.min_items},
+             {"maxItems", max_points}};
+        break;
+    case Type::boolean:
+        s = {{"type", "boolean"}};
+        break;
+    case Type::choice:
+        s = {{"type", "string"}, {"enum", a.choices}};
+        break;
+    }
+    return s;
+}
+
+} // namespace
+
+std::vector<CommandInfo> list_commands() {
+    std::vector<CommandInfo> out;
+    for (const Command& cmd : registry()) {
+        json properties = json::object();
+        json required = json::array();
+        for (const Arg& a : cmd.args) {
+            properties[a.name] = arg_schema(a);
+            if (a.required) {
+                required.push_back(a.name);
+            }
+        }
+        const json schema{{"$schema", "https://json-schema.org/draft/2020-12/schema"},
+                          {"title", cmd.name},
+                          {"type", "object"},
+                          {"properties", std::move(properties)},
+                          {"required", std::move(required)},
+                          {"additionalProperties", false}};
+        out.push_back({cmd.name, schema.dump()});
+    }
+    return out;
+}
+
+namespace {
+
+// The memory a piece's copy takes, roughly: enough to keep the history within its budget.
+std::size_t footprint(const Piece& p) {
+    std::size_t bytes = sizeof(Piece) + p.name.size() + p.outline.size() * sizeof(Node) +
+                        p.points.size() * sizeof(InternalPoint) + p.notches.size() * sizeof(Notch) +
+                        p.darts.size() * sizeof(Dart);
+    for (const Hole& h : p.holes) {
+        bytes += sizeof(Hole) + h.nodes.size() * sizeof(Node);
+    }
+    for (const Path& path : p.internals) {
+        bytes += sizeof(Path) + path.nodes.size() * sizeof(Node);
+    }
+    return bytes;
+}
+
+} // namespace
+
+Document::Snapshot Document::share(const Project& project, const Snapshot& previous,
+                                   std::size_t& added) {
+    std::map<Uuid, const std::shared_ptr<const Piece>*> before;
+    for (const std::shared_ptr<const Piece>& p : previous.pieces) {
+        before.emplace(p->id, &p);
+    }
+    Snapshot out;
+    out.backgrounds = project.backgrounds;
+    out.pieces.reserve(project.pieces.size());
+    for (const Piece& piece : project.pieces) {
+        const auto it = before.find(piece.id);
+        if (it != before.end() && **it->second == piece) {
+            out.pieces.push_back(*it->second);
+        } else {
+            out.pieces.push_back(std::make_shared<const Piece>(piece));
+            added += footprint(piece);
+        }
+    }
+    return out;
+}
+
+Project Document::restore(const Snapshot& snapshot) {
+    Project p;
+    p.pieces.reserve(snapshot.pieces.size());
+    for (const std::shared_ptr<const Piece>& piece : snapshot.pieces) {
+        p.pieces.push_back(*piece);
+    }
+    p.backgrounds = snapshot.backgrounds;
+    return p;
+}
+
+Document::Document(Project project, UuidSource ids, std::size_t history_budget)
+    : project_(std::move(project)), ids_(ids), history_budget_(history_budget) {
+    std::size_t ignored = 0;
+    base_ = share(project_, {}, ignored);
+}
+
+std::optional<Message> Document::run(std::string_view name, std::string_view args_json) {
+    const Command* cmd = find_command(name);
+    if (cmd == nullptr) {
+        return Message{"command.error.unknown", {{"command", std::string(name)}}};
+    }
+    json args = json::parse(args_json.begin(), args_json.end(), nullptr, false);
+    if (args.is_discarded()) {
+        return Message{"command.error.not_json", {{"command", cmd->name}}};
+    }
+    UuidSource ids = ids_; // consumed only if the command succeeds
+    if (std::optional<Message> bad = check_args(*cmd, args, ids)) {
+        return bad;
+    }
+    Project next = project_;
+    const Call call{cmd->name, args, next};
+    if (std::optional<Message> failed = cmd->run(call)) {
+        return failed;
+    }
+    sync_symmetry(project_, next);
+    if (std::optional<Message> invalid = validate(next)) {
+        return invalid;
+    }
+    for (std::size_t i = position_; i < history_.size(); ++i) {
+        history_bytes_ -= history_[i].bytes; // the steps that could have been redone
+    }
+    history_.resize(position_);
+    std::size_t added = 0;
+    Snapshot after = share(next, position_ == 0 ? base_ : history_.back().after, added);
+    history_.push_back({{cmd->name, args.dump()}, std::move(after), added});
+    history_bytes_ += added;
+    project_ = std::move(next);
+    ids_ = ids;
+    ++position_;
+    // Over budget: forget the oldest steps, keeping the one just run.
+    while (history_bytes_ > history_budget_ && history_.size() > 1) {
+        history_bytes_ -= history_.front().bytes;
+        base_ = std::move(history_.front().after);
+        history_.erase(history_.begin());
+        --position_;
+    }
+    return std::nullopt;
+}
+
+bool Document::undo() {
+    if (!can_undo()) {
+        return false;
+    }
+    --position_;
+    project_ = restore(position_ == 0 ? base_ : history_[position_ - 1].after);
+    return true;
+}
+
+bool Document::redo() {
+    if (!can_redo()) {
+        return false;
+    }
+    project_ = restore(history_[position_].after);
+    ++position_;
+    return true;
+}
+
+std::vector<CommandRecord> Document::history() const {
+    std::vector<CommandRecord> out;
+    out.reserve(history_.size());
+    for (const Entry& e : history_) {
+        out.push_back(e.record);
+    }
+    return out;
+}
+
+} // namespace fuail::pattern

@@ -1,0 +1,16 @@
+{
+  "source": "hand-written in the layout Seamly2D and Valentina write for DXF-AAMA R12",
+  "synthetic": true,
+  "pieces": [
+    {
+      "width": 220,
+      "height": 420,
+      "perimeter": 1231.950037
+    },
+    {
+      "width": 300,
+      "height": 400,
+      "perimeter": 1306.225775
+    }
+  ]
+}

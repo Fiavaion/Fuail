@@ -1,0 +1,13 @@
+{
+  "source": "Valentina 0.7.53, export DXF-AAMA (format 16), details only; drafted in sources/valentina_rect_cm.val (cm): rectangle 100 x 200 mm",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 100,
+      "height": 200,
+      "perimeter": 600.0,
+      "area": 20000.0,
+      "holes": 0
+    }
+  ]
+}
