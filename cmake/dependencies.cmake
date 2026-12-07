@@ -15,6 +15,7 @@ FetchContent_Declare(doctest
 # Dawn (WebGPU, D3): Google's prebuilt Release archives, consumed through their CMake package.
 # Static libraries only; link dawn::webgpu_dawn and nothing else from the package.
 if(WIN32)
+    # LESSON-BUILD-004: a prebuilt MSVC library sets the minimum toolset.
     # The archive is built with Visual Studio 2026; an older MSVC STL lacks symbols it needs
     # (docs/adr/0001-windows-toolchain-vs2026.md). Fail here rather than at link time.
     if(MSVC AND MSVC_VERSION LESS 1950)

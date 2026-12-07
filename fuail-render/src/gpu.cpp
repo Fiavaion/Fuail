@@ -24,9 +24,10 @@ namespace fuail::render {
 namespace {
 
 #ifdef _WIN32
-// Dawn's D3D12 backend loads the FXC shader compiler, d3dcompiler_47.dll, from its runtime search
-// paths with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, which needs a full path, so its default bare-name
-// entry never succeeds. The compiler ships with Windows in System32; name that directory.
+// LESSON-API-001: Dawn's DLL loader needs full paths. Dawn's D3D12 backend loads the FXC shader
+// compiler, d3dcompiler_47.dll, from its runtime search paths with
+// LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, which needs a full path, so its default bare-name entry never
+// succeeds. The compiler ships with Windows in System32; name that directory.
 std::string system_directory() {
     std::array<char, MAX_PATH> buffer{};
     const UINT length = GetSystemDirectoryA(buffer.data(), static_cast<UINT>(buffer.size()));
