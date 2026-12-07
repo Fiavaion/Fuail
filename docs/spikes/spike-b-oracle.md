@@ -150,9 +150,6 @@ and SemiImplicit needs very small steps at these stiffnesses.
 
 ## Problems found
 
-- This machine's global pip config adds an unreachable extra index
-  (`pypi.ngc.nvidia.com`), which costs retries on every install. The venv carries its own
-  `pip.ini` that clears it; nothing machine-wide was changed.
 - The results above are from one laptop GPU (RTX 3080 Laptop), not T1.
 
 ## What M2 needs from this
