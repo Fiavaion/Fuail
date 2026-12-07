@@ -231,6 +231,41 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
     Project fold = sample_project();
     fold.pieces[0].fold_edge = fold.pieces[0].outline[5].id; // a curved edge cannot be a fold
     CHECK(validate(fold).has_value());
+
+    // Coordinates beyond 10 km would make areas overflow to NaN; refused at once.
+    Project huge = sample_project();
+    huge.pieces[0].outline[0].position = {1e308, -1e308};
+    huge.pieces[0].outline[2].position = {-1e308, 1e308};
+    rejects(to_json(huge), "project.error.bad_value");
+    Project far = sample_project();
+    far.pieces[0].points[0].position = {0, 1.5e7};
+    rejects(to_json(far), "project.error.bad_value");
+
+    // An open internal line has no segment after its last node.
+    Project open_end = sample_project();
+    REQUIRE_FALSE(open_end.pieces[0].internals.empty());
+    Node& last = open_end.pieces[0].internals[0].nodes.back();
+    REQUIRE_FALSE(open_end.pieces[0].internals[0].closed);
+    last.segment = SegmentKind::cubic;
+    last.handle_out = last.position;
+    last.handle_in = last.position;
+    CHECK(validate(open_end).has_value());
+
+    // A dart needs three distinct nodes, so not on a two-node outline.
+    Project lens = sample_project();
+    Piece& p = lens.pieces[0];
+    p.outline.resize(2);
+    p.outline[0].segment = SegmentKind::cubic;
+    p.outline[0].handle_out = p.outline[0].position + Vec2{0, -50};
+    p.outline[0].handle_in = p.outline[1].position + Vec2{0, -50};
+    p.notches.clear();
+    p.fold_edge.reset();
+    p.darts = {{p.darts[0].id, p.outline[0].id, p.outline[1].id, p.outline[0].id}};
+    CHECK(validate(lens).has_value());
+    p.darts.clear();
+    const std::optional<Message> lens_problem = validate(lens);
+    INFO((lens_problem ? lens_problem->key : std::string("valid")));
+    CHECK_FALSE(lens_problem.has_value()); // the lens itself is fine
 }
 
 TEST_CASE("NFR-QUAL-05: 10,000 mutated project files never crash the reader") {

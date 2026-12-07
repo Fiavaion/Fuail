@@ -18,8 +18,9 @@ Message problem(const char* key, std::string path) {
     return Message{key, {{"path", std::move(path)}}};
 }
 
+// Finite and within max_coordinate (NaN fails both comparisons).
 bool finite(Vec2 v) {
-    return std::isfinite(v.x) && std::isfinite(v.y);
+    return std::abs(v.x) <= max_coordinate && std::abs(v.y) <= max_coordinate;
 }
 
 class Checker {
@@ -75,7 +76,8 @@ bool consecutive(const std::vector<Node>& outline, const Dart& d) {
     const std::ptrdiff_t a = at(d.leg_a);
     const std::ptrdiff_t b = at(d.apex);
     const std::ptrdiff_t c = at(d.leg_b);
-    return a < size && b < size && c < size && b == (a + 1) % size && c == (b + 1) % size;
+    return size >= 3 && a < size && b < size && c < size && b == (a + 1) % size &&
+           c == (b + 1) % size;
 }
 
 void check_piece(Checker& check, const Piece& piece, const std::string& path) {
@@ -88,7 +90,7 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
         return; // the geometry below needs finite nodes
     }
     const double area = signed_area(piece.outline);
-    if (std::abs(area) < min_area) {
+    if (!(std::abs(area) >= min_area)) {
         check.fail(problem("project.error.degenerate", path + ".outline"));
     } else if (area < 0.0) {
         check.fail(problem("project.error.winding", path + ".outline"));
@@ -99,7 +101,7 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
         check.nodes(piece.holes[h].nodes, at + ".nodes", false);
         if (!check.found) {
             const double hole_area = signed_area(piece.holes[h].nodes);
-            if (std::abs(hole_area) < min_area) {
+            if (!(std::abs(hole_area) >= min_area)) {
                 check.fail(problem("project.error.degenerate", at));
             } else if (hole_area > 0.0) {
                 check.fail(problem("project.error.winding", at));
@@ -113,6 +115,10 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
         check.nodes(p.nodes, at + ".nodes", false);
         if (p.closed != (p.kind == PathKind::region)) {
             check.fail(problem("project.error.bad_value", at + ".closed"));
+        }
+        // An open path ends at its last node: no segment starts there.
+        if (!p.closed && !p.nodes.empty() && p.nodes.back().segment != SegmentKind::line) {
+            check.fail(problem("project.error.bad_value", at + ".nodes"));
         }
     }
     for (std::size_t i = 0; i < piece.points.size(); ++i) {

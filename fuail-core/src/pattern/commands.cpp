@@ -51,7 +51,6 @@ struct Arg {
 };
 
 constexpr std::size_t max_points = 100'000;
-constexpr double max_coordinate = 1e7; // mm: 10 km, far beyond any pattern
 
 // The arguments of one call, already checked against the command's specification, so reads
 // cannot fail.

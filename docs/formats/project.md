@@ -11,7 +11,7 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
   saves to the same bytes.
 - **Lengths are millimetres** (D10) in one 2D layout space shared by all pieces, with y up.
 - A point is a two-element array `[x, y]`.
-- Identifiers are lower-case UUIDs (version 4) in the 8-4-4-4-12 form. Each is unique in the
+- Identifiers are UUIDs (version 4) in the 8-4-4-4-12 form, written in lower case; readers also accept upper case, and ids compare by value. Each is unique in the
   file and never changes while its object exists.
 - Readers reject:
   - unknown keys and missing keys;

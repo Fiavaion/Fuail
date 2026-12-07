@@ -13,6 +13,10 @@
 
 namespace fuail::pattern {
 
+// The largest coordinate a valid project holds, in mm (10 km, far beyond any pattern). Bounding
+// coordinates keeps every area and length finite.
+inline constexpr double max_coordinate = 1e7;
+
 struct Vec2 {
     double x = 0.0;
     double y = 0.0;
