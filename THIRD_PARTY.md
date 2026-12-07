@@ -86,7 +86,7 @@ component enters the build:
 - **OpenCV `3rdparty`**: ippicv (Intel binary) and the bundled FFmpeg are excluded by the build
   flags above; fastcv, orbbecsdk and tim-vx were not read and must stay off.
 - **TinyUSDZ**: quickjs, wamr, mimalloc and civetweb were not checked; disable them.
-- **Newton and Warp** Python dependency trees are dev-only and outside D14.
+- **Newton and Warp** Python dependency trees are dev-only and outside D14; see section 3.
 
 ### Attribution obligations when shipping
 
@@ -112,3 +112,21 @@ component enters the build:
 - **OpenCV**: ArUco and ChArUco are in the main repository (`objdetect`), not opencv_contrib.
 - **FFmpeg** is LGPL-2.1-or-later by default (GPL with optional components), which is why D18
   keeps it external.
+
+## 3. Development-only tools (not shipped)
+
+Python packages used by dev tools under `tools/`. They are installed into a local virtual
+environment, never linked by a CMake target and never shipped (PRD D21), so they are not in
+`third_party/dependencies.json`. Licences were read from each wheel's own metadata and licence
+files (2026-12-06).
+
+| Package | Version | Used by | Licence (SPDX) | Upstream | Notes |
+|---|---|---|---|---|---|
+| newton | 1.8.0 | `tools/oracle/` | Apache-2.0 (docs CC-BY-4.0) | https://github.com/newton-physics/newton | Bundles notice files for unittest-parallel (MIT) and the viser viewer and Inter font, unused here |
+| warp-lang | 1.20.0 | `tools/oracle/` (Newton runtime) | Apache-2.0 | https://github.com/NVIDIA/warp | The Windows/Linux wheel also carries NVIDIA-proprietary binaries (CUDA runtime pieces, NVRTC, libmathdx) under the NVIDIA Software License Agreement; acceptable only because nothing is redistributed |
+| numpy | 2.4.6 | `tools/oracle/` (Warp dependency) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | https://github.com/numpy/numpy | The Windows wheel bundles OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1); see below |
+
+The NVIDIA binaries and the GCC runtime in these wheels fall outside the D14 code list. That is
+acceptable for a tool that runs on a developer's machine and is never redistributed; it would
+not be for anything that ships. Anything that would put these packages, or code derived from
+them, into the product needs a fresh decision.
