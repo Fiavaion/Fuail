@@ -6,9 +6,10 @@ session end. Milestone scope and acceptance live in `PRD.md` §7; this list trac
 ## Backlog
 
 M0 (foundations and risk spikes):
-- [ ] **D5 decision (product owner)** from Spike A2 (`docs/spikes/spike-a2-acceleration.md`):
-      VBD with Chebyshev acceleration is accurate and stable at 10 x 20 but about 4x over the
-      speed budget (dispatch-bound); options 1 to 4 in the report
+- [ ] **D5 decision (product owner)** from Spike A3 (`docs/spikes/spike-a3-dispatch.md`):
+      Jacobi VBD (one dispatch per iteration) is accurate and stable at 10 x 40 but about 3x
+      over the speed budget, now bound by arithmetic and iteration count; options 1 to 4 in
+      the report
 - [ ] Spike A timings on T1 (RTX 3070 Ti) and on a Mac (Metal); CI shows only that Metal runs
 - [ ] Check the app interactively on the development laptop: cold start (NFR-PERF-06),
       keyboard-only pass, 200% scale, high-contrast theme (the CTest app tests pass here)
@@ -44,9 +45,12 @@ Later:
 ## In Progress
 
 ## Ready for Review
-- [ ] Spike A2 branch `m0/spike-a2-acceleration` (PR to follow)
+- [ ] Spike A3 branch `m0/spike-a3-dispatch` (PR to follow)
 
 ## Done (recent, rolling)
+- [x] 2026-12-07: Spike A3 measured: Jacobi VBD, one dispatch per iteration; D5 back with
+      the owner
+- [x] 2026-12-07: PR #8 merged (Spike A2)
 - [x] 2026-12-07: Spike A2 measured: Chebyshev acceleration, three scene faults fixed, float vs
       double, static equilibrium; D5 back with the owner
 - [x] 2026-12-07: PR #7 merged (Spike A)
