@@ -1,4 +1,5 @@
 #include <fuail/core/commands.hpp>
+#include <fuail/core/construction.hpp>
 #include <fuail/core/geometry.hpp>
 
 #include <nlohmann/json.hpp>
@@ -406,6 +407,80 @@ std::variant<Located, Message> locate(const Call& c, const char* field) {
     return Located{p, ref};
 }
 
+// Splits the segment that starts at `ref` at an arc-length fraction f in (0, 1), inserting a node
+// with id `added_id` after it. The two halves retrace the segment exactly; on an outline, notches
+// keep their place on the curve, their fractions rescaled onto the halves.
+void split_segment(Piece& piece, const NodeRef& ref, double f, const Uuid& added_id) {
+    Node& from = ref.node();
+    const Uuid edge = from.id;
+    const Cubic curve = segment_curve(from, (*ref.nodes)[ref.next()]);
+    const double t = parameter_at_fraction(curve, f);
+    Node added;
+    added.id = added_id;
+    added.seam_allowance = from.seam_allowance;
+    if (from.segment == SegmentKind::line) {
+        added.position = point_at(curve, t);
+    } else {
+        const auto [first, second] = split(curve, t);
+        from.handle_out = first.p1;
+        from.handle_in = first.p2;
+        added.position = second.p0;
+        added.segment = SegmentKind::cubic;
+        added.handle_out = second.p1;
+        added.handle_in = second.p2;
+    }
+    if (ref.outline) {
+        for (Notch& n : piece.notches) {
+            if (n.edge == edge && n.fraction > f) {
+                n.edge = added.id;
+                n.fraction = (n.fraction - f) / (1.0 - f);
+            } else if (n.edge == edge) {
+                n.fraction /= f;
+            }
+        }
+    }
+    ref.nodes->insert(ref.nodes->begin() + static_cast<std::ptrdiff_t>(ref.index + 1), added);
+}
+
+// Removes the node at `ref`, merging the segments either side into one from the previous node to
+// the next (two lines give a line; otherwise a cubic keeping the outer handles). On an outline,
+// notches on either segment move onto the merged one at the same arc-length position.
+void remove_node(Piece& piece, const NodeRef& ref) {
+    std::vector<Node>& nodes = *ref.nodes;
+    const Uuid id = ref.node().id;
+    const std::optional<std::size_t> prev = ref.previous();
+    if (prev && ref.has_segment()) {
+        Node& p = nodes[*prev];
+        const Node& x = nodes[ref.index];
+        const Node& next = nodes[ref.next()];
+        const Cubic in = segment_curve(p, x);
+        const Cubic out = segment_curve(x, next);
+        if (ref.outline) {
+            const double l1 = length(in);
+            const double l2 = length(out);
+            const double total = l1 + l2;
+            for (Notch& n : piece.notches) {
+                if (n.edge == p.id) {
+                    n.fraction = total > 0.0 ? n.fraction * l1 / total : 0.0;
+                } else if (n.edge == id) {
+                    n.edge = p.id;
+                    n.fraction = total > 0.0 ? (l1 + n.fraction * l2) / total : 0.0;
+                }
+            }
+        }
+        if (p.segment == SegmentKind::line && x.segment == SegmentKind::line) {
+            set_line(p);
+        } else {
+            p.segment = SegmentKind::cubic;
+            p.handle_out = in.p1;
+            p.handle_in = out.p2;
+        }
+    } else if (prev) {
+        set_line(nodes[*prev]); // the last node of an open path: its predecessor becomes last
+    }
+    nodes.erase(nodes.begin() + static_cast<std::ptrdiff_t>(ref.index));
+}
+
 std::optional<Message> insert_node(Call& c) {
     auto found = locate(c, "node");
     if (auto* m = std::get_if<Message>(&found)) {
@@ -422,36 +497,7 @@ std::optional<Message> insert_node(Call& c) {
     if (ref->outline && is_fold(*piece, edge)) {
         return c.fail("command.error.fold", "node");
     }
-    const double f = c.number("fraction");
-    Node& from = ref->node();
-    const Cubic curve = segment_curve(from, (*ref->nodes)[ref->next()]);
-    const double t = parameter_at_fraction(curve, f);
-    Node added;
-    added.id = c.id("id");
-    added.seam_allowance = from.seam_allowance;
-    if (from.segment == SegmentKind::line) {
-        added.position = point_at(curve, t);
-    } else {
-        const auto [first, second] = split(curve, t);
-        from.handle_out = first.p1;
-        from.handle_in = first.p2;
-        added.position = second.p0;
-        added.segment = SegmentKind::cubic;
-        added.handle_out = second.p1;
-        added.handle_in = second.p2;
-    }
-    if (ref->outline) {
-        // A notch keeps its place on the curve: arc-length fractions rescale onto the halves.
-        for (Notch& n : piece->notches) {
-            if (n.edge == edge && n.fraction > f) {
-                n.edge = added.id;
-                n.fraction = (n.fraction - f) / (1.0 - f);
-            } else if (n.edge == edge) {
-                n.fraction /= f;
-            }
-        }
-    }
-    ref->nodes->insert(ref->nodes->begin() + static_cast<std::ptrdiff_t>(ref->index + 1), added);
+    split_segment(*piece, *ref, c.number("fraction"), c.id("id"));
     return std::nullopt;
 }
 
@@ -492,37 +538,7 @@ std::optional<Message> delete_node(Call& c) {
     if (ref->outline && (is_fold(*piece, id) || (prev && is_fold(*piece, nodes[*prev].id)))) {
         return c.fail("command.error.fold", "node");
     }
-    if (prev && ref->has_segment()) {
-        // Merge the segments either side into one from the previous node to the next.
-        Node& p = nodes[*prev];
-        const Node& x = nodes[ref->index];
-        const Node& next = nodes[ref->next()];
-        const Cubic in = segment_curve(p, x);
-        const Cubic out = segment_curve(x, next);
-        if (ref->outline) {
-            const double l1 = length(in);
-            const double l2 = length(out);
-            const double total = l1 + l2;
-            for (Notch& n : piece->notches) {
-                if (n.edge == p.id) {
-                    n.fraction = total > 0.0 ? n.fraction * l1 / total : 0.0;
-                } else if (n.edge == id) {
-                    n.edge = p.id;
-                    n.fraction = total > 0.0 ? (l1 + n.fraction * l2) / total : 0.0;
-                }
-            }
-        }
-        if (p.segment == SegmentKind::line && x.segment == SegmentKind::line) {
-            set_line(p);
-        } else {
-            p.segment = SegmentKind::cubic;
-            p.handle_out = in.p1;
-            p.handle_in = out.p2;
-        }
-    } else if (prev) {
-        set_line(nodes[*prev]); // the last node of an open path: its predecessor becomes last
-    }
-    nodes.erase(nodes.begin() + static_cast<std::ptrdiff_t>(ref->index));
+    remove_node(*piece, *ref);
     return std::nullopt;
 }
 
@@ -778,8 +794,236 @@ std::optional<Message> delete_hole(Call& c) {
     return delete_from_piece<Hole, &Piece::holes>(c, "hole");
 }
 
-// --- background layers -----------------------------------------------------------------------
+// --- darts and symmetry ----------------------------------------------------------------------
 
+std::optional<Message> add_dart(Call& c) {
+    // A dart of `width` (measured along the edge) centred at `fraction`, its point at `apex`
+    // (FR-PAT-04). The legs run from the edge to the apex in straight lines.
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const auto it = find_by_id(p->outline, c.id("edge"));
+    if (it == p->outline.end()) {
+        return c.fail("command.error.not_found", "edge");
+    }
+    const Uuid edge = it->id;
+    if (dart_edge(*p, edge)) {
+        return c.fail("command.error.dart", "edge");
+    }
+    if (is_fold(*p, edge)) {
+        return c.fail("command.error.fold", "edge");
+    }
+    const NodeRef ref{&p->outline, static_cast<std::size_t>(it - p->outline.begin()), true, true};
+    const double total = length(segment_curve(ref.node(), p->outline[ref.next()]));
+    const double f = c.number("fraction");
+    const double half = 0.5 * c.number("width") / total;
+    const double fa = f - half;
+    const double fb = f + half;
+    if (!(fa > 0.0 && fb < 1.0)) {
+        return c.fail("command.error.bad_value", "width"); // the dart must fit on the edge
+    }
+    if (std::any_of(p->notches.begin(), p->notches.end(), [&](const Notch& n) {
+            return n.edge == edge && n.fraction >= fa && n.fraction <= fb;
+        })) {
+        return c.fail("command.error.bad_value", "fraction"); // a notch inside the dart opening
+    }
+    const std::vector<Uuid> ids = c.ids("node_ids");
+    split_segment(*p, ref, fb, ids[2]);      // leg_b
+    split_segment(*p, ref, fa / fb, ids[0]); // leg_a, on the first part [0, fb]
+    Node& leg_a = p->outline[ref.index + 1];
+    set_line(leg_a);
+    Node apex;
+    apex.id = ids[1];
+    apex.position = c.point("apex");
+    apex.seam_allowance = leg_a.seam_allowance;
+    p->outline.insert(p->outline.begin() + static_cast<std::ptrdiff_t>(ref.index + 2), apex);
+    p->darts.push_back(Dart{c.id("id"), ids[0], ids[1], ids[2]});
+    return std::nullopt;
+}
+
+std::optional<Message> delete_dart(Call& c) {
+    // Removes the dart's point and its second leg node, closing the opening into one edge.
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const auto it = find_by_id(p->darts, c.id("dart"));
+    if (it == p->darts.end()) {
+        return c.fail("command.error.not_found", "dart");
+    }
+    const Dart dart = *it;
+    if (is_fold(*p, dart.leg_b)) {
+        return c.fail("command.error.fold", "dart");
+    }
+    p->darts.erase(it);
+    for (const Uuid& id : {dart.apex, dart.leg_b}) {
+        if (in_dart(*p, id)) {
+            return c.fail("command.error.dart", "dart"); // shared with another dart
+        }
+        if (const std::optional<NodeRef> ref = find_node(*p, id)) {
+            remove_node(*p, *ref);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> mirror_piece(Call& c) {
+    // A mirror image of the piece in the axis line, optionally linked so that editing either
+    // piece changes the other (FR-PAT-05).
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const Vec2 a = c.point("axis_start");
+    const Vec2 b = c.point("axis_end");
+    if (a == b) {
+        return c.fail("command.error.bad_value", "axis_end");
+    }
+    const Uuid mask = xor_uuid(p->id, c.id("id"));
+    if (uuid_mask(mask) != mask) {
+        return c.fail("command.error.bad_value", "id"); // not a version 4 UUID
+    }
+    const bool linked = c.boolean("linked");
+    if (linked && p->symmetry) {
+        return c.fail("command.error.bad_value", "piece"); // already one of a pair
+    }
+    Piece copy = mirrored(*p, a, b, mask);
+    copy.symmetry.reset();
+    if (linked) {
+        copy.symmetry = Symmetry{p->id, a, b};
+        p->symmetry = Symmetry{copy.id, a, b};
+    }
+    c.project.pieces.push_back(std::move(copy)); // invalidates p
+    return std::nullopt;
+}
+
+std::optional<Message> unlink_piece(Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    if (p->symmetry) {
+        if (Piece* partner = find_piece(c.project, p->symmetry->partner)) {
+            partner->symmetry.reset();
+        }
+        p->symmetry.reset();
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> unfold_piece(Call& c) {
+    // Opens a piece cut on the fold into the whole piece: the outline continues past the fold
+    // line into its mirror image, and everything on the piece is copied across (FR-PAT-05). The
+    // old fold line stays as an internal mark; notches on it become marked points.
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    if (!p->fold_edge || p->symmetry) {
+        return c.fail("command.error.bad_value", "piece");
+    }
+    const Uuid mask = uuid_mask(c.id("id"));
+    const std::vector<Node>& old = p->outline;
+    const std::size_t n = old.size();
+    const auto fold_at =
+        static_cast<std::size_t>(find_by_id(p->outline, *p->fold_edge) - p->outline.begin());
+    const std::size_t after = (fold_at + 1) % n;
+    const Vec2 a = old[fold_at].position;
+    const Vec2 b = old[after].position;
+    const auto m = [a, b](Vec2 v) { return reflect(v, a, b); };
+    const auto image = [&](const Uuid& id) {
+        return id == old[fold_at].id || id == old[after].id ? id : xor_uuid(id, mask);
+    };
+
+    // The original from the node after the fold round to the fold's start node...
+    std::vector<Node> outline;
+    for (std::size_t k = 1; k <= n; ++k) {
+        outline.push_back(old[(fold_at + k) % n]);
+    }
+    // ...whose segment now runs on round the mirror image, backwards: the image of each edge
+    // (k-1 -> k) starts at the image of node k.
+    for (std::size_t k = n; k >= 2; --k) {
+        const Node& prev = old[(fold_at + k - 1) % n]; // the edge prev -> node
+        Node& start = k == n ? outline.back() : outline.emplace_back();
+        if (k != n) {
+            const Node& node = old[(fold_at + k) % n];
+            start.id = xor_uuid(node.id, mask);
+            start.position = m(node.position);
+        }
+        start.segment = prev.segment;
+        start.seam_allowance = prev.seam_allowance;
+        start.handle_out = prev.segment == SegmentKind::cubic ? m(prev.handle_in) : Vec2{};
+        start.handle_in = prev.segment == SegmentKind::cubic ? m(prev.handle_out) : Vec2{};
+    }
+
+    Piece out = *p;
+    out.outline = std::move(outline);
+    out.fold_edge.reset();
+    out.notches.clear();
+    for (const Notch& notch : p->notches) {
+        if (notch.edge == *p->fold_edge) {
+            const Cubic cv = segment_curve(old[fold_at], old[after]);
+            out.points.push_back(
+                InternalPoint{notch.id, point_at(cv, parameter_at_fraction(cv, notch.fraction)),
+                              PointKind::mark});
+            continue;
+        }
+        out.notches.push_back(notch);
+        // The image of edge (k -> k+1) starts at the image of node k+1.
+        const auto at = find_by_id(p->outline, notch.edge);
+        const Uuid next = old[(static_cast<std::size_t>(at - p->outline.begin()) + 1) % n].id;
+        out.notches.push_back(
+            Notch{xor_uuid(notch.id, mask), image(next), 1.0 - notch.fraction, notch.kind});
+    }
+    for (const Dart& d : p->darts) {
+        out.darts.push_back(
+            Dart{xor_uuid(d.id, mask), image(d.leg_b), image(d.apex), image(d.leg_a)});
+    }
+    const Piece copy = mirrored(*p, a, b, mask);
+    out.holes.insert(out.holes.end(), copy.holes.begin(), copy.holes.end());
+    out.internals.insert(out.internals.end(), copy.internals.begin(), copy.internals.end());
+    out.points.insert(out.points.end(), copy.points.begin(), copy.points.end());
+    Path centre;
+    centre.id = xor_uuid(p->id, mask);
+    centre.nodes =
+        line_nodes({a, b}, {xor_uuid(old[fold_at].id, mask), xor_uuid(old[after].id, mask)});
+    out.internals.push_back(centre);
+    *p = std::move(out);
+    return std::nullopt;
+}
+
+// Keeps linked symmetric pairs in step after a command (FR-PAT-05): when one piece of a pair has
+// changed, its partner is rebuilt as its mirror image, keeping the partner's own name and
+// quantity. A pair whose partner was deleted is unlinked.
+void sync_symmetry(const Project& before, Project& next) {
+    std::vector<Uuid> synced;
+    for (std::size_t i = 0; i < next.pieces.size(); ++i) {
+        Piece& p = next.pieces[i];
+        if (!p.symmetry || std::find(synced.begin(), synced.end(), p.id) != synced.end()) {
+            continue;
+        }
+        Piece* q = find_piece(next, p.symmetry->partner);
+        if (q == nullptr) {
+            p.symmetry.reset();
+            continue;
+        }
+        const Piece* was = find_piece(before, p.id);
+        if (was != nullptr && *was == p) {
+            continue; // unchanged; if the partner changed, its own turn rebuilds this one
+        }
+        const Symmetry axis = *p.symmetry;
+        Piece rebuilt = mirrored(p, axis.axis_start, axis.axis_end, xor_uuid(p.id, q->id));
+        rebuilt.name = q->name;
+        rebuilt.quantity = q->quantity;
+        rebuilt.symmetry = Symmetry{p.id, axis.axis_start, axis.axis_end};
+        synced.push_back(p.id);
+        synced.push_back(q->id);
+        *q = std::move(rebuilt);
+    }
+}
+
+// --- background layers -----------------------------------------------------------------------
 std::optional<Message> add_background(Call& c) {
     Background b;
     b.id = c.id("id");
@@ -833,6 +1077,9 @@ std::optional<Message> delete_background(Call& c) {
 
 // --- the registry ----------------------------------------------------------------------------
 
+std::size_t three(const json& /*args*/) {
+    return 3;
+}
 std::size_t four(const json& /*args*/) {
     return 4;
 }
@@ -893,6 +1140,20 @@ const std::vector<Command>& registry() {
               {.name = "locked", .type = Type::boolean, .required = false},
               {.name = "visible", .type = Type::boolean, .required = false}},
              set_background},
+            {"dart.add",
+             {piece_arg(),
+              new_id(),
+              node_ids(three),
+              {.name = "edge", .type = Type::uuid},
+              {.name = "fraction",
+               .type = Type::number,
+               .minimum = 0.0,
+               .maximum = 1.0,
+               .exclusive = true},
+              positive("width"),
+              {.name = "apex", .type = Type::point}},
+             add_dart},
+            {"dart.delete", {piece_arg(), {.name = "dart", .type = Type::uuid}}, delete_dart},
             {"edge.set_length",
              {piece_arg(), {.name = "node", .type = Type::uuid}, positive("length")},
              set_edge_length},
@@ -976,6 +1237,13 @@ const std::vector<Command>& registry() {
               positive("height")},
              create_rectangle},
             {"piece.delete", {piece_arg()}, delete_piece},
+            {"piece.mirror",
+             {piece_arg(),
+              new_id(),
+              {.name = "axis_start", .type = Type::point},
+              {.name = "axis_end", .type = Type::point},
+              {.name = "linked", .type = Type::boolean}},
+             mirror_piece},
             {"piece.move", {piece_arg(), {.name = "offset", .type = Type::point}}, move_piece},
             {"piece.rotate",
              {piece_arg(),
@@ -988,6 +1256,8 @@ const std::vector<Command>& registry() {
               {.name = "quantity", .type = Type::integer, .minimum = 1.0, .maximum = 1000.0}},
              set_piece_quantity},
             {"piece.set_seam_allowance", {piece_arg(), seam_allowance()}, set_piece_seam_allowance},
+            {"piece.unfold", {piece_arg(), new_id()}, unfold_piece},
+            {"piece.unlink", {piece_arg()}, unlink_piece},
             {"point.add",
              {piece_arg(),
               new_id(),
@@ -1252,6 +1522,7 @@ std::optional<Message> Document::run(std::string_view name, std::string_view arg
     if (std::optional<Message> failed = cmd->run(call)) {
         return failed;
     }
+    sync_symmetry(project_, next);
     if (std::optional<Message> invalid = validate(next)) {
         return invalid;
     }

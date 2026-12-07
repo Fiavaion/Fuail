@@ -180,6 +180,25 @@ std::optional<Message> validate(const Project& project) {
     for (std::size_t i = 0; i < project.pieces.size(); ++i) {
         check_piece(check, project.pieces[i], "pieces[" + std::to_string(i) + "]");
     }
+    // Linked symmetric pairs name each other, share their axis, and the axis is a line.
+    for (std::size_t i = 0; i < project.pieces.size() && !check.found; ++i) {
+        const Piece& piece = project.pieces[i];
+        if (!piece.symmetry) {
+            continue;
+        }
+        const std::string at = "pieces[" + std::to_string(i) + "].symmetry";
+        const Symmetry& s = *piece.symmetry;
+        if (!finite(s.axis_start) || !finite(s.axis_end) || s.axis_start == s.axis_end) {
+            check.fail(problem("project.error.bad_value", at + ".axis"));
+            continue;
+        }
+        const Piece* partner = s.partner == piece.id ? nullptr : find_piece(project, s.partner);
+        if (partner == nullptr || !partner->symmetry || partner->symmetry->partner != piece.id ||
+            partner->symmetry->axis_start != s.axis_start ||
+            partner->symmetry->axis_end != s.axis_end) {
+            check.fail(problem("project.error.bad_reference", at + ".partner"));
+        }
+    }
     for (std::size_t i = 0; i < project.backgrounds.size(); ++i) {
         const Background& b = project.backgrounds[i];
         const std::string at = "backgrounds[" + std::to_string(i) + "]";

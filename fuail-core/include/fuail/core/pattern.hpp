@@ -113,6 +113,17 @@ struct Grainline {
     friend bool operator==(const Grainline&, const Grainline&) = default;
 };
 
+// A linked symmetric pair (FR-PAT-05): a piece kept as the mirror image of partner in the line
+// axis_start-axis_end. Both pieces of a pair carry it, naming each other, with the same axis.
+// Every identity in one piece is the other's XOR-ed with the two pieces' ids XOR-ed together.
+struct Symmetry {
+    Uuid partner;
+    Vec2 axis_start;
+    Vec2 axis_end;
+
+    friend bool operator==(const Symmetry&, const Symmetry&) = default;
+};
+
 struct Piece {
     Uuid id;
     std::string name;
@@ -125,6 +136,7 @@ struct Piece {
     std::vector<Dart> darts;
     std::optional<Grainline> grainline;
     std::optional<Uuid> fold_edge; // a straight outline edge cut on the fold
+    std::optional<Symmetry> symmetry;
 
     friend bool operator==(const Piece&, const Piece&) = default;
 };

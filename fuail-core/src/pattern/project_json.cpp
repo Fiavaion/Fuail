@@ -114,6 +114,11 @@ json piece_json(const Piece& p) {
     if (p.fold_edge) {
         j["fold_edge"] = p.fold_edge->to_string();
     }
+    if (p.symmetry) {
+        j["symmetry"] = {
+            {"partner", p.symmetry->partner.to_string()},
+            {"axis", json::array({vec(p.symmetry->axis_start), vec(p.symmetry->axis_end)})}};
+    }
     return j;
 }
 
@@ -287,7 +292,7 @@ public:
         if (!keys(j, path,
                   {"id", "name", "quantity", "outline", "holes", "internals", "points", "notches",
                    "darts"},
-                  {"grainline", "fold_edge"})) {
+                  {"grainline", "fold_edge", "symmetry"})) {
             return p;
         }
         p.id = uuid(j["id"], path + ".id");
@@ -337,6 +342,21 @@ public:
         }
         if (j.contains("fold_edge")) {
             p.fold_edge = uuid(j["fold_edge"], path + ".fold_edge");
+        }
+        if (j.contains("symmetry")) {
+            const json& s = j["symmetry"];
+            const std::string at = path + ".symmetry";
+            if (keys(s, at, {"partner", "axis"})) {
+                Symmetry sym;
+                sym.partner = uuid(s["partner"], at + ".partner");
+                if (!s["axis"].is_array() || s["axis"].size() != 2) {
+                    fail("project.error.wrong_type", at + ".axis");
+                } else {
+                    sym.axis_start = vec2(s["axis"][0], at + ".axis[0]");
+                    sym.axis_end = vec2(s["axis"][1], at + ".axis[1]");
+                }
+                p.symmetry = sym;
+            }
         }
         return p;
     }

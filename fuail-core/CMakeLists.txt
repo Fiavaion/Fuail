@@ -35,6 +35,7 @@ add_library(fuail-core STATIC
     src/io/svg_import.cpp
     src/mesh/mesher.cpp
     src/pattern/commands.cpp
+    src/pattern/construction.cpp
     src/pattern/geometry.cpp
     src/pattern/pattern.cpp
     src/pattern/project_json.cpp

@@ -63,6 +63,7 @@ are arc-length fractions in [0, 1], not Bézier parameters.
 | `darts` | array of `{id, leg_a, apex, leg_b}` | three consecutive outline nodes in outline order (FR-PAT-04) |
 | `grainline` | `{start, end}`, optional | the warp direction, from start to end; the two points differ (FR-PAT-08) |
 | `fold_edge` | UUID, optional | a straight outline edge cut on the fold |
+| `symmetry` | `{partner, axis}`, optional | a linked symmetric pair (FR-PAT-05): `partner` is the other piece's UUID, `axis` the mirror line as two distinct points. The partner names this piece back with the same axis. The partner is the mirror image of this piece, and every UUID in it is this piece's UUID XOR-ed with one mask (the two pieces' ids XOR-ed together, version and variant bits zero), so a node and its mirror can be found from each other. An edit to either piece rebuilds the other |
 
 ## Background
 
