@@ -5,6 +5,7 @@
 #include "shell.hpp"
 #include "surface.hpp"
 
+#include <fuail/core/message.hpp>
 #include <fuail/core/product.hpp>
 #include <fuail/render/gpu.hpp>
 #include <fuail/render/target.hpp>
@@ -16,6 +17,7 @@
 #include <imgui_impl_wgpu.h>
 #include <initializer_list>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -201,6 +203,12 @@ ExitCode Application::start() {
     if (!imgui_glfw_ || !imgui_wgpu_) {
         return fail(ExitCode::failed, "app.error.ui_start", {});
     }
+    if (options_.open) {
+        if (const std::optional<Message> problem = shell_.open_project(*options_.open)) {
+            std::cerr << tr_.format(*problem) << '\n';
+            return ExitCode::failed;
+        }
+    }
     return ExitCode::ok;
 }
 
@@ -246,6 +254,8 @@ void Application::apply_scale(float content_scale) const {
     ImGuiStyle style;
     ImGui::StyleColorsDark(&style);
     const auto ui_scale = static_cast<float>(options_.ui_scale);
+    // Buttons and fields at least 24 px tall at 100% (16 px text plus 4 px above and below).
+    style.FramePadding = ImVec2(6.0F, 4.0F);
     style.FontSizeBase = base_font_size;
     style.FontScaleMain = ui_scale;
     style.FontScaleDpi = content_scale;
@@ -302,7 +312,14 @@ ExitCode Application::loop() {
     int frame = 0;
     // Smoke test: the panels' dock nodes before the language switch, to compare after it.
     std::vector<ImGuiID> docks_before;
-    while (glfwWindowShouldClose(window_) == GLFW_FALSE) {
+    while (!shell_.quit_requested()) {
+        if (glfwWindowShouldClose(window_) == GLFW_TRUE) {
+            // Unsaved changes: ask first, and keep the window open meanwhile.
+            if (shell_.may_close()) {
+                break;
+            }
+            glfwSetWindowShouldClose(window_, GLFW_FALSE);
+        }
         glfwPollEvents();
         int width = 0;
         int height = 0;

@@ -1,0 +1,388 @@
+#include "properties_panel.hpp"
+
+#include <fuail/core/geometry.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cmath>
+#include <cstring>
+#include <imgui.h>
+#include <string>
+#include <utility>
+
+namespace fuail::app {
+
+namespace {
+
+using editor::Editor;
+using editor::SelectionKind;
+using editor::Tool;
+using editor::Unit;
+using pattern::Vec2;
+
+constexpr double percent = 100.0;
+constexpr int max_quantity = 1000;
+
+std::string text(const i18n::Translator& tr, const char* key) {
+    return std::string(tr.get(key));
+}
+
+// Headings and labels wrap, so long Irish text is never clipped (NFR-UX-04).
+void heading(const std::string& title) {
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", title.c_str());
+    ImGui::Separator();
+}
+
+void wrapped(const std::string& line) {
+    ImGui::TextWrapped("%s", line.c_str());
+}
+
+// A checkbox with a wrapping label beside it; clicking the label toggles it too.
+void check(const std::string& label, const char* id, bool& value) {
+    ImGui::Checkbox(id, &value);
+    ImGui::SameLine();
+    wrapped(label);
+    if (ImGui::IsItemClicked()) {
+        value = !value;
+    }
+}
+
+// "Label (unit)".
+std::string with_unit(const i18n::Translator& tr, const char* key, Unit unit) {
+    return tr.format("app.prop.with_unit",
+                     {{"label", tr.get(key)}, {"unit", tr.get(editor::unit_symbol_key(unit))}});
+}
+
+// A number field under its label, full width. Returns true, with the value in `out`, when the
+// user has finished typing a new value.
+bool number_field(const char* id, const std::string& label, double value, int decimals,
+                  double& out) {
+    wrapped(label);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const std::string format = "%." + std::to_string(decimals) + "f";
+    ImGui::InputDouble(id, &value, 0.0, 0.0, format.c_str());
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        out = value;
+        return true;
+    }
+    return false;
+}
+
+// A length field shown in the display unit; `out` is millimetres.
+bool length_field(const char* id, const i18n::Translator& tr, const char* key, double mm, Unit unit,
+                  double& out) {
+    double typed = 0.0;
+    if (number_field(id, with_unit(tr, key, unit), editor::to_unit(mm, unit),
+                     editor::unit_decimals(unit), typed)) {
+        out = editor::from_unit(typed, unit);
+        return true;
+    }
+    return false;
+}
+
+bool position_fields(const i18n::Translator& tr, Vec2 position, Unit unit, Vec2& out) {
+    double x = 0.0;
+    double y = 0.0;
+    if (length_field("###x", tr, "app.prop.x", position.x, unit, x)) {
+        out = {x, position.y};
+        return true;
+    }
+    if (length_field("###y", tr, "app.prop.y", position.y, unit, y)) {
+        out = {position.x, y};
+        return true;
+    }
+    return false;
+}
+
+bool button(const i18n::Translator& tr, const char* key, const char* id) {
+    return ImGui::Button((text(tr, key) + id).c_str());
+}
+
+// Radio buttons for an enum, one per line.
+template <typename E, std::size_t N>
+void choice(const std::array<std::pair<E, const char*>, N>& items, E& value,
+            const i18n::Translator& tr) {
+    for (const auto& [option, key] : items) {
+        ImGui::PushID(key);
+        if (ImGui::RadioButton("###radio", value == option)) {
+            value = option;
+        }
+        ImGui::SameLine();
+        wrapped(text(tr, key));
+        if (ImGui::IsItemClicked()) {
+            value = option;
+        }
+        ImGui::PopID();
+    }
+}
+
+} // namespace
+
+void PropertiesPanel::draw(Editor& editor, const i18n::Translator& tr) {
+    if (editor.selected_piece() == nullptr) {
+        ImGui::TextWrapped("%s", text(tr, "app.prop.nothing").c_str());
+    } else {
+        piece(editor, tr);
+        item(editor, tr);
+    }
+    tool(editor, tr);
+}
+
+void PropertiesPanel::piece(Editor& editor, const i18n::Translator& tr) {
+    const pattern::Piece& p = *editor.selected_piece();
+    heading(text(tr, "app.prop.piece"));
+    ImGui::PushID("piece");
+
+    if (!name_editing_) {
+        const std::size_t n = std::min(p.name.size(), name_.size() - 1);
+        std::memcpy(name_.data(), p.name.data(), n);
+        name_.at(n) = '\0';
+    }
+    wrapped(text(tr, "app.prop.name"));
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("###name", name_.data(), name_.size());
+    name_editing_ = ImGui::IsItemActive();
+    if (ImGui::IsItemDeactivatedAfterEdit() && name_.front() != '\0') {
+        editor.set_piece_name(name_.data());
+    }
+
+    wrapped(text(tr, "app.prop.quantity"));
+    int quantity = p.quantity;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputInt("###quantity", &quantity, 0, 0);
+    if (ImGui::IsItemDeactivatedAfterEdit() && quantity != p.quantity) {
+        editor.set_piece_quantity(std::clamp(quantity, 1, max_quantity));
+    }
+
+    double mm = 0.0;
+    if (length_field("###seam_allowance", tr, "app.prop.piece_seam_allowance",
+                     p.outline.front().seam_allowance, editor.unit, mm)) {
+        editor.set_piece_seam_allowance(mm);
+    }
+
+    if (p.grainline) {
+        if (button(tr, "app.prop.remove_grainline", "###grainline")) {
+            editor.clear_grainline();
+        }
+    } else {
+        ImGui::TextWrapped("%s", text(tr, "app.prop.no_grainline").c_str());
+    }
+    if (p.fold_edge) {
+        ImGui::TextWrapped("%s", text(tr, "app.prop.on_fold").c_str());
+        if (button(tr, "app.edit.unfold", "###unfold")) {
+            editor.unfold();
+        }
+        if (button(tr, "app.prop.remove_fold", "###fold")) {
+            editor.clear_fold();
+        }
+    }
+    if (p.symmetry) {
+        const pattern::Piece* partner = pattern::find_piece(editor.project(), p.symmetry->partner);
+        ImGui::TextWrapped(
+            "%s", tr.format("app.prop.linked", {{"name", partner != nullptr ? partner->name : ""}})
+                      .c_str());
+        if (button(tr, "app.prop.unlink", "###unlink")) {
+            editor.unlink();
+        }
+    }
+    if (editor.selection().kind == SelectionKind::piece &&
+        button(tr, "app.prop.delete_piece", "###delete")) {
+        editor.delete_selection();
+    }
+    ImGui::PopID();
+}
+
+void PropertiesPanel::item(Editor& editor, const i18n::Translator& tr) {
+    const pattern::Piece& p = *editor.selected_piece();
+    const editor::Selection& s = editor.selection();
+    ImGui::PushID("item");
+
+    if (const std::optional<Uuid> edge = editor.selected_edge()) {
+        heading(text(tr, "app.prop.edge"));
+        for (std::size_t i = 0; i < p.outline.size(); ++i) {
+            if (p.outline[i].id != *edge) {
+                continue;
+            }
+            const pattern::Node& n = p.outline[i];
+            double mm = 0.0;
+            if (length_field("###length", tr, "app.prop.length",
+                             pattern::length(pattern::loop_segment(p.outline, i)), editor.unit,
+                             mm) &&
+                mm > 0.0) {
+                editor.set_edge_length(mm);
+            }
+            if (length_field("###edge_sa", tr, "app.prop.seam_allowance", n.seam_allowance,
+                             editor.unit, mm)) {
+                editor.set_edge_seam_allowance(mm);
+            }
+            const bool curved = n.segment == pattern::SegmentKind::cubic;
+            wrapped(text(tr, curved ? "app.prop.curved" : "app.prop.straight"));
+            if (button(tr, curved ? "app.prop.make_straight" : "app.prop.make_curved",
+                       "###toggle")) {
+                editor.toggle_curve();
+            }
+        }
+    }
+
+    switch (s.kind) {
+    case SelectionKind::none:
+    case SelectionKind::piece:
+    case SelectionKind::edge:
+        break;
+    case SelectionKind::node:
+        if (const pattern::Node* n = editor::find_any_node(p, s.item)) {
+            heading(text(tr, "app.prop.node"));
+            Vec2 moved;
+            if (position_fields(tr, n->position, editor.unit, moved)) {
+                editor.set_node_position(moved);
+            }
+            if (const pattern::Dart* d = editor.selected_dart()) {
+                heading(text(tr, "app.tool.dart"));
+                const pattern::Node* a = pattern::find_outline_node(p, d->leg_a);
+                const pattern::Node* b = pattern::find_outline_node(p, d->leg_b);
+                if (a != nullptr && b != nullptr) {
+                    const double width =
+                        std::hypot(a->position.x - b->position.x, a->position.y - b->position.y);
+                    wrapped(tr.format("app.prop.dart_width",
+                                      {{"width", editor::format_length(width, editor.unit)},
+                                       {"unit", tr.get(editor::unit_symbol_key(editor.unit))}}));
+                }
+                if (button(tr, "app.prop.remove_dart", "###delete")) {
+                    editor.delete_selection();
+                }
+            } else if (button(tr, "app.prop.delete_point", "###delete")) {
+                editor.delete_selection();
+            }
+        }
+        break;
+    case SelectionKind::notch:
+        for (const pattern::Notch& n : p.notches) {
+            if (n.id != s.item) {
+                continue;
+            }
+            heading(text(tr, "app.tool.notch"));
+            double value = 0.0;
+            if (number_field("###fraction", text(tr, "app.prop.notch_position"),
+                             n.fraction * percent, 1, value)) {
+                editor.set_notch_fraction(std::clamp(value / percent, 0.0, 1.0));
+            }
+            if (button(tr, "app.prop.delete", "###delete")) {
+                editor.delete_selection();
+            }
+        }
+        break;
+    case SelectionKind::point:
+        for (const pattern::InternalPoint& point : p.points) {
+            if (point.id != s.item) {
+                continue;
+            }
+            heading(text(tr, "app.tool.internal_point"));
+            Vec2 moved;
+            if (position_fields(tr, point.position, editor.unit, moved)) {
+                editor.set_point_position(moved);
+            }
+            if (button(tr, "app.prop.delete", "###delete")) {
+                editor.delete_selection();
+            }
+        }
+        break;
+    case SelectionKind::internal:
+    case SelectionKind::hole:
+        heading(
+            text(tr, s.kind == SelectionKind::hole ? "app.tool.hole" : "app.tool.internal_line"));
+        if (button(tr, "app.prop.delete", "###delete")) {
+            editor.delete_selection();
+        }
+        break;
+    }
+    ImGui::PopID();
+}
+
+void PropertiesPanel::tool(Editor& editor, const i18n::Translator& tr) {
+    ImGui::PushID("tool");
+    for (const editor::ToolInfo& t : editor::tools()) {
+        if (t.tool == editor.tool()) {
+            heading(tr.format("app.prop.tool", {{"tool", tr.get(t.name_key)}}));
+        }
+    }
+    editor::ToolOptions& o = editor.options();
+    double value = 0.0;
+    switch (editor.tool()) {
+    case Tool::rectangle:
+        if (length_field("###width", tr, "app.prop.width", o.rectangle_width, editor.unit, value) &&
+            value > 0.0) {
+            o.rectangle_width = value;
+        }
+        if (length_field("###height", tr, "app.prop.height", o.rectangle_height, editor.unit,
+                         value) &&
+            value > 0.0) {
+            o.rectangle_height = value;
+        }
+        break;
+    case Tool::circle:
+        if (length_field("###radius", tr, "app.prop.radius", o.circle_radius, editor.unit, value) &&
+            value > 0.0) {
+            o.circle_radius = value;
+        }
+        break;
+    case Tool::dart:
+        if (length_field("###dart_width", tr, "app.prop.width", o.dart_width, editor.unit, value) &&
+            value > 0.0) {
+            o.dart_width = value;
+        }
+        break;
+    case Tool::notch:
+        wrapped(text(tr, "app.prop.notch_shape"));
+        choice(std::array{std::pair{pattern::NotchKind::slit, "app.notch.slit"},
+                          std::pair{pattern::NotchKind::v, "app.notch.v"}},
+               o.notch_kind, tr);
+        break;
+    case Tool::internal_line:
+        wrapped(text(tr, "app.prop.line_kind"));
+        choice(std::array{std::pair{pattern::PathKind::mark, "app.line.mark"},
+                          std::pair{pattern::PathKind::fold, "app.line.fold"},
+                          std::pair{pattern::PathKind::pleat, "app.line.pleat"},
+                          std::pair{pattern::PathKind::placement, "app.line.placement"},
+                          std::pair{pattern::PathKind::region, "app.line.region"}},
+               o.line_kind, tr);
+        break;
+    case Tool::internal_point:
+        wrapped(text(tr, "app.prop.point_kind"));
+        choice(std::array{std::pair{pattern::PointKind::drill, "app.point.drill"},
+                          std::pair{pattern::PointKind::mark, "app.point.mark"}},
+               o.point_kind, tr);
+        break;
+    case Tool::mirror:
+        check(text(tr, "app.prop.mirror_linked"), "###linked", o.mirror_linked);
+        break;
+    case Tool::select:
+    case Tool::polygon:
+    case Tool::add_point:
+    case Tool::grainline:
+    case Tool::hole:
+    case Tool::fold:
+    case Tool::tape:
+        break;
+    }
+
+    heading(text(tr, "app.view.snap"));
+    editor::SnapOptions& snap = editor.snapping();
+    check(text(tr, "app.snap.points"), "###points", snap.points);
+    check(text(tr, "app.snap.edges"), "###edges", snap.edges);
+    check(text(tr, "app.snap.grid"), "###grid", snap.grid);
+    check(text(tr, "app.snap.angle"), "###angle", snap.angle);
+    if (length_field("###grid_size", tr, "app.prop.grid_size", snap.grid_mm, editor.unit, value) &&
+        value > 0.0) {
+        snap.grid_mm = value;
+    }
+
+    heading(text(tr, "app.view.units"));
+    choice(std::array{std::pair{Unit::mm, "app.units.mm"}, std::pair{Unit::cm, "app.units.cm"},
+                      std::pair{Unit::inch, "app.units.inch"}},
+           editor.unit, tr);
+    ImGui::PopID();
+}
+
+} // namespace fuail::app

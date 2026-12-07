@@ -46,6 +46,8 @@ fuail_first_party_options(fuail-editor)
 add_executable(fuail-app
     src/main.cpp
     src/application.cpp
+    src/pattern_canvas.cpp
+    src/properties_panel.cpp
     src/shell.cpp
     src/screenshot.cpp
     src/surface.cpp
