@@ -518,12 +518,19 @@ TEST_CASE("NFR-QUAL-05: 10,000 mutated SVG files never crash the importer") {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"612pt\" height=\"792pt\" viewBox=\"0 0 "
         "612 792\"><g transform=\"matrix(1 0 0 1 36 36)\"><path d=\"M0,0c1.5.5,3-2,4,4s5,5,6,6t1 "
         "1z\"/><polyline points=\"1,1 2,2 3,1\"/></g></svg>"};
+    // In name order: directory order differs between file systems, and the mutated cases
+    // must be the same on every platform.
     const std::filesystem::path dir = FUAIL_SVG_CORPUS_DIR;
     std::error_code ec;
+    std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
         if (entry.path().extension() == ".svg") {
-            seeds.push_back(read_file(entry.path()));
+            files.push_back(entry.path());
         }
+    }
+    std::sort(files.begin(), files.end());
+    for (const std::filesystem::path& file : files) {
+        seeds.push_back(read_file(file));
     }
     {
         UuidSource ids(5);
@@ -551,7 +558,9 @@ TEST_CASE("NFR-QUAL-05: 10,000 mutated SVG files never crash the importer") {
                 import_svg(export_svg(Project{read->pieces, {}}), again_ids, again_error);
             CHECK_MESSAGE(again.has_value(), "case ", i, ": ", again_error.key);
             if (again) {
-                CHECK(again->pieces.size() == read->pieces.size());
+                CHECK_MESSAGE(again->pieces.size() == read->pieces.size(), "case ", i, ": ",
+                              read->pieces.size(), " pieces, ", again->pieces.size(),
+                              " after export");
             }
         } else {
             CHECK_FALSE(error.key.empty());

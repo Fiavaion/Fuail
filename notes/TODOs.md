@@ -23,6 +23,9 @@ M1 (pattern workspace; PR #12):
       only; the PRD suggests CLO trial exports, which need a CLO account (owner). The
       Illustrator and Affinity SVGs are hand-written stand-ins until real exports exist
 - [ ] M1 gate on macOS: the full suite in CI from the merged commit (D19)
+- [ ] macOS fuzz: once in CI (run 47944271665) an accepted mutated SVG gave a different piece
+      count after export and re-import. Not reproduced in 300,000 Windows cases; the test now
+      fuzzes the same cases on every OS and names the case, so the next failure can be replayed
 - [ ] `dart.set_width` command, so the Properties panel can edit a dart's width (it shows it)
 - [ ] Move Bézier handles from the keyboard (NFR-UX-03); line/curve toggle and point fields work
 - [ ] Edge-length labels can sit across nearby lines at 200% and small zoom
