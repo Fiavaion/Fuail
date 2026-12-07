@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <fast_float/fast_float.h>
 #include <limits>
 #include <numbers>
 #include <set>
@@ -292,7 +293,7 @@ public:
             s.remove_prefix(1);
         }
         double v = 0.0;
-        const auto [stop, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+        const auto [stop, ec] = fast_float::from_chars(s.data(), s.data() + s.size(), v);
         if (ec != std::errc{} || stop != s.data() + s.size() || !std::isfinite(v)) {
             fail(p);
             return 0.0;
@@ -1105,7 +1106,11 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
             if (!on_edge && first != last) {
                 ctx.warn("dxf.warning.mirror_not_edge", "piece", name);
                 Path fold{ids.next(), PathKind::fold, false, {}};
-                fold.nodes = with_ids({Node{{}, first}, Node{{}, last}}, ids);
+                Node a;
+                a.position = first;
+                Node b;
+                b.position = last;
+                fold.nodes = with_ids({a, b}, ids);
                 piece.internals.push_back(std::move(fold));
             }
         } else if (s.layer == "8" || s.layer == "5" || s.layer == "9" || s.layer == "10" ||

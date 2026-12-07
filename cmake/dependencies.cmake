@@ -20,6 +20,14 @@ FetchContent_Declare(pugixml
     URL_HASH SHA256=4cee1ca4aad395170f4c7a07824f3bdd41f28316c6e1e1090a1425b278ec0b4b
     SYSTEM)
 
+# fast_float: locale-independent from_chars for doubles (SVG and DXF numbers). Apple's libc++
+# has no floating-point std::from_chars. Header-only; used under its MIT licence.
+set(FASTFLOAT_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(fast_float
+    URL https://github.com/fastfloat/fast_float/archive/refs/tags/v8.4.0.tar.gz
+    URL_HASH SHA256=0bf4277827259720028bbef6c11d400f07482608bea5952b289baaef6af141a4
+    SYSTEM)
+
 FetchContent_Declare(doctest
     URL https://github.com/doctest/doctest/archive/refs/tags/v2.4.12.tar.gz
     URL_HASH SHA256=73381c7aa4dee704bd935609668cf41880ea7f19fa0504a200e13b74999c2d70
@@ -89,7 +97,7 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 # Linux builds only for the lint job (D19 targets Windows and macOS); X11 alone is enough there.
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(nlohmann_json miniz pugixml doctest Dawn glfw imgui stb noto_sans CDT)
+FetchContent_MakeAvailable(nlohmann_json miniz pugixml fast_float doctest Dawn glfw imgui stb noto_sans CDT)
 
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)

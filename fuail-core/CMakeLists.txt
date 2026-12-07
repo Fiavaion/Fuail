@@ -1,4 +1,4 @@
-# fuail-core: headless library. Links nothing but nlohmann_json, miniz, pugixml and CDT (D2,
+# fuail-core: headless library. Links nothing but nlohmann_json, miniz, pugixml, fast_float and CDT (D2,
 # NFR-ENG-02).
 set(generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
@@ -47,5 +47,6 @@ add_library(fuail::core ALIAS fuail-core)
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
     PRIVATE src/i18n)
-target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static CDT::CDT)
+target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
+    FastFloat::fast_float CDT::CDT)
 fuail_first_party_options(fuail-core)

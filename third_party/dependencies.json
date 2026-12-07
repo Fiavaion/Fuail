@@ -32,6 +32,16 @@
       "modified": false
     },
     {
+      "name": "fast_float",
+      "version": "8.4.0",
+      "source": "https://github.com/fastfloat/fast_float",
+      "license": "MIT",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "header-only",
+      "modified": false
+    },
+    {
       "name": "doctest",
       "version": "2.4.12",
       "source": "https://github.com/doctest/doctest",

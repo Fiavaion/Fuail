@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <fast_float/fast_float.h>
 #include <limits>
 #include <numbers>
 #include <pugixml.hpp>
@@ -154,7 +155,7 @@ public:
         double value = 0.0;
         const char* begin = s_.data() + first;
         const char* end = s_.data() + j;
-        const auto result = std::from_chars(begin, end, value);
+        const auto result = fast_float::from_chars(begin, end, value);
         if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(value)) {
             return std::nullopt;
         }
