@@ -55,6 +55,16 @@ if(NOT first STREQUAL second)
     message(FATAL_ERROR "saving the same project twice gave different bytes")
 endif()
 
+# Meshing from the command line (FR-SIM-01): a 250 x 420 mm rectangle at 10 mm is about
+# 105000 / 43.3 = 2425 equilateral triangles.
+cli(0 mesh "${WORK}/two.fuail")
+if(NOT out MATCHES "Front: [0-9]+ vertices, 2[34][0-9][0-9] triangles"
+   OR NOT out MATCHES "Sleeve head: [0-9]+ vertices")
+    message(FATAL_ERROR "unexpected mesh output:\n${out}")
+endif()
+cli(1 mesh "${WORK}/two.fuail" --distance 2)
+cli(2 info "${WORK}/two.fuail" --distance 5)
+
 # An existing project is never replaced by accident: `new` and `run --out` refuse it unless
 # --force is given, except when the output is the input being edited.
 cli(1 new "${WORK}/two.fuail")

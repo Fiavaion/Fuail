@@ -5,20 +5,24 @@
 #include <fuail/core/container.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/mesh.hpp>
 #include <fuail/core/product.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <new>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -52,6 +56,7 @@ struct Options {
     std::vector<std::string_view> words; // the command and its positional arguments
     std::optional<std::string_view> in;
     std::optional<std::string_view> out;
+    std::optional<std::string_view> distance;
 };
 
 void print_help(const Translator& tr, std::string_view program) {
@@ -67,8 +72,10 @@ void print_help(const Translator& tr, std::string_view program) {
     row("commands", "cli.command.commands");
     row("new " + project, "cli.command.new");
     row("info " + project, "cli.command.info");
+    row("mesh " + project + " [--distance <mm>]", "cli.command.mesh");
     row("run " + script + " --out " + project + " [--in " + project + "]", "cli.command.run");
     std::cout << '\n' << tr.get("cli.options") << '\n';
+    row("--distance <mm>", "cli.option.distance");
     row("--force", "cli.option.force");
     row("--help", "cli.option.help");
     row("--version", "cli.option.version");
@@ -241,6 +248,52 @@ public:
         return 0;
     }
 
+    // Meshes every piece (FR-SIM-01) and reports each mesh's size and triangle quality.
+    int mesh(const std::string& path, double distance) const {
+        int status = 0;
+        const std::optional<pattern::ProjectFile> file = open(path, status);
+        if (!file) {
+            return status;
+        }
+        fuail::mesh::MeshSettings settings;
+        settings.particle_distance_mm = distance;
+        Message error;
+        const auto meshes = fuail::mesh::mesh_project(file->project, settings, {}, error);
+        if (!meshes) {
+            return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+        }
+        std::cout << tr_.format("cli.mesh.project", {{"path", path}, {"distance", fixed(distance)}})
+                  << '\n';
+        for (std::size_t i = 0; i < meshes->size(); ++i) {
+            const fuail::mesh::PieceMesh& m = (*meshes)[i];
+            const std::string& name = file->project.pieces[i].name;
+            double smallest = 180.0;
+            std::size_t good = 0;
+            for (const auto& t : m.triangles) {
+                const double angle =
+                    smallest_angle(m.positions[t[0]], m.positions[t[1]], m.positions[t[2]]);
+                smallest = std::min(smallest, angle);
+                good += angle >= 25.0 ? 1U : 0U;
+            }
+            const double share = m.triangles.empty() ? 100.0
+                                                     : 100.0 * static_cast<double>(good) /
+                                                           static_cast<double>(m.triangles.size());
+            std::cout << tr_.format("cli.mesh.piece",
+                                    {{"name", name},
+                                     {"vertices", std::to_string(m.positions.size())},
+                                     {"triangles", std::to_string(m.triangles.size())},
+                                     {"angle", fixed(smallest)},
+                                     {"share", fixed(share)}})
+                      << '\n';
+            for (const Message& w : m.warnings) {
+                std::cout << tr_.format("cli.mesh.warning",
+                                        {{"name", name}, {"warning", tr_.format(w)}})
+                          << '\n';
+            }
+        }
+        return 0;
+    }
+
     int run_script(const std::string& script_path, const std::optional<std::string>& in,
                    const std::string& out, bool force) const {
         if (!may_write(out, in, force)) {
@@ -290,12 +343,39 @@ public:
 private:
     const Translator& tr_;
 
+    // The smallest interior angle of a triangle, in degrees.
+    static double smallest_angle(pattern::Vec2 a, pattern::Vec2 b, pattern::Vec2 c) {
+        const auto angle = [](pattern::Vec2 at, pattern::Vec2 p, pattern::Vec2 q) {
+            const pattern::Vec2 u = p - at;
+            const pattern::Vec2 v = q - at;
+            return std::atan2(std::abs(pattern::cross(u, v)), pattern::dot(u, v)) * 180.0 /
+                   std::numbers::pi;
+        };
+        return std::min({angle(a, b, c), angle(b, c, a), angle(c, a, b)});
+    }
+
     static std::string fixed(double value) {
         std::array<char, 64> buffer{};
         std::snprintf(buffer.data(), buffer.size(), "%.1f", value);
         return buffer.data();
     }
 };
+
+// The --distance value, 10 mm when absent; nullopt when it is not a number in the mesher's range.
+std::optional<double> parse_distance(std::optional<std::string_view> text) {
+    if (!text) {
+        return 10.0;
+    }
+    const std::string s(*text);
+    char* end = nullptr;
+    const double value = std::strtod(s.c_str(), &end);
+    if (s.empty() || end != s.c_str() + s.size() ||
+        !(value >= fuail::mesh::min_particle_distance_mm &&
+          value <= fuail::mesh::max_particle_distance_mm)) {
+        return std::nullopt;
+    }
+    return value;
+}
 
 int run(Translator& tr, const std::vector<std::string>& argv) {
     const std::vector<std::string_view> args(argv.begin(), argv.end());
@@ -309,7 +389,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     };
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
-        const bool takes_value = arg == "--lang" || arg == "--in" || arg == "--out";
+        const bool takes_value =
+            arg == "--lang" || arg == "--in" || arg == "--out" || arg == "--distance";
         if (takes_value && i + 1 == args.size()) {
             fail({"cli.error.missing_value", "option", arg});
         } else if (arg == "--help") {
@@ -329,6 +410,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.in = args[++i];
         } else if (arg == "--out") {
             options.out = args[++i];
+        } else if (arg == "--distance") {
+            options.distance = args[++i];
         } else if (arg.starts_with("--")) {
             fail({"cli.error.unknown_option", "option", arg});
         } else {
@@ -339,8 +422,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     // Each command and the number of positional arguments it takes.
     const std::string_view command = options.words.empty() ? "" : options.words[0];
     const std::size_t positional = options.words.empty() ? 0 : options.words.size() - 1;
-    const bool known =
-        command == "commands" || command == "new" || command == "info" || command == "run";
+    const bool known = command == "commands" || command == "new" || command == "info" ||
+                       command == "mesh" || command == "run";
     if (!error && !options.help && !options.version) {
         if (command.empty()) {
             options.help = true;
@@ -349,7 +432,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         } else if (positional != (command == "commands" ? 0U : 1U) ||
                    (command == "run") != options.out.has_value() ||
                    (command != "run" && options.in.has_value()) ||
-                   (command != "run" && command != "new" && options.force)) {
+                   (command != "run" && command != "new" && options.force) ||
+                   (command != "mesh" && options.distance.has_value())) {
             fail({"cli.error.arguments", "command", command});
         }
     }
@@ -378,11 +462,22 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     if (command == "info") {
         return cli.info(target);
     }
+    if (command == "mesh") {
+        const std::optional<double> distance = parse_distance(options.distance);
+        if (!distance) {
+            return cli.fail(
+                "cli.error.distance",
+                {{"min", std::to_string(static_cast<int>(fuail::mesh::min_particle_distance_mm))},
+                 {"max", std::to_string(static_cast<int>(fuail::mesh::max_particle_distance_mm))}});
+        }
+        return cli.mesh(target, *distance);
+    }
     std::optional<std::string> in;
     if (options.in) {
         in = std::string(*options.in);
     }
-    return cli.run_script(target, in, std::string(*options.out), options.force);
+    // run always has --out: checked with the other arguments above.
+    return cli.run_script(target, in, std::string(options.out.value_or("")), options.force);
 }
 
 // The arguments after the program name, as UTF-8. Windows passes argv in the ANSI code page, so
