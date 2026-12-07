@@ -63,7 +63,8 @@ std::optional<Uuid> Uuid::parse(std::string_view text) {
         if (high < 0) {
             high = value;
         } else {
-            id.bytes[byte++] = static_cast<std::uint8_t>((high << 4) | value);
+            id.bytes[byte++] = static_cast<std::uint8_t>((static_cast<unsigned>(high) << 4U) |
+                                                         static_cast<unsigned>(value));
             high = -1;
         }
     }
@@ -74,11 +75,18 @@ bool Uuid::is_nil() const {
     return std::all_of(bytes.begin(), bytes.end(), [](std::uint8_t b) { return b == 0; });
 }
 
-UuidSource::UuidSource() {
+namespace {
+
+std::mt19937_64 random_engine() {
     std::random_device device;
     std::seed_seq seed{device(), device(), device(), device(),
                        device(), device(), device(), device()};
-    engine_.seed(seed);
+    return std::mt19937_64(seed);
+}
+
+} // namespace
+
+UuidSource::UuidSource() : engine_(random_engine()) {
 }
 
 Uuid UuidSource::next() {
