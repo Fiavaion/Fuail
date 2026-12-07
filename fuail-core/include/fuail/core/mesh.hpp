@@ -41,6 +41,7 @@ struct PieceMesh {
     std::vector<pattern::Vec2> positions;                // pattern space, mm
     std::vector<std::array<std::uint32_t, 3>> triangles; // anticlockwise
     std::vector<BoundaryVertex> boundary;                // outline loop, then each hole loop
+    std::vector<Message> warnings; // problems that did not stop meshing, as string-table keys
 };
 
 // Forces the number of mesh segments along one outline or hole edge, so two edges that will
@@ -61,10 +62,13 @@ struct EdgeCount {
                                          double particle_distance_mm);
 
 // Meshes every piece of a valid project, in project order. Boundary vertices sit at equal arc
-// length along each edge; internal lines (all kinds; regions closed) become conforming edges;
-// internal points become vertices; holes stay empty. Interior vertices start on an equilateral
-// lattice aligned to the grainline and are smoothed. Same input, same output, byte for byte.
-// On failure returns nullopt and sets `error` to a string-table key with its values (D17).
+// length along each edge, and every closed loop gets at least three; internal lines (all kinds;
+// regions closed) become conforming edges, and where one meets or ends within 0.3 h of an
+// outline or hole edge, a boundary vertex is inserted there (spacing between such points on an
+// edge is at least 0.2 h); internal points become vertices; holes stay empty. Interior vertices
+// start on an equilateral lattice aligned to the grainline and are smoothed. Same input, same
+// output, byte for byte. On failure returns nullopt and sets `error` to a string-table key with its
+// values (D17).
 [[nodiscard]] std::optional<std::vector<PieceMesh>>
 mesh_project(const pattern::Project& project, const MeshSettings& settings,
              std::span<const EdgeCount> forced_counts, Message& error);
