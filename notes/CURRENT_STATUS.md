@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-07
 **Phase / focus:** M0 (foundations and risk spikes).
 - Spikes A, A2, B, C and D and the app shell are merged.
-- Spike A3 (fewer GPU dispatches, A2's option 4) is measured on branch `m0/spike-a3-dispatch`.
+- Spike A3 (fewer GPU dispatches, A2's option 4) is measured in PR #9 (`m0/spike-a3-dispatch`).
 - The D5 decision is back with the product owner.
 
 **Build:** green in CI on Windows (`windows-2025-vs2026`, WARP D3D12) and macOS (`macos-15`,

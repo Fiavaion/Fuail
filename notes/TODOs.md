@@ -45,7 +45,7 @@ Later:
 ## In Progress
 
 ## Ready for Review
-- [ ] Spike A3 branch `m0/spike-a3-dispatch` (PR to follow)
+- [ ] Spike A3: PR #9 (`m0/spike-a3-dispatch`)
 
 ## Done (recent, rolling)
 - [x] 2026-12-07: Spike A3 measured: Jacobi VBD, one dispatch per iteration; D5 back with
