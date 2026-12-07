@@ -1,39 +1,45 @@
 # Current Status
 
 **Last updated:** 2026-12-07
-**Phase / focus:** M0 is open only for owner and hardware items; M1 starts (owner decision
-2026-12-07: build M1 overnight, merge green slices, decide D5 after T1 timings).
-- Spikes A to A4, B, C and D and the app shell are merged or in review.
+**Phase / focus:** M1 (pattern workspace) is built and in review as PR #12 (`m1/integration`).
+M0 is open only for owner and hardware items (D5 after T1 timings).
 
-**Build:** green in CI on Windows (`windows-2025-vs2026`, WARP D3D12) and macOS (`macos-15`,
-Metal), and on the development laptop (VS 2026 Build Tools 18.12).
-**Tests:** CTest on the laptop: 26/26 product tests, plus 7/7 Spike A tests.
+**Build:** Windows green on the development laptop (clean build); CI runs Windows and macOS on
+every push to PR #12.
+**Tests:** CTest on the laptop: 132/132 (unit, CLI, app editor, GPU and GUI smoke tests).
 
-## Spike A4 in one paragraph
-Patch Gauss–Seidel VBD (colour by colour inside 256-vertex tiles, one dispatch per
-iteration) is accurate, stable and matches the CPU at A2's setting (10 × 20, ρ 0.95), but is no
-faster than plain Gauss–Seidel. Interleaved timings at 30k on the laptop: Gauss–Seidel
-57–68 ms, Jacobi 45–60 ms, patches 59–67 ms, against 16.7 ms; nearest misses 23–33 ms. The
-laptop drifts 13–36% as it warms, so only interleaved runs rank variants (LESSON-PERF-003).
-Untried lever: fewer colours (the VBD paper's cloth uses 3; our grid needs 7). Report:
-`docs/spikes/spike-a4-patch.md`.
+## M1 in one paragraph
+A pattern model with a command registry and snapshot undo (ADR 0002; the history shares
+unchanged pieces and keeps to a 512 MiB budget), construction (cut line, darts, notches,
+grainline, mirror, linked symmetric pairs, unfold, snapping), SVG and DXF-AAMA import with an
+import corpus (real exports from Inkscape, Seamly2D and Valentina, plus synthetic files, CC0),
+SVG export, a mesher (99.9% of triangles at 25° or more on the corpus at 3, 10 and 30 mm),
+the `.fuail` container, `fuail-cli` (new, info, run, mesh, import, export-svg, commands) and the
+2D pattern window (14 tools, keyboard access, Properties panel, en/ga, 100–200%).
+
+## M1 acceptance (PRD §7)
+- A1 (import accuracy): passes for the files we have, but the DXF corpus has 2 real exporters,
+  not 3. Needs CLO trial exports (an account) or the owner's agreement.
+- A2 (draw a bodice with the 2D tools; save, reload, identical): editor test drives it;
+  screenshots checked.
+- A3 (200 edits, 200 undos, byte-identical): passes.
+- A4 (meshing quality, matched seams, 20 pieces in under 1 s: 0.15 s): passes.
+- A5 (10,000 fuzzed SVG and DXF files each, no crash): passes.
 
 ## What's broken
 - There is no accepted cloth solver design yet (D5 waits for T1 timings).
 - The `ga` strings are machine-drafted and need a fluent reviewer.
 
 ## Next 3 tasks (in order)
-1. **M1 slices** (PRD §7): pattern model, SVG and DXF-AAMA import, meshing, save/load and undo,
-   CLI, SVG export.
+1. **Close M1:** green CI on PR #12 (Windows and macOS), then merge; the A1 exporter decision.
 2. **T1 and Mac timings** of the three VBD gate settings and their nearest misses, then the
    owner's D5 decision.
-3. **PRD §5.1** numbers for sign-off, then the M0 gate.
+3. **M2 prep** once D5 is decided: `ISolver`, the D6 material model and the first presets.
 
 ## Blockers
-- **D5 decision** (product owner, after T1 timings).
-- **T1 access** (lab PC, RTX 3070 Ti).
-- **Spike B ground truth** (decide by M2) and the dev-only licence notes in `THIRD_PARTY.md` §3
-  (owner).
+- **D5 decision** (product owner, after T1 timings). **T1 access** (lab PC, RTX 3070 Ti).
+- **A1 third DXF exporter** (CLO account, or owner agreement).
+- **Spike B ground truth** (decide by M2) and the dev-only licence notes in `THIRD_PARTY.md` §3.
 - **Branch protection on `main`** is not set.
 - Open PRD §10 questions: Q3, Q4a, Q6 to Q8, Q10. None block M1.
 
