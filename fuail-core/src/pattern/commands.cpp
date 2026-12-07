@@ -90,7 +90,7 @@ struct Call {
     }
 };
 
-using Run = std::optional<Message> (*)(Call&);
+using Run = std::optional<Message> (*)(const Call&);
 
 struct Command {
     const char* name;
@@ -279,7 +279,7 @@ Piece new_piece(const Call& c, std::vector<Node> outline) {
 
 // --- piece commands --------------------------------------------------------------------------
 
-std::optional<Message> create_rectangle(Call& c) {
+std::optional<Message> create_rectangle(const Call& c) {
     const Vec2 o = c.point("origin");
     const double w = c.number("width");
     const double h = c.number("height");
@@ -288,7 +288,7 @@ std::optional<Message> create_rectangle(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> create_circle(Call& c) {
+std::optional<Message> create_circle(const Call& c) {
     // Four cubic quarter arcs; the handle length 4/3 tan(pi/8) keeps the radius within 0.03%.
     const Vec2 centre = c.point("centre");
     const double r = c.number("radius");
@@ -312,7 +312,7 @@ std::optional<Message> create_circle(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> create_polygon(Call& c) {
+std::optional<Message> create_polygon(const Call& c) {
     c.project.pieces.push_back(
         new_piece(c, line_nodes(wound(c.points("points"), true), c.ids("node_ids"))));
     return std::nullopt;
@@ -322,7 +322,7 @@ Piece* piece_of(const Call& c) {
     return find_piece(c.project, c.id("piece"));
 }
 
-std::optional<Message> delete_piece(Call& c) {
+std::optional<Message> delete_piece(const Call& c) {
     const auto it = find_by_id(c.project.pieces, c.id("piece"));
     if (it == c.project.pieces.end()) {
         return c.fail("command.error.not_found", "piece");
@@ -331,7 +331,7 @@ std::optional<Message> delete_piece(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> move_piece(Call& c) {
+std::optional<Message> move_piece(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -341,7 +341,7 @@ std::optional<Message> move_piece(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> rotate_piece(Call& c) {
+std::optional<Message> rotate_piece(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -357,7 +357,7 @@ std::optional<Message> rotate_piece(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> set_piece_name(Call& c) {
+std::optional<Message> set_piece_name(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -366,7 +366,7 @@ std::optional<Message> set_piece_name(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> set_piece_quantity(Call& c) {
+std::optional<Message> set_piece_quantity(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -375,7 +375,7 @@ std::optional<Message> set_piece_quantity(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> set_piece_seam_allowance(Call& c) {
+std::optional<Message> set_piece_seam_allowance(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -391,7 +391,7 @@ std::optional<Message> set_piece_seam_allowance(Call& c) {
 // Looks up the piece and the node named by the "node" argument.
 struct Located {
     Piece* piece = nullptr;
-    std::optional<NodeRef> ref;
+    NodeRef ref;
 };
 
 std::variant<Located, Message> locate(const Call& c, const char* field) {
@@ -399,11 +399,11 @@ std::variant<Located, Message> locate(const Call& c, const char* field) {
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
     }
-    std::optional<NodeRef> ref = find_node(*p, c.id(field));
+    const std::optional<NodeRef> ref = find_node(*p, c.id(field));
     if (!ref) {
         return c.fail("command.error.not_found", field);
     }
-    return Located{p, ref};
+    return Located{p, *ref};
 }
 
 // Splits the segment that starts at `ref` at an arc-length fraction f in (0, 1), inserting a node
@@ -480,41 +480,41 @@ void remove_node(Piece& piece, const NodeRef& ref) {
     nodes.erase(nodes.begin() + static_cast<std::ptrdiff_t>(ref.index));
 }
 
-std::optional<Message> insert_node(Call& c) {
+std::optional<Message> insert_node(const Call& c) {
     auto found = locate(c, "node");
     if (auto* m = std::get_if<Message>(&found)) {
         return *m;
     }
     auto& [piece, ref] = std::get<Located>(found);
-    if (!ref->has_segment()) {
+    if (!ref.has_segment()) {
         return c.fail("command.error.bad_value", "node");
     }
-    const Uuid edge = ref->node().id;
-    if (ref->outline && dart_edge(*piece, edge)) {
+    const Uuid edge = ref.node().id;
+    if (ref.outline && dart_edge(*piece, edge)) {
         return c.fail("command.error.dart", "node");
     }
-    if (ref->outline && is_fold(*piece, edge)) {
+    if (ref.outline && is_fold(*piece, edge)) {
         return c.fail("command.error.fold", "node");
     }
-    split_segment(*piece, *ref, c.number("fraction"), c.id("id"));
+    split_segment(*piece, ref, c.number("fraction"), c.id("id"));
     return std::nullopt;
 }
 
-std::optional<Message> move_node(Call& c) {
+std::optional<Message> move_node(const Call& c) {
     auto found = locate(c, "node");
     if (auto* m = std::get_if<Message>(&found)) {
         return *m;
     }
     const auto& [piece, ref] = std::get<Located>(found);
-    Node& n = ref->node();
+    Node& n = ref.node();
     const Vec2 d = c.point("position") - n.position;
     n.position = n.position + d;
     // The handles either side of the node travel with it, so the curves keep their shape.
     if (n.segment == SegmentKind::cubic) {
         n.handle_out = n.handle_out + d;
     }
-    if (const auto prev = ref->previous()) {
-        Node& p = (*ref->nodes)[*prev];
+    if (const auto prev = ref.previous()) {
+        Node& p = (*ref.nodes)[*prev];
         if (p.segment == SegmentKind::cubic) {
             p.handle_in = p.handle_in + d;
         }
@@ -522,35 +522,35 @@ std::optional<Message> move_node(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> delete_node(Call& c) {
+std::optional<Message> delete_node(const Call& c) {
     auto found = locate(c, "node");
     if (auto* m = std::get_if<Message>(&found)) {
         return *m;
     }
     auto& [piece, ref] = std::get<Located>(found);
-    std::vector<Node>& nodes = *ref->nodes;
-    const Uuid id = ref->node().id;
-    if (ref->outline && in_dart(*piece, id)) {
+    std::vector<Node>& nodes = *ref.nodes;
+    const Uuid id = ref.node().id;
+    if (ref.outline && in_dart(*piece, id)) {
         return c.fail("command.error.dart", "node");
     }
-    const std::optional<std::size_t> prev = ref->previous();
-    if (ref->outline && (is_fold(*piece, id) || (prev && is_fold(*piece, nodes[*prev].id)))) {
+    const std::optional<std::size_t> prev = ref.previous();
+    if (ref.outline && (is_fold(*piece, id) || (prev && is_fold(*piece, nodes[*prev].id)))) {
         return c.fail("command.error.fold", "node");
     }
-    remove_node(*piece, *ref);
+    remove_node(*piece, ref);
     return std::nullopt;
 }
 
-std::optional<Message> set_segment_kind(Call& c) {
+std::optional<Message> set_segment_kind(const Call& c) {
     auto found = locate(c, "node");
     if (auto* m = std::get_if<Message>(&found)) {
         return *m;
     }
     const auto& [piece, ref] = std::get<Located>(found);
-    if (!ref->has_segment()) {
+    if (!ref.has_segment()) {
         return c.fail("command.error.bad_value", "node");
     }
-    Node& n = ref->node();
+    Node& n = ref.node();
     const SegmentKind kind = pick(segment_kinds, c.text("kind"));
     if (kind == n.segment) {
         return std::nullopt;
@@ -559,25 +559,25 @@ std::optional<Message> set_segment_kind(Call& c) {
         set_line(n);
         return std::nullopt;
     }
-    if (ref->outline && is_fold(*piece, n.id)) {
+    if (ref.outline && is_fold(*piece, n.id)) {
         return c.fail("command.error.fold", "node");
     }
     // The straight segment as a cubic, handles at thirds: the shape does not change.
-    const Cubic curve = segment_curve(n, (*ref->nodes)[ref->next()]);
+    const Cubic curve = segment_curve(n, (*ref.nodes)[ref.next()]);
     n.segment = SegmentKind::cubic;
     n.handle_out = curve.p1;
     n.handle_in = curve.p2;
     return std::nullopt;
 }
 
-std::optional<Message> set_segment_handles(Call& c) {
+std::optional<Message> set_segment_handles(const Call& c) {
     auto found = locate(c, "node");
     if (auto* m = std::get_if<Message>(&found)) {
         return *m;
     }
     const auto& [piece, ref] = std::get<Located>(found);
-    Node& n = ref->node();
-    if (!ref->has_segment() || n.segment != SegmentKind::cubic) {
+    Node& n = ref.node();
+    if (!ref.has_segment() || n.segment != SegmentKind::cubic) {
         return c.fail("command.error.not_cubic", "node");
     }
     n.handle_out = c.point("handle_out");
@@ -585,7 +585,7 @@ std::optional<Message> set_segment_handles(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> set_edge_length(Call& c) {
+std::optional<Message> set_edge_length(const Call& c) {
     // Scales the segment about its start node (FR-PAT-02 numeric entry). A similarity keeps the
     // segment's shape, so its length changes by exactly the scale factor; the end node moves and
     // the next segment follows it.
@@ -594,11 +594,11 @@ std::optional<Message> set_edge_length(Call& c) {
         return *m;
     }
     const auto& [piece, ref] = std::get<Located>(found);
-    if (!ref->has_segment()) {
+    if (!ref.has_segment()) {
         return c.fail("command.error.bad_value", "node");
     }
-    Node& n = ref->node();
-    Node& end = (*ref->nodes)[ref->next()];
+    Node& n = ref.node();
+    Node& end = (*ref.nodes)[ref.next()];
     if (&n == &end) {
         return c.fail("command.error.bad_value", "node");
     }
@@ -624,7 +624,7 @@ std::optional<Message> set_edge_length(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> set_edge_seam_allowance(Call& c) {
+std::optional<Message> set_edge_seam_allowance(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -639,7 +639,7 @@ std::optional<Message> set_edge_seam_allowance(Call& c) {
 
 // --- notches, grainline, fold ----------------------------------------------------------------
 
-std::optional<Message> add_notch(Call& c) {
+std::optional<Message> add_notch(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -652,7 +652,7 @@ std::optional<Message> add_notch(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> move_notch(Call& c) {
+std::optional<Message> move_notch(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -670,7 +670,7 @@ std::optional<Message> move_notch(Call& c) {
 }
 
 template <typename T, std::vector<T> Piece::* List>
-std::optional<Message> delete_from_piece(Call& c, const char* field) {
+std::optional<Message> delete_from_piece(const Call& c, const char* field) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -684,11 +684,11 @@ std::optional<Message> delete_from_piece(Call& c, const char* field) {
     return std::nullopt;
 }
 
-std::optional<Message> delete_notch(Call& c) {
+std::optional<Message> delete_notch(const Call& c) {
     return delete_from_piece<Notch, &Piece::notches>(c, "notch");
 }
 
-std::optional<Message> set_grainline(Call& c) {
+std::optional<Message> set_grainline(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -697,7 +697,7 @@ std::optional<Message> set_grainline(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> clear_grainline(Call& c) {
+std::optional<Message> clear_grainline(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -706,7 +706,7 @@ std::optional<Message> clear_grainline(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> set_fold(Call& c) {
+std::optional<Message> set_fold(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -722,7 +722,7 @@ std::optional<Message> set_fold(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> clear_fold(Call& c) {
+std::optional<Message> clear_fold(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -733,7 +733,7 @@ std::optional<Message> clear_fold(Call& c) {
 
 // --- internal lines, points, holes -----------------------------------------------------------
 
-std::optional<Message> add_internal(Call& c) {
+std::optional<Message> add_internal(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -748,11 +748,11 @@ std::optional<Message> add_internal(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> delete_internal(Call& c) {
+std::optional<Message> delete_internal(const Call& c) {
     return delete_from_piece<Path, &Piece::internals>(c, "internal");
 }
 
-std::optional<Message> add_point(Call& c) {
+std::optional<Message> add_point(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -762,7 +762,7 @@ std::optional<Message> add_point(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> move_point(Call& c) {
+std::optional<Message> move_point(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -775,11 +775,11 @@ std::optional<Message> move_point(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> delete_point(Call& c) {
+std::optional<Message> delete_point(const Call& c) {
     return delete_from_piece<InternalPoint, &Piece::points>(c, "point");
 }
 
-std::optional<Message> add_hole(Call& c) {
+std::optional<Message> add_hole(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -789,13 +789,13 @@ std::optional<Message> add_hole(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> delete_hole(Call& c) {
+std::optional<Message> delete_hole(const Call& c) {
     return delete_from_piece<Hole, &Piece::holes>(c, "hole");
 }
 
 // --- darts and symmetry ----------------------------------------------------------------------
 
-std::optional<Message> add_dart(Call& c) {
+std::optional<Message> add_dart(const Call& c) {
     // A dart of `width` (measured along the edge) centred at `fraction`, its point at `apex`
     // (FR-PAT-04). The legs run from the edge to the apex in straight lines.
     Piece* p = piece_of(c);
@@ -841,7 +841,7 @@ std::optional<Message> add_dart(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> delete_dart(Call& c) {
+std::optional<Message> delete_dart(const Call& c) {
     // Removes the dart's point and its second leg node, closing the opening into one edge.
     Piece* p = piece_of(c);
     if (p == nullptr) {
@@ -867,7 +867,7 @@ std::optional<Message> delete_dart(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> mirror_piece(Call& c) {
+std::optional<Message> mirror_piece(const Call& c) {
     // A mirror image of the piece in the axis line, optionally linked so that editing either
     // piece changes the other (FR-PAT-05).
     Piece* p = piece_of(c);
@@ -897,7 +897,7 @@ std::optional<Message> mirror_piece(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> unlink_piece(Call& c) {
+std::optional<Message> unlink_piece(const Call& c) {
     Piece* p = piece_of(c);
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
@@ -911,7 +911,7 @@ std::optional<Message> unlink_piece(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> unfold_piece(Call& c) {
+std::optional<Message> unfold_piece(const Call& c) {
     // Opens a piece cut on the fold into the whole piece: the outline continues past the fold
     // line into its mirror image, and everything on the piece is copied across (FR-PAT-05). The
     // old fold line stays as an internal mark; notches on it become marked points.
@@ -1023,7 +1023,7 @@ void sync_symmetry(const Project& before, Project& next) {
 }
 
 // --- background layers -----------------------------------------------------------------------
-std::optional<Message> add_background(Call& c) {
+std::optional<Message> add_background(const Call& c) {
     Background b;
     b.id = c.id("id");
     b.image = c.text("image");
@@ -1039,7 +1039,7 @@ std::optional<Message> add_background(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> set_background(Call& c) {
+std::optional<Message> set_background(const Call& c) {
     const auto it = find_by_id(c.project.backgrounds, c.id("background"));
     if (it == c.project.backgrounds.end()) {
         return c.fail("command.error.not_found", "background");
@@ -1065,7 +1065,7 @@ std::optional<Message> set_background(Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> delete_background(Call& c) {
+std::optional<Message> delete_background(const Call& c) {
     const auto it = find_by_id(c.project.backgrounds, c.id("background"));
     if (it == c.project.backgrounds.end()) {
         return c.fail("command.error.not_found", "background");
@@ -1517,7 +1517,7 @@ std::optional<Message> Document::run(std::string_view name, std::string_view arg
         return bad;
     }
     Project next = project_;
-    Call call{cmd->name, args, next};
+    const Call call{cmd->name, args, next};
     if (std::optional<Message> failed = cmd->run(call)) {
         return failed;
     }
@@ -1553,6 +1553,7 @@ bool Document::redo() {
 
 std::vector<CommandRecord> Document::history() const {
     std::vector<CommandRecord> out;
+    out.reserve(history_.size());
     for (const Entry& e : history_) {
         out.push_back(e.record);
     }

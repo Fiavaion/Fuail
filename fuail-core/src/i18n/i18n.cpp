@@ -124,6 +124,7 @@ std::string Translator::format(std::string_view key, std::initializer_list<Arg> 
 
 std::string Translator::format(const Message& message) const {
     std::vector<Arg> args;
+    args.reserve(message.args.size() + 1);
     for (const auto& [name, value] : message.args) {
         args.push_back({name, value});
     }

@@ -168,7 +168,7 @@ public:
                                    [&key](const char* k) { return key == k; });
             };
             if (!known(required) && !known(optional)) {
-                fail("project.error.unknown_field", path + "." + key);
+                fail("project.error.unknown_field", std::string(path).append(".").append(key));
                 return false;
             }
         }

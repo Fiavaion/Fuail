@@ -131,7 +131,7 @@ bool write_file(const std::string& path, const std::vector<std::uint8_t>& bytes)
     std::filesystem::path partial = target;
     partial += ".partial";
     {
-        std::ofstream out(partial, std::ios::binary | std::ios::trunc);
+        std::ofstream out(partial, std::ios::binary); // out without app truncates
         out.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));
         if (!out.flush()) {
@@ -387,7 +387,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
 
 // The arguments after the program name, as UTF-8. Windows passes argv in the ANSI code page, so
 // there they come from the UTF-16 command line instead; elsewhere argv is already UTF-8.
-std::vector<std::string> utf8_arguments(int argc, char** argv) {
+std::vector<std::string> utf8_arguments(int argc, const char* const* argv) {
     std::vector<std::string> out;
 #ifdef _WIN32
     (void)argc;
@@ -403,7 +403,7 @@ std::vector<std::string> utf8_arguments(int argc, char** argv) {
         }
         out.push_back(std::move(arg));
     }
-    LocalFree(wide);
+    LocalFree(static_cast<HLOCAL>(wide));
 #else
     for (int i = 1; i < argc; ++i) {
         out.emplace_back(argv[i]);
@@ -414,21 +414,27 @@ std::vector<std::string> utf8_arguments(int argc, char** argv) {
 
 } // namespace
 
+// NOLINTNEXTLINE(misc-const-correctness): the standard fixes main's signature.
 int main(int argc, char** argv) {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
 #endif
-    Translator tr;
-    if (!tr.error().empty()) {
-        std::cerr << tr.error();
-        return 1;
-    }
     try {
-        return run(tr, utf8_arguments(argc, argv));
-    } catch (const std::bad_alloc&) {
-        std::cerr << tr.get("cli.error.memory") << '\n';
-    } catch (const std::exception&) {
-        std::cerr << tr.get("cli.error.internal") << '\n';
+        Translator tr;
+        if (!tr.error().empty()) {
+            std::cerr << tr.error();
+            return 1;
+        }
+        try {
+            return run(tr, utf8_arguments(argc, argv));
+        } catch (const std::bad_alloc&) {
+            std::cerr << tr.get("cli.error.memory") << '\n';
+        } catch (const std::exception&) {
+            std::cerr << tr.get("cli.error.internal") << '\n';
+        }
+    } catch (...) {
+        // Not even the string tables could be loaded or printed; the exit code is all there is.
+        return 1;
     }
     return 1;
 }

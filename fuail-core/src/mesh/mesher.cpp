@@ -613,6 +613,7 @@ private:
             const auto& path = piece_.internals[i];
             const auto& samples = path_samples_[i];
             std::vector<std::uint32_t> vertices;
+            vertices.reserve(samples.size());
             for (const auto& s : samples) {
                 vertices.push_back(vertex_of(s));
             }

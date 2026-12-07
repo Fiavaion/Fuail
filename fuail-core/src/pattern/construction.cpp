@@ -132,6 +132,7 @@ std::vector<Vec2> cut_line(const Piece& piece, double tolerance) {
         return {};
     }
     std::vector<std::vector<Vec2>> parts;
+    parts.reserve(n);
     for (std::size_t i = 0; i < n; ++i) {
         parts.push_back(offset_segment(nodes[i], nodes[(i + 1) % n], tolerance));
     }
