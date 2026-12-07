@@ -267,3 +267,29 @@ TEST_CASE("NFR-UX-03: keyboard selection, nudging and drawing with the keyboard 
     REQUIRE(e.project().pieces[0].points.size() == 1);
     CHECK(e.project().pieces[0].points[0].position == Vec2{60.0, 50.0});
 }
+
+TEST_CASE("FR-PAT-04: Delete on a dart's point removes the whole dart") {
+    Editor e = make_editor();
+    press(e, 'R');
+    e.options().rectangle_width = 100.0;
+    e.options().rectangle_height = 100.0;
+    e.click({0.0, 0.0});
+    press(e, 'D');
+    e.click({50.0, 0.0});
+    e.click({50.0, 40.0});
+    REQUIRE(e.project().pieces[0].darts.size() == 1);
+    press(e, 'V');
+    e.click({50.0, 40.0});
+    REQUIRE(e.selected_dart() != nullptr);
+    REQUIRE(e.key_press(Key::del));
+    CHECK(e.project().pieces[0].darts.empty());
+    // dart.delete keeps the first leg's node on the closed edge.
+    CHECK(e.project().pieces[0].outline.size() == 5);
+}
+
+TEST_CASE("NFR-UX-03: Space clicks only once the arrow keys have placed the keyboard cursor") {
+    Editor e = make_editor();
+    press(e, 'R');
+    CHECK_FALSE(e.key_press(Key::space)); // left for panning with the mouse
+    CHECK(e.project().pieces.empty());
+}

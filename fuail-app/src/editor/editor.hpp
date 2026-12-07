@@ -169,7 +169,9 @@ public:
     [[nodiscard]] Tool tool() const { return tool_; }
     void set_tool(Tool tool);
     ToolOptions& options() { return options_; }
+    [[nodiscard]] const ToolOptions& options() const { return options_; }
     SnapOptions& snapping() { return snapping_; }
+    [[nodiscard]] const SnapOptions& snapping() const { return snapping_; }
     View& view() { return view_; }
     [[nodiscard]] const View& view() const { return view_; }
     Unit unit = Unit::mm;
@@ -195,6 +197,8 @@ public:
     [[nodiscard]] const pattern::Piece* selected_piece() const;
     // The outline edge of the selection (an edge, or an outline node's outgoing edge).
     [[nodiscard]] std::optional<Uuid> selected_edge() const;
+    // The dart whose point or leg is the selected node.
+    [[nodiscard]] const pattern::Dart* selected_dart() const;
 
     bool set_piece_name(const std::string& name);
     bool set_piece_quantity(int quantity);

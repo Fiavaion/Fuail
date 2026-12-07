@@ -36,7 +36,9 @@ constexpr double big_step = 10.0;
 constexpr double hit_flatness = 0.25;
 // A point inserted this close to either end of an edge (as a fraction) is refused.
 constexpr double edge_end_margin = 0.001;
-constexpr double fit_margin_px = 32.0;
+// Fitting leaves this many pointer radii (about three lines of text) around the pattern, for
+// edge-length labels.
+constexpr double fit_margin_radii = 4.0;
 
 constexpr std::array<ToolInfo, 14> tool_list{{
     {Tool::select, "app.tool.select", 'V'},
@@ -309,7 +311,7 @@ void Editor::fit_if_pending() {
         }
     }
     if (any) {
-        view_.fit(lo, hi, fit_margin_px);
+        view_.fit(lo, hi, fit_margin_radii * hit_radius_px_);
     }
 }
 
@@ -983,10 +985,12 @@ bool Editor::key_press(Key key, Modifiers mods, char letter) {
         }
         return false;
     case Key::space:
+        // A click at the keyboard cursor, once the arrow keys have placed it. Otherwise Space is
+        // left for panning with the mouse.
         if (!keyboard_cursor_) {
-            cursor_ = view_.to_pattern(view_.canvas_min() + 0.5 * view_.canvas_size());
+            return false;
         }
-        click(cursor_, {.shift = true, .ctrl = false}); // the keyboard cursor is already placed
+        click(cursor_, {.shift = true, .ctrl = false}); // the cursor is already on the grid
         keyboard_cursor_ = true;
         return true;
     case Key::backspace:
@@ -1147,6 +1151,19 @@ std::optional<Uuid> Editor::selected_edge() const {
     return std::nullopt;
 }
 
+const pattern::Dart* Editor::selected_dart() const {
+    const Piece* p = selected_piece();
+    if (p == nullptr || selection_.kind != SelectionKind::node) {
+        return nullptr;
+    }
+    for (const pattern::Dart& d : p->darts) {
+        if (d.apex == selection_.item || d.leg_a == selection_.item || d.leg_b == selection_.item) {
+            return &d;
+        }
+    }
+    return nullptr;
+}
+
 bool Editor::set_piece_name(const std::string& name) {
     const Piece* p = selected_piece();
     return p != nullptr &&
@@ -1233,6 +1250,11 @@ bool Editor::delete_selection() {
     case SelectionKind::piece:
         return run("piece.delete", args.dump());
     case SelectionKind::node:
+        // A dart's point or leg: deleting it removes the dart.
+        if (const pattern::Dart* d = selected_dart()) {
+            args["dart"] = d->id.to_string();
+            return run("dart.delete", args.dump());
+        }
         args["node"] = item;
         return run("node.delete", args.dump());
     case SelectionKind::notch:
