@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <new>
 #include <optional>
 #include <span>
 #include <string>
@@ -46,6 +48,7 @@ struct UsageError {
 struct Options {
     bool help = false;
     bool version = false;
+    bool force = false;
     std::vector<std::string_view> words; // the command and its positional arguments
     std::optional<std::string_view> in;
     std::optional<std::string_view> out;
@@ -59,11 +62,14 @@ void print_help(const Translator& tr, std::string_view program) {
     std::cout << tr.format("cli.description", {{"product", fuail::product::display_name}}) << "\n\n"
               << tr.format("cli.usage", {{"program", program}}) << "\n\n"
               << tr.get("cli.commands") << '\n';
+    const std::string project(tr.get("cli.arg.project"));
+    const std::string script(tr.get("cli.arg.script"));
     row("commands", "cli.command.commands");
-    row("new <project.fuail>", "cli.command.new");
-    row("info <project.fuail>", "cli.command.info");
-    row("run <script.json> --out <project.fuail> [--in <project.fuail>]", "cli.command.run");
+    row("new " + project, "cli.command.new");
+    row("info " + project, "cli.command.info");
+    row("run " + script + " --out " + project + " [--in " + project + "]", "cli.command.run");
     std::cout << '\n' << tr.get("cli.options") << '\n';
+    row("--force", "cli.option.force");
     row("--help", "cli.option.help");
     row("--version", "cli.option.version");
     std::cout << "  --lang en|ga" << std::string(22, ' ')
@@ -88,6 +94,35 @@ std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) {
         return std::nullopt;
     }
     return bytes;
+}
+
+// Scripts nested deeper than this are refused before anything walks them recursively.
+constexpr std::size_t max_script_depth = 64;
+
+// The deepest nesting of arrays and objects in JSON text, skipping strings.
+std::size_t json_depth(std::span<const std::uint8_t> text) {
+    std::size_t depth = 0;
+    std::size_t deepest = 0;
+    bool in_string = false;
+    bool escaped = false;
+    for (const std::uint8_t c : text) {
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '"') {
+                in_string = false;
+            }
+        } else if (c == '"') {
+            in_string = true;
+        } else if (c == '[' || c == '{') {
+            deepest = std::max(deepest, ++depth);
+        } else if ((c == ']' || c == '}') && depth > 0) {
+            --depth;
+        }
+    }
+    return deepest;
 }
 
 // Writes beside the target and renames over it, so a failure never leaves a half-written file.
@@ -136,10 +171,24 @@ public:
         Message error;
         std::optional<pattern::ProjectFile> file = pattern::read_container(*bytes, error);
         if (!file) {
-            std::cerr << path << ": ";
-            status = fail(error);
+            status = fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
         }
         return file;
+    }
+
+    // Refuses to replace an existing file unless --force was given or it is the input itself.
+    [[nodiscard]] bool may_write(const std::string& path, const std::optional<std::string>& in,
+                                 bool force) const {
+        std::error_code error;
+        const std::filesystem::path target = to_path(path);
+        if (force || !std::filesystem::exists(target, error)) {
+            return true;
+        }
+        if (in && std::filesystem::equivalent(to_path(*in), target, error)) {
+            return true;
+        }
+        fail("cli.error.exists", {{"path", path}});
+        return false;
     }
 
     int save(const std::string& path, const pattern::ProjectFile& file,
@@ -193,7 +242,10 @@ public:
     }
 
     int run_script(const std::string& script_path, const std::optional<std::string>& in,
-                   const std::string& out) const {
+                   const std::string& out, bool force) const {
+        if (!may_write(out, in, force)) {
+            return 1;
+        }
         pattern::ProjectFile file;
         if (in) {
             int status = 0;
@@ -206,6 +258,10 @@ public:
         const std::optional<std::vector<std::uint8_t>> text = read_file(script_path);
         if (!text) {
             return fail("cli.error.read", {{"path", script_path}});
+        }
+        if (json_depth(*text) > max_script_depth) {
+            return fail("cli.error.nesting",
+                        {{"path", script_path}, {"depth", std::to_string(max_script_depth)}});
         }
         const nlohmann::json script =
             nlohmann::json::parse(text->begin(), text->end(), nullptr, false);
@@ -241,14 +297,8 @@ private:
     }
 };
 
-int run(const std::vector<std::string>& argv) {
+int run(Translator& tr, const std::vector<std::string>& argv) {
     const std::vector<std::string_view> args(argv.begin(), argv.end());
-    Translator tr;
-    if (!tr.error().empty()) {
-        std::cerr << tr.error();
-        return 1;
-    }
-
     const std::string program = std::string(fuail::product::identifier) + "-cli";
     Options options;
     std::optional<UsageError> error;
@@ -266,6 +316,8 @@ int run(const std::vector<std::string>& argv) {
             options.help = true;
         } else if (arg == "--version") {
             options.version = true;
+        } else if (arg == "--force") {
+            options.force = true;
         } else if (arg == "--lang") {
             const std::string_view code = args[++i];
             if (const auto language = fuail::i18n::parse_language(code)) {
@@ -296,7 +348,8 @@ int run(const std::vector<std::string>& argv) {
             fail({"cli.error.unknown_command", "command", command});
         } else if (positional != (command == "commands" ? 0U : 1U) ||
                    (command == "run") != options.out.has_value() ||
-                   (command != "run" && options.in.has_value())) {
+                   (command != "run" && options.in.has_value()) ||
+                   (command != "run" && command != "new" && options.force)) {
             fail({"cli.error.arguments", "command", command});
         }
     }
@@ -320,7 +373,7 @@ int run(const std::vector<std::string>& argv) {
     }
     const std::string target(options.words[1]);
     if (command == "new") {
-        return cli.save(target, {}, 0);
+        return cli.may_write(target, std::nullopt, options.force) ? cli.save(target, {}, 0) : 1;
     }
     if (command == "info") {
         return cli.info(target);
@@ -329,7 +382,7 @@ int run(const std::vector<std::string>& argv) {
     if (options.in) {
         in = std::string(*options.in);
     }
-    return cli.run_script(target, in, std::string(*options.out));
+    return cli.run_script(target, in, std::string(*options.out), options.force);
 }
 
 // The arguments after the program name, as UTF-8. Windows passes argv in the ANSI code page, so
@@ -365,11 +418,17 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
 #endif
-    try {
-        return run(utf8_arguments(argc, argv));
-    } catch (const std::exception& e) {
-        std::fputs(e.what(), stderr);
-        std::fputc('\n', stderr);
+    Translator tr;
+    if (!tr.error().empty()) {
+        std::cerr << tr.error();
         return 1;
     }
+    try {
+        return run(tr, utf8_arguments(argc, argv));
+    } catch (const std::bad_alloc&) {
+        std::cerr << tr.get("cli.error.memory") << '\n';
+    } catch (const std::exception&) {
+        std::cerr << tr.get("cli.error.internal") << '\n';
+    }
+    return 1;
 }
