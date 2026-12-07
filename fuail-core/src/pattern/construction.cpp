@@ -38,7 +38,9 @@ double distance_to_segment(Vec2 p, Vec2 a, Vec2 b) {
     return norm(p - (a + s * ab));
 }
 
-// The offset of one segment as a polyline whose chords stay within `tolerance` of it.
+// The offset of one segment as a polyline whose chords stay within `tolerance` of it, in at
+// most 1024 chords, so a hostile curve cannot cost unbounded time or memory (2 mm chords on a
+// 2 m curve are still within 0.05 mm wherever its radius of curvature is 10 mm or more).
 void offset_points(const Cubic& c, double offset, double t0, double t1, Vec2 p0, Vec2 p1,
                    double tolerance, int depth, std::vector<Vec2>& out) {
     const auto at = [&](double t) { return point_at(c, t) + offset * outward_normal(c, t); };
@@ -48,7 +50,7 @@ void offset_points(const Cubic& c, double offset, double t0, double t1, Vec2 p0,
     const bool flat = distance_to_segment(pm, p0, p1) <= tolerance &&
                       distance_to_segment(at(0.5 * (t0 + tm)), p0, p1) <= tolerance &&
                       distance_to_segment(at(0.5 * (tm + t1)), p0, p1) <= tolerance;
-    if (depth >= 16 || (depth >= 1 && flat)) {
+    if (depth >= 10 || (depth >= 1 && flat)) {
         out.push_back(p1);
         return;
     }
