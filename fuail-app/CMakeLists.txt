@@ -34,6 +34,15 @@ add_custom_command(
     COMMENT "Embedding NotoSans-Regular.ttf"
     VERBATIM)
 
+# The pattern window's editing logic: no ImGui, GLFW or Dawn, so tests/app can drive it headless.
+add_library(fuail-editor STATIC
+    src/editor/editor.cpp
+    src/editor/project_file.cpp
+    src/editor/view.cpp)
+target_include_directories(fuail-editor PUBLIC src)
+target_link_libraries(fuail-editor PUBLIC fuail::core PRIVATE nlohmann_json::nlohmann_json)
+fuail_first_party_options(fuail-editor)
+
 add_executable(fuail-app
     src/main.cpp
     src/application.cpp
@@ -43,7 +52,7 @@ add_executable(fuail-app
     ${font_cpp})
 target_include_directories(fuail-app PRIVATE src)
 target_include_directories(fuail-app SYSTEM PRIVATE ${stb_SOURCE_DIR})
-target_link_libraries(fuail-app PRIVATE fuail::core fuail::render imgui glfw)
+target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::render imgui glfw)
 if(WIN32)
     target_compile_definitions(fuail-app PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
