@@ -1,6 +1,8 @@
 // DXF-AAMA / ASTM D6673 import (FR-IMP-02). Layer conventions and sources:
 // docs/formats/dxf-aama.md. The reader is tolerant: what it cannot use becomes a warning, and
 // only a file that is not ASCII DXF at all, or that holds no usable piece, is an error.
+#include "import_shared.hpp"
+
 #include <fuail/core/dxf.hpp>
 #include <fuail/core/geometry.hpp>
 
@@ -8,22 +10,30 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <set>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace fuail::pattern {
 
 namespace {
 
+namespace shared = io::shared;
+
 constexpr double arc_tolerance_mm = 0.005;  // arcs as cubics, well inside 0.01 mm
 constexpr double match_tolerance_mm = 0.01; // points closer than this coincide
 constexpr double fold_tolerance_mm = 0.05;  // a mirror line on an outline edge
-constexpr double max_seam_allowance = 100.0;
+constexpr double cut_line_tolerance_mm = 0.001;
 constexpr int max_arc_pieces = 64;
+// Budgets for one file (NFR-QUAL-05): pattern nodes in the result, and units of work (points
+// read, joined, matched and searched, every INSERT counted again).
+constexpr std::size_t max_nodes = 250'000;
+constexpr std::size_t max_work = 20'000'000;
 
 // ---------------------------------------------------------------------------------------------
 // Group code / value pairs
@@ -73,9 +83,9 @@ bool tokenize(std::string_view text, std::vector<Pair>& out, Message& error) {
             break; // a final blank line
         }
         int code = 0;
-        const char* end = code_text.data() + code_text.size();
-        const auto [stop, ec] = std::from_chars(code_text.data(), end, code);
-        if (ec != std::errc{} || stop != end) {
+        const auto [stop, ec] =
+            std::from_chars(code_text.data(), code_text.data() + code_text.size(), code);
+        if (ec != std::errc{} || stop != code_text.data() + code_text.size()) {
             error = at_line("dxf.error.syntax", line);
             return false;
         }
@@ -321,6 +331,10 @@ public:
         }
         return fallback;
     }
+    // A bit-coded value (group code 70 and the like), 0 when absent.
+    std::uint64_t flags(std::span<const Pair> pairs, int code) {
+        return static_cast<std::uint64_t>(integer(pairs, code, 0));
+    }
 
     void warn_once(const char* key, const char* name, std::string value) {
         if (warned_.insert(std::string(key) + '\n' + value).second) {
@@ -331,8 +345,31 @@ public:
         warnings.push_back(Message{key, {{name, std::move(value)}}});
     }
 
+    // Charges work or result nodes to the file's budgets; false (and the error set) once either
+    // is exceeded.
+    bool spend(std::size_t units) {
+        work_ += units;
+        return within_budget();
+    }
+    bool add_nodes(std::size_t count) {
+        nodes_ += count;
+        return within_budget();
+    }
+
 private:
     std::set<std::string> warned_;
+    std::size_t work_ = 0;
+    std::size_t nodes_ = 0;
+
+    bool within_budget() {
+        if (work_ <= max_work && nodes_ <= max_nodes) {
+            return true;
+        }
+        if (!error) {
+            error = Message{"dxf.error.too_complex", {}};
+        }
+        return false;
+    }
 
     void fail(const Pair& p) {
         if (!error) {
@@ -393,7 +430,7 @@ void collect(Context& ctx, const Entity& e, Geometry& g) {
         g.shapes.push_back(
             {layer, {on(start), on(start + 0.5 * sweep), on(start + sweep)}, {b, b, 0.0}});
     } else if (e.type == "LWPOLYLINE") {
-        Shape s{layer, {}, {}, (ctx.integer(e.pairs, 70, 0) & 1) != 0};
+        Shape s{layer, {}, {}, (ctx.flags(e.pairs, 70) & 1U) != 0};
         for (const Pair& p : e.pairs) {
             if (p.code == 10) {
                 s.pts.push_back({ctx.real(p), 0.0});
@@ -406,9 +443,9 @@ void collect(Context& ctx, const Entity& e, Geometry& g) {
         }
         g.shapes.push_back(std::move(s));
     } else if (e.type == "POLYLINE") {
-        Shape s{layer, {}, {}, (ctx.integer(e.pairs, 70, 0) & 1) != 0};
+        Shape s{layer, {}, {}, (ctx.flags(e.pairs, 70) & 1U) != 0};
         for (const std::span<const Pair> v : e.vertices) {
-            if ((ctx.integer(v, 70, 0) & (16 | 64 | 128)) == 0) { // not a spline frame or mesh
+            if ((ctx.flags(v, 70) & (16U | 64U | 128U)) == 0) { // not a spline frame or mesh
                 add_vertex(ctx, s, v);
             }
         }
@@ -520,14 +557,6 @@ double distance_to_segment(Vec2 p, Vec2 a, Vec2 b) {
     return norm(p - (a + t * ab));
 }
 
-double distance_to_polygon(Vec2 p, const std::vector<Vec2>& poly) {
-    double best = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < poly.size(); ++i) {
-        best = std::min(best, distance_to_segment(p, poly[i], poly[(i + 1) % poly.size()]));
-    }
-    return best;
-}
-
 bool inside(Vec2 p, const std::vector<Vec2>& poly) {
     bool in = false;
     for (std::size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
@@ -552,6 +581,70 @@ struct Affine {
     double xx = 1.0, xy = 0.0, yx = 0.0, yy = 1.0, tx = 0.0, ty = 0.0;
 
     Vec2 operator()(Vec2 p) const { return {xx * p.x + xy * p.y + tx, yx * p.x + yy * p.y + ty}; }
+
+    // The largest factor by which the map stretches a length (its largest singular value).
+    [[nodiscard]] double stretch() const {
+        const double s = xx * xx + xy * xy + yx * yx + yy * yy;
+        const double det = xx * yy - xy * yx;
+        return std::sqrt(0.5 * (s + std::sqrt(std::max(0.0, s * s - 4.0 * det * det))));
+    }
+};
+
+// Points filed in square cells one tolerance wide, so the points within the tolerance of a
+// query are found by looking in nine cells instead of the whole list.
+class PointGrid {
+public:
+    explicit PointGrid(double tolerance)
+        : cell_(tolerance > 0.0 && std::isfinite(tolerance) ? tolerance : 1.0) {}
+
+    void add(Vec2 p, std::size_t index) { cells_[key(p)].emplace_back(p, index); }
+
+    // Calls visit(index) for every point filed within one cell of `p`; the caller checks the
+    // distance.
+    template <typename Visit>
+    void around(Vec2 p, Visit visit) const {
+        const Key k = key(p);
+        for (std::int64_t dx = -1; dx <= 1; ++dx) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                const auto it = cells_.find({k.x + dx, k.y + dy});
+                if (it == cells_.end()) {
+                    continue;
+                }
+                for (const auto& [q, index] : it->second) {
+                    visit(q, index);
+                }
+            }
+        }
+    }
+
+    [[nodiscard]] bool any_near(Vec2 p, double tolerance) const {
+        bool found = false;
+        around(p, [&](Vec2 q, std::size_t) { found = found || norm(p - q) <= tolerance; });
+        return found;
+    }
+
+private:
+    struct Key {
+        std::int64_t x = 0;
+        std::int64_t y = 0;
+        bool operator==(const Key&) const = default;
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key& k) const {
+            return std::hash<std::int64_t>{}(k.x) ^ (std::hash<std::int64_t>{}(k.y) * 31u);
+        }
+    };
+    double cell_;
+    std::unordered_map<Key, std::vector<std::pair<Vec2, std::size_t>>, KeyHash> cells_;
+
+    [[nodiscard]] Key key(Vec2 p) const {
+        // Far-out (or non-finite) points share the edge cells: they are rare and only slow.
+        const auto cell = [this](double v) {
+            const double q = std::floor(v / cell_);
+            return static_cast<std::int64_t>(q > -1e15 ? (q < 1e15 ? q : 1e15) : -1e15);
+        };
+        return {cell(p.x), cell(p.y)};
+    }
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -572,7 +665,8 @@ void reverse_shape(Shape& s) {
 }
 
 // Closes open shapes whose ends meet, and joins open shapes end to end (boundaries drawn as
-// separate lines).
+// separate lines). Each open shape in turn grows from its last point, taking the lowest-numbered
+// open shape with an end there; ends are looked up in a grid, so this is linear in the points.
 std::vector<Shape> chain(std::vector<Shape> shapes, double tolerance) {
     const auto close_if_ends_meet = [tolerance](Shape& s) {
         if (!s.closed && s.pts.size() >= 3 && near(s.pts.front(), s.pts.back(), tolerance)) {
@@ -581,35 +675,56 @@ std::vector<Shape> chain(std::vector<Shape> shapes, double tolerance) {
             s.closed = true;
         }
     };
-    for (Shape& s : shapes) {
-        close_if_ends_meet(s);
-    }
-    bool joined = true;
-    while (joined) {
-        joined = false;
-        for (std::size_t a = 0; a < shapes.size() && !joined; ++a) {
-            for (std::size_t b = 0; b < shapes.size() && !joined; ++b) {
-                Shape& sa = shapes[a];
-                Shape& sb = shapes[b];
-                if (a == b || sa.closed || sb.closed || sa.pts.empty() || sb.pts.empty()) {
-                    continue;
-                }
-                if (near(sa.pts.back(), sb.pts.back(), tolerance)) {
-                    reverse_shape(sb);
-                }
-                if (!near(sa.pts.back(), sb.pts.front(), tolerance)) {
-                    continue;
-                }
-                sa.bulge.back() = sb.bulge.front();
-                sa.pts.insert(sa.pts.end(), sb.pts.begin() + 1, sb.pts.end());
-                sa.bulge.insert(sa.bulge.end(), sb.bulge.begin() + 1, sb.bulge.end());
-                shapes.erase(shapes.begin() + static_cast<std::ptrdiff_t>(b));
-                close_if_ends_meet(shapes[a < b ? a : a - 1]);
-                joined = true;
-            }
+    PointGrid ends(tolerance);
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
+        close_if_ends_meet(shapes[i]);
+        if (!shapes[i].closed && !shapes[i].pts.empty()) {
+            ends.add(shapes[i].pts.front(), i);
+            ends.add(shapes[i].pts.back(), i);
         }
     }
-    return shapes;
+    std::vector<bool> used(shapes.size(), false);
+    // Grid entries go stale as shapes grow or are used, so candidates are checked as they are now.
+    const auto next = [&](std::size_t a, Vec2 p) {
+        std::size_t best = shapes.size();
+        ends.around(p, [&](Vec2, std::size_t b) {
+            const Shape& sb = shapes[b];
+            if (b != a && b < best && !used[b] && !sb.closed &&
+                (near(p, sb.pts.front(), tolerance) || near(p, sb.pts.back(), tolerance))) {
+                best = b;
+            }
+        });
+        return best;
+    };
+    for (std::size_t a = 0; a < shapes.size(); ++a) {
+        Shape& sa = shapes[a];
+        if (used[a] || sa.closed || sa.pts.empty()) {
+            continue;
+        }
+        for (std::size_t b = next(a, sa.pts.back()); b < shapes.size();
+             b = next(a, sa.pts.back())) {
+            Shape& sb = shapes[b];
+            if (near(sa.pts.back(), sb.pts.back(), tolerance)) {
+                reverse_shape(sb);
+            }
+            sa.bulge.back() = sb.bulge.front();
+            sa.pts.insert(sa.pts.end(), sb.pts.begin() + 1, sb.pts.end());
+            sa.bulge.insert(sa.bulge.end(), sb.bulge.begin() + 1, sb.bulge.end());
+            used[b] = true;
+            close_if_ends_meet(sa);
+            if (sa.closed) {
+                break;
+            }
+            ends.add(sa.pts.back(), a);
+        }
+    }
+    std::vector<Shape> out;
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
+        if (!used[i]) {
+            out.push_back(std::move(shapes[i]));
+        }
+    }
+    return out;
 }
 
 struct Loop {
@@ -662,27 +777,27 @@ Vec2 smooth_tangent(const std::vector<Node>& nodes, std::size_t prev, std::size_
     return norm(t) > 0.0 ? unit(t) : unit(nodes[next].position - nodes[k].position);
 }
 
-Loop to_loop(Shape s, const std::vector<Vec2>& turns, const std::vector<Vec2>& curves,
-             double tolerance, double arc_tolerance, const Affine& transform) {
-    // Drop repeated points.
-    for (std::size_t i = 0; i + 1 < s.pts.size();) {
-        if (near(s.pts[i], s.pts[i + 1], 0.01 * tolerance)) {
-            s.bulge[i] = s.bulge[i + 1];
-            s.pts.erase(s.pts.begin() + static_cast<std::ptrdiff_t>(i) + 1);
-            s.bulge.erase(s.bulge.begin() + static_cast<std::ptrdiff_t>(i) + 1);
-        } else {
-            ++i;
+Loop to_loop(Shape s, const PointGrid& turns, const PointGrid& curves, double tolerance,
+             double arc_tolerance, const Affine& transform) {
+    // Drop repeated points in one pass: a repeat passes its bulge to the point it repeats.
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < s.pts.size(); ++i) {
+        if (kept > 0 && near(s.pts[kept - 1], s.pts[i], 0.01 * tolerance)) {
+            s.bulge[kept - 1] = s.bulge[i];
+            continue;
         }
+        s.pts[kept] = s.pts[i];
+        s.bulge[kept] = s.bulge[i];
+        ++kept;
     }
+    s.pts.resize(kept);
+    s.bulge.resize(kept);
     if (s.closed && s.pts.size() > 1 && near(s.pts.front(), s.pts.back(), 0.01 * tolerance)) {
         s.pts.pop_back();
         s.bulge.pop_back();
     }
     const std::size_t n = s.pts.size();
     const std::size_t segments = s.closed ? n : (n == 0 ? 0 : n - 1);
-    const auto on_list = [tolerance](Vec2 p, const std::vector<Vec2>& list) {
-        return std::any_of(list.begin(), list.end(), [&](Vec2 q) { return near(p, q, tolerance); });
-    };
 
     Loop loop;
     loop.closed = s.closed;
@@ -700,7 +815,8 @@ Loop to_loop(Shape s, const std::vector<Vec2>& turns, const std::vector<Vec2>& c
         node.position = s.pts[k];
         loop.nodes.push_back(node);
         smooth.push_back(interior && before == 0.0 && own == 0.0 && n >= 3 &&
-                         on_list(s.pts[k], curves) && !on_list(s.pts[k], turns));
+                         curves.any_near(s.pts[k], tolerance) &&
+                         !turns.any_near(s.pts[k], tolerance));
     }
 
     // Curves through runs of curve points: every point stays on the outline.
@@ -754,57 +870,6 @@ bool is_known_layer(const std::string& layer) {
     return known.contains(layer);
 }
 
-struct Nearest {
-    std::size_t edge = 0;
-    double fraction = 0.0;
-    double distance = std::numeric_limits<double>::infinity();
-};
-
-Nearest nearest_on_outline(const std::vector<Node>& outline, Vec2 p) {
-    Nearest best;
-    for (std::size_t i = 0; i < outline.size(); ++i) {
-        const Cubic c = loop_segment(outline, i);
-        double t = 0.0;
-        if (outline[i].segment == SegmentKind::line) {
-            const Vec2 d = c.p3 - c.p0;
-            const double len2 = dot(d, d);
-            t = len2 > 0.0 ? std::clamp(dot(p - c.p0, d) / len2, 0.0, 1.0) : 0.0;
-        } else {
-            constexpr int samples = 32;
-            double best_d = std::numeric_limits<double>::infinity();
-            for (int s = 0; s <= samples; ++s) {
-                const double ts = static_cast<double>(s) / samples;
-                const double d = norm(point_at(c, ts) - p);
-                if (d < best_d) {
-                    best_d = d;
-                    t = ts;
-                }
-            }
-            double lo = std::max(0.0, t - 1.0 / samples);
-            double hi = std::min(1.0, t + 1.0 / samples);
-            for (int it = 0; it < 60; ++it) { // ternary search near the best sample
-                const double m1 = lo + (hi - lo) / 3.0;
-                const double m2 = hi - (hi - lo) / 3.0;
-                if (norm(point_at(c, m1) - p) < norm(point_at(c, m2) - p)) {
-                    hi = m2;
-                } else {
-                    lo = m1;
-                }
-            }
-            t = 0.5 * (lo + hi);
-        }
-        const double d = norm(point_at(c, t) - p);
-        if (d < best.distance) {
-            const double total = length(c);
-            const double fraction = outline[i].segment == SegmentKind::line || total == 0.0
-                                        ? t
-                                        : length_to(c, t) / total;
-            best = {i, std::clamp(fraction, 0.0, 1.0), d};
-        }
-    }
-    return best;
-}
-
 std::vector<Node> with_ids(std::vector<Node> nodes, UuidSource& ids) {
     for (Node& n : nodes) {
         n.id = ids.next();
@@ -832,14 +897,53 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
     const double tolerance = match_tolerance_mm / mm_per_source_unit;
     const double arc_tolerance = arc_tolerance_mm / mm_per_source_unit;
 
-    std::vector<Vec2> turns;
-    std::vector<Vec2> curves;
-    for (const Mark& m : g.marks) {
-        if (m.layer == "2") {
-            turns.push_back(m.p);
-        } else if (m.layer == "3") {
-            curves.push_back(m.p);
+    // Geometry beyond the coordinate limit is left out before anything is built from it: an
+    // arc's points stay within (half the chord + |bulge| chords) of the chord's midpoint.
+    const double stretch = transform.stretch();
+    bool out_of_range = false;
+    const auto keep = [&](bool ok) {
+        out_of_range = out_of_range || !ok;
+        return ok;
+    };
+    const auto shape_in_range = [&](const Shape& s) {
+        for (std::size_t k = 0; k < s.pts.size(); ++k) {
+            if (!shared::in_range(transform(s.pts[k]))) {
+                return false;
+            }
+            const std::size_t next = (k + 1) % s.pts.size();
+            if (s.bulge[k] != 0.0 && (next != 0 || s.closed)) {
+                const Vec2 mid = transform(0.5 * (s.pts[k] + s.pts[next]));
+                const double reach =
+                    norm(s.pts[next] - s.pts[k]) * (0.5 + std::abs(s.bulge[k])) * stretch;
+                if (!(std::abs(mid.x) + reach <= shared::coordinate_limit_mm) ||
+                    !(std::abs(mid.y) + reach <= shared::coordinate_limit_mm)) {
+                    return false;
+                }
+            }
         }
+        return true;
+    };
+    std::size_t points = g.marks.size();
+    for (const Shape& s : g.shapes) {
+        points += s.pts.size();
+    }
+    if (!ctx.spend(points)) {
+        return std::nullopt;
+    }
+
+    PointGrid turns(tolerance);
+    PointGrid curves(tolerance);
+    std::vector<Mark> mark_points;
+    for (const Mark& m : g.marks) {
+        if (!keep(shared::in_range(transform(m.p)))) {
+            continue;
+        }
+        if (m.layer == "2") {
+            turns.add(m.p, 0);
+        } else if (m.layer == "3") {
+            curves.add(m.p, 0);
+        }
+        mark_points.push_back(m);
     }
 
     // Shapes by role. Boundary-like layers are chained first.
@@ -848,17 +952,25 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
     std::vector<Shape> cutouts;
     std::vector<Shape> rest;
     for (const Shape& s : g.shapes) {
+        if (!keep(shape_in_range(s))) {
+            continue;
+        }
         (s.layer == "1"    ? cut
          : s.layer == "14" ? sew
          : s.layer == "11" ? cutouts
                            : rest)
             .push_back(s);
     }
+    if (out_of_range) {
+        ctx.warn("dxf.warning.out_of_range", "piece", name);
+    }
     cut = chain(std::move(cut), tolerance);
     sew = chain(std::move(sew), tolerance);
     cutouts = chain(std::move(cutouts), tolerance);
     const auto loop = [&](const Shape& s) {
-        return to_loop(s, turns, curves, tolerance, arc_tolerance, transform);
+        Loop l = to_loop(s, turns, curves, tolerance, arc_tolerance, transform);
+        ctx.add_nodes(l.nodes.size());
+        return l;
     };
 
     // The outline is the stitch line (FR-PAT-06): the sew line if there is one, else the cut
@@ -883,6 +995,9 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
             return std::abs(signed_area(a.nodes)) < std::abs(signed_area(b.nodes));
         });
     };
+    if (ctx.error) {
+        return std::nullopt;
+    }
     if (candidates.empty()) {
         ctx.warn("dxf.warning.no_boundary", "piece", name);
         return std::nullopt;
@@ -911,15 +1026,13 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
 
     // Seam allowance: the distance from the middle of each stitch-line edge to the cut line.
     if (!cut_loops.empty()) {
-        const std::vector<Vec2> cut_line = flatten_loop(biggest(cut_loops)->nodes, 0.001);
-        for (std::size_t i = 0; i < piece.outline.size(); ++i) {
-            const double d =
-                distance_to_polygon(point_at(loop_segment(piece.outline, i), 0.5), cut_line);
-            piece.outline[i].seam_allowance =
-                std::isfinite(d)
-                    ? std::clamp(std::round(d * 100.0) / 100.0, 0.0, max_seam_allowance)
-                    : 0.0;
+        const std::vector<Node>& cut_nodes = biggest(cut_loops)->nodes;
+        if (!ctx.spend(shared::flatten_bound(cut_nodes, cut_line_tolerance_mm, true) *
+                       (1 + piece.outline.size()))) {
+            return std::nullopt;
         }
+        shared::seam_allowance_from_cut_line(piece.outline,
+                                             flatten_loop(cut_nodes, cut_line_tolerance_mm));
     }
 
     for (const Shape& s : cutouts) {
@@ -940,7 +1053,7 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
     }
 
     std::vector<Vec2> notch_points;
-    for (const Mark& m : g.marks) {
+    for (const Mark& m : mark_points) {
         const Vec2 p = transform(m.p);
         if (is_notch_layer(m.layer)) {
             notch_points.push_back(p);
@@ -959,8 +1072,11 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
         const Vec2 first = transform(s.pts.front());
         const Vec2 last = transform(s.pts.back());
         if (is_notch_layer(s.layer)) { // a notch drawn as a line: the end on the outline
-            notch_points.push_back(nearest_on_outline(piece.outline, first).distance <=
-                                           nearest_on_outline(piece.outline, last).distance
+            if (!ctx.spend(2 * piece.outline.size())) {
+                return std::nullopt;
+            }
+            notch_points.push_back(shared::nearest_on_outline(piece.outline, first).distance <=
+                                           shared::nearest_on_outline(piece.outline, last).distance
                                        ? first
                                        : last);
         } else if (s.layer == "7") { // the longest straight piece is the grain, not the arrows
@@ -1012,8 +1128,11 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
                                        l.closed, with_ids(std::move(l.nodes), ids)});
     }
 
+    if (!ctx.spend(notch_points.size() * piece.outline.size())) {
+        return std::nullopt;
+    }
     for (const Vec2 p : notch_points) {
-        const Nearest at = nearest_on_outline(piece.outline, p);
+        const shared::OutlinePoint at = shared::nearest_on_outline(piece.outline, p);
         piece.notches.push_back(
             Notch{ids.next(), piece.outline[at.edge].id, at.fraction, NotchKind::slit});
     }
@@ -1026,8 +1145,8 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
 }
 
 // Splits loose model-space geometry into pieces: one per closed boundary, and everything else
-// to the boundary that contains it (or the nearest).
-std::vector<Geometry> split_loose(const Geometry& g, double tolerance) {
+// to the boundary that contains it (or the nearest). Empty when the work budget runs out.
+std::vector<Geometry> split_loose(Context& ctx, const Geometry& g, double tolerance) {
     std::vector<Shape> outer;
     for (const char* layer : {"1", "14"}) {
         std::vector<Shape> on_layer;
@@ -1049,17 +1168,42 @@ std::vector<Geometry> split_loose(const Geometry& g, double tolerance) {
     if (outer.empty()) {
         return parts;
     }
-    const auto owner = [&outer](Vec2 p) {
+    struct Bounds {
+        Vec2 lo{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+        Vec2 hi{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+        double area = 0.0;
+    };
+    std::vector<Bounds> bounds(outer.size());
+    for (std::size_t i = 0; i < outer.size(); ++i) {
+        for (const Vec2 p : outer[i].pts) {
+            bounds[i].lo = {std::min(bounds[i].lo.x, p.x), std::min(bounds[i].lo.y, p.y)};
+            bounds[i].hi = {std::max(bounds[i].hi.x, p.x), std::max(bounds[i].hi.y, p.y)};
+        }
+        bounds[i].area = std::abs(polygon_area(outer[i].pts));
+    }
+    // A boundary whose box is farther than the best distance so far cannot be nearer.
+    const auto owner = [&](Vec2 p) {
         std::size_t best = 0;
+        if (outer.size() == 1) {
+            return best;
+        }
         double best_distance = std::numeric_limits<double>::infinity();
         double best_area = std::numeric_limits<double>::infinity();
+        ctx.spend(outer.size());
         for (std::size_t i = 0; i < outer.size(); ++i) {
-            const double d = inside(p, outer[i].pts) ? 0.0 : distance_to_polygon(p, outer[i].pts);
-            const double a = std::abs(polygon_area(outer[i].pts));
-            if (d < best_distance || (d == best_distance && a < best_area)) {
+            const Bounds& b = bounds[i];
+            const double gap = std::hypot(std::max({b.lo.x - p.x, 0.0, p.x - b.hi.x}),
+                                          std::max({b.lo.y - p.y, 0.0, p.y - b.hi.y}));
+            if (gap > best_distance) {
+                continue;
+            }
+            ctx.spend(outer[i].pts.size());
+            const double d =
+                inside(p, outer[i].pts) ? 0.0 : shared::distance_to_polygon(p, outer[i].pts);
+            if (d < best_distance || (d == best_distance && b.area < best_area)) {
                 best = i;
                 best_distance = d;
-                best_area = a;
+                best_area = b.area;
             }
         }
         return best;
@@ -1068,12 +1212,18 @@ std::vector<Geometry> split_loose(const Geometry& g, double tolerance) {
         if (!s.pts.empty()) {
             parts[owner(s.pts.front())].shapes.push_back(s);
         }
+        if (ctx.error) {
+            return {};
+        }
     }
     for (const Mark& m : g.marks) {
         parts[owner(m.p)].marks.push_back(m);
     }
     for (const Label& l : g.labels) {
         parts[owner(l.p)].labels.push_back(l);
+    }
+    if (ctx.error) {
+        return {};
     }
     return parts;
 }
@@ -1094,7 +1244,8 @@ Affine insert_transform(const InsertRef& ins, Vec2 base, double mm_per_unit) {
 
 } // namespace
 
-std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids, Message& error) {
+std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids, Message& error,
+                                    i18n::Language names) {
     error = {};
     if (text.starts_with("AutoCAD Binary DXF")) {
         error = Message{"dxf.error.binary", {}};
@@ -1117,7 +1268,9 @@ std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids, Mess
         Geometry g;
     };
     std::vector<BlockGeometry> blocks;
+    std::unordered_map<std::string, std::size_t> block_index; // the first block of each name
     for (const Block& b : file.blocks) {
+        block_index.emplace(b.name, blocks.size());
         BlockGeometry bg{b.name, point_of(ctx, b.header, 10), {}};
         for (const Entity& e : b.entities) {
             collect(ctx, e, bg.g);
@@ -1145,26 +1298,41 @@ std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids, Mess
 
     if (!model.inserts.empty()) {
         for (const InsertRef& ins : model.inserts) {
-            const auto block =
-                std::find_if(blocks.begin(), blocks.end(),
-                             [&ins](const BlockGeometry& b) { return b.name == ins.block; });
-            if (block == blocks.end()) {
+            const auto found = block_index.find(ins.block);
+            if (found == block_index.end()) {
                 ctx.warn_once("dxf.warning.missing_block", "block", ins.block);
                 continue;
             }
+            const BlockGeometry& block = blocks[found->second];
             const double scale = u * std::max(std::abs(ins.sx), std::abs(ins.sy));
-            if (auto piece = build_piece(ctx, block->g, insert_transform(ins, block->base, u),
-                                         scale, ins.block, ids)) {
+            if (auto piece = build_piece(ctx, block.g, insert_transform(ins, block.base, u), scale,
+                                         ins.block, ids)) {
                 result.pieces.push_back(std::move(*piece));
+            }
+            if (ctx.error) {
+                break;
             }
         }
     } else {
+        // Loose pieces have no block name; without a "Piece Name:" label they are numbered.
+        i18n::Translator translator;
+        translator.set_language(names);
         const Affine t{u, 0.0, 0.0, u, 0.0, 0.0};
-        for (const Geometry& part : split_loose(model, match_tolerance_mm / u)) {
-            if (auto piece = build_piece(ctx, part, t, u, std::string{}, ids)) {
+        for (const Geometry& part : split_loose(ctx, model, match_tolerance_mm / u)) {
+            const std::string number = std::to_string(result.pieces.size() + 1);
+            if (auto piece =
+                    build_piece(ctx, part, t, u,
+                                translator.format("dxf.piece_name", {{"number", number}}), ids)) {
                 result.pieces.push_back(std::move(*piece));
             }
+            if (ctx.error) {
+                break;
+            }
         }
+    }
+    if (ctx.error) {
+        error = *ctx.error;
+        return std::nullopt;
     }
     if (result.pieces.empty()) {
         error = Message{"dxf.error.no_pieces", {}};

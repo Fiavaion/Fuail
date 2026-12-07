@@ -2,6 +2,7 @@
 // docs/formats/dxf-aama.md.
 #pragma once
 
+#include <fuail/core/i18n.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/uuid.hpp>
@@ -19,9 +20,13 @@ struct DxfImport {
     bool units_from_file = false;  // false: the file did not say, millimetres were assumed
 };
 
-// Reads ASCII DXF text. On failure returns nullopt and sets `error` (a string-table key with
-// its values); never throws. All UUIDs come from `ids`.
+// Reads ASCII DXF text. Pieces without a name in the file are called by the `dxf.piece_name`
+// string in `names`. Geometry farther than 1e6 mm from the origin is left out with a warning; a
+// file needing more than a fixed budget of points or work is refused (`dxf.error.too_complex`),
+// so hostile input cannot exhaust memory or time (NFR-QUAL-05). On failure returns nullopt and
+// sets `error` (a string-table key with its values); never throws. All UUIDs come from `ids`.
 [[nodiscard]] std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids,
-                                                  Message& error);
+                                                  Message& error,
+                                                  i18n::Language names = i18n::Language::en);
 
 } // namespace fuail::pattern
