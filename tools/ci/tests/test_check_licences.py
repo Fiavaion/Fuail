@@ -135,7 +135,7 @@ class LicencePolicyTest(LicenceTestBase):
     def test_cc_by_library_fails(self):
         self.add("cclib", "CC-BY-4.0")
         self.assert_fails("'CC-BY-4.0' is not on the D14 code allowlist",
-                          "allowed only for kind asset, dataset, model, not 'library'")
+                          "allowed only for kind asset, dataset, font, model, not 'library'")
 
     def test_mit_asset_fails(self):
         self.add("icons", "MIT", kind="asset", linkage="none")
@@ -144,6 +144,18 @@ class LicencePolicyTest(LicenceTestBase):
     def test_ofl_asset_fails_with_asset_reason(self):
         self.add("font", "OFL-1.1", kind="asset", linkage="none")
         self.assert_fails("'OFL-1.1' is not on the D14 asset list (CC0 or CC BY)")
+
+    def test_ofl_font_passes(self):
+        self.add("noto-sans", "OFL-1.1", kind="font", linkage="none")
+        self.assert_passes()
+
+    def test_apache_font_passes(self):
+        self.add("roboto", "Apache-2.0", kind="font", linkage="none")
+        self.assert_passes()
+
+    def test_gpl_font_fails(self):
+        self.add("gpl-font", "GPL-2.0-or-later", kind="font", linkage="none")
+        self.assert_fails("GPL and AGPL are copyleft licences denied by D14")
 
     def test_mpl_asset_fails(self):
         self.add("mpl-asset", "MPL-2.0", kind="asset", linkage="none")

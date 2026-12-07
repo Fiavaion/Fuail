@@ -11,6 +11,7 @@ foreach(lang IN ITEMS en ga)
     add_custom_command(
         OUTPUT ${table_cpp}
         COMMAND ${CMAKE_COMMAND} -DINPUT=${table_json} -DOUTPUT=${table_cpp}
+                -DHEADER=embedded_tables.hpp -DNAMESPACE=fuail::i18n::detail
                 -DFUNCTION=table_${lang} -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
         DEPENDS ${table_json} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
         COMMENT "Embedding string table ${lang}.json"

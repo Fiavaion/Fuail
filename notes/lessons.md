@@ -44,3 +44,17 @@ Entry format:
 **Fix:** One-byte base type.
 **Prevention:** Treat the Linux CI lint as authoritative; a clean local run is a pre-check, not proof.
 **Location:** `fuail-core/include/fuail/core/i18n.hpp` · **Impact:** low
+
+#### LESSON-BUILD-004: A prebuilt MSVC static library sets the minimum toolset
+**Problem:** Every target linking Dawn failed with `LNK2019` on `__std_rotate`, `__std_min_element_4u` and others.
+**Root cause:** Dawn's Windows archive is built on the `windows-2025-vs2026` image; the VS 2022 STL lacks those helpers. MSVC objects link with the same or a newer toolset, never an older one.
+**Fix:** Windows builds use VS 2026 (ADR 0001), and configuring with an older MSVC stops with a message.
+**Prevention:** Before pinning any prebuilt MSVC binary, read its release job log for the image and toolset, and recheck on every upgrade.
+**Location:** `cmake/dependencies.cmake` · **Impact:** high
+
+#### LESSON-API-001: Dawn's DLL loader needs full paths; D3D12 needs a compiler we may ship
+**Problem:** On Windows CI, device creation failed with `DynamicLib.Open: d3dcompiler_47.dll Windows Error: 87` and the same for `dxcompiler.dll`.
+**Root cause:** Dawn loads with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`, which rejects bare names (error 87), so its default "" search path can never succeed; and the prebuilt defaults D3D12 to DXC, whose NCSA-licensed DLLs D14 keeps out.
+**Fix:** Disable the `use_dxc` adapter toggle and add System32 (with a trailing backslash) as a Dawn runtime search path, so the system FXC loads.
+**Prevention:** A GPU test that only runs on macOS proves nothing about D3D12; read the Windows test log, not just the job status.
+**Location:** `fuail-render/src/gpu.cpp` · **Impact:** high

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "decision": "PRD D14 dependency licence allowlist; D12 datasets; D23 model weights",
+  "decision": "PRD D14 dependency licence allowlist (fonts: OFL-1.1 added 2026-12-06); D12 datasets; D23 model weights",
   "kinds": {
     "library": {
       "allowed": ["MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "Zlib", "ISC", "BSL-1.0",
@@ -15,6 +15,11 @@
     "asset": {
       "allowed": ["CC0-1.0", "CC-BY-3.0", "CC-BY-4.0"],
       "unlisted": "not on the D14 asset list (CC0 or CC BY)"
+    },
+    "font": {
+      "allowed": ["OFL-1.1", "CC0-1.0", "CC-BY-3.0", "CC-BY-4.0", "MIT", "BSD-2-Clause",
+                  "BSD-3-Clause", "Apache-2.0", "Zlib", "ISC", "BSL-1.0", "Unlicense"],
+      "unlisted": "not on the D14 font list (SIL OFL-1.1, CC0, CC BY or a permissive code licence)"
     },
     "dataset": {
       "allowed": ["CC0-1.0", "CC-BY-3.0", "CC-BY-4.0", "MIT", "BSD-2-Clause", "BSD-3-Clause",

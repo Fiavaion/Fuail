@@ -1,0 +1,9 @@
+# fuail-render: WebGPU through Dawn (D3). Headless-capable: no windowing or UI dependency.
+add_library(fuail-render STATIC
+    src/gpu.cpp
+    src/target.cpp)
+add_library(fuail::render ALIAS fuail-render)
+
+target_include_directories(fuail-render PUBLIC include)
+target_link_libraries(fuail-render PUBLIC dawn::webgpu_dawn)
+fuail_first_party_options(fuail-render)
