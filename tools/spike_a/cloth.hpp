@@ -148,7 +148,22 @@ struct StepSettings {
     // Gauss–Seidel by colour, with the Newton step scaled by `gamma`.
     bool jacobi = false;
     float gamma = 1;
+    // Spike A4: patch Gauss–Seidel with about this many vertices per patch (0 = off): colour by
+    // colour inside a patch, the previous iterate across patches. The step is scaled by `gamma`.
+    int patch = 0;
 };
+
+// Spike A4: square tiles of round(sqrt(target)) grid cells in the rest x-y plane, aligned with
+// the origin (the spike's cloth is flat at rest; the product would tile pattern space, D8).
+struct Patches {
+    std::uint32_t count = 0;
+    std::uint32_t colors = 0;
+    std::vector<std::uint32_t> patch_of; // per vertex
+    std::vector<std::uint32_t> offset;   // size count * colors + 1, into vertices: patch-major
+    std::vector<std::uint32_t> vertices; // each patch's vertices, grouped by the model's colours
+    std::uint32_t largest_color = 0;     // most vertices of one colour in one patch
+};
+Patches make_patches(const Model& model, int target);
 
 // Chebyshev weight for iteration k (1-based), given the previous weight.
 inline float chebyshev_omega(int k, float rho, float previous) {

@@ -11,6 +11,10 @@
 @group(0) @binding(6) var<storage, read> Tris: array<Tri>;
 @group(0) @binding(7) var<storage, read> Hinges: array<Hinge>;
 
+fn pos(j: u32) -> vec3<f32> {
+    return X[j].xyz;
+}
+
 @compute @workgroup_size(32)
 fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;

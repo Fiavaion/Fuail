@@ -6,11 +6,12 @@ session end. Milestone scope and acceptance live in `PRD.md` §7; this list trac
 ## Backlog
 
 M0 (foundations and risk spikes):
-- [ ] **D5 decision (product owner)** from Spike A3 (`docs/spikes/spike-a3-dispatch.md`):
-      Jacobi VBD (one dispatch per iteration) is accurate and stable at 10 x 40 but about 3x
-      over the speed budget, now bound by arithmetic and iteration count; options 1 to 4 in
-      the report
-- [ ] Spike A timings on T1 (RTX 3070 Ti) and on a Mac (Metal); CI shows only that Metal runs
+- [ ] **D5 decision (product owner), after T1 timings** (owner decision 2026-12-07). On the
+      laptop no VBD variant meets 16.7 ms at 30k (interleaved: Gauss–Seidel 57–68 ms, Jacobi
+      45–60 ms, patch Gauss–Seidel 59–67 ms; `docs/spikes/spike-a4-patch.md`, "Where this
+      leaves D5"). Untried lever: fewer colours
+- [ ] Spike A timings on T1 (RTX 3070 Ti) and on a Mac (Metal) for the three VBD gate settings
+      and their nearest misses; CI shows only that Metal runs
 - [ ] Check the app interactively on the development laptop: cold start (NFR-PERF-06),
       keyboard-only pass, 200% scale, high-contrast theme (the CTest app tests pass here)
 - [ ] Render the Spike C body in the Garment panel (Spike C acceptance: "renders a posed body
@@ -45,9 +46,11 @@ Later:
 ## In Progress
 
 ## Ready for Review
-- [ ] Spike A3: PR #9 (`m0/spike-a3-dispatch`)
 
 ## Done (recent, rolling)
+- [x] 2026-12-07: Spike A4 measured: patch Gauss–Seidel VBD is accurate but no faster than
+      Gauss–Seidel at 30k; D5 waits for T1 timings
+- [x] 2026-12-07: PR #9 merged (Spike A3)
 - [x] 2026-12-07: Spike A3 measured: Jacobi VBD, one dispatch per iteration; D5 back with
       the owner
 - [x] 2026-12-07: PR #8 merged (Spike A2)

@@ -86,3 +86,10 @@ Entry format:
 **Fix:** None in Spike A3; reported with the options for D5.
 **Prevention:** Before building a faster-per-iteration method, estimate iterations needed × measured cost per iteration against the budget, and time a build that skips the expensive terms to find the floor.
 **Location:** `docs/spikes/spike-a3-dispatch.md` · **Impact:** high
+
+#### LESSON-PERF-003: Rank GPU variants only from interleaved runs in one session
+**Problem:** The first Spike A4 report called patch Gauss–Seidel "the slowest VBD variant so far" (70–72 ms against Gauss–Seidel's 62–71 ms). Interleaved re-runs showed it level with Gauss–Seidel; the same setting drifted 13–36% within one 15-minute run.
+**Root cause:** The variants' timings came from different sessions on a laptop whose speed changes as it heats, and the spread between variants was smaller than the drift.
+**Fix:** Every gate setting and nearest miss timed again, interleaved, three rounds in one session; the report compares only within a round.
+**Prevention:** When a decision compares timings, run the compared settings interleaved in one session, repeat in rounds, and keep the raw output. Treat a difference smaller than the round-to-round drift as no difference.
+**Location:** `docs/spikes/spike-a4-patch.md` · **Impact:** medium

@@ -1,5 +1,6 @@
 // Spike A: Vertex Block Descent and XPBD in WGSL compute on Dawn. One compute pass per simulated
-// frame; each colour is one dispatch, or (Spike A3, Jacobi) each VBD iteration is one.
+// frame; each colour is one dispatch, or (Spike A3 Jacobi, Spike A4 patches) each VBD
+// iteration is one.
 #pragma once
 
 #include "gpu_util.hpp"
@@ -10,10 +11,11 @@ namespace spike {
 std::string_view vbd_common_wgsl(); // embedded vbd_common.wgsl, prepended to vbd and jacobi
 std::string_view vbd_wgsl();  // embedded vbd.wgsl
 std::string_view jacobi_wgsl(); // embedded jacobi.wgsl
+std::string_view patch_wgsl(); // embedded patch.wgsl
 std::string_view xpbd_wgsl(); // embedded xpbd.wgsl
 std::string_view chebyshev_wgsl(); // embedded chebyshev.wgsl
 
-// Most accelerated or Jacobi VBD iterations per substep the uniform buffer has room for.
+// Most accelerated, Jacobi or patch VBD iterations per substep the uniform buffer has room for.
 inline constexpr int max_iterations = 128;
 
 // Common uniform block; each shader reads the fields it needs.
@@ -25,6 +27,7 @@ struct GpuParams {
     std::array<float, 4> cap_a;
     std::array<float, 4> cap_b;
     std::array<std::uint32_t, 4> bases;
+    std::array<std::uint32_t, 4> patches;
 };
 
 class GpuSolver {
@@ -64,11 +67,20 @@ public:
 
 private:
     wgpu::Buffer aux_, index_, tris_, hinges_, km1_, km2_;
-    wgpu::Buffer y_; // Jacobi: the other position buffer
+    wgpu::Buffer y_; // Jacobi and patches: the other position buffer
     ComputeProgram program_, chebyshev_program_;
     std::array<ComputeProgram, 2> jacobi_program_; // [0] reads x_, writes y_; [1] the reverse
     wgpu::ComputePipeline predict_, solve_, finish_, chebyshev_;
     std::array<wgpu::ComputePipeline, 2> jacobi_;
+    // Spike A4: built on the first step with a patch target; the index buffer gains the patches.
+    std::vector<std::uint32_t> index_words_;
+    Patches patches_;
+    int patch_target_ = 0;
+    std::array<std::uint32_t, 4> patch_bases_{};
+    wgpu::Buffer patch_index_;
+    std::array<ComputeProgram, 2> patch_program_; // as jacobi_program_
+    std::array<wgpu::ComputePipeline, 2> patch_;
+    void build_patches(int target);
 };
 
 class GpuXpbd final : public GpuSolver {
