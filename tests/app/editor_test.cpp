@@ -187,7 +187,7 @@ TEST_CASE("FR-PAT-04: a tool refuses an invalid action and changes nothing") {
     e.options().dart_width = 150.0;
     e.click({50.0, 0.0});
     e.click({50.0, 50.0});
-    CHECK(status_key(e) == "command.error.bad_value");
+    CHECK(status_key(e) == "app.refusal.value"); // in garment words, not the command's
     CHECK(pattern::to_json(e.project()) == before);
 
     // A grainline started outside every piece.

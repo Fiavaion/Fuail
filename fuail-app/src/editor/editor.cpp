@@ -13,6 +13,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace fuail::app::editor {
@@ -162,9 +163,34 @@ const Project& Editor::display() const {
 
 // --- document ----------------------------------------------------------------------------------
 
+namespace {
+
+// A refused command's reason in garment-making words (NFR-UX-01): the core's messages name
+// commands and project paths, which suit the command line, not the pattern window.
+Message refusal(const Message& error) {
+    static constexpr std::array<std::pair<std::string_view, const char*>, 8> plain{{
+        {"command.error.dart", "app.refusal.dart"},
+        {"command.error.fold", "app.refusal.fold"},
+        {"command.error.not_cubic", "app.refusal.curve"},
+        {"project.error.degenerate", "app.refusal.shape"},
+        {"project.error.winding", "app.refusal.shape"},
+        {"command.error.bad_value", "app.refusal.value"},
+        {"project.error.bad_value", "app.refusal.value"},
+        {"project.error.bad_reference", "app.refusal.value"},
+    }};
+    for (const auto& [core, app] : plain) {
+        if (core == error.key) {
+            return Message{app, {}};
+        }
+    }
+    return Message{"app.refusal.other", {}};
+}
+
+} // namespace
+
 bool Editor::run(std::string_view name, const std::string& args_json) {
     if (const std::optional<Message> error = doc_.run(name, args_json)) {
-        status_ = *error;
+        status_ = refusal(*error);
         return false;
     }
     status_.reset();
