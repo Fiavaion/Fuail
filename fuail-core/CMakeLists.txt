@@ -22,6 +22,7 @@ endforeach()
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/i18n/i18n.cpp
+    src/io/dxf_import.cpp
     src/pattern/geometry.cpp
     src/pattern/pattern.cpp
     src/pattern/project_json.cpp
