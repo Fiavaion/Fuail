@@ -1,0 +1,21 @@
+{
+  "source": "hand-written, Affinity-style export (px at 300 dpi, mm page)",
+  "synthetic": true,
+  "pieces": [
+    {
+      "width": 400.0,
+      "height": 40.0,
+      "perimeter": 871.4159
+    },
+    {
+      "width": 160.0,
+      "height": 160.0,
+      "perimeter": 502.7253
+    },
+    {
+      "width": 160.0,
+      "height": 215.0,
+      "perimeter": 652.4675
+    }
+  ]
+}

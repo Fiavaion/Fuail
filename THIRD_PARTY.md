@@ -15,6 +15,7 @@ two parts:
 |---|---|---|---|---|
 | `nlohmann_json` | see manifest | runtime: string tables now, `project.json` later | MIT | https://github.com/nlohmann/json |
 | `miniz` | see manifest | runtime: reading and writing the `.fuail` zip container (D13); amalgamated `miniz.c` built unmodified with `MINIZ_NO_STDIO` and `MINIZ_NO_TIME` | MIT (`LICENSE` read 2026-12-07) | https://github.com/richgel999/miniz |
+| `pugixml` | see manifest | runtime: XML reader for SVG pattern import (FR-IMP-01), built without XPath | MIT | https://github.com/zeux/pugixml |
 | `doctest` | see manifest | unit tests only, not shipped | MIT | https://github.com/doctest/doctest |
 | `Dawn` | see manifest | runtime: WebGPU (D3), Google's prebuilt static Release archives; only `dawn::webgpu_dawn` is linked, DXC is not enabled | BSD-3-Clause | https://github.com/google/dawn |
 | `glfw` | see manifest | runtime: window and input (D4) | Zlib | https://github.com/glfw/glfw |
@@ -52,6 +53,7 @@ licence detector reports NOASSERTION for several of these, so the text was read 
 | FFmpeg | Video encoding, external executable (D18) | LGPL-2.1-or-later by default; GPL with `--enable-gpl` | `LICENSE.md`, github.com/FFmpeg/FFmpeg | Not shipped: run as a separate process found via settings or `PATH`; never bundled or auto-downloaded |
 | Newton | Development-time oracle (D21) | Apache-2.0 (docs CC-BY-4.0) | `LICENSE.md`, github.com/newton-physics/newton | Dev-only, never linked or shipped |
 | NVIDIA Warp | Newton's runtime | Apache-2.0 (CUDA components under NVIDIA terms) | `LICENSE.md`, github.com/NVIDIA/warp | Dev-only, never linked or shipped |
+| pugixml | XML for SVG import (M1) | MIT | `LICENSE.md`, github.com/zeux/pugixml (read at release v1.16, 2026-12-07) | Allowed (in use) |
 | doctest | Unit-test framework | MIT | `LICENSE.txt`, github.com/doctest/doctest | Allowed (in use, tests only) |
 
 ### Dawn prebuilt archives (closed 2026-12-06)
@@ -104,7 +106,7 @@ component enters the build:
 
 ### Attribution obligations when shipping
 
-- BSD-3-Clause (Dawn, PDFium, Alembic, Imath), MIT (Dear ImGui, nlohmann/json, stb, ufbx), Zlib
+- BSD-3-Clause (Dawn, PDFium, Alembic, Imath), MIT (Dear ImGui, nlohmann/json, pugixml, stb, ufbx), Zlib
   (GLFW, nanosvg): reproduce the copyright and licence notice in the credits and installer.
 - Apache-2.0 (OpenCV, TinyUSDZ, abseil, SPIRV-Tools and other Apache code inside Dawn): ship the
   licence text and any `NOTICE` file contents.

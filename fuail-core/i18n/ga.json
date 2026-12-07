@@ -79,5 +79,18 @@
   "project.error.schema": "Sábháladh an tionscadal seo i leagan formáide {version}, nach féidir leis an leagan seo de {product} a léamh.",
   "project.error.unknown_field": "Tá iontráil i gcomhad an tionscadail ag {path} nach n-aithníonn an leagan seo.",
   "project.error.winding": "Téann imlíne nó poll ag {path} timpeall an bealach mícheart.",
-  "project.error.wrong_type": "Tá cineál mícheart luacha i gcomhad an tionscadail ag {path}."
+  "project.error.wrong_type": "Tá cineál mícheart luacha i gcomhad an tionscadail ag {path}.",
+  "svg.error.bad_size": "Níl méid an leathanaigh ná an viewBox sa chomhad SVG bailí.",
+  "svg.error.no_pieces": "Níl aon chruth dúnta sa chomhad SVG ar féidir píosa patrúin a dhéanamh de.",
+  "svg.error.not_svg": "Ní líníocht SVG é an comhad.",
+  "svg.error.not_xml": "Tá an comhad SVG damáistithe: ní XML bailí é (gar do bheart {offset}).",
+  "svg.piece_name": "Píosa {number}",
+  "svg.warning.bad_shape": "Níorbh fhéidir roinnt luachanna den chruth {element} a léamh; níor iompórtáladh ach an chuid inléite.",
+  "svg.warning.bad_transform": "Tá claochlú ag {element} nárbh fhéidir a léamh, mar sin fágadh ar lár é.",
+  "svg.warning.degenerate": "Níl fad ná achar ag {element}, mar sin fágadh ar lár é.",
+  "svg.warning.invalid_piece": "Níorbh fhéidir píosa patrúin bailí a dhéanamh de {element}, mar sin fágadh ar lár é.",
+  "svg.warning.out_of_range": "Tá {element} rómhór nó rófhada ón mbunphointe, mar sin fágadh ar lár é.",
+  "svg.warning.outside_piece": "Níl an líne oscailte {element} taobh istigh d'aon phíosa, mar sin fágadh ar lár í.",
+  "svg.warning.too_deep": "Tá {element} neadaithe ródhomhain, mar sin fágadh ar lár é.",
+  "svg.warning.use_ignored": "Is cóip nasctha (use) é {element}, agus ní iompórtáiltear í. Athraigh go cosán é sa chlár líníochta ar dtús."
 }

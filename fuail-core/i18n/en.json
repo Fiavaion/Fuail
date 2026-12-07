@@ -79,5 +79,18 @@
   "project.error.schema": "This project was saved in format version {version}, which this version of {product} cannot read.",
   "project.error.unknown_field": "The project file has an entry this version does not recognise at {path}.",
   "project.error.winding": "An outline or hole at {path} runs the wrong way round.",
-  "project.error.wrong_type": "The project file has the wrong kind of value at {path}."
+  "project.error.wrong_type": "The project file has the wrong kind of value at {path}.",
+  "svg.error.bad_size": "The SVG file's page size or viewBox is not valid.",
+  "svg.error.no_pieces": "The SVG file has no closed shapes that could become pattern pieces.",
+  "svg.error.not_svg": "The file is not an SVG drawing.",
+  "svg.error.not_xml": "The SVG file is damaged: it is not valid XML (near byte {offset}).",
+  "svg.piece_name": "Piece {number}",
+  "svg.warning.bad_shape": "Some values of the shape {element} could not be read; only the readable part was imported.",
+  "svg.warning.bad_transform": "{element} has a transform that could not be read, so it was skipped.",
+  "svg.warning.degenerate": "{element} has no length or area, so it was skipped.",
+  "svg.warning.invalid_piece": "{element} could not be made into a valid pattern piece, so it was skipped.",
+  "svg.warning.out_of_range": "{element} is too large or too far from the origin, so it was skipped.",
+  "svg.warning.outside_piece": "The open line {element} is not inside any piece, so it was skipped.",
+  "svg.warning.too_deep": "{element} is nested too deeply, so it was skipped.",
+  "svg.warning.use_ignored": "{element} is a linked copy (use), which is not imported. Convert it to a path in the drawing program first."
 }

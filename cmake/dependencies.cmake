@@ -14,6 +14,12 @@ FetchContent_Declare(miniz
     URL_HASH SHA256=f0446d863f9c19926ad9483c523fdc42e42b8d4a6a431d27e09d49c79a140d9a
     SYSTEM)
 
+# pugixml: XML reader for SVG import (FR-IMP-01). XPath is not needed.
+FetchContent_Declare(pugixml
+    URL https://github.com/zeux/pugixml/releases/download/v1.16/pugixml-1.16.tar.gz
+    URL_HASH SHA256=4cee1ca4aad395170f4c7a07824f3bdd41f28316c6e1e1090a1425b278ec0b4b
+    SYSTEM)
+
 FetchContent_Declare(doctest
     URL https://github.com/doctest/doctest/archive/refs/tags/v2.4.12.tar.gz
     URL_HASH SHA256=73381c7aa4dee704bd935609668cf41880ea7f19fa0504a200e13b74999c2d70
@@ -65,6 +71,9 @@ FetchContent_Declare(noto_sans
     URL_HASH SHA256=f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8
     DOWNLOAD_NO_EXTRACT TRUE)
 
+set(PUGIXML_NO_XPATH ON CACHE BOOL "" FORCE)
+set(PUGIXML_INSTALL OFF CACHE BOOL "" FORCE)
+
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -72,7 +81,7 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 # Linux builds only for the lint job (D19 targets Windows and macOS); X11 alone is enough there.
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(nlohmann_json miniz doctest Dawn glfw imgui stb noto_sans)
+FetchContent_MakeAvailable(nlohmann_json miniz pugixml doctest Dawn glfw imgui stb noto_sans)
 
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)

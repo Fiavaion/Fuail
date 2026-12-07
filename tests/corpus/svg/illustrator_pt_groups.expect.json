@@ -1,0 +1,26 @@
+{
+  "source": "hand-written, Illustrator-style export (pt, 72 dpi)",
+  "synthetic": true,
+  "pieces": [
+    {
+      "width": 100.0,
+      "height": 150.0,
+      "perimeter": 500.0
+    },
+    {
+      "width": 100,
+      "height": 160,
+      "perimeter": 506.3352
+    },
+    {
+      "width": 80.0,
+      "height": 50.0,
+      "perimeter": 260.0
+    },
+    {
+      "width": 60.0,
+      "height": 60.0,
+      "perimeter": 188.4956
+    }
+  ]
+}
