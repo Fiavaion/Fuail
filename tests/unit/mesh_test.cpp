@@ -1,7 +1,9 @@
 // Mesher: triangulation of pattern pieces for simulation (FR-SIM-01, NFR-PERF-04, M1 criterion
 // A4).
+#include <fuail/core/dxf.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/svg.hpp>
 
 #include <doctest/doctest.h>
 
@@ -12,6 +14,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
@@ -602,13 +607,53 @@ double angle_share(const char* set, const Project& project, double h,
 
 } // namespace
 
+namespace {
+
+// Every piece of every file in the import corpus (tests/corpus), as one project.
+Project corpus_project() {
+    Project project;
+    UuidSource ids(40);
+    std::size_t files = 0;
+    for (const char* dir : {FUAIL_SVG_CORPUS_DIR, FUAIL_DXF_CORPUS_DIR}) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
+            const std::string ext = entry.path().extension().string();
+            if (ext != ".svg" && ext != ".dxf") {
+                continue;
+            }
+            std::ifstream in(entry.path(), std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)),
+                                   std::istreambuf_iterator<char>());
+            Message error;
+            std::vector<Piece> pieces;
+            if (ext == ".svg") {
+                if (auto read = fuail::io::import_svg(text, ids, error)) {
+                    pieces = std::move(read->pieces);
+                }
+            } else if (auto read = import_dxf(text, ids, error)) {
+                pieces = std::move(read->pieces);
+            }
+            INFO(entry.path().filename().string());
+            CHECK_FALSE(pieces.empty());
+            ++files;
+            for (Piece& p : pieces) {
+                project.pieces.push_back(std::move(p));
+            }
+        }
+    }
+    MESSAGE("A4 corpus: " << project.pieces.size() << " pieces from " << files << " files");
+    REQUIRE(files >= 20);
+    return project;
+}
+
+} // namespace
+
 TEST_CASE("FR-SIM-01 (M1 A4): at least 99% of triangles have a minimum angle of 25 degrees") {
-    // The realistic set: the synthetic garment now, and the import corpus (tests/corpus) once
-    // the SVG and DXF importers and the corpus are on the same branch as the mesher.
-    MESSAGE("A4 corpus pieces skipped: the importers and tests/corpus are not on this branch");
-    const Project project = garment();
+    // The realistic sets: a synthetic garment, and every piece of the import corpus.
+    const Project garment_project = garment();
+    const Project corpus = corpus_project();
     for (const double h : {3.0, 10.0, 30.0}) {
-        CHECK(angle_share("garment", project, h) >= 0.99);
+        CHECK(angle_share("garment", garment_project, h) >= 0.99);
+        CHECK(angle_share("corpus", corpus, h) >= 0.99);
     }
 }
 
