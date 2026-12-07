@@ -9,7 +9,7 @@
 
 | ID | Item | Deferred | Est. cost to fix | Impact | Critical path? |
 |----|------|----------|------------------|--------|----------------|
-| — | None | — | — | — | — |
+| TD-001 | `tools/spike_a/`: throwaway solver spike (M0 Spike A) kept in the build so its report can be reproduced and CI runs it on D3D12 and Metal. Nothing in `fuail-*` depends on it | 2026-12-07, until M2 | 0.5 h: delete the directory and its `add_subdirectory` line when M2's `ISolver` lands | none on the product; one extra CI target | No |
 
 ## Deferral decision (fill in before accepting any deferral)
 

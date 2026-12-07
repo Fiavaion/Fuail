@@ -58,3 +58,10 @@ Entry format:
 **Fix:** Disable the `use_dxc` adapter toggle and add System32 (with a trailing backslash) as a Dawn runtime search path, so the system FXC loads.
 **Prevention:** A GPU test that only runs on macOS proves nothing about D3D12; read the Windows test log, not just the job status.
 **Location:** `fuail-render/src/gpu.cpp` · **Impact:** high
+
+#### LESSON-TEST-002: Measure how sensitive a scene is before setting an agreement tolerance
+**Problem:** Spike A's pre-registered GPU/CPU parity check (30 frames of a drape within 0.1 mm) failed at 8 mm, and so did the cantilever. It looked like a GPU bug.
+**Root cause:** Both scenes amplify rounding: a CPU run nudged by 1 µm diverged from itself by 9.4 mm in 20 frames. The GPU matched the CPU to 0.0000 mm after one frame.
+**Fix:** Parity is checked over the first 10 frames of the cantilever (0.0004 mm), and the scene's own amplification is measured with `spike-a parity --against cpu-perturbed`.
+**Prevention:** Before fixing a tolerance for comparing two solvers (CPU vs GPU, NFR-QUAL-04), run the reference against a perturbed copy of itself; the tolerance must sit above that floor, or the scene must be one that does not amplify.
+**Location:** `tools/spike_a/main.cpp` (`command_parity`) · **Impact:** med

@@ -6,21 +6,23 @@ session end. Milestone scope and acceptance live in `PRD.md` §7; this list trac
 ## Backlog
 
 M0 (foundations and risk spikes):
-- [ ] Install VS 2026 (or its Build Tools with the C++ workload) on the development laptop, then
-      check the app interactively there: launch, cold start (NFR-PERF-06), keyboard-only pass,
-      200% scale
+- [ ] **D5 decision (product owner)** from Spike A (`docs/spikes/spike-a-gpu-solver.md`): neither
+      VBD nor XPBD passes the pre-registered accuracy check; options 1 to 4 in the report
+- [ ] Spike A follow-up if option 1 is chosen: convergence acceleration (Chebyshev or a coarse
+      correction) for VBD, then re-run the same checks
+- [ ] Spike A timings on T1 (RTX 3070 Ti) and on a Mac (Metal); CI shows only that Metal runs
+- [ ] Check the app interactively on the development laptop: cold start (NFR-PERF-06),
+      keyboard-only pass, 200% scale, high-contrast theme (the CTest app tests pass here)
 - [ ] Render the Spike C body in the Garment panel (Spike C acceptance: "renders a posed body
       whose height changes with a parameter")
-- [ ] Spike A: WGSL VBD cloth step on Dawn (membrane + bending + sphere/capsule collision);
-      benchmark 10k/30k/100k on D3D12 and Metal; minimal XPBD timing for comparison; add a
-      calico cantilever-accuracy check beside the speed gate (Spike B finding) → `docs/spikes/`
-- [ ] Update PRD §5.1 with measured, agreed numbers (needs sign-off)
+- [ ] Update PRD §5.1 with measured, agreed numbers (needs sign-off; depends on the D5 decision)
 
 M2 (from the spikes):
 - [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
       Newton for contact only, or a later Newton/XPBD (`docs/spikes/spike-b-oracle.md`)
 - [ ] General per-hinge bending mapping for mesher output, checked against plate energy
 - [ ] Stretch defaults per fabric class from the hang test (5000 N/m is provisional)
+- [ ] Delete `tools/spike_a/` when `ISolver` lands (TECHNICAL_DEBT TD-001)
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
 - [ ] Measurement-to-parameter solve (the height parameter is not in mm)
@@ -37,13 +39,14 @@ Later:
 ## In Progress
 
 ## Ready for Review
-- [ ] PR #4 `m0/app-shell`: app shell, offscreen render target, Dawn audit, ADR 0001
-- [ ] PR #5 `m0/spike-c-avatar`: avatar bake and runtime
-- [ ] PR #6 `m0/spike-b-oracle`: Newton oracle tooling and report
+- [ ] Spike A branch `m0/spike-a-gpu-solver` (PR to follow)
 
 ## Done (recent, rolling)
+- [x] 2026-12-07: Spike A measured; report written; D5 decision handed to the owner
+- [x] 2026-12-07: VS 2026 Build Tools installed on the development laptop; full CTest suite
+      passes here (app smoke test and screenshots included)
+- [x] 2026-12-07: PRs #4, #6, #5 merged (app shell, Spike B, Spike C)
 - [x] 2026-12-07: Spike B oracle tooling and report (references not yet ground truth)
 - [x] 2026-12-07: Spike C avatar bake, runtime and licence audit
-- [x] 2026-12-07: App shell verified in CI on Windows and macOS, with screenshots
 - [x] 2026-12-06: D14 amended for OFL-1.1 fonts; Dawn third-party licence scan closed
 - [x] 2026-12-06: PR #1 merged (skeleton, CI, Spike D)

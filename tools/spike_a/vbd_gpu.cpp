@@ -1,0 +1,201 @@
+#include "vbd_gpu.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+namespace spike {
+
+GpuParams GpuSolver::base_params(const StepSettings& settings) const {
+    const float h = settings.frame_dt / static_cast<float>(settings.substeps);
+    GpuParams p{};
+    p.gravity_h = {0, 0, -model_.gravity, h};
+    p.misc = {1.0F / (1.0F + model_.damping * h), model_.contact_stiffness, model_.thickness,
+              static_cast<float>(settings.init)};
+    // No collider: radii so negative that no vertex is ever inside.
+    p.sphere = {0, 0, 0, -1e9F};
+    p.cap_a = {0, 0, 0, 0};
+    p.cap_b = {1, 0, 0, -1e9F};
+    if (!model_.spheres.empty()) {
+        const Sphere& s = model_.spheres.front();
+        p.sphere = {s.centre.x, s.centre.y, s.centre.z, s.radius};
+    }
+    if (!model_.capsules.empty()) {
+        const Capsule& c = model_.capsules.front();
+        p.cap_a = {c.a.x, c.a.y, c.a.z, 0};
+        p.cap_b = {c.b.x, c.b.y, c.b.z, c.radius};
+    }
+    return p;
+}
+
+void GpuSolver::write_params(const std::vector<GpuParams>& params) {
+    std::vector<std::uint8_t> bytes(param_stride * params.size());
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        std::memcpy(bytes.data() + param_stride * i, &params[i], sizeof(GpuParams));
+    }
+    gpu_.queue().WriteBuffer(params_, 0, bytes.data(), bytes.size());
+}
+
+// --- VBD -----------------------------------------------------------------------------------
+
+GpuVbd::GpuVbd(fuail::render::Gpu& gpu, const Model& model) : GpuSolver(gpu, model) {
+    const std::size_t n = model.vertex_count();
+    std::vector<std::array<float, 4>> aux(n, {0, 0, 0, -model.gravity});
+    std::vector<std::uint32_t> index(model.incidence_offset.begin(), model.incidence_offset.end());
+    for (const Incidence& inc : model.incidence) {
+        index.push_back((inc.element << 3U) | (inc.hinge ? 4U : 0U) | inc.local);
+    }
+    index.insert(index.end(), model.color_vertices.begin(), model.color_vertices.end());
+    struct TriGpu {
+        std::array<std::uint32_t, 4> v;
+        std::array<float, 4> b, k;
+    };
+    std::vector<TriGpu> tris;
+    for (const Triangle& t : model.triangles) {
+        tris.push_back({{t.v[0], t.v[1], t.v[2], 0}, t.b, t.k});
+    }
+    struct HingeGpu {
+        std::array<std::uint32_t, 4> v;
+        std::array<float, 4> k;
+    };
+    std::vector<HingeGpu> hinges;
+    for (const Hinge& h : model.hinges) {
+        hinges.push_back({h.v, {h.k, 0, 0, 0}});
+    }
+
+    const auto storage = wgpu::BufferUsage::Storage;
+    const std::vector<std::array<float, 4>> zero(n, {0, 0, 0, 0});
+    x_ = make_buffer(gpu, packed_positions(model), storage | wgpu::BufferUsage::CopySrc, "spike x");
+    prev_ = make_buffer(gpu, zero, storage, "spike prev");
+    vel_ = make_buffer(gpu, zero, storage | wgpu::BufferUsage::CopySrc, "spike vel");
+    aux_ = make_buffer(gpu, aux, storage, "spike aux");
+    index_ = make_buffer(gpu, index, storage, "spike index");
+    tris_ = make_buffer(gpu, tris, storage, "spike triangles");
+    hinges_ = make_buffer(gpu, hinges, storage, "spike hinges");
+    params_ = make_buffer(gpu, nullptr, param_stride * (colors() + 1),
+                          wgpu::BufferUsage::Uniform, "spike params");
+    program_ = make_program(gpu, vbd_wgsl(),
+                            {params_, x_, prev_, vel_, aux_, index_, tris_, hinges_},
+                            sizeof(GpuParams), 4);
+    predict_ = program_.pipeline(gpu, "predict");
+    solve_ = program_.pipeline(gpu, "solve");
+    finish_ = program_.pipeline(gpu, "finish");
+}
+
+std::size_t GpuVbd::dispatches_per_frame(const StepSettings& s) const {
+    return static_cast<std::size_t>(s.substeps) *
+           (2 + static_cast<std::size_t>(s.iterations) * colors());
+}
+
+void GpuVbd::step(const StepSettings& settings) {
+    const auto n = static_cast<std::uint32_t>(model_.vertex_count());
+    const auto incidence_base = n + 1;
+    GpuParams base = base_params(settings);
+    base.bases = {incidence_base + static_cast<std::uint32_t>(model_.incidence.size()), 0, 0, 0};
+    std::vector<GpuParams> params(colors() + 1, base);
+    params[0].counts = {0, n, n, incidence_base};
+    for (std::size_t c = 1; c <= colors(); ++c) {
+        const std::uint32_t start = model_.color_offset[c - 1];
+        params[c].counts = {start, model_.color_offset[c] - start, n, incidence_base};
+    }
+    write_params(params);
+
+    const wgpu::CommandEncoder encoder = gpu_.device().CreateCommandEncoder();
+    const wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+    const std::uint32_t whole = 0;
+    for (int sub = 0; sub < settings.substeps; ++sub) {
+        pass.SetPipeline(predict_);
+        pass.SetBindGroup(0, program_.bind_group, 1, &whole);
+        pass.DispatchWorkgroups(groups(n));
+        pass.SetPipeline(solve_);
+        for (int it = 0; it < settings.iterations; ++it) {
+            for (std::size_t c = 1; c <= colors(); ++c) {
+                const auto offset = static_cast<std::uint32_t>(param_stride * c);
+                pass.SetBindGroup(0, program_.bind_group, 1, &offset);
+                pass.DispatchWorkgroups(groups(params[c].counts[1]));
+            }
+        }
+        pass.SetPipeline(finish_);
+        pass.SetBindGroup(0, program_.bind_group, 1, &whole);
+        pass.DispatchWorkgroups(groups(n));
+    }
+    pass.End();
+    const wgpu::CommandBuffer commands = encoder.Finish();
+    gpu_.queue().Submit(1, &commands);
+}
+
+// --- XPBD ----------------------------------------------------------------------------------
+
+GpuXpbd::GpuXpbd(fuail::render::Gpu& gpu, const Model& model, const XpbdModel& xpbd)
+    : GpuSolver(gpu, model), xpbd_(xpbd) {
+    const std::size_t n = model.vertex_count();
+    struct ConstraintGpu {
+        std::array<std::uint32_t, 4> v;
+        std::array<float, 4> p;
+    };
+    std::vector<ConstraintGpu> constraints;
+    for (const XpbdConstraint& c : xpbd.constraints) {
+        constraints.push_back({c.v, {c.rest, c.compliance, c.hinge ? 1.0F : 0.0F, 0}});
+    }
+    const auto storage = wgpu::BufferUsage::Storage;
+    const std::vector<std::array<float, 4>> zero(n, {0, 0, 0, 0});
+    x_ = make_buffer(gpu, packed_positions(model), storage | wgpu::BufferUsage::CopySrc, "spike x");
+    prev_ = make_buffer(gpu, zero, storage, "spike prev");
+    vel_ = make_buffer(gpu, zero, storage | wgpu::BufferUsage::CopySrc, "spike vel");
+    lambda_ = make_buffer(gpu, std::vector<float>(constraints.size(), 0.0F), storage,
+                          "spike lambda");
+    constraints_ = make_buffer(gpu, constraints, storage, "spike constraints");
+    params_ = make_buffer(gpu, nullptr, param_stride * (colors() + 1),
+                          wgpu::BufferUsage::Uniform, "spike params");
+    program_ = make_program(gpu, xpbd_wgsl(), {params_, x_, prev_, vel_, lambda_, constraints_},
+                            sizeof(GpuParams), 4);
+    predict_ = program_.pipeline(gpu, "predict");
+    project_ = program_.pipeline(gpu, "project");
+    collide_ = program_.pipeline(gpu, "collide");
+    finish_ = program_.pipeline(gpu, "finish");
+}
+
+std::size_t GpuXpbd::dispatches_per_frame(const StepSettings& s) const {
+    return static_cast<std::size_t>(s.substeps) *
+           (2 + static_cast<std::size_t>(s.iterations) * (colors() + 1));
+}
+
+void GpuXpbd::step(const StepSettings& settings) {
+    const auto n = static_cast<std::uint32_t>(model_.vertex_count());
+    const auto m = static_cast<std::uint32_t>(xpbd_.constraints.size());
+    const GpuParams base = base_params(settings);
+    std::vector<GpuParams> params(colors() + 1, base);
+    params[0].counts = {0, n, n, m};
+    for (std::size_t c = 1; c <= colors(); ++c) {
+        const std::uint32_t start = xpbd_.color_offset[c - 1];
+        params[c].counts = {start, xpbd_.color_offset[c] - start, n, m};
+    }
+    write_params(params);
+
+    const wgpu::CommandEncoder encoder = gpu_.device().CreateCommandEncoder();
+    const wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+    const std::uint32_t whole = 0;
+    for (int sub = 0; sub < settings.substeps; ++sub) {
+        pass.SetPipeline(predict_);
+        pass.SetBindGroup(0, program_.bind_group, 1, &whole);
+        pass.DispatchWorkgroups(groups(std::max(n, m))); // also clears lambda
+        for (int it = 0; it < settings.iterations; ++it) {
+            pass.SetPipeline(project_);
+            for (std::size_t c = 1; c <= colors(); ++c) {
+                const auto offset = static_cast<std::uint32_t>(param_stride * c);
+                pass.SetBindGroup(0, program_.bind_group, 1, &offset);
+                pass.DispatchWorkgroups(groups(params[c].counts[1]));
+            }
+            pass.SetPipeline(collide_);
+            pass.SetBindGroup(0, program_.bind_group, 1, &whole);
+            pass.DispatchWorkgroups(groups(n));
+        }
+        pass.SetPipeline(finish_);
+        pass.SetBindGroup(0, program_.bind_group, 1, &whole);
+        pass.DispatchWorkgroups(groups(n));
+    }
+    pass.End();
+    const wgpu::CommandBuffer commands = encoder.Finish();
+    gpu_.queue().Submit(1, &commands);
+}
+
+} // namespace spike
