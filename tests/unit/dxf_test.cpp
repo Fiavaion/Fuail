@@ -115,20 +115,6 @@ std::string import_error(const std::string& text) {
 
 const std::vector<Vec2> rect_cw{{0, 0}, {0, 100}, {200, 100}, {200, 0}}; // clockwise on purpose
 
-struct Box {
-    double min_x, min_y, max_x, max_y;
-};
-
-Box bounds(const Piece& piece) {
-    Box b{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-          -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-    for (const Vec2 v : flatten_loop(piece.outline, 0.0005)) {
-        b = {std::min(b.min_x, v.x), std::min(b.min_y, v.y), std::max(b.max_x, v.x),
-             std::max(b.max_y, v.y)};
-    }
-    return b;
-}
-
 const Node& node_at(const Piece& piece, Vec2 p) {
     const auto it = std::find_if(piece.outline.begin(), piece.outline.end(), [p](const Node& n) {
         return std::hypot(n.position.x - p.x, n.position.y - p.y) < 1e-9;
@@ -378,6 +364,22 @@ TEST_CASE("FR-IMP-02: ARC, CIRCLE cut-outs, drill holes, piece names and fold li
     CHECK(has_warning(r, "dxf.warning.mirror_not_edge"));
 }
 
+TEST_CASE("FR-IMP-02, D13: names in a Windows-1252 file arrive as UTF-8 and save") {
+    // Files before AutoCAD 2007 are in their code page; Seamly2D and Valentina write ANSI_1252.
+    const auto named = [](const std::string& name) {
+        return one_piece([&name](Dxf& d) {
+            d.polyline("1", rect_cw);
+            d.text("1", {10, 10}, "Piece Name: " + name);
+        });
+    };
+    CHECK(must_import(named("C\xFAl \x93"
+                            "Front\x94"))
+              .pieces[0]
+              .name == "C\xC3\xBAl \xE2\x80\x9C"
+                       "Front\xE2\x80\x9D");
+    // A UTF-8 file (AutoCAD 2007 and later) is read as it is.
+    CHECK(must_import(named("C\xC3\xBAl")).pieces[0].name == "C\xC3\xBAl");
+}
 TEST_CASE("FR-IMP-02: a file without blocks gives one piece per closed boundary") {
     Dxf d;
     d.header_units(4).section("ENTITIES");

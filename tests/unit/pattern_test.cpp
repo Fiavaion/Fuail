@@ -179,6 +179,22 @@ TEST_CASE("NFR-ENG-03: project.json round-trips to the same bytes") {
     CHECK(text.back() == '\n');
 }
 
+TEST_CASE("D13: names must be valid UTF-8, which project.json requires") {
+    CHECK(is_utf8(""));
+    CHECK(is_utf8("C\xC3\xBAl, \xE2\x80\x9C"
+                  "Front\xE2\x80\x9D \xF0\x9F\xA7\xB5"));
+    CHECK_FALSE(is_utf8("C\xFAl"));           // Windows-1252, not UTF-8
+    CHECK_FALSE(is_utf8("\xC0\xAF"));         // overlong "/"
+    CHECK_FALSE(is_utf8("\xED\xA0\x80"));     // a UTF-16 surrogate
+    CHECK_FALSE(is_utf8("\xF4\x90\x80\x80")); // past U+10FFFF
+    CHECK_FALSE(is_utf8("\xE2\x80"));         // cut short
+    CHECK_FALSE(is_utf8("\x80"));             // a stray continuation byte
+    Project project = sample_project();
+    project.pieces[0].name = "C\xFAl";
+    const std::optional<Message> problem = validate(project);
+    REQUIRE(problem.has_value());
+    CHECK(problem->key == "project.error.bad_value");
+}
 TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table key") {
     const std::string good = to_json(sample_project());
     const auto rejects = [](const std::string& text, const std::string& key) {

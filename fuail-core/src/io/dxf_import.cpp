@@ -7,6 +7,7 @@
 #include <fuail/core/geometry.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -17,6 +18,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -1247,6 +1249,31 @@ Affine insert_transform(const InsertRef& ins, Vec2 base, double mm_per_unit) {
     return t;
 }
 
+// Windows-1252 text as UTF-8. 0x80 to 0x9F hold typographic marks (five are unassigned and become
+// U+FFFD); every other byte is the Latin-1 code point of the same value.
+std::string from_windows_1252(std::string_view text) {
+    static constexpr std::array<std::uint16_t, 32> high{
+        0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178};
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        const std::uint32_t code = byte >= 0x80 && byte < 0xA0 ? high[byte - 0x80U] : byte;
+        if (code < 0x80) {
+            out.push_back(c);
+        } else if (code < 0x800) {
+            out.push_back(static_cast<char>(0xC0U | (code >> 6U)));
+            out.push_back(static_cast<char>(0x80U | (code & 0x3FU)));
+        } else {
+            out.push_back(static_cast<char>(0xE0U | (code >> 12U)));
+            out.push_back(static_cast<char>(0x80U | ((code >> 6U) & 0x3FU)));
+            out.push_back(static_cast<char>(0x80U | (code & 0x3FU)));
+        }
+    }
+    return out;
+}
 } // namespace
 
 std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids, Message& error,
@@ -1255,6 +1282,14 @@ std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids, Mess
     if (text.starts_with("AutoCAD Binary DXF")) {
         error = Message{"dxf.error.binary", {}};
         return std::nullopt;
+    }
+    // Files before AutoCAD 2007 are in the drawing's code page; every exporter in the corpus
+    // writes ANSI_1252 ($DWGCODEPAGE). Text that is not UTF-8 is read as Windows-1252, so names
+    // such as "Cúl" keep their fada and the project stays valid UTF-8.
+    std::string decoded;
+    if (!is_utf8(text)) {
+        decoded = from_windows_1252(text);
+        text = decoded;
     }
     std::vector<Pair> pairs;
     if (!tokenize(text, pairs, error)) {

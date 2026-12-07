@@ -1679,7 +1679,7 @@ std::optional<SvgImport> import_svg(std::string_view text, UuidSource& ids, Mess
     translator.set_language(names);
     std::vector<pattern::Piece> valid;
     for (pattern::Piece& piece : result.pieces) {
-        if (piece.name.empty()) {
+        if (piece.name.empty() || !pattern::is_utf8(piece.name)) { // a mis-declared encoding
             const std::string number = std::to_string(valid.size() + 1);
             piece.name = translator.format("svg.piece_name", {{"number", number}});
         }

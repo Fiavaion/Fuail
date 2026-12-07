@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fuail::pattern {
@@ -173,7 +174,12 @@ struct Project {
 [[nodiscard]] const Piece* find_piece(const Project& project, const Uuid& id);
 
 // Checks every rule of ADR 0002 and docs/formats/project.md: finite numbers, unique UUIDs,
-// valid references, winding, non-degenerate outlines. Returns the first problem found.
+// valid references, winding, non-degenerate outlines, names and image paths in valid UTF-8.
+// Returns the first problem found.
 [[nodiscard]] std::optional<Message> validate(const Project& project);
+
+// True when 	ext is well-formed UTF-8 (no overlong forms, surrogates or code points past
+// U+10FFFF), the encoding project.json requires.
+[[nodiscard]] bool is_utf8(std::string_view text);
 
 } // namespace fuail::pattern

@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <set>
 #include <string>
+#include <string_view>
 
 namespace fuail::pattern {
 
@@ -84,6 +87,9 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
     check.id(piece.id, path);
     if (piece.quantity < 1 || piece.quantity > max_quantity) {
         check.fail(problem("project.error.bad_value", path + ".quantity"));
+    }
+    if (!is_utf8(piece.name)) {
+        check.fail(problem("project.error.bad_value", path + ".name"));
     }
     check.nodes(piece.outline, path + ".outline", true);
     if (check.found) {
@@ -181,6 +187,49 @@ const Piece* find_piece(const Project& project, const Uuid& id) {
     return find_piece_in(project, id);
 }
 
+bool is_utf8(std::string_view text) {
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        std::size_t length = 0;
+        std::uint32_t code = 0;
+        std::uint32_t least = 0; // the smallest code point this length may encode
+        if (lead < 0x80) {
+            ++i;
+            continue;
+        }
+        if ((lead & 0xE0U) == 0xC0) {
+            length = 2;
+            code = lead & 0x1FU;
+            least = 0x80;
+        } else if ((lead & 0xF0U) == 0xE0) {
+            length = 3;
+            code = lead & 0x0FU;
+            least = 0x800;
+        } else if ((lead & 0xF8U) == 0xF0) {
+            length = 4;
+            code = lead & 0x07U;
+            least = 0x10000;
+        } else {
+            return false;
+        }
+        if (text.size() - i < length) {
+            return false;
+        }
+        for (std::size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xC0U) != 0x80) {
+                return false;
+            }
+            code = (code << 6U) | (next & 0x3FU);
+        }
+        if (code < least || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+            return false;
+        }
+        i += length;
+    }
+    return true;
+}
 std::optional<Message> validate(const Project& project) {
     Checker check;
     for (std::size_t i = 0; i < project.pieces.size(); ++i) {
@@ -209,9 +258,9 @@ std::optional<Message> validate(const Project& project) {
         const Background& b = project.backgrounds[i];
         const std::string at = "backgrounds[" + std::to_string(i) + "]";
         check.id(b.id, at);
-        if (b.image.empty() || !finite(b.origin) || !std::isfinite(b.rotation_degrees) ||
-            !(b.mm_per_pixel > 0.0) || !std::isfinite(b.mm_per_pixel) ||
-            !(b.opacity >= 0.0 && b.opacity <= 1.0)) {
+        if (b.image.empty() || !is_utf8(b.image) || !finite(b.origin) ||
+            !std::isfinite(b.rotation_degrees) || !(b.mm_per_pixel > 0.0) ||
+            !std::isfinite(b.mm_per_pixel) || !(b.opacity >= 0.0 && b.opacity <= 1.0)) {
             check.fail(problem("project.error.bad_value", at));
         }
     }
