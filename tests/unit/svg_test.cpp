@@ -1,0 +1,572 @@
+// SVG import and export (FR-IMP-01, FR-EXP-05, NFR-QUAL-05, M1 criteria A1 and A5).
+#include "../fuzz/mutator.hpp"
+
+#include <fuail/core/geometry.hpp>
+#include <fuail/core/svg.hpp>
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <numbers>
+#include <optional>
+#include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <sstream>
+#include <string>
+#include <vector>
+
+using fuail::Message;
+using fuail::UuidSource;
+using fuail::io::export_svg;
+using fuail::io::import_svg;
+using fuail::io::SvgImport;
+using namespace fuail::pattern;
+
+namespace {
+
+constexpr double pi = std::numbers::pi;
+
+std::string svg_mm(const std::string& body, double w = 420, double h = 297) {
+    return "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+           "xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"" +
+           std::to_string(w) + "mm\" height=\"" + std::to_string(h) + "mm\" viewBox=\"0 0 " +
+           std::to_string(w) + " " + std::to_string(h) + "\">" + body + "</svg>";
+}
+
+SvgImport must_import(const std::string& text) {
+    UuidSource ids(1);
+    Message error;
+    std::optional<SvgImport> result = import_svg(text, ids, error);
+    REQUIRE_MESSAGE(result.has_value(), error.key);
+    for (const Piece& p : result->pieces) {
+        REQUIRE_FALSE(validate(Project{{p}, {}}).has_value());
+    }
+    return *result;
+}
+
+std::string import_error(const std::string& text) {
+    UuidSource ids(1);
+    Message error;
+    const std::optional<SvgImport> result = import_svg(text, ids, error);
+    CHECK_FALSE(result.has_value());
+    return error.key;
+}
+
+struct Box {
+    double min_x, min_y, max_x, max_y;
+    [[nodiscard]] double width() const { return max_x - min_x; }
+    [[nodiscard]] double height() const { return max_y - min_y; }
+};
+
+Box bounds(const std::vector<Node>& loop) {
+    Box b{std::numeric_limits<double>::max(), std::numeric_limits<double>::max(),
+          std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest()};
+    for (const Vec2 p : flatten_loop(loop, 1e-5)) {
+        b.min_x = std::min(b.min_x, p.x);
+        b.min_y = std::min(b.min_y, p.y);
+        b.max_x = std::max(b.max_x, p.x);
+        b.max_y = std::max(b.max_y, p.y);
+    }
+    return b;
+}
+
+bool has_node(const std::vector<Node>& loop, Vec2 p, double tol = 1e-9) {
+    return std::any_of(loop.begin(), loop.end(), [&](const Node& n) {
+        return std::abs(n.position.x - p.x) <= tol && std::abs(n.position.y - p.y) <= tol;
+    });
+}
+
+bool near(Vec2 a, Vec2 b, double tol) {
+    return std::hypot(a.x - b.x, a.y - b.y) <= tol;
+}
+
+// A segment of the loop equal to `c` in either direction.
+bool has_segment(const std::vector<Node>& loop, const Cubic& c, double tol = 1e-9) {
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const Cubic s = loop_segment(loop, i);
+        if ((near(s.p0, c.p0, tol) && near(s.p1, c.p1, tol) && near(s.p2, c.p2, tol) &&
+             near(s.p3, c.p3, tol)) ||
+            (near(s.p0, c.p3, tol) && near(s.p1, c.p2, tol) && near(s.p2, c.p1, tol) &&
+             near(s.p3, c.p0, tol))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Largest distance from sampled points of the loop to a circle.
+double circle_deviation(const std::vector<Node>& loop, Vec2 centre, double r) {
+    double worst = 0.0;
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const Cubic c = loop_segment(loop, i);
+        for (int k = 0; k <= 64; ++k) {
+            const Vec2 p = point_at(c, k / 64.0);
+            worst = std::max(worst, std::abs(std::hypot(p.x - centre.x, p.y - centre.y) - r));
+        }
+    }
+    return worst;
+}
+
+std::string read_file(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+} // namespace
+
+TEST_CASE("FR-IMP-01: a 100 x 200 mm rectangle in a mm document") {
+    const SvgImport r =
+        must_import(svg_mm("<rect x=\"10\" y=\"20\" width=\"100\" height=\"200\"/>"));
+    CHECK(r.scale_from_file);
+    CHECK(r.mm_per_user_unit == 1.0);
+    CHECK(r.warnings.empty());
+    REQUIRE(r.pieces.size() == 1);
+    const Piece& p = r.pieces[0];
+    CHECK(p.name == "Piece 1");
+    CHECK(p.outline.size() == 4);
+    CHECK(signed_area(p.outline) == doctest::Approx(20000.0)); // anticlockwise
+    CHECK(loop_length(p.outline) == doctest::Approx(600.0));
+    const Box b = bounds(p.outline);
+    CHECK(b.min_x == doctest::Approx(10.0));
+    CHECK(b.max_x == doctest::Approx(110.0));
+    CHECK(b.max_y == doctest::Approx(-20.0)); // SVG y down becomes model y up
+    CHECK(b.min_y == doctest::Approx(-220.0));
+}
+
+TEST_CASE("FR-IMP-01: the same rectangle in px with a viewBox and nested transforms") {
+    // 400 px wide = 400 * 25.4 / 96 mm; one user unit is a px. 100 mm = 377.95275590551181 px,
+    // drawn at half size inside scale(2), then rotated and moved.
+    const std::string text =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+        "xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"400px\" "
+        "height=\"600px\" viewBox=\"0 0 400 600\">"
+        "<g inkscape:label=\"Front\" transform=\"translate(50 60) rotate(30)\">"
+        "<g transform=\"matrix(2 0 0 2 0 0)\">"
+        "<rect width=\"188.97637795275591\" height=\"377.95275590551181\"/>"
+        "</g></g></svg>";
+    const SvgImport r = must_import(text);
+    CHECK_FALSE(r.scale_from_file);
+    CHECK(r.mm_per_user_unit == doctest::Approx(25.4 / 96.0));
+    REQUIRE(r.pieces.size() == 1);
+    const Piece& p = r.pieces[0];
+    CHECK(p.name == "Front");
+    CHECK(signed_area(p.outline) == doctest::Approx(20000.0));
+    CHECK(loop_length(p.outline) == doctest::Approx(600.0));
+    // The first corner sits at the translation; the first edge runs at -30 degrees (y flipped).
+    const double s = 25.4 / 96.0;
+    CHECK(has_node(p.outline, {50 * s, -60 * s}, 1e-9));
+    CHECK(has_node(p.outline, {50 * s + 100 * std::cos(pi / 6), -60 * s - 100 * std::sin(pi / 6)},
+                   1e-9));
+}
+
+TEST_CASE("FR-IMP-01: a circle's area and perimeter, and arcs within 0.01 mm") {
+    const SvgImport r = must_import(svg_mm("<circle cx=\"60\" cy=\"70\" r=\"40\"/>"
+                                           "<circle cx=\"5000\" cy=\"5000\" r=\"2000\"/>"
+                                           "<ellipse cx=\"0\" cy=\"0\" rx=\"30\" ry=\"10\"/>"));
+    REQUIRE(r.pieces.size() == 3);
+    const Piece& small = r.pieces[0];
+    CHECK(std::abs(signed_area(small.outline) - pi * 1600.0) < 2 * pi * 40 * 0.01);
+    CHECK(std::abs(loop_length(small.outline) - 2 * pi * 40) < 2 * pi * 0.01);
+    CHECK(circle_deviation(small.outline, {60, -70}, 40) < 0.01);
+    const Piece& large = r.pieces[1];
+    CHECK(circle_deviation(large.outline, {5000, -5000}, 2000) < 0.01);
+    CHECK(std::abs(loop_length(large.outline) - 2 * pi * 2000) < 2 * pi * 0.01);
+    const Box b = bounds(r.pieces[2].outline);
+    CHECK(b.width() == doctest::Approx(60.0).epsilon(1e-9)); // the extremes are nodes
+    CHECK(b.height() == doctest::Approx(20.0).epsilon(1e-9));
+    CHECK(std::abs(signed_area(r.pieces[2].outline) - pi * 300) < 2 * pi * 30 * 0.01);
+}
+
+TEST_CASE("FR-IMP-01: a path using every command, absolute and relative") {
+    // Endpoints in SVG coordinates (y down): (0,0) h (100,0) v (100,50) H (150,50) V (150,0)
+    // L (200,0) l (200,100) C (160,140) S (100,140) Q (60,140) T (20,140) A (0,120) a (0,100) z.
+    const std::string d = "M 0 0 h 100 v 50 H 150 V 0 L 200 0 l 0 100 "
+                          "C 200 120 180 140 160 140 S 120 120 100 140 Q 80 160 60 140 T 20 140 "
+                          "A 20 20 0 0 1 0 120 a 10 10 0 1 0 0 -20 z";
+    const SvgImport r = must_import(svg_mm("<path d=\"" + d + "\"/>"));
+    REQUIRE(r.pieces.size() == 1);
+    const std::vector<Node>& o = r.pieces[0].outline;
+    CHECK(signed_area(o) > 0.0);
+    for (const Vec2 p : std::vector<Vec2>{{0, 0},
+                                          {100, 0},
+                                          {100, -50},
+                                          {150, -50},
+                                          {150, 0},
+                                          {200, 0},
+                                          {200, -100},
+                                          {160, -140},
+                                          {100, -140},
+                                          {60, -140},
+                                          {20, -140},
+                                          {0, -120},
+                                          {0, -100}}) {
+        CHECK_MESSAGE(has_node(o, p, 1e-9), p.x, ", ", p.y);
+    }
+    CHECK(has_segment(o, {{200, -100}, {200, -120}, {180, -140}, {160, -140}}));
+    // S reflects the previous second control point (180,140) about (160,140).
+    CHECK(has_segment(o, {{160, -140}, {140, -140}, {120, -120}, {100, -140}}));
+    // Q (80,160) as a cubic: controls two thirds of the way to it.
+    const Vec2 q0{100, -140};
+    const Vec2 q{80, -160};
+    const Vec2 q3{60, -140};
+    CHECK(has_segment(o, {q0, q0 + (2.0 / 3.0) * (q - q0), q3 + (2.0 / 3.0) * (q - q3), q3}));
+    // T reflects (80,160) about (60,140) to (40,120).
+    const Vec2 t{40, -120};
+    const Vec2 t3{20, -140};
+    CHECK(has_segment(o, {q3, q3 + (2.0 / 3.0) * (t - q3), t3 + (2.0 / 3.0) * (t - t3), t3}));
+    // The arcs: the first is centred on (20,120), the half circle on (0,110), bulging right.
+    int first_arc = 0;
+    int half_circle = 0;
+    for (std::size_t i = 0; i < o.size(); ++i) {
+        const Vec2 mid = point_at(loop_segment(o, i), 0.5);
+        if (mid.x > 0 && mid.x < 20 && mid.y > -140 && mid.y < -120) {
+            ++first_arc;
+            CHECK(std::abs(std::hypot(mid.x - 20, mid.y + 120) - 20) < 0.01);
+        } else if (mid.x > 0 && mid.x < 10.01 && mid.y > -120 && mid.y < -100) {
+            ++half_circle;
+            CHECK(std::abs(std::hypot(mid.x, mid.y + 110) - 10) < 0.01);
+        }
+    }
+    CHECK(first_arc >= 1);
+    CHECK(half_circle >= 2);
+}
+
+TEST_CASE("FR-IMP-01: implicit repeats and compact numbers in path data") {
+    const SvgImport r = must_import(svg_mm(
+        "<path d=\"M0,0 10,0 10,10 0,10z\"/>"   // pairs after M are lines
+        "<path d=\"m20 0 1e1 0 0 10-10 0z\"/>"  // relative, exponent, sign as separator
+        "<path d=\"M40,0H50V.5.5 10L40 10Z\"/>" // ".5.5" is 0.5 then 0.5
+        "<path d=\"M60 0l10 0 0 10 -10 0Zm20 0h10v10h-10z\"/>" // two subpaths, two pieces
+        "<path d=\"M100 0h10v10h-10z l5 5 1 0\"/>")); // drawing on after z starts at the start
+    REQUIRE(r.pieces.size() == 6);
+    for (const Piece& p : r.pieces) {
+        CHECK(signed_area(p.outline) == doctest::Approx(100.0));
+    }
+    CHECK(has_node(r.pieces[2].outline, {50, -0.5}));
+    CHECK(has_node(r.pieces[4].outline, {80, 0})); // m after z is relative to the start
+    REQUIRE(r.pieces[5].internals.size() == 1);    // the open tail lies inside the square
+    CHECK(r.pieces[5].internals[0].nodes[0].position == Vec2{100, 0});
+    CHECK(r.pieces[5].internals[0].nodes[2].position == Vec2{106, -5});
+}
+
+TEST_CASE("FR-IMP-01: holes, internal lines, and shapes outside every piece") {
+    const SvgImport r = must_import(svg_mm(
+        "<g inkscape:label=\"Bodice\">"
+        "<path d=\"M 0 0 H 200 V 300 H 0 Z M 50 50 H 80 V 80 H 50 Z\"/>" // outline and a hole
+        "<circle cx=\"150\" cy=\"200\" r=\"10\"/>"                       // a round hole
+        "<line x1=\"100\" y1=\"20\" x2=\"100\" y2=\"280\"/>"             // a mark line
+        "<polyline points=\"0,150 30,160 60,150\"/>"                     // touches the outline
+        "</g>"
+        "<rect id=\"sleeve\" x=\"300\" y=\"0\" width=\"100\" height=\"150\"/>"
+        "<line id=\"stray\" x1=\"250\" y1=\"0\" x2=\"250\" y2=\"100\"/>"));
+    REQUIRE(r.pieces.size() == 2);
+    const Piece& bodice = r.pieces[0];
+    CHECK(bodice.name == "Bodice");
+    REQUIRE(bodice.holes.size() == 2);
+    for (const Hole& h : bodice.holes) {
+        CHECK(signed_area(h.nodes) < 0.0); // clockwise
+    }
+    CHECK(signed_area(bodice.holes[0].nodes) == doctest::Approx(-900.0));
+    REQUIRE(bodice.internals.size() == 2);
+    CHECK(bodice.internals[0].kind == PathKind::mark);
+    CHECK_FALSE(bodice.internals[0].closed);
+    CHECK(r.pieces[1].name == "sleeve");
+    CHECK(r.pieces[1].holes.empty());
+    REQUIRE(r.warnings.size() == 1);
+    CHECK(r.warnings[0].key == "svg.warning.outside_piece");
+    CHECK(r.warnings[0].args[0].second == "stray");
+}
+
+TEST_CASE("FR-IMP-01: units, viewBox and root size") {
+    const auto check_scale = [](const std::string& root, double expected, bool from_file) {
+        CAPTURE(root);
+        const SvgImport r = must_import(root + "<rect width=\"1\" height=\"1\"/></svg>");
+        CHECK(r.mm_per_user_unit == doctest::Approx(expected).epsilon(1e-12));
+        CHECK(r.scale_from_file == from_file);
+    };
+    const std::string ns = "<svg xmlns=\"http://www.w3.org/2000/svg\" ";
+    check_scale(ns + "width=\"10in\" height=\"10in\" viewBox=\"0 0 10 10\">", 25.4, true);
+    check_scale(ns + "width=\"612pt\" height=\"792pt\" viewBox=\"0 0 612 792\">", 25.4 / 72, true);
+    check_scale(ns + "width=\"21cm\" height=\"29.7cm\" viewBox=\"0 0 210 297\">", 1.0, true);
+    check_scale(ns + "width=\"6pc\" viewBox=\"0 0 1 1\">", 25.4, true);
+    check_scale(ns + "width=\"100mm\" viewBox=\"0 0 50 80\">", 2.0, true);
+    check_scale(ns + "height=\"100mm\" viewBox=\"0,0,50,50\">", 2.0, true);
+    // Without a viewBox, user units are CSS px whatever the page size says.
+    check_scale(ns + "width=\"210mm\" height=\"297mm\">", 25.4 / 96, true);
+    check_scale(ns + ">", 25.4 / 96, false);
+    check_scale(ns + "width=\"100%\" height=\"100%\" viewBox=\"0 0 100 100\">", 25.4 / 96, false);
+    check_scale(ns + "width=\"200\" height=\"200px\" viewBox=\"0 0 100 100\">", 2 * 25.4 / 96,
+                false);
+    // A non-uniform viewBox fits ("meet"): the smaller scale wins.
+    check_scale(ns + "width=\"100mm\" height=\"300mm\" viewBox=\"0 0 100 100\">", 1.0, true);
+    // A prefixed root.
+    const SvgImport prefixed = must_import(
+        "<svg:svg xmlns:svg=\"http://www.w3.org/2000/svg\" width=\"1mm\" viewBox=\"0 0 1 1\">"
+        "<svg:rect width=\"1\" height=\"1\"/></svg:svg>");
+    CHECK(prefixed.pieces.size() == 1);
+
+    // Lengths with units inside the drawing go through CSS px.
+    const SvgImport mm = must_import(svg_mm("<rect width=\"10mm\" height=\"1in\"/>", 100, 100));
+    CHECK(signed_area(mm.pieces[0].outline) == doctest::Approx(10 * 96 / 25.4 * 96).epsilon(1e-9));
+
+    CHECK(import_error(ns + "><rect") == "svg.error.not_xml");
+    CHECK(import_error("<html/>") == "svg.error.not_svg");
+    CHECK(import_error(svg_mm("")) == "svg.error.no_pieces");
+    CHECK(import_error(ns + "viewBox=\"0 0 -1 10\"><rect width=\"1\" height=\"1\"/></svg>") ==
+          "svg.error.bad_size");
+    CHECK(import_error(ns + "viewBox=\"0 0 10\"><rect width=\"1\" height=\"1\"/></svg>") ==
+          "svg.error.bad_size");
+    CHECK(import_error(ns + "width=\"0mm\"><rect width=\"1\" height=\"1\"/></svg>") ==
+          "svg.error.bad_size");
+}
+
+TEST_CASE("FR-IMP-01: transforms, hidden and ignored elements") {
+    const SvgImport r = must_import(
+        svg_mm("<rect width=\"10\" height=\"20\" transform=\"rotate(90 0 0)\"/>"
+               "<rect width=\"10\" height=\"10\" transform=\"skewX(45)\"/>"
+               "<rect width=\"10\" height=\"10\" transform=\"skewY(30) scale(2,3)\"/>"
+               "<rect width=\"10\" height=\"10\" transform=\"matrix(1,0,0,1,500,0)translate(5)\"/>"
+               "<rect width=\"10\" height=\"10\" transform=\"rotate(180,100,100)\"/>"
+               "<rect width=\"10\" height=\"10\" display=\"none\"/>"
+               "<g style=\"stroke:red; display : none\"><rect width=\"10\" height=\"10\"/></g>"
+               "<defs><rect id=\"r\" width=\"10\" height=\"10\"/></defs>"
+               "<symbol><rect width=\"10\" height=\"10\"/></symbol>"
+               "<clipPath><rect width=\"10\" height=\"10\"/></clipPath>"
+               "<mask><rect width=\"10\" height=\"10\"/></mask>"
+               "<text x=\"0\" y=\"0\">Front</text>"
+               "<use id=\"copy\" href=\"#r\"/>"
+               "<rect id=\"bad\" width=\"10\" height=\"10\" transform=\"wobble(3)\"/>"
+               "<rect width=\"10\" height=\"10\" rx=\"3\" transform=\"translate(800 0)\"/>"
+               "<rect width=\"20\" height=\"10\" rx=\"50\" transform=\"translate(900 0)\"/>"));
+    REQUIRE(r.pieces.size() == 7);
+    Box b = bounds(r.pieces[0].outline); // rotate(90): x in [-20, 0], SVG y in [0, 10]
+    CHECK(b.min_x == doctest::Approx(-20.0));
+    CHECK(b.max_x == doctest::Approx(0.0));
+    CHECK(b.min_y == doctest::Approx(-10.0));
+    CHECK(signed_area(r.pieces[1].outline) == doctest::Approx(100.0)); // shear keeps area
+    CHECK(bounds(r.pieces[1].outline).width() == doctest::Approx(20.0));
+    CHECK(signed_area(r.pieces[2].outline) == doctest::Approx(600.0));
+    CHECK(bounds(r.pieces[3].outline).min_x == doctest::Approx(505.0));
+    b = bounds(r.pieces[4].outline);
+    CHECK(b.min_x == doctest::Approx(190.0));
+    CHECK(b.max_y == doctest::Approx(-190.0));
+    // Rounded corners: ry follows rx; radii clamp to half the side, so 20 x 10 with rx 50 is
+    // an ellipse.
+    CHECK(std::abs(signed_area(r.pieces[5].outline) - (100.0 - (4.0 - pi) * 9.0)) < 40 * 0.01);
+    CHECK(std::abs(signed_area(r.pieces[6].outline) - pi * 50.0) < 60 * 0.01);
+    CHECK(bounds(r.pieces[6].outline).height() == doctest::Approx(10.0));
+    REQUIRE(r.warnings.size() == 2);
+    CHECK(r.warnings[0].key == "svg.warning.use_ignored");
+    CHECK(r.warnings[1].key == "svg.warning.bad_transform");
+    CHECK(r.warnings[1].args[0].second == "bad");
+}
+
+TEST_CASE("FR-IMP-01: names, unique ids and the Irish piece name") {
+    const std::string text = svg_mm("<rect inkscape:label=\"Back\" id=\"r1\" width=\"5\" "
+                                    "height=\"5\"/><rect id=\"r2\" x=\"10\" width=\"5\" "
+                                    "height=\"5\"/><rect x=\"20\" width=\"5\" height=\"5\"/>");
+    UuidSource ids(3);
+    Message error;
+    const std::optional<SvgImport> r = import_svg(text, ids, error, fuail::i18n::Language::ga);
+    REQUIRE(r.has_value());
+    REQUIRE(r->pieces.size() == 3);
+    CHECK(r->pieces[0].name == "Back");
+    CHECK(r->pieces[1].name == "r2");
+    CHECK(r->pieces[2].name == "Píosa 3");
+    CHECK_FALSE(validate(Project{r->pieces, {}}).has_value()); // ids unique across pieces
+}
+
+TEST_CASE("FR-IMP-01: two-point scale confirmation") {
+    using fuail::io::rescale;
+    using fuail::io::scale_factor;
+    CHECK(scale_factor({0, 0}, {3, 4}, 10.0) == doctest::Approx(2.0));
+    CHECK_FALSE(scale_factor({1, 1}, {1, 1}, 10.0).has_value());
+    CHECK_FALSE(scale_factor({0, 0}, {3, 4}, 0.0).has_value());
+    CHECK_FALSE(scale_factor({0, 0}, {3, 4}, -5.0).has_value());
+    CHECK_FALSE(scale_factor({0, 0}, {3, 4}, std::nan("")).has_value());
+    CHECK_FALSE(scale_factor({0, 0}, {3, 4}, std::numeric_limits<double>::infinity()).has_value());
+
+    // An unscaled px file: the user clicks the rectangle's top corners and types 100 mm.
+    SvgImport r = must_import("<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M 10 10 h 50 "
+                              "v 80 h -50 z M 20 20 h 10 v 10 h -10 z\"/><line x1=\"35\" "
+                              "y1=\"40\" x2=\"35\" y2=\"80\"/></svg>");
+    CHECK_FALSE(r.scale_from_file);
+    const std::vector<Node>& o = r.pieces[0].outline;
+    const Box before = bounds(o);
+    const std::optional<double> k =
+        scale_factor({before.min_x, before.max_y}, {before.max_x, before.max_y}, 100.0);
+    REQUIRE(k.has_value());
+    rescale(r.pieces, *k);
+    const Box after = bounds(r.pieces[0].outline);
+    CHECK(after.width() == doctest::Approx(100.0));
+    CHECK(after.height() == doctest::Approx(160.0));
+    CHECK(after.min_x == doctest::Approx(before.min_x * *k)); // about the origin
+    CHECK(signed_area(r.pieces[0].holes[0].nodes) == doctest::Approx(-400.0));
+    CHECK(r.pieces[0].internals[0].nodes[1].position.y == doctest::Approx(-160.0));
+    CHECK_FALSE(validate(Project{r.pieces, {}}).has_value());
+}
+
+TEST_CASE("FR-EXP-05: export then import reproduces every outline within 0.01 mm") {
+    UuidSource ids(11);
+    const SvgImport first = must_import(
+        svg_mm("<path inkscape:label=\"Skirt &amp; hem\" d=\"M 0 0 H 300 C 320 100 310 200 300 300 "
+               "Q 150 350 0 300 Z M 100 100 a 20 20 0 1 0 40 0 a 20 20 0 1 0 -40 0 Z\"/>"
+               "<line x1=\"150\" y1=\"50\" x2=\"150\" y2=\"250\"/>"
+               "<circle id=\"pocket\" cx=\"500\" cy=\"100\" r=\"60\"/>"));
+    Project project{first.pieces, {}};
+    Piece& skirt = project.pieces[0];
+    skirt.grainline = Grainline{{200, -60}, {200, -240}};
+    skirt.notches.push_back({ids.next(), skirt.outline[1].id, 0.5, NotchKind::slit});
+    skirt.notches.push_back({ids.next(), skirt.outline[2].id, 0.25, NotchKind::v});
+    REQUIRE_FALSE(validate(project).has_value());
+
+    const std::string svg = export_svg(project);
+    CHECK(svg.find("mm\" height=\"") != std::string::npos);
+    CHECK(svg.find("inkscape:label=\"Skirt &amp; hem\"") != std::string::npos);
+    CHECK(svg.find("marker-end=\"url(#fuail-arrow)\"") != std::string::npos);
+    CHECK(svg.find(">pocket</text>") != std::string::npos);
+
+    const SvgImport again = must_import(svg);
+    CHECK(again.scale_from_file);
+    CHECK(again.mm_per_user_unit == doctest::Approx(1.0));
+    CHECK(again.warnings.empty());
+    REQUIRE(again.pieces.size() == project.pieces.size());
+    for (std::size_t i = 0; i < project.pieces.size(); ++i) {
+        const Piece& a = project.pieces[i];
+        const Piece& b = again.pieces[i];
+        CHECK(b.name == a.name);
+        REQUIRE(b.outline.size() == a.outline.size());
+        for (std::size_t n = 0; n < a.outline.size(); ++n) {
+            const Cubic ca = loop_segment(a.outline, n);
+            const Cubic cb = loop_segment(b.outline, n);
+            CHECK(near(ca.p0, cb.p0, 0.01));
+            CHECK(near(ca.p1, cb.p1, 0.01));
+            CHECK(near(ca.p2, cb.p2, 0.01));
+        }
+        REQUIRE(b.holes.size() == a.holes.size());
+        for (std::size_t h = 0; h < a.holes.size(); ++h) {
+            CHECK(signed_area(b.holes[h].nodes) == doctest::Approx(signed_area(a.holes[h].nodes)));
+        }
+    }
+    // The internal line, the grainline and two notches come back as mark lines.
+    CHECK(again.pieces[0].internals.size() == 4);
+    const Path& notch = again.pieces[0].internals[3];
+    CHECK(std::hypot(notch.nodes[1].position.x - notch.nodes[0].position.x,
+                     notch.nodes[1].position.y - notch.nodes[0].position.y) ==
+          doctest::Approx(5.0));
+}
+
+TEST_CASE("NFR-QUAL-05: 10,000 mutated SVG files never crash the importer") {
+    // M1 criterion A5 for SVG. Whatever it accepts must validate.
+    std::vector<std::string> seeds{
+        svg_mm("<g transform=\"translate(5,5) rotate(10)\"><path d=\"M 0 0 h 100 v 50 Q 50 80 0 "
+               "50 z m 20 10 a 5 5 0 1 0 10 0 a 5 5 0 1 0 -10 0 z\"/><line x1=\"10\" y1=\"10\" "
+               "x2=\"50\" y2=\"20\"/></g><circle cx=\"200\" cy=\"50\" r=\"30\"/><ellipse "
+               "rx=\"4\" ry=\"2\"/><polygon points=\"300,0 350,0 340,40\"/><rect x=\"1\" "
+               "width=\"9\" height=\"9\" rx=\"2\" transform=\"skewX(10) scale(2)\"/>"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"612pt\" height=\"792pt\" viewBox=\"0 0 "
+        "612 792\"><g transform=\"matrix(1 0 0 1 36 36)\"><path d=\"M0,0c1.5.5,3-2,4,4s5,5,6,6t1 "
+        "1z\"/><polyline points=\"1,1 2,2 3,1\"/></g></svg>"};
+    const std::filesystem::path dir = FUAIL_SVG_CORPUS_DIR;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (entry.path().extension() == ".svg") {
+            seeds.push_back(read_file(entry.path()));
+        }
+    }
+    {
+        UuidSource ids(5);
+        Message error;
+        const std::optional<SvgImport> r = import_svg(seeds[0], ids, error);
+        REQUIRE(r.has_value());
+        seeds.push_back(export_svg(Project{r->pieces, {}}));
+    }
+    fuail::fuzz::Mutator mutator(20261207);
+    int accepted = 0;
+    for (int i = 0; i < 10000; ++i) {
+        const std::string text = mutator.next(seeds);
+        UuidSource ids(static_cast<std::uint64_t>(i));
+        Message error;
+        const std::optional<SvgImport> read = import_svg(text, ids, error);
+        if (read) {
+            ++accepted;
+            CHECK_FALSE(read->pieces.empty());
+            CHECK_FALSE(validate(Project{read->pieces, {}}).has_value());
+            CHECK(std::isfinite(read->mm_per_user_unit));
+            // And the export of whatever was accepted reads back with the same pieces.
+            UuidSource again_ids(1);
+            Message again_error;
+            const std::optional<SvgImport> again =
+                import_svg(export_svg(Project{read->pieces, {}}), again_ids, again_error);
+            CHECK_MESSAGE(again.has_value(), "case ", i, ": ", again_error.key);
+            if (again) {
+                CHECK(again->pieces.size() == read->pieces.size());
+            }
+        } else {
+            CHECK_FALSE(error.key.empty());
+        }
+    }
+    MESSAGE("accepted " << accepted << " of 10000 mutated files");
+}
+
+TEST_CASE("FR-IMP-01: import corpus within 0.5 mm (M1 criterion A1)") {
+    // Every tests/corpus/svg/<name>.svg with a <name>.expect.json sidecar of piece bounding-box
+    // widths, heights and outline perimeters (mm). Each expected piece is matched to the
+    // imported piece nearest in (width, height, perimeter).
+    const std::filesystem::path dir = FUAIL_SVG_CORPUS_DIR;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) {
+        MESSAGE("no SVG corpus directory at " << dir.string());
+        return;
+    }
+    int files = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        const std::filesystem::path svg = entry.path();
+        if (svg.extension() != ".svg") {
+            continue;
+        }
+        std::filesystem::path sidecar = svg;
+        sidecar.replace_extension(".expect.json");
+        if (!std::filesystem::exists(sidecar, ec)) {
+            continue;
+        }
+        ++files;
+        CAPTURE(svg.filename().string());
+        const nlohmann::json expect = nlohmann::json::parse(read_file(sidecar));
+        const SvgImport r = must_import(read_file(svg));
+        const nlohmann::json& pieces = expect.at("pieces");
+        CHECK(r.pieces.size() == pieces.size());
+        double worst = 0.0;
+        for (const nlohmann::json& e : pieces) {
+            const double w = e.at("width").get<double>();
+            const double h = e.at("height").get<double>();
+            const double p = e.at("perimeter").get<double>();
+            double best = std::numeric_limits<double>::infinity();
+            double best_error = 0.0;
+            for (const Piece& piece : r.pieces) {
+                const Box b = bounds(piece.outline);
+                const double dw = std::abs(b.width() - w);
+                const double dh = std::abs(b.height() - h);
+                const double dp = std::abs(loop_length(piece.outline) - p);
+                const double score = std::hypot(dw, dh, dp);
+                if (score < best) {
+                    best = score;
+                    best_error = std::max({dw, dh, dp});
+                }
+            }
+            worst = std::max(worst, best_error);
+            CHECK(best_error <= 0.5);
+        }
+        const std::string kind = expect.value("synthetic", false) ? " (synthetic)" : "";
+        MESSAGE(svg.filename().string() << kind << ": largest error " << worst << " mm");
+    }
+    if (files == 0) {
+        MESSAGE("no SVG corpus files with sidecars in " << dir.string());
+    }
+}

@@ -1,4 +1,4 @@
-# fuail-core: headless library. Links nothing but nlohmann_json (D2, NFR-ENG-02).
+# fuail-core: headless library. Links nothing but nlohmann_json and pugixml (D2, NFR-ENG-02).
 set(generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 configure_file(version.hpp.in ${generated_dir}/include/fuail/core/version.hpp @ONLY)
@@ -22,6 +22,8 @@ endforeach()
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/i18n/i18n.cpp
+    src/io/svg_export.cpp
+    src/io/svg_import.cpp
     src/pattern/geometry.cpp
     src/pattern/pattern.cpp
     src/pattern/project_json.cpp
@@ -32,5 +34,5 @@ add_library(fuail::core ALIAS fuail-core)
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
     PRIVATE src/i18n)
-target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json pugixml::static)
 fuail_first_party_options(fuail-core)

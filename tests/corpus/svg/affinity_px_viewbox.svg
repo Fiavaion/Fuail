@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<!-- Synthetic test file, hand-written for Fuáil in the style of an Affinity SVG export:
+     user units are px at 300 dpi, the page size is in mm, matrix() transforms, serif:id. -->
+<svg width="210mm" height="297mm" viewBox="0 0 2480.315 3507.874" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:1.5;">
+    <g id="Waistband" serif:id="Waistband" transform="matrix(1,0,0,1,236.2205,-354.3307)">
+        <rect x="118.1102" y="472.4409" width="4724.4094" height="472.4409" rx="59.0551" style="fill:none;stroke:black;stroke-width:2.95px;"/>
+    </g>
+    <g id="Skirt" transform="matrix(1,0,0,1,0,0)">
+        <path d="M2362.2047,2362.2047C2362.2047,2884.0486,1939.1667,3307.0866,1417.3228,3307.0866C895.479,3307.0866,472.4409,2884.0486,472.4409,2362.2047C472.4409,1840.3609,895.479,1417.3228,1417.3228,1417.3228C1939.1667,1417.3228,2362.2047,1840.3609,2362.2047,2362.2047ZM1653.5433,2362.2047C1653.5433,2231.7438,1547.7838,2125.9843,1417.3228,2125.9843C1286.8619,2125.9843,1181.1024,2231.7438,1181.1024,2362.2047C1181.1024,2492.6657,1286.8619,2598.4252,1417.3228,2598.4252C1547.7838,2598.4252,1653.5433,2492.6657,1653.5433,2362.2047Z" style="fill:none;stroke:black;stroke-width:2.95px;"/>
+    </g>
+    <g transform="matrix(1,0,0,1,0,0)">
+        <path id="Panel" d="M3543.3071,590.5512L4488.189,590.5512L4960.6299,2952.7559C4606.2992,3188.9764,3425.1969,3188.9764,3070.8661,2952.7559L3543.3071,590.5512Z" style="fill:none;stroke:black;stroke-width:2.95px;"/>
+    </g>
+    <g id="Hidden" style="display:none">
+        <rect x="0" y="0" width="100" height="100"/>
+    </g>
+</svg>
