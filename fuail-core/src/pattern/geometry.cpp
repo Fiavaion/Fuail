@@ -1,0 +1,213 @@
+#include <fuail/core/geometry.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace fuail::pattern {
+
+namespace {
+
+double norm(Vec2 v) {
+    return std::hypot(v.x, v.y);
+}
+
+// 5-point Gauss–Legendre nodes and weights on [-1, 1].
+constexpr std::array<double, 5> gl_x{0.0, -0.5384693101056831, 0.5384693101056831,
+                                     -0.9061798459386640, 0.9061798459386640};
+constexpr std::array<double, 5> gl_w{0.5688888888888889, 0.4786286704993665, 0.4786286704993665,
+                                     0.2369268850561891, 0.2369268850561891};
+
+double speed_integral(const Cubic& c, double a, double b) {
+    const double half = 0.5 * (b - a);
+    const double mid = 0.5 * (a + b);
+    double sum = 0.0;
+    for (std::size_t k = 0; k < gl_x.size(); ++k) {
+        sum += gl_w[k] * norm(derivative_at(c, mid + half * gl_x[k]));
+    }
+    return half * sum;
+}
+
+double adaptive_length(const Cubic& c, double a, double b, double whole, double tolerance,
+                       int depth) {
+    const double mid = 0.5 * (a + b);
+    const double left = speed_integral(c, a, mid);
+    const double right = speed_integral(c, mid, b);
+    if (depth >= 24 || std::abs(left + right - whole) <= tolerance) {
+        return left + right;
+    }
+    return adaptive_length(c, a, mid, left, 0.5 * tolerance, depth + 1) +
+           adaptive_length(c, mid, b, right, 0.5 * tolerance, depth + 1);
+}
+
+double chord_scale(const Cubic& c) {
+    return norm(c.p1 - c.p0) + norm(c.p2 - c.p1) + norm(c.p3 - c.p2);
+}
+
+double distance_to_line(Vec2 p, Vec2 a, Vec2 b) {
+    const Vec2 ab = b - a;
+    const double len = norm(ab);
+    if (len == 0.0) {
+        return norm(p - a);
+    }
+    return std::abs(cross(ab, p - a)) / len;
+}
+
+void flatten_cubic(const Cubic& c, double tolerance, int depth, std::vector<Vec2>& out) {
+    // Emits the start point of every flat-enough piece.
+    if (depth >= 16 || (distance_to_line(c.p1, c.p0, c.p3) <= tolerance &&
+                        distance_to_line(c.p2, c.p0, c.p3) <= tolerance)) {
+        out.push_back(c.p0);
+        return;
+    }
+    const auto [first, second] = split(c, 0.5);
+    flatten_cubic(first, tolerance, depth + 1, out);
+    flatten_cubic(second, tolerance, depth + 1, out);
+}
+
+void flatten_segment(const Node& from, const Node& to, double tolerance, std::vector<Vec2>& out) {
+    if (from.segment == SegmentKind::line) {
+        out.push_back(from.position);
+        return;
+    }
+    flatten_cubic(segment_curve(from, to), tolerance, 0, out);
+}
+
+} // namespace
+
+Cubic segment_curve(const Node& from, const Node& to) {
+    if (from.segment == SegmentKind::cubic) {
+        return {from.position, from.handle_out, from.handle_in, to.position};
+    }
+    const Vec2 d = to.position - from.position;
+    return {from.position, from.position + (1.0 / 3.0) * d, from.position + (2.0 / 3.0) * d,
+            to.position};
+}
+
+Vec2 point_at(const Cubic& c, double t) {
+    const double u = 1.0 - t;
+    return (u * u * u) * c.p0 + (3.0 * u * u * t) * c.p1 + (3.0 * u * t * t) * c.p2 +
+           (t * t * t) * c.p3;
+}
+
+Vec2 derivative_at(const Cubic& c, double t) {
+    const double u = 1.0 - t;
+    return (3.0 * u * u) * (c.p1 - c.p0) + (6.0 * u * t) * (c.p2 - c.p1) +
+           (3.0 * t * t) * (c.p3 - c.p2);
+}
+
+std::pair<Cubic, Cubic> split(const Cubic& c, double t) {
+    const auto lerp = [t](Vec2 a, Vec2 b) { return a + t * (b - a); };
+    const Vec2 a = lerp(c.p0, c.p1);
+    const Vec2 b = lerp(c.p1, c.p2);
+    const Vec2 d = lerp(c.p2, c.p3);
+    const Vec2 ab = lerp(a, b);
+    const Vec2 bd = lerp(b, d);
+    const Vec2 mid = lerp(ab, bd);
+    return {Cubic{c.p0, a, ab, mid}, Cubic{mid, bd, d, c.p3}};
+}
+
+double length_to(const Cubic& c, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    if (t == 0.0) {
+        return 0.0;
+    }
+    const double tolerance = 1e-10 * std::max(chord_scale(c), 1e-12);
+    return adaptive_length(c, 0.0, t, speed_integral(c, 0.0, t), tolerance, 0);
+}
+
+double length(const Cubic& c) {
+    return length_to(c, 1.0);
+}
+
+double parameter_at_fraction(const Cubic& c, double fraction) {
+    fraction = std::clamp(fraction, 0.0, 1.0);
+    const double total = length(c);
+    if (total == 0.0 || fraction == 0.0 || fraction == 1.0) {
+        return fraction;
+    }
+    const double target = fraction * total;
+    double lo = 0.0;
+    double hi = 1.0;
+    double t = fraction;
+    for (int i = 0; i < 60; ++i) {
+        const double f = length_to(c, t) - target;
+        if (std::abs(f) <= 1e-12 * total) {
+            break;
+        }
+        (f > 0.0 ? hi : lo) = t;
+        const double speed = norm(derivative_at(c, t));
+        const double newton = speed > 0.0 ? t - f / speed : -1.0;
+        t = newton > lo && newton < hi ? newton : 0.5 * (lo + hi);
+    }
+    return t;
+}
+
+Cubic loop_segment(std::span<const Node> nodes, std::size_t i) {
+    return segment_curve(nodes[i], nodes[(i + 1) % nodes.size()]);
+}
+
+double loop_length(std::span<const Node> nodes) {
+    double total = 0.0;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        total += length(loop_segment(nodes, i));
+    }
+    return total;
+}
+
+double signed_area(std::span<const Node> nodes) {
+    // Green's theorem: 0.5 * integral of (x y' - y x') dt. The integrand of a cubic is a
+    // polynomial of degree 5, which 3-point Gauss–Legendre integrates exactly.
+    constexpr std::array<double, 3> x3{-0.7745966692414834, 0.0, 0.7745966692414834};
+    constexpr std::array<double, 3> w3{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0};
+    double area = 0.0;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const Cubic c = loop_segment(nodes, i);
+        for (std::size_t k = 0; k < x3.size(); ++k) {
+            const double t = 0.5 + 0.5 * x3[k];
+            area += 0.5 * w3[k] * cross(point_at(c, t), derivative_at(c, t));
+        }
+    }
+    return 0.5 * area; // the factor 0.5 maps [-1, 1] onto [0, 1]
+}
+
+void reverse_loop(std::vector<Node>& nodes) {
+    const std::size_t k = nodes.size();
+    if (k < 2) {
+        return;
+    }
+    std::vector<Node> reversed(k);
+    for (std::size_t j = 0; j < k; ++j) {
+        const Node& at = nodes[(k - j) % k];          // the node that lands in slot j
+        const Node& segment = nodes[(k - j - 1) % k]; // its new outgoing segment, reversed
+        Node& out = reversed[j];
+        out.id = at.id;
+        out.position = at.position;
+        out.segment = segment.segment;
+        out.handle_out = segment.handle_in;
+        out.handle_in = segment.handle_out;
+        out.seam_allowance = segment.seam_allowance;
+    }
+    nodes = std::move(reversed);
+}
+
+std::vector<Vec2> flatten_loop(std::span<const Node> nodes, double tolerance) {
+    std::vector<Vec2> out;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        flatten_segment(nodes[i], nodes[(i + 1) % nodes.size()], tolerance, out);
+    }
+    return out;
+}
+
+std::vector<Vec2> flatten_path(std::span<const Node> nodes, double tolerance) {
+    std::vector<Vec2> out;
+    for (std::size_t i = 0; i + 1 < nodes.size(); ++i) {
+        flatten_segment(nodes[i], nodes[i + 1], tolerance, out);
+    }
+    if (!nodes.empty()) {
+        out.push_back(nodes.back().position);
+    }
+    return out;
+}
+
+} // namespace fuail::pattern

@@ -36,5 +36,15 @@
   "language.en": "English",
   "language.endonym.en": "English",
   "language.endonym.ga": "Gaeilge",
-  "language.ga": "Irish"
+  "language.ga": "Irish",
+  "project.error.bad_reference": "The project file refers to something that does not exist at {path}.",
+  "project.error.bad_value": "The project file has a value that is not allowed at {path}.",
+  "project.error.degenerate": "An outline or line at {path} has too few points or no area.",
+  "project.error.duplicate_id": "The project file uses the identifier {id} more than once.",
+  "project.error.missing": "The project file is missing a required value at {path}.",
+  "project.error.not_json": "The project file is not valid JSON.",
+  "project.error.schema": "This project was saved in format version {version}, which this version of {product} cannot read.",
+  "project.error.unknown_field": "The project file has an entry this version does not recognise at {path}.",
+  "project.error.winding": "An outline or hole at {path} runs the wrong way round.",
+  "project.error.wrong_type": "The project file has the wrong kind of value at {path}."
 }

@@ -9,10 +9,10 @@
   "app.error.screenshot_unsupported": "Ní féidir an fhuinneog seo a ghabháil, mar sin níor sábháladh grianghraf scáileáin. Nuashonraigh tiománaí na grafaice.",
   "app.error.screenshot_write": "Níorbh fhéidir comhad an ghrianghraif scáileáin {path} a scríobh. Seiceáil go bhfuil an fillteán ann agus gur féidir scríobh ann.",
   "app.error.smoke_layout": "Theip ar an tástáil deataigh: tar éis an teanga a athrú, ní raibh na painéil duganta le teidil sa teanga nua.",
+  "app.error.smoke_test": "Theip ar an tástáil deataigh: dúnadh an fhuinneog tar éis {frames} as {total} fráma.",
   "app.error.surface": "Níorbh fhéidir le {product} tarraingt ina fhuinneog. Nuashonraigh tiománaí na grafaice; má tharlaíonn sé arís, atosaigh an ríomhaire.",
   "app.error.ui_start": "Níorbh fhéidir an comhéadan úsáideora a thosú. Nuashonraigh tiománaí na grafaice; má tharlaíonn sé arís, athshuiteáil {product}.",
   "app.error.window": "Níorbh fhéidir an fhuinneog a oscailt ({detail}). Nuashonraigh tiománaí na grafaice; má tharlaíonn sé arís, atosaigh an ríomhaire.",
-  "app.error.smoke_test": "Theip ar an tástáil deataigh: dúnadh an fhuinneog tar éis {frames} as {total} fráma.",
   "app.menu.language": "Teanga",
   "app.option.frames": "Líon na bhfrámaí le tarraingt roimh an ngrianghraf scáileáin, {min} go {max}. Réamhshocrú: {default}.",
   "app.option.screenshot": "Sábháil a bhfuil san fhuinneog i gcomhad PNG, agus scoir.",
@@ -36,5 +36,15 @@
   "language.en": "Béarla",
   "language.endonym.en": "English",
   "language.endonym.ga": "Gaeilge",
-  "language.ga": "Gaeilge"
+  "language.ga": "Gaeilge",
+  "project.error.bad_reference": "Tagraíonn comhad an tionscadail ag {path} do rud nach ann dó.",
+  "project.error.bad_value": "Tá luach nach gceadaítear i gcomhad an tionscadail ag {path}.",
+  "project.error.degenerate": "Tá ró-bheagán pointí ag an imlíne nó an líne ag {path}, nó níl achar ar bith aici.",
+  "project.error.duplicate_id": "Úsáidtear an aitheantóir {id} níos mó ná uair amháin i gcomhad an tionscadail.",
+  "project.error.missing": "Tá luach riachtanach in easnamh i gcomhad an tionscadail ag {path}.",
+  "project.error.not_json": "Ní JSON bailí é comhad an tionscadail.",
+  "project.error.schema": "Sábháladh an tionscadal seo i leagan formáide {version}, nach féidir leis an leagan seo de {product} a léamh.",
+  "project.error.unknown_field": "Tá iontráil i gcomhad an tionscadail ag {path} nach n-aithníonn an leagan seo.",
+  "project.error.winding": "Téann imlíne nó poll ag {path} timpeall an bealach mícheart.",
+  "project.error.wrong_type": "Tá cineál mícheart luacha i gcomhad an tionscadail ag {path}."
 }
