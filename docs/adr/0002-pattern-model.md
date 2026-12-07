@@ -54,7 +54,7 @@ translate them.
 - New objects get their UUIDs from the command's arguments. The caller supplies them, or the
   registry fills them in before running the command and stores the filled-in arguments. So redo
   and replay give the same UUIDs.
-- Undo restores a snapshot: the history keeps, for each command, the serialised project from
+- Undo restores a snapshot: the history keeps, for each command, a copy of the project from
   before it. Restoring is exact by construction (criterion A3). Patterns are small (kilobytes
   per piece), so unlimited history costs little memory. Raster backgrounds are kept by
   reference, outside the snapshots.

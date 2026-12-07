@@ -1,5 +1,7 @@
 // Pattern model, geometry and project.json (ADR 0002, FR-PAT-01, FR-PAT-03, FR-PAT-07,
 // FR-PAT-08, FR-APP-01, NFR-ENG-03).
+#include "../fuzz/mutator.hpp"
+
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/project_json.hpp>
 
@@ -229,4 +231,26 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
     Project fold = sample_project();
     fold.pieces[0].fold_edge = fold.pieces[0].outline[5].id; // a curved edge cannot be a fold
     CHECK(validate(fold).has_value());
+}
+
+TEST_CASE("NFR-QUAL-05: 10,000 mutated project files never crash the reader") {
+    // M1 criterion A5 for the project reader. Whatever it accepts must be valid and round-trip.
+    std::vector<std::string> seeds{to_json(sample_project(7)), to_json(sample_project(8)),
+                                   to_json(Project{})};
+    fuail::fuzz::Mutator mutator(20261207);
+    int accepted = 0;
+    for (int i = 0; i < 10000; ++i) {
+        const std::string text = mutator.next(seeds);
+        Message error;
+        const std::optional<Project> read = from_json(text, error);
+        if (read) {
+            ++accepted;
+            CHECK_FALSE(validate(*read).has_value());
+            Message again;
+            CHECK(from_json(to_json(*read), again) == read);
+        } else {
+            CHECK_FALSE(error.key.empty());
+        }
+    }
+    MESSAGE("accepted " << accepted << " of 10000 mutated files");
 }
