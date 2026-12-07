@@ -1,0 +1,11 @@
+{
+  "source": "Valentina 0.7.53, export DXF-ASTM (format 25), details only; drafted in sources/valentina_curve_mm.val (mm): piece with one cubic Bezier hem",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 200,
+      "height": 173.094011,
+      "perimeter": 726.951954
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pattern>
+    <version>0.6.0</version>
+    <unit>cm</unit>
+    <description>Fuail import corpus: circle radius 75 mm. CC0 1.0.</description>
+    <notes/>
+    <measurements/>
+    <increments/>
+    <draw name="Corpus">
+        <calculation>
+            <point id="1" mx="1" my="1" name="P1" type="single" x="10" y="10"/>
+            <arc angle1="0" angle2="180" center="1" color="black" id="2" radius="7.5" type="simple"/>
+            <arc angle1="180" angle2="360" center="1" color="black" id="4" radius="7.5" type="simple"/>
+        </calculation>
+        <modeling>
+            <arc id="3" idObject="2" inUse="true" type="modeling"/>
+            <arc id="5" idObject="4" inUse="true" type="modeling"/>
+        </modeling>
+        <details>
+            <detail closed="1" id="6" mx="0" my="0" name="Circle" seamAllowance="0" version="2" width="1"><data annotation="" foldPosition="" fontSize="0" height="" letter="" mx="0" my="0" onFold="false" orientation="" quantity="1" rotation="" rotationWay="" tilt="" visible="false" width=""/><patternInfo fontSize="0" height="" mx="0" my="0" rotation="" visible="false" width=""/><grainline arrows="0" length="" mx="0" my="0" rotation="" visible="false"/><nodes><node idObject="3" reverse="0" type="NodeArc"/><node idObject="5" reverse="0" type="NodeArc"/></nodes></detail>
+        </details>
+    </draw>
+</pattern>

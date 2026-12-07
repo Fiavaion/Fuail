@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="250mm" height="200mm" viewBox="0 0 250 200">
+  <title>Fuail import corpus, CC0 1.0</title>
+  <g inkscape:groupmode="layer" inkscape:label="Pattern" id="pattern">
+    <path d="M 10,10 L 210,10 L 210,160 L 10,160 L 10,10 Z M 80,65 L 140,65 L 140,105 L 80,105 L 80,65 Z" fill="#ccc" fill-rule="evenodd" stroke="#000"/>
+  </g>
+</svg>

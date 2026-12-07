@@ -1,0 +1,11 @@
+{
+  "source": "Valentina 0.7.53, export DXF-AAMA (format 16), details only; drafted in sources/valentina_hole_mm.val (mm): rectangle 200 x 150 mm with a 60 x 40 mm cut-out",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 200,
+      "height": 150,
+      "perimeter": 700.0
+    }
+  ]
+}

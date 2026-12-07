@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pattern>
+    <version>0.6.8</version>
+    <unit>inch</unit>
+    <description>Fuail import corpus: piece with one cubic Bezier hem. CC0 1.0.</description>
+    <notes/>
+    <measurements/>
+    <increments/>
+    <draftBlock name="Corpus">
+        <calculation>
+            <point id="2" mx="1" my="1" name="P2" type="single" x="0" y="0"/>
+            <point id="4" mx="1" my="1" name="P4" type="single" x="7.874015748" y="0"/>
+            <point id="6" mx="1" my="1" name="P6" type="single" x="7.874015748" y="5.905511811"/>
+            <point id="7" mx="1" my="1" name="P7" type="single" x="5.905511811" y="9.0551181102"/>
+            <point id="8" mx="1" my="1" name="P8" type="single" x="1.968503937" y="2.7559055118"/>
+            <point id="9" mx="1" my="1" name="P9" type="single" x="0" y="5.905511811"/>
+            <spline color="black" id="10" point1="6" point2="7" point3="8" point4="9" type="cubicBezier"/>
+        </calculation>
+        <modeling>
+            <point id="1" idObject="2" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="3" idObject="4" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="5" idObject="6" inUse="true" mx="1" my="1" type="modeling"/>
+            <spline id="11" idObject="10" inUse="true" type="modelingSpline"/>
+            <point id="12" idObject="9" inUse="true" mx="1" my="1" type="modeling"/>
+        </modeling>
+        <pieces>
+            <piece closed="1" id="13" mx="0" my="0" name="Curve" seamAllowance="0" version="2" width="0.3937007874"><data annotation="" foldPosition="" fontSize="0" height="" letter="" mx="0" my="0" onFold="false" orientation="" quantity="1" rotation="" rotationWay="" tilt="" visible="false" width=""/><patternInfo fontSize="0" height="" mx="0" my="0" rotation="" visible="false" width=""/><grainline arrows="0" length="" mx="0" my="0" rotation="" visible="false"/><nodes><node idObject="1" type="NodePoint"/><node idObject="3" type="NodePoint"/><node idObject="5" type="NodePoint"/><node idObject="11" reverse="0" type="NodeSpline"/><node idObject="12" type="NodePoint"/></nodes></piece>
+        </pieces>
+    </draftBlock>
+</pattern>

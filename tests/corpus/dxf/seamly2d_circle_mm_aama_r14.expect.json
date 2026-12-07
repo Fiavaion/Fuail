@@ -1,0 +1,11 @@
+{
+  "source": "Seamly2D 2026.12.7.131, export DXF-AAMA R14 (format 22), details only; drafted in sources/seamly2d_circle_mm.sm2d (mm): circle radius 75 mm",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 150.0,
+      "height": 150.0,
+      "perimeter": 471.238898
+    }
+  ]
+}

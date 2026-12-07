@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pattern>
+    <version>0.6.0</version>
+    <unit>mm</unit>
+    <description>Fuail import corpus: rectangle 200 x 150 mm with a 60 x 40 mm cut-out. CC0 1.0.</description>
+    <notes/>
+    <measurements/>
+    <increments/>
+    <draw name="Corpus">
+        <calculation>
+            <point id="2" mx="1" my="1" name="P2" type="single" x="0" y="0"/>
+            <point id="4" mx="1" my="1" name="P4" type="single" x="200" y="0"/>
+            <point id="6" mx="1" my="1" name="P6" type="single" x="200" y="150"/>
+            <point id="8" mx="1" my="1" name="P8" type="single" x="0" y="150"/>
+            <point id="10" mx="1" my="1" name="P10" type="single" x="70" y="55"/>
+            <point id="12" mx="1" my="1" name="P12" type="single" x="130" y="55"/>
+            <point id="14" mx="1" my="1" name="P14" type="single" x="130" y="95"/>
+            <point id="16" mx="1" my="1" name="P16" type="single" x="70" y="95"/>
+        </calculation>
+        <modeling>
+            <point id="1" idObject="2" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="3" idObject="4" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="5" idObject="6" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="7" idObject="8" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="9" idObject="10" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="11" idObject="12" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="13" idObject="14" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="15" idObject="16" inUse="true" mx="1" my="1" type="modeling"/>
+            <point id="17" idObject="10" inUse="true" mx="1" my="1" type="modeling"/>
+            <path cut="true" id="18" name="Cut-out" type="2"><nodes><node idObject="9" type="NodePoint"/><node idObject="11" type="NodePoint"/><node idObject="13" type="NodePoint"/><node idObject="15" type="NodePoint"/><node idObject="17" type="NodePoint"/></nodes></path>
+        </modeling>
+        <details>
+            <detail closed="1" id="19" mx="0" my="0" name="Hole" seamAllowance="0" version="2" width="10"><data annotation="" foldPosition="" fontSize="0" height="" letter="" mx="0" my="0" onFold="false" orientation="" quantity="1" rotation="" rotationWay="" tilt="" visible="false" width=""/><patternInfo fontSize="0" height="" mx="0" my="0" rotation="" visible="false" width=""/><grainline arrows="0" length="" mx="0" my="0" rotation="" visible="false"/><nodes><node idObject="1" type="NodePoint"/><node idObject="3" type="NodePoint"/><node idObject="5" type="NodePoint"/><node idObject="7" type="NodePoint"/></nodes><iPaths><record path="18"/></iPaths></detail>
+        </details>
+    </draw>
+</pattern>
