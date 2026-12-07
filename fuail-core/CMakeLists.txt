@@ -22,6 +22,10 @@ endforeach()
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/i18n/i18n.cpp
+    src/pattern/geometry.cpp
+    src/pattern/pattern.cpp
+    src/pattern/project_json.cpp
+    src/pattern/uuid.cpp
     ${table_sources})
 add_library(fuail::core ALIAS fuail-core)
 

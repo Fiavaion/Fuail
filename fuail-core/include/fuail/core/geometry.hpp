@@ -1,0 +1,51 @@
+// Evaluation of pattern segments and loops (FR-PAT-01, FR-PAT-07): points, lengths, areas,
+// flattening. Millimetres throughout.
+#pragma once
+
+#include <fuail/core/pattern.hpp>
+
+#include <cstddef>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace fuail::pattern {
+
+// The segment from `from` to `to`, as the four Bézier control points (a line is a cubic with
+// its handles on the line, at thirds).
+struct Cubic {
+    Vec2 p0, p1, p2, p3;
+};
+[[nodiscard]] Cubic segment_curve(const Node& from, const Node& to);
+
+[[nodiscard]] Vec2 point_at(const Cubic& c, double t);
+[[nodiscard]] Vec2 derivative_at(const Cubic& c, double t);
+// Splits at t by de Casteljau: the two halves.
+[[nodiscard]] std::pair<Cubic, Cubic> split(const Cubic& c, double t);
+
+// Arc length, to about 1e-9 relative.
+[[nodiscard]] double length(const Cubic& c);
+// Arc length from t = 0 to t.
+[[nodiscard]] double length_to(const Cubic& c, double t);
+// The Bézier parameter at an arc-length fraction in [0, 1].
+[[nodiscard]] double parameter_at_fraction(const Cubic& c, double fraction);
+
+// Segment i of a closed loop runs from nodes[i] to nodes[(i + 1) % size]; of an open path,
+// from nodes[i] to nodes[i + 1].
+[[nodiscard]] Cubic loop_segment(std::span<const Node> nodes, std::size_t i);
+// Total length of a closed loop.
+[[nodiscard]] double loop_length(std::span<const Node> nodes);
+
+// Signed area enclosed by a closed loop (anticlockwise positive), exact for cubics.
+[[nodiscard]] double signed_area(std::span<const Node> nodes);
+// Reverses a closed loop's direction without changing its shape. Node 0 stays first; seam
+// allowances move with the stretch of outline they belong to.
+void reverse_loop(std::vector<Node>& nodes);
+
+// Polyline approximation of a closed loop, every point within `tolerance` mm of the curve. The
+// first point of each segment is included; the loop is not closed by a repeated point.
+[[nodiscard]] std::vector<Vec2> flatten_loop(std::span<const Node> nodes, double tolerance);
+// The same for an open path (the last node is included).
+[[nodiscard]] std::vector<Vec2> flatten_path(std::span<const Node> nodes, double tolerance);
+
+} // namespace fuail::pattern

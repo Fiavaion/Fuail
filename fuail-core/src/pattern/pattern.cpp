@@ -1,0 +1,196 @@
+#include <fuail/core/geometry.hpp>
+#include <fuail/core/pattern.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <string>
+
+namespace fuail::pattern {
+
+namespace {
+
+constexpr double max_seam_allowance = 100.0; // mm
+constexpr int max_quantity = 1000;
+constexpr double min_area = 1e-6; // mm²
+
+Message problem(const char* key, std::string path) {
+    return Message{key, {{"path", std::move(path)}}};
+}
+
+bool finite(Vec2 v) {
+    return std::isfinite(v.x) && std::isfinite(v.y);
+}
+
+class Checker {
+public:
+    std::optional<Message> found;
+
+    void fail(Message m) {
+        if (!found) {
+            found = std::move(m);
+        }
+    }
+    void id(const Uuid& value, const std::string& path) {
+        if (value.is_nil()) {
+            fail(problem("project.error.bad_value", path + ".id"));
+        } else if (!seen_.insert(value).second) {
+            fail(Message{"project.error.duplicate_id", {{"id", value.to_string()}}});
+        }
+    }
+    void nodes(const std::vector<Node>& list, const std::string& path, bool outline) {
+        if (list.size() < 2) {
+            fail(problem("project.error.degenerate", path));
+        }
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const Node& n = list[i];
+            const std::string at = path + "[" + std::to_string(i) + "]";
+            id(n.id, at);
+            const bool cubic = n.segment == SegmentKind::cubic;
+            if (!finite(n.position) || (cubic && (!finite(n.handle_out) || !finite(n.handle_in)))) {
+                fail(problem("project.error.bad_value", at));
+            }
+            if (!cubic && (n.handle_out != Vec2{} || n.handle_in != Vec2{})) {
+                fail(problem("project.error.bad_value", at)); // lines carry no handles
+            }
+            const double sa = n.seam_allowance;
+            if (!std::isfinite(sa) || sa < 0.0 || sa > max_seam_allowance ||
+                (!outline && sa != 0.0)) {
+                fail(problem("project.error.bad_value", at + ".seam_allowance"));
+            }
+        }
+    }
+
+private:
+    std::set<Uuid> seen_;
+};
+
+bool consecutive(const std::vector<Node>& outline, const Dart& d) {
+    const auto at = [&outline](const Uuid& id) {
+        return std::find_if(outline.begin(), outline.end(),
+                            [&id](const Node& n) { return n.id == id; }) -
+               outline.begin();
+    };
+    const auto size = static_cast<std::ptrdiff_t>(outline.size());
+    const std::ptrdiff_t a = at(d.leg_a);
+    const std::ptrdiff_t b = at(d.apex);
+    const std::ptrdiff_t c = at(d.leg_b);
+    return a < size && b < size && c < size && b == (a + 1) % size && c == (b + 1) % size;
+}
+
+void check_piece(Checker& check, const Piece& piece, const std::string& path) {
+    check.id(piece.id, path);
+    if (piece.quantity < 1 || piece.quantity > max_quantity) {
+        check.fail(problem("project.error.bad_value", path + ".quantity"));
+    }
+    check.nodes(piece.outline, path + ".outline", true);
+    if (check.found) {
+        return; // the geometry below needs finite nodes
+    }
+    const double area = signed_area(piece.outline);
+    if (std::abs(area) < min_area) {
+        check.fail(problem("project.error.degenerate", path + ".outline"));
+    } else if (area < 0.0) {
+        check.fail(problem("project.error.winding", path + ".outline"));
+    }
+    for (std::size_t h = 0; h < piece.holes.size(); ++h) {
+        const std::string at = path + ".holes[" + std::to_string(h) + "]";
+        check.id(piece.holes[h].id, at);
+        check.nodes(piece.holes[h].nodes, at + ".nodes", false);
+        if (!check.found) {
+            const double hole_area = signed_area(piece.holes[h].nodes);
+            if (std::abs(hole_area) < min_area) {
+                check.fail(problem("project.error.degenerate", at));
+            } else if (hole_area > 0.0) {
+                check.fail(problem("project.error.winding", at));
+            }
+        }
+    }
+    for (std::size_t i = 0; i < piece.internals.size(); ++i) {
+        const Path& p = piece.internals[i];
+        const std::string at = path + ".internals[" + std::to_string(i) + "]";
+        check.id(p.id, at);
+        check.nodes(p.nodes, at + ".nodes", false);
+        if (p.closed != (p.kind == PathKind::region)) {
+            check.fail(problem("project.error.bad_value", at + ".closed"));
+        }
+    }
+    for (std::size_t i = 0; i < piece.points.size(); ++i) {
+        const std::string at = path + ".points[" + std::to_string(i) + "]";
+        check.id(piece.points[i].id, at);
+        if (!finite(piece.points[i].position)) {
+            check.fail(problem("project.error.bad_value", at));
+        }
+    }
+    for (std::size_t i = 0; i < piece.notches.size(); ++i) {
+        const Notch& n = piece.notches[i];
+        const std::string at = path + ".notches[" + std::to_string(i) + "]";
+        check.id(n.id, at);
+        if (find_outline_node(piece, n.edge) == nullptr) {
+            check.fail(problem("project.error.bad_reference", at + ".edge"));
+        }
+        if (!(n.fraction >= 0.0 && n.fraction <= 1.0)) {
+            check.fail(problem("project.error.bad_value", at + ".fraction"));
+        }
+    }
+    for (std::size_t i = 0; i < piece.darts.size(); ++i) {
+        const std::string at = path + ".darts[" + std::to_string(i) + "]";
+        check.id(piece.darts[i].id, at);
+        if (!consecutive(piece.outline, piece.darts[i])) {
+            check.fail(problem("project.error.bad_reference", at));
+        }
+    }
+    if (piece.grainline && (!finite(piece.grainline->start) || !finite(piece.grainline->end) ||
+                            piece.grainline->start == piece.grainline->end)) {
+        check.fail(problem("project.error.bad_value", path + ".grainline"));
+    }
+    if (piece.fold_edge) {
+        const Node* edge = find_outline_node(piece, *piece.fold_edge);
+        if (edge == nullptr || edge->segment != SegmentKind::line) {
+            check.fail(problem("project.error.bad_reference", path + ".fold_edge"));
+        }
+    }
+}
+
+template <typename ProjectT>
+auto* find_piece_in(ProjectT& project, const Uuid& id) {
+    const auto it = std::find_if(project.pieces.begin(), project.pieces.end(),
+                                 [&id](const Piece& p) { return p.id == id; });
+    return it == project.pieces.end() ? nullptr : &*it;
+}
+
+} // namespace
+
+const Node* find_outline_node(const Piece& piece, const Uuid& id) {
+    const auto it = std::find_if(piece.outline.begin(), piece.outline.end(),
+                                 [&id](const Node& n) { return n.id == id; });
+    return it == piece.outline.end() ? nullptr : &*it;
+}
+
+Piece* find_piece(Project& project, const Uuid& id) {
+    return find_piece_in(project, id);
+}
+
+const Piece* find_piece(const Project& project, const Uuid& id) {
+    return find_piece_in(project, id);
+}
+
+std::optional<Message> validate(const Project& project) {
+    Checker check;
+    for (std::size_t i = 0; i < project.pieces.size(); ++i) {
+        check_piece(check, project.pieces[i], "pieces[" + std::to_string(i) + "]");
+    }
+    for (std::size_t i = 0; i < project.backgrounds.size(); ++i) {
+        const Background& b = project.backgrounds[i];
+        const std::string at = "backgrounds[" + std::to_string(i) + "]";
+        check.id(b.id, at);
+        if (b.image.empty() || !finite(b.origin) || !std::isfinite(b.rotation_degrees) ||
+            !(b.mm_per_pixel > 0.0) || !std::isfinite(b.mm_per_pixel) ||
+            !(b.opacity >= 0.0 && b.opacity <= 1.0)) {
+            check.fail(problem("project.error.bad_value", at));
+        }
+    }
+    return check.found;
+}
+
+} // namespace fuail::pattern

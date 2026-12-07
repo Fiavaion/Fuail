@@ -1,0 +1,416 @@
+#include <fuail/core/project_json.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <string>
+#include <utility>
+
+namespace fuail::pattern {
+
+namespace {
+
+using nlohmann::json;
+
+template <typename E>
+struct Names;
+template <>
+struct Names<SegmentKind> {
+    static constexpr std::array<std::pair<SegmentKind, const char*>, 2> list{
+        {{SegmentKind::line, "line"}, {SegmentKind::cubic, "cubic"}}};
+};
+template <>
+struct Names<PathKind> {
+    static constexpr std::array<std::pair<PathKind, const char*>, 5> list{
+        {{PathKind::mark, "mark"},
+         {PathKind::fold, "fold"},
+         {PathKind::pleat, "pleat"},
+         {PathKind::placement, "placement"},
+         {PathKind::region, "region"}}};
+};
+template <>
+struct Names<PointKind> {
+    static constexpr std::array<std::pair<PointKind, const char*>, 2> list{
+        {{PointKind::drill, "drill"}, {PointKind::mark, "mark"}}};
+};
+template <>
+struct Names<NotchKind> {
+    static constexpr std::array<std::pair<NotchKind, const char*>, 2> list{
+        {{NotchKind::slit, "slit"}, {NotchKind::v, "v"}}};
+};
+
+template <typename E>
+const char* name_of(E value) {
+    for (const auto& [v, name] : Names<E>::list) {
+        if (v == value) {
+            return name;
+        }
+    }
+    return "";
+}
+
+// --- writing --------------------------------------------------------------------------------
+
+json vec(Vec2 v) {
+    return json::array({v.x, v.y});
+}
+
+json node_json(const Node& n, bool outline) {
+    json j{{"id", n.id.to_string()}, {"p", vec(n.position)}, {"segment", name_of(n.segment)}};
+    if (n.segment == SegmentKind::cubic) {
+        j["h1"] = vec(n.handle_out);
+        j["h2"] = vec(n.handle_in);
+    }
+    if (outline) {
+        j["seam_allowance"] = n.seam_allowance;
+    }
+    return j;
+}
+
+json nodes_json(const std::vector<Node>& nodes, bool outline) {
+    json list = json::array();
+    for (const Node& n : nodes) {
+        list.push_back(node_json(n, outline));
+    }
+    return list;
+}
+
+json piece_json(const Piece& p) {
+    json j{{"id", p.id.to_string()},  {"name", p.name},
+           {"quantity", p.quantity},  {"outline", nodes_json(p.outline, true)},
+           {"holes", json::array()},  {"internals", json::array()},
+           {"points", json::array()}, {"notches", json::array()},
+           {"darts", json::array()}};
+    for (const Hole& h : p.holes) {
+        j["holes"].push_back({{"id", h.id.to_string()}, {"nodes", nodes_json(h.nodes, false)}});
+    }
+    for (const Path& path : p.internals) {
+        j["internals"].push_back({{"id", path.id.to_string()},
+                                  {"kind", name_of(path.kind)},
+                                  {"closed", path.closed},
+                                  {"nodes", nodes_json(path.nodes, false)}});
+    }
+    for (const InternalPoint& pt : p.points) {
+        j["points"].push_back(
+            {{"id", pt.id.to_string()}, {"kind", name_of(pt.kind)}, {"p", vec(pt.position)}});
+    }
+    for (const Notch& n : p.notches) {
+        j["notches"].push_back({{"id", n.id.to_string()},
+                                {"edge", n.edge.to_string()},
+                                {"fraction", n.fraction},
+                                {"kind", name_of(n.kind)}});
+    }
+    for (const Dart& d : p.darts) {
+        j["darts"].push_back({{"id", d.id.to_string()},
+                              {"leg_a", d.leg_a.to_string()},
+                              {"apex", d.apex.to_string()},
+                              {"leg_b", d.leg_b.to_string()}});
+    }
+    if (p.grainline) {
+        j["grainline"] = {{"start", vec(p.grainline->start)}, {"end", vec(p.grainline->end)}};
+    }
+    if (p.fold_edge) {
+        j["fold_edge"] = p.fold_edge->to_string();
+    }
+    return j;
+}
+
+json background_json(const Background& b) {
+    return {{"id", b.id.to_string()},
+            {"image", b.image},
+            {"origin", vec(b.origin)},
+            {"mm_per_pixel", b.mm_per_pixel},
+            {"rotation_degrees", b.rotation_degrees},
+            {"opacity", b.opacity},
+            {"locked", b.locked},
+            {"visible", b.visible}};
+}
+
+// --- reading --------------------------------------------------------------------------------
+
+// Reads fields with type checks. The first problem is kept in `error` and later reads return
+// defaults, so callers check ok() once at the end.
+class Reader {
+public:
+    Message error;
+
+    [[nodiscard]] bool ok() const { return error.empty(); }
+
+    void fail(const char* key, const std::string& path) {
+        if (ok()) {
+            error = Message{key, {{"path", path}}};
+        }
+    }
+
+    // `j` must be an object with exactly these keys, minus any listed as optional and absent.
+    bool keys(const json& j, const std::string& path, std::initializer_list<const char*> required,
+              std::initializer_list<const char*> optional = {}) {
+        if (!j.is_object()) {
+            fail("project.error.wrong_type", path);
+            return false;
+        }
+        for (const char* key : required) {
+            if (!j.contains(key)) {
+                fail("project.error.missing", path + "." + key);
+                return false;
+            }
+        }
+        for (const auto& [key, value] : j.items()) {
+            const auto known = [&key](std::initializer_list<const char*> list) {
+                return std::any_of(list.begin(), list.end(),
+                                   [&key](const char* k) { return key == k; });
+            };
+            if (!known(required) && !known(optional)) {
+                fail("project.error.unknown_field", path + "." + key);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    double number(const json& j, const std::string& path) {
+        if (!j.is_number()) {
+            fail("project.error.wrong_type", path);
+            return 0.0;
+        }
+        return j.get<double>();
+    }
+    int integer(const json& j, const std::string& path) {
+        if (!j.is_number_integer()) {
+            fail("project.error.wrong_type", path);
+            return 0;
+        }
+        const auto value = j.get<std::int64_t>();
+        if (value < -1'000'000'000 || value > 1'000'000'000) {
+            fail("project.error.bad_value", path);
+            return 0;
+        }
+        return static_cast<int>(value);
+    }
+    bool boolean(const json& j, const std::string& path) {
+        if (!j.is_boolean()) {
+            fail("project.error.wrong_type", path);
+            return false;
+        }
+        return j.get<bool>();
+    }
+    std::string text(const json& j, const std::string& path) {
+        if (!j.is_string()) {
+            fail("project.error.wrong_type", path);
+            return {};
+        }
+        return j.get<std::string>();
+    }
+    Uuid uuid(const json& j, const std::string& path) {
+        const std::optional<Uuid> id = Uuid::parse(text(j, path));
+        if (!id) {
+            fail("project.error.bad_value", path);
+            return {};
+        }
+        return *id;
+    }
+    Vec2 vec2(const json& j, const std::string& path) {
+        if (!j.is_array() || j.size() != 2) {
+            fail("project.error.wrong_type", path);
+            return {};
+        }
+        return {number(j[0], path + "[0]"), number(j[1], path + "[1]")};
+    }
+    template <typename E>
+    E name(const json& j, const std::string& path) {
+        const std::string value = text(j, path);
+        for (const auto& [v, n] : Names<E>::list) {
+            if (value == n) {
+                return v;
+            }
+        }
+        fail("project.error.bad_value", path);
+        return Names<E>::list[0].first;
+    }
+    const json* array(const json& j, const std::string& path) {
+        if (!j.is_array()) {
+            fail("project.error.wrong_type", path);
+            return nullptr;
+        }
+        return &j;
+    }
+
+    Node node(const json& j, const std::string& path, bool outline) {
+        Node n;
+        if (outline) {
+            if (!keys(j, path, {"id", "p", "segment", "seam_allowance"}, {"h1", "h2"})) {
+                return n;
+            }
+            n.seam_allowance = number(j["seam_allowance"], path + ".seam_allowance");
+        } else if (!keys(j, path, {"id", "p", "segment"}, {"h1", "h2"})) {
+            return n;
+        }
+        n.id = uuid(j["id"], path + ".id");
+        n.position = vec2(j["p"], path + ".p");
+        n.segment = name<SegmentKind>(j["segment"], path + ".segment");
+        const bool cubic = n.segment == SegmentKind::cubic;
+        if (cubic != j.contains("h1") || cubic != j.contains("h2")) {
+            fail("project.error.bad_value", path); // handles exactly when the segment is cubic
+            return n;
+        }
+        if (cubic) {
+            n.handle_out = vec2(j["h1"], path + ".h1");
+            n.handle_in = vec2(j["h2"], path + ".h2");
+        }
+        return n;
+    }
+    std::vector<Node> nodes(const json& j, const std::string& path, bool outline) {
+        std::vector<Node> list;
+        if (array(j, path) != nullptr) {
+            for (std::size_t i = 0; i < j.size() && ok(); ++i) {
+                list.push_back(node(j[i], path + "[" + std::to_string(i) + "]", outline));
+            }
+        }
+        return list;
+    }
+
+    // Calls `each(element, path)` for every element of the array `j`.
+    template <typename F>
+    void each(const json& j, const std::string& path, F&& each_element) {
+        if (array(j, path) == nullptr) {
+            return;
+        }
+        for (std::size_t i = 0; i < j.size() && ok(); ++i) {
+            each_element(j[i], path + "[" + std::to_string(i) + "]");
+        }
+    }
+
+    Piece piece(const json& j, const std::string& path) {
+        Piece p;
+        if (!keys(j, path,
+                  {"id", "name", "quantity", "outline", "holes", "internals", "points", "notches",
+                   "darts"},
+                  {"grainline", "fold_edge"})) {
+            return p;
+        }
+        p.id = uuid(j["id"], path + ".id");
+        p.name = text(j["name"], path + ".name");
+        p.quantity = integer(j["quantity"], path + ".quantity");
+        p.outline = nodes(j["outline"], path + ".outline", true);
+        each(j["holes"], path + ".holes", [&](const json& h, const std::string& at) {
+            if (keys(h, at, {"id", "nodes"})) {
+                p.holes.push_back(
+                    {uuid(h["id"], at + ".id"), nodes(h["nodes"], at + ".nodes", false)});
+            }
+        });
+        each(j["internals"], path + ".internals", [&](const json& h, const std::string& at) {
+            if (keys(h, at, {"id", "kind", "closed", "nodes"})) {
+                p.internals.push_back({uuid(h["id"], at + ".id"),
+                                       name<PathKind>(h["kind"], at + ".kind"),
+                                       boolean(h["closed"], at + ".closed"),
+                                       nodes(h["nodes"], at + ".nodes", false)});
+            }
+        });
+        each(j["points"], path + ".points", [&](const json& h, const std::string& at) {
+            if (keys(h, at, {"id", "kind", "p"})) {
+                p.points.push_back({uuid(h["id"], at + ".id"), vec2(h["p"], at + ".p"),
+                                    name<PointKind>(h["kind"], at + ".kind")});
+            }
+        });
+        each(j["notches"], path + ".notches", [&](const json& h, const std::string& at) {
+            if (keys(h, at, {"id", "edge", "fraction", "kind"})) {
+                p.notches.push_back({uuid(h["id"], at + ".id"), uuid(h["edge"], at + ".edge"),
+                                     number(h["fraction"], at + ".fraction"),
+                                     name<NotchKind>(h["kind"], at + ".kind")});
+            }
+        });
+        each(j["darts"], path + ".darts", [&](const json& h, const std::string& at) {
+            if (keys(h, at, {"id", "leg_a", "apex", "leg_b"})) {
+                p.darts.push_back({uuid(h["id"], at + ".id"), uuid(h["leg_a"], at + ".leg_a"),
+                                   uuid(h["apex"], at + ".apex"), uuid(h["leg_b"], at + ".leg_b")});
+            }
+        });
+        if (j.contains("grainline")) {
+            const json& g = j["grainline"];
+            const std::string at = path + ".grainline";
+            if (keys(g, at, {"start", "end"})) {
+                p.grainline =
+                    Grainline{vec2(g["start"], at + ".start"), vec2(g["end"], at + ".end")};
+            }
+        }
+        if (j.contains("fold_edge")) {
+            p.fold_edge = uuid(j["fold_edge"], path + ".fold_edge");
+        }
+        return p;
+    }
+
+    Background background(const json& j, const std::string& path) {
+        Background b;
+        if (!keys(j, path,
+                  {"id", "image", "origin", "mm_per_pixel", "rotation_degrees", "opacity", "locked",
+                   "visible"})) {
+            return b;
+        }
+        b.id = uuid(j["id"], path + ".id");
+        b.image = text(j["image"], path + ".image");
+        b.origin = vec2(j["origin"], path + ".origin");
+        b.mm_per_pixel = number(j["mm_per_pixel"], path + ".mm_per_pixel");
+        b.rotation_degrees = number(j["rotation_degrees"], path + ".rotation_degrees");
+        b.opacity = number(j["opacity"], path + ".opacity");
+        b.locked = boolean(j["locked"], path + ".locked");
+        b.visible = boolean(j["visible"], path + ".visible");
+        return b;
+    }
+};
+
+} // namespace
+
+std::string to_json(const Project& project) {
+    json pieces = json::array();
+    for (const Piece& p : project.pieces) {
+        pieces.push_back(piece_json(p));
+    }
+    json backgrounds = json::array();
+    for (const Background& b : project.backgrounds) {
+        backgrounds.push_back(background_json(b));
+    }
+    const json root{{"schema", project_schema},
+                    {"units", "mm"},
+                    {"pieces", std::move(pieces)},
+                    {"backgrounds", std::move(backgrounds)}};
+    return root.dump(2) + "\n";
+}
+
+std::optional<Project> from_json(std::string_view text, Message& error) {
+    const json root = json::parse(text.begin(), text.end(), nullptr, false);
+    if (root.is_discarded()) {
+        error = Message{"project.error.not_json", {}};
+        return std::nullopt;
+    }
+    Reader read;
+    Project project;
+    if (read.keys(root, "project", {"schema", "units", "pieces", "backgrounds"})) {
+        const int schema = read.integer(root["schema"], "schema");
+        if (read.ok() && schema != project_schema) {
+            error = Message{"project.error.schema", {{"version", std::to_string(schema)}}};
+            return std::nullopt;
+        }
+        if (read.text(root["units"], "units") != "mm") {
+            read.fail("project.error.bad_value", "units");
+        }
+        read.each(root["pieces"], "pieces", [&](const json& p, const std::string& at) {
+            project.pieces.push_back(read.piece(p, at));
+        });
+        read.each(root["backgrounds"], "backgrounds", [&](const json& b, const std::string& at) {
+            project.backgrounds.push_back(read.background(b, at));
+        });
+    }
+    if (!read.ok()) {
+        error = read.error;
+        return std::nullopt;
+    }
+    if (std::optional<Message> invalid = validate(project)) {
+        error = *invalid;
+        return std::nullopt;
+    }
+    return project;
+}
+
+} // namespace fuail::pattern
