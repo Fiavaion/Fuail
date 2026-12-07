@@ -62,6 +62,16 @@
       "modified": false
     },
     {
+      "name": "CDT",
+      "version": "2.1.0",
+      "source": "https://github.com/artem-ogre/CDT",
+      "license": "MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "header-only",
+      "modified": false
+    },
+    {
       "name": "noto_sans",
       "version": "NotoSans-v2.015",
       "source": "https://github.com/notofonts/notofonts.github.io",

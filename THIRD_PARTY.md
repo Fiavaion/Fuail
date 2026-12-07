@@ -19,6 +19,7 @@ two parts:
 | `glfw` | see manifest | runtime: window and input (D4) | Zlib | https://github.com/glfw/glfw |
 | `imgui` | see manifest | runtime: UI shell with docking (D4), plus its GLFW and WebGPU backends | MIT | https://github.com/ocornut/imgui |
 | `stb` | see manifest | runtime: `stb_image_write.h` for PNG screenshots | MIT OR Unlicense (we elect MIT) | https://github.com/nothings/stb |
+| `CDT` | see manifest | runtime: constrained Delaunay triangulation in the mesher (FR-SIM-01), header-only, files unmodified. CDT's own code is MPL-2.0 (`LICENSE`); it bundles `predicates.h` (BSD-3-Clause, `LICENSE-predicates.txt`) and `portable_nth_element.hpp` from LLVM (Apache-2.0 WITH LLVM-exception, `LICENSE-LLVM.txt`). Checked from the 2.1.0 archive, 2026-12-07 | MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception | https://github.com/artem-ogre/CDT |
 | `noto_sans` | see manifest | runtime: UI font NotoSans-Regular.ttf, embedded; covers Irish orthography (NFR-UX-04) | OFL-1.1 | https://github.com/notofonts/notofonts.github.io (release site of https://github.com/notofonts/latin-greek-cyrillic) |
 | `makehuman-body` | see manifest | runtime: parametric body `assets/avatar/body.fuavatar`, baked by `tools/bake_avatar` from MakeHuman base mesh, rig, weights and macro targets (D11) | CC0-1.0 | https://github.com/makehumancommunity/mpfb2 |
 
