@@ -5,7 +5,9 @@
     {
       "width": 200,
       "height": 173.094011,
-      "perimeter": 726.951954
+      "perimeter": 726.951954,
+      "area": 30000.0,
+      "holes": 0
     }
   ]
 }

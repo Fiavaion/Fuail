@@ -1,0 +1,30 @@
+{
+  "source": "hand-written, Adobe Illustrator form (px at 72 per inch, switch, foreignObject, i: namespace); measurements from the geometry in mm: rectangle 100 x 150, circle radius 40, right triangle with legs 120 and 60",
+  "synthetic": true,
+  "pieces": [
+    {
+      "width": 100,
+      "height": 150,
+      "perimeter": 500,
+      "area": 15000,
+      "name": "Back",
+      "holes": 0
+    },
+    {
+      "width": 80,
+      "height": 80,
+      "perimeter": 251.327412,
+      "area": 5026.5482,
+      "name": "Pocket",
+      "holes": 0
+    },
+    {
+      "width": 120,
+      "height": 60,
+      "perimeter": 314.164079,
+      "area": 3600,
+      "name": "Facing",
+      "holes": 0
+    }
+  ]
+}

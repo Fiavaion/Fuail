@@ -31,6 +31,7 @@ add_library(fuail-core STATIC
     src/i18n/i18n.cpp
     src/io/container.cpp
     src/io/dxf_import.cpp
+    src/io/import_shared.cpp
     src/io/svg_export.cpp
     src/io/svg_import.cpp
     src/mesh/mesher.cpp

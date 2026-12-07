@@ -121,8 +121,35 @@ def transform_point(m, p):
     return (a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f)
 
 
+def loop_area(loop):
+    """Area enclosed by a loop (mm^2), by Green's theorem: 1/2 the integral of x dy - y dx."""
+    twice = mpmath.mpf(0)
+    for s in loop:
+        if s[0] == "L":
+            (x0, y0), (x1, y1) = s[1], s[2]
+            twice += mpmath.mpf(x0) * y1 - mpmath.mpf(x1) * y0
+        elif s[0] == "C":
+            c = [tuple(mpmath.mpf(v) for v in p) for p in s[1:]]
+
+            def integrand(t, c=c):
+                u = 1 - t
+                x, y = cubic_point(c, t)
+                d = [3 * u * u * (c[1][i] - c[0][i]) + 6 * u * t * (c[2][i] - c[1][i])
+                     + 3 * t * t * (c[3][i] - c[2][i]) for i in range(2)]
+                return x * d[1] - y * d[0]
+
+            twice += mpmath.quad(integrand, [0, 0.5, 1])
+        else:
+            (cx, cy), r = s[1], mpmath.mpf(s[2])
+            a0, a1 = mpmath.radians(s[3]), mpmath.radians(s[4])
+            twice += (cx * r * (mpmath.sin(a1) - mpmath.sin(a0))
+                      - cy * r * (mpmath.cos(a1) - mpmath.cos(a0)) + r * r * (a1 - a0))
+    return abs(twice) / 2
+
+
 def measure(loop, m=(1, 0, 0, 1, 0, 0)):
-    """Bounding-box width, height and perimeter (mm) of a loop under a similarity transform."""
+    """Bounding-box width, height, perimeter (mm) and area (mm^2) of a loop under a similarity
+    transform."""
     scale = math.sqrt(abs(m[0] * m[3] - m[1] * m[2]))
     xs, ys = [], []
     perimeter = mpmath.mpf(0)
@@ -149,6 +176,7 @@ def measure(loop, m=(1, 0, 0, 1, 0, 0)):
         "width": round(max(xs) - min(xs), 6),
         "height": round(max(ys) - min(ys), 6),
         "perimeter": round(float(perimeter), 6),
+        "area": round(float(loop_area(loop) * abs(m[0] * m[3] - m[1] * m[2])), 4),
     }
 
 
@@ -356,7 +384,11 @@ EXPORTS = [
     ("dxf/valentina_hole_mm_aama.dxf", "valentina", "hole_mm", 16),
     ("dxf/valentina_multi_inch_astm.dxf", "valentina", "multi_inch", 25),
     ("svg/seamly2d_multi_mm.svg", "seamly2d", "multi_mm", 0),
+    ("svg/seamly2d_bodice_sa_mm.svg", "seamly2d", "bodice_sa_mm", 0),
 ]
+# Exported files known to leave out a piece's holes (see "Known limits" in ../README.md): their
+# sidecars give no hole count.
+HOLES_NOT_WRITTEN = {"dxf/seamly2d_hole_cm_aama_2004.dxf"}
 
 
 def program_name(program, fmt_number):
@@ -375,7 +407,11 @@ def build_pattern_tools():
         unit, pieces, title = DRAFTS[draft]
         expect(rel, f"{program_name(prog, number)}; drafted in sources/{prog}_{draft}"
                f"{'.sm2d' if prog == 'seamly2d' else '.val'} ({unit}): {title}",
-               [measure(outline) for _, outline, _, _ in pieces])
+               [dict(measure(outline),
+                     # Only the SVG exports carry the piece name (as a group id).
+                     **({"name": name} if rel.startswith("svg/") else {}),
+                     **({} if rel in HOLES_NOT_WRITTEN else {"holes": len(holes)}))
+                for name, outline, holes, _ in pieces])
 
 
 # Inkscape documents: (corpus file, source file, export mode, svg text, expected pieces)
@@ -415,7 +451,8 @@ def build_inkscape():
     # 7. mm document, the piece with a hole as one path of two sub-paths, even-odd fill.
     d = svg_path_d(moved(HOLE_OUTER, 10, 10), 1.0) + " " + svg_path_d(moved(HOLE_INNER, 10, 10), 1.0)
     body = layer("Pattern", f'    <path d="{d}" fill="#ccc" fill-rule="evenodd" stroke="#000"/>\n')
-    docs.append(("hole_mm", "plain", svg_doc("mm", 250, 200, body), [measure(HOLE_OUTER)]))
+    docs.append(("hole_mm", "plain", svg_doc("mm", 250, 200, body),
+                 [dict(measure(HOLE_OUTER), holes=1)]))
 
     # 8. mm document, three pieces in three layers, one layer moved.
     body = (layer("Front", path(moved(BODICE, 10, 10), 1.0))
@@ -444,6 +481,8 @@ def build_inkscape():
     modes = {"plain": "plain SVG", "inkscape": "Inkscape SVG",
              "plain-to-path": "plain SVG after Object to Path"}
     for name, mode, text, pieces in docs:
+        for piece in pieces:
+            piece.setdefault("holes", 0)
         src = f"inkscape_{name}.svg"
         SOURCES[src] = text
         expect(f"svg/inkscape_{name}.svg",

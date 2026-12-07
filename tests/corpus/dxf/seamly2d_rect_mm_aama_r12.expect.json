@@ -5,7 +5,9 @@
     {
       "width": 100,
       "height": 200,
-      "perimeter": 600.0
+      "perimeter": 600.0,
+      "area": 20000.0,
+      "holes": 0
     }
   ]
 }

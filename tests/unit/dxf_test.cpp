@@ -1,5 +1,6 @@
 // DXF-AAMA / ASTM D6673 import (FR-IMP-02, NFR-QUAL-05, NFR-QUAL-06; M1 criteria A1 and A5).
 #include "../fuzz/mutator.hpp"
+#include "corpus_check.hpp"
 
 #include <fuail/core/dxf.hpp>
 #include <fuail/core/geometry.hpp>
@@ -8,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -447,12 +449,10 @@ TEST_CASE("NFR-QUAL-05: 10,000 mutated DXF files never crash the importer") {
 }
 
 TEST_CASE("FR-IMP-02, NFR-QUAL-06: corpus DXF files match their measurements within 0.5 mm") {
-    // M1 criterion A1 for DXF: tests/corpus/dxf/<name>.dxf with <name>.expect.json beside it.
+    // M1 criterion A1 for DXF: tests/corpus/dxf/<name>.dxf with <name>.expect.json beside it;
+    // see tests/corpus/README.md and corpus_check.hpp.
     const std::filesystem::path corpus{FUAIL_DXF_CORPUS_DIR};
-    if (!std::filesystem::is_directory(corpus)) {
-        MESSAGE("no DXF corpus directory");
-        return;
-    }
+    REQUIRE_MESSAGE(std::filesystem::is_directory(corpus), "no DXF corpus directory");
     int files = 0;
     for (const auto& entry : std::filesystem::directory_iterator(corpus)) {
         if (entry.path().extension() != ".dxf") {
@@ -466,37 +466,130 @@ TEST_CASE("FR-IMP-02, NFR-QUAL-06: corpus DXF files match their measurements wit
         REQUIRE_MESSAGE(std::filesystem::exists(sidecar), "missing sidecar");
         const nlohmann::json expect = nlohmann::json::parse(read_file(sidecar));
         const DxfImport r = must_import(read_file(entry.path()));
-        const nlohmann::json& pieces = expect.at("pieces");
-        CHECK(r.pieces.size() == pieces.size());
-
-        struct Measure {
-            double w, h, perimeter;
-        };
-        std::vector<Measure> got;
-        for (const Piece& p : r.pieces) {
-            const Box b = bounds(p);
-            got.push_back({b.max_x - b.min_x, b.max_y - b.min_y, loop_length(p.outline)});
-        }
-        double worst = 0.0;
-        for (const nlohmann::json& e : pieces) {
-            const Measure want{e.at("width").get<double>(), e.at("height").get<double>(),
-                               e.at("perimeter").get<double>()};
-            const auto score = [&want](const Measure& m) {
-                return std::max({std::abs(m.w - want.w), std::abs(m.h - want.h),
-                                 std::abs(m.perimeter - want.perimeter)});
-            };
-            const auto best = std::min_element(
-                got.begin(), got.end(),
-                [&score](const Measure& a, const Measure& b) { return score(a) < score(b); });
-            REQUIRE(best != got.end());
-            worst = std::max(worst, score(*best));
-        }
-        CHECK(worst <= 0.5);
+        const double worst = fuail::test::check_corpus_pieces(r.pieces, expect);
         const std::string kind = expect.at("synthetic").get<bool>() ? "synthetic" : "exported";
         MESSAGE(name << " (" << kind << "): " << r.pieces.size() << " pieces, " << r.warnings.size()
                      << " warnings, largest error " << worst << " mm");
     }
-    if (files == 0) {
-        MESSAGE("DXF corpus directory is empty");
+    CHECK(files >= 10);
+}
+
+TEST_CASE("FR-IMP-02: loose pieces without a name are numbered from the string table") {
+    Dxf d;
+    d.header_units(4).section("ENTITIES");
+    d.polyline("1", rect_cw);
+    d.polyline("1", {{300, 0}, {400, 0}, {400, 100}, {300, 100}});
+    d.text("1", {350, 50}, "Piece Name: Sleeve");
+    d.endsec();
+    const DxfImport r = must_import(d.str());
+    REQUIRE(r.pieces.size() == 2);
+    CHECK(r.pieces[0].name == "Piece 1");
+    CHECK(r.pieces[1].name == "Sleeve");
+    UuidSource ids(1);
+    Message error;
+    const std::optional<DxfImport> ga = import_dxf(d.str(), ids, error, fuail::i18n::Language::ga);
+    REQUIRE(ga.has_value());
+    CHECK(ga->pieces[0].name == "Píosa 1");
+}
+
+TEST_CASE("NFR-QUAL-05: geometry beyond 1e6 mm is left out with a warning") {
+    // A huge cut line round a small sew line (once 1.55 GB): the piece keeps its stitch line.
+    std::vector<Vec2> huge;
+    std::vector<double> bulges;
+    for (int i = 0; i < 12; ++i) {
+        const double a = 2 * std::numbers::pi * i / 12;
+        huge.push_back({4e10 * std::cos(a), 4e10 * std::sin(a)});
+        bulges.push_back(-1.0);
+    }
+    Dxf d;
+    d.header_units(4).section("ENTITIES").lwpolyline("14", rect_cw, {0, 0, 0, 0});
+    d.lwpolyline("1", huge, bulges).endsec();
+    const DxfImport r = must_import(d.str());
+    REQUIRE(r.pieces.size() == 1);
+    CHECK(signed_area(r.pieces[0].outline) == doctest::Approx(20000.0));
+    CHECK(has_warning(r, "dxf.warning.out_of_range"));
+
+    // A bulge whose arc leaves the range from in-range end points.
+    const DxfImport arc = must_import(one_piece([](Dxf& p) {
+        p.polyline("1", rect_cw);
+        p.lwpolyline("8", {{10, 10}, {20, 10}}, {1e9, 0}, false);
+    }));
+    CHECK(arc.pieces[0].internals.empty());
+    CHECK(has_warning(arc, "dxf.warning.out_of_range"));
+
+    Dxf far;
+    far.header_units(4).section("ENTITIES");
+    far.polyline("1", {{0, 0}, {1e300, 0}, {1e300, 1e300}, {0, 1e300}}).endsec();
+    CHECK(import_error(far.str()) == "dxf.error.no_pieces");
+}
+
+TEST_CASE("NFR-QUAL-05: hostile DXF files finish quickly with a result or an error") {
+    // The review's probes; each once took seconds to minutes or gigabytes. Bounded at 2 s
+    // (Release takes well under 1 s) so the check stays reliable on slow CI machines.
+    const auto run = [](const std::string& text) {
+        UuidSource ids(1);
+        Message error;
+        const auto start = std::chrono::steady_clock::now();
+        const std::optional<DxfImport> r = import_dxf(text, ids, error);
+        const double seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        CHECK(seconds < 2.0);
+        CHECK(r.has_value() != !error.key.empty());
+        return r;
+    };
+    const auto circle = [](int n) {
+        std::vector<Vec2> v;
+        for (int i = 0; i < n; ++i) {
+            const double a = 2 * std::numbers::pi * i / n;
+            v.push_back({1000 * std::cos(a), 1000 * std::sin(a)});
+        }
+        return v;
+    };
+
+    Dxf lines; // 8000 separate LINEs on layer 1: chaining once restarted after every join
+    lines.header_units(4).section("ENTITIES");
+    for (int i = 0; i < 8000; ++i) {
+        lines.line("1", {static_cast<double>(i), 0}, {i + 0.5, 0});
+    }
+    lines.polyline("1", {{0, 10}, {50, 10}, {50, 60}, {0, 60}}).endsec();
+    CHECK(run(lines.str()).has_value());
+
+    // 400 INSERTs of a 2000-vertex block: 800,000 nodes, over the budget.
+    Dxf inserts;
+    inserts.header_units(4).section("BLOCKS").block("P").polyline("1", circle(2000)).endblk();
+    inserts.endsec().section("ENTITIES");
+    for (int i = 0; i < 400; ++i) {
+        inserts.insert("P");
+    }
+    inserts.endsec();
+    UuidSource ids(1);
+    Message error;
+    CHECK_FALSE(run(inserts.str()).has_value());
+    CHECK_FALSE(import_dxf(inserts.str(), ids, error).has_value());
+    CHECK(error.key == "dxf.error.too_complex");
+
+    // 300,000 repeats of one vertex: once erased one by one.
+    std::vector<Vec2> dups{{0, 0}, {100, 0}};
+    dups.insert(dups.end(), 300000, Vec2{100, 100});
+    dups.push_back({0, 100});
+    Dxf repeated;
+    repeated.header_units(4).section("ENTITIES").polyline("1", dups).endsec();
+    const std::optional<DxfImport> r = run(repeated.str());
+    REQUIRE(r.has_value());
+    CHECK(r->pieces[0].outline.size() == 4);
+
+    // 20,000 curve points on a 20,000-vertex outline, and 4,000 notches on 4,000 vertices.
+    for (const auto& [layer, n] : {std::pair<std::string, int>{"3", 20000}, {"4", 4000}}) {
+        CAPTURE(layer);
+        const std::vector<Vec2> outline = circle(n);
+        Dxf marks;
+        marks.header_units(4).section("ENTITIES").polyline("1", outline);
+        for (const Vec2 p : outline) {
+            marks.point(layer, p);
+        }
+        marks.endsec();
+        const std::optional<DxfImport> m = run(marks.str());
+        REQUIRE(m.has_value());
+        CHECK(m->pieces[0].outline.size() == static_cast<std::size_t>(n));
     }
 }

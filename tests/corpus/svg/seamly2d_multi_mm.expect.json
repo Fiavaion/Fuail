@@ -5,17 +5,26 @@
     {
       "width": 100,
       "height": 200,
-      "perimeter": 600.0
+      "perimeter": 600.0,
+      "area": 20000.0,
+      "name": "Rectangle",
+      "holes": 0
     },
     {
       "width": 120,
       "height": 90,
-      "perimeter": 360.0
+      "perimeter": 360.0,
+      "area": 5400.0,
+      "name": "Triangle",
+      "holes": 0
     },
     {
       "width": 200,
       "height": 420,
-      "perimeter": 1359.740321
+      "perimeter": 1359.740321,
+      "area": 75450.0,
+      "name": "Bodice",
+      "holes": 0
     }
   ]
 }

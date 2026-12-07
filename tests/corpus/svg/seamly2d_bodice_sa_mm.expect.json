@@ -1,0 +1,14 @@
+{
+  "source": "Seamly2D 2026.12.7.131, export SVG (format 0), details only; drafted in sources/seamly2d_bodice_sa_mm.sm2d (mm): bodice front with a waist dart, 10 mm seam allowance",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 200,
+      "height": 420,
+      "perimeter": 1359.740321,
+      "area": 75450.0,
+      "name": "Bodice",
+      "holes": 0
+    }
+  ]
+}
