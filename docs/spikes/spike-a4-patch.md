@@ -91,3 +91,120 @@ tile columns only and missed the cut along the centre line.
 
 Timings come from the development laptop (RTX 3080 Laptop GPU) and are indicative; the gate
 number still needs T1.
+
+## Answer, in short
+
+**Patch Gauss–Seidel keeps Gauss–Seidel's accuracy, but it is the slowest VBD variant so far.
+D5 goes back to the product owner, who decided on 2026-12-07 to choose after timing on T1.**
+- **A gate setting exists:** P = 256, 10 substeps × 20 iterations, ρ = 0.95, the same S, N
+  and ρ as A2's Gauss–Seidel gate setting. It is accurate at both grids (−1.9% and −3.2%),
+  stable on the drape, and matches the CPU.
+- **But it costs 70–72 ms per frame** at 30k vertices on the development laptop, against
+  16.7 ms. A2's Gauss–Seidel costs 62–71 ms and A3's Jacobi 44–51 ms.
+- **What this shows:** A2 put its cost down to the number of dispatches. A4 does one dispatch
+  per iteration and is no faster. So the cost is the seven colour phases, which must run one
+  after another, whether or not each one is a separate dispatch. Jacobi is fastest because it
+  has one phase per iteration.
+
+Measured 2026-12-07 on the development laptop (RTX 3080 Laptop GPU, D3D12 through Dawn),
+Release build. T1 numbers are still needed.
+
+## Results
+
+### Check 1, accuracy: Gauss–Seidel's settings pass
+
+The sweep ran 192 settings at each grid: 384 runs on the CPU solver. These pass at both grids
+(the fewest dispatches first for each P):
+
+| P | S × N | ρ | Dispatches | 5 mm | 2.5 mm |
+|---|---|---|---|---|---|
+| 16 | 10 × 40 | 0.90 | 420 | −2.0% | −4.3% |
+| 16 | 10 × 40 | 0.95 | 420 | −2.1% | −5.4% |
+| 64 | 10 × 40 | 0.90 | 420 | −1.9% | −4.5% |
+| 64 | 10 × 40 | 0.95 | 420 | −2.1% | −5.7% |
+| 256 | 10 × 20 | 0.95 | 220 | −1.9% | −3.2% |
+| 256 | 10 × 40 | 0.90 | 420 | −2.1% | −4.6% |
+| 256 | 10 × 40 | 0.95 | 420 | −2.2% | −5.8% |
+| 1024 | 10 × 20 | 0.95 | 220 | −1.9% | −3.6% |
+| 1024 | 10 × 40 | 0.90 | 420 | −2.1% | −4.9% |
+| 1024 | 10 × 40 | 0.95 | 420 | −2.2% | −6.0% |
+
+- **Small patches need twice the iterations.** At P = 16 and 64, where patch edges cross the
+  strip, 10 × 20 no longer passes: Jacobi coupling across the edges slows convergence, as in A3.
+- **ρ = 0.99 never comes to rest** (all 96 runs). With Jacobi in A3 it was the best value.
+- **Nearest misses** (within 10% at both grids but not at rest at 2.5 mm): 2 × 40, ρ = 0.95
+  at every P, and 5 × 20, ρ = 0.95 at P = 1024.
+
+### Check 2, stability: passes
+
+30k-vertex drape on the GPU, 10 s simulated, at each P's candidate:
+
+| P | S × N | ρ | Worst strain | Stable |
+|---|---|---|---|---|
+| 16 | 10 × 40 | 0.90 | 0.86% | yes |
+| 64 | 10 × 40 | 0.90 | 0.87% | yes |
+| 256 | 10 × 20 | 0.95 | 0.68% | yes |
+| 1024 | 10 × 20 | 0.95 | 0.77% | yes |
+
+### Check 4, speed: fails by about 4×
+
+Mean wall time per simulated frame at 30k vertices, two runs per candidate:
+
+| P | S × N | Dispatches | Time per frame | Per iteration |
+|---|---|---|---|---|
+| 16 | 10 × 40 | 420 | 232–253 ms | about 0.6 ms |
+| 64 | 10 × 40 | 420 | 138–147 ms | about 0.35 ms |
+| 256 | 10 × 20 | 220 | **70–72 ms** | about 0.35 ms |
+| 1024 | 10 × 20 | 220 | 73–76 ms | about 0.37 ms |
+
+So **the gate setting is P = 256, 10 × 20, ρ = 0.95**. At 10k and 100k vertices it costs 28 ms
+and 225 ms. One patch iteration costs about three times a Jacobi iteration (0.11 ms in A3).
+Small patches cost more again, because each workgroup has fewer vertices per colour to share
+among its threads.
+
+Nearest misses: 2 × 40 at P = 256 costs 27 ms (two runs), and 5 × 20 at P = 1024 costs 34–36 ms.
+Both are slower than Jacobi's nearest misses in A3 (22.2–22.7 ms).
+
+### Check 3, parity: passes
+
+GPU against CPU over 10 frames of the cantilever:
+
+| Setting | Mean difference |
+|---|---|
+| Gate setting | 0.0003 mm |
+| P = 16, 1 × 10, ρ = 0.95 | 0.0001 mm |
+
+CTest now runs the second as `spike-a.gpu_cpu_parity_patch`. The earlier parity tests still
+pass after the Newton step was changed to read positions through `pos()`.
+
+## Deviations from the pre-registration
+
+- The patch counts in the limits paragraph were corrected before any measurement (see the note
+  there).
+- Two nearest misses and the gate setting at 10k and 100k vertices were also timed, for the
+  report. They are not part of any pass or fail.
+
+## Where this leaves D5
+
+On the development laptop no VBD variant meets 16.7 ms at the required accuracy. Measured at
+30k vertices:
+
+| Variant | Gate setting | Time | Nearest miss |
+|---|---|---|---|
+| Gauss–Seidel by colour (A2) | 10 × 20, ρ 0.95 | 62–71 ms | about 29 ms |
+| Jacobi (A3) | 10 × 40, ρ 0.99, γ 0.5 | 44–51 ms | 22.2–22.7 ms |
+| Patch Gauss–Seidel (A4) | 10 × 20, ρ 0.95, P 256 | 70–72 ms | 27 ms |
+
+XPBD, the fallback D5 names, was ruled out in Spike A (inaccurate, and unstable on the drape).
+The product owner chose on 2026-12-07 to decide D5 after these numbers are measured on T1.
+A3's options 1 to 3 stand.
+
+## Reproduce
+
+```
+cmake --workflow --preset windows
+build/windows/tools/spike_a/Release/spike-a sweep --cell 0.0025 --init previous --gammas 1 --rhos 0,0.9,0.95,0.99 --iteration-list 10,20,40 --patches 16,64,256,1024
+build/windows/tools/spike_a/Release/spike-a drape --solver gpu --n 173 --init previous --substeps 10 --iterations 20 --rho 0.95 --patch 256
+build/windows/tools/spike_a/Release/spike-a parity --scene cantilever --frames 10 --init previous --substeps 10 --iterations 20 --rho 0.95 --patch 256
+build/windows/tools/spike_a/Release/spike-a bench --method vbd --init previous --substeps 10 --iterations 20 --rho 0.95 --patch 256
+```

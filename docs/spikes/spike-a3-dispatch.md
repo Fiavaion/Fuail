@@ -1,5 +1,9 @@
 # Spike A3: fewer GPU dispatches for VBD (M0)
 
+> **Followed by Spike A4** (`spike-a4-patch.md`): patch Gauss–Seidel, this report's option 4.
+> It is accurate but costs 70–72 ms at 30k, and it shows that the colour phases, not the
+> dispatches, were A2's cost.
+
 **Question.** Spike A2 (`spike-a2-acceleration.md`) found a VBD setting that is accurate and
 stable: 10 substeps × 20 iterations, previous-position start, Chebyshev ρ = 0.95. It costs
 62–71 ms per frame at 30k vertices on the development laptop, against 16.7 ms. The cost is

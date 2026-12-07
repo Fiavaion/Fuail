@@ -86,3 +86,10 @@ Entry format:
 **Fix:** None in Spike A3; reported with the options for D5.
 **Prevention:** Before building a faster-per-iteration method, estimate iterations needed × measured cost per iteration against the budget, and time a build that skips the expensive terms to find the floor.
 **Location:** `docs/spikes/spike-a3-dispatch.md` · **Impact:** high
+
+#### LESSON-PERF-003: A colour phase costs the same inside one dispatch as in its own
+**Problem:** Patch Gauss–Seidel VBD (Spike A4) does one dispatch per iteration instead of seven, yet its gate setting costs 70–72 ms at 30k, no faster than A2's seven dispatches per iteration (62–71 ms).
+**Root cause:** A2 put its cost down to dispatch overhead. The real cost is the seven colour phases that must run one after another; each has too little work to fill the GPU, whether a barrier or a dispatch boundary separates them.
+**Fix:** None in Spike A4; D5 waits for T1 timings (owner decision 2026-12-07).
+**Prevention:** Before attributing GPU time to dispatch overhead, time the same work with the boundaries removed (one dispatch per frame, wrong answer allowed) to see what the overhead really is.
+**Location:** `docs/spikes/spike-a4-patch.md` · **Impact:** high
