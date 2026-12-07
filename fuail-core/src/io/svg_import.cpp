@@ -1046,7 +1046,7 @@ private:
             rx = std::max(*ry, 0.0);
         }
         if (*ry < 0.0) {
-            ry = *rx;
+            ry = rx;
         }
         const double r1 = std::min(*rx, 0.5 * *w);
         const double r2 = std::min(*ry, 0.5 * *h);

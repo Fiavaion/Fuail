@@ -18,8 +18,8 @@ namespace fuail::pattern {
 
 // Limits that keep a damaged or hostile file from exhausting memory.
 inline constexpr std::size_t container_max_entries = 4096;
-inline constexpr std::uint64_t container_max_entry_bytes = 256ULL << 20; // 256 MiB
-inline constexpr std::uint64_t container_max_total_bytes = 1ULL << 30;   // 1 GiB
+inline constexpr std::uint64_t container_max_entry_bytes = 256ULL << 20U; // 256 MiB
+inline constexpr std::uint64_t container_max_total_bytes = 1ULL << 30U;   // 1 GiB
 
 struct ProjectFile {
     Project project;
