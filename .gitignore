@@ -14,5 +14,5 @@ build/
 .scratch/
 __pycache__/
 
-# Dev-only Python environment for the Newton oracle (PRD D21)
-tools/oracle/.venv/
+# Python virtual environments of dev-only tools (tools/bake_avatar, tools/oracle)
+.venv/

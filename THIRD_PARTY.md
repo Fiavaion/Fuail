@@ -20,6 +20,7 @@ two parts:
 | `imgui` | see manifest | runtime: UI shell with docking (D4), plus its GLFW and WebGPU backends | MIT | https://github.com/ocornut/imgui |
 | `stb` | see manifest | runtime: `stb_image_write.h` for PNG screenshots | MIT OR Unlicense (we elect MIT) | https://github.com/nothings/stb |
 | `noto_sans` | see manifest | runtime: UI font NotoSans-Regular.ttf, embedded; covers Irish orthography (NFR-UX-04) | OFL-1.1 | https://github.com/notofonts/notofonts.github.io (release site of https://github.com/notofonts/latin-greek-cyrillic) |
+| `makehuman-body` | see manifest | runtime: parametric body `assets/avatar/body.fuavatar`, baked by `tools/bake_avatar` from MakeHuman base mesh, rig, weights and macro targets (D11) | CC0-1.0 | https://github.com/makehumancommunity/mpfb2 |
 
 Binary releases reproduce each runtime dependency's copyright and permission notice on the
 in-app credits screen (FR-APP-07) and in the installer.
@@ -76,6 +77,18 @@ Conditions: link only `dawn::webgpu_dawn`, never the package's `tint_*` componen
 not on the D14 list. The Vulkan loader and DXC are only loaded from the system at run time, and
 are not part of the archives. The macOS archive is arm64 only.
 
+### Avatar data audit (Spike C, M0)
+
+Checked 2026-12-06 from the files at pinned commits. Full table and evidence:
+`docs/spikes/spike-c-avatar.md`.
+
+| Component | Role | Licence (SPDX) | Evidence | D14 verdict |
+|---|---|---|---|---|
+| MakeHuman assets via MPFB2 (`base.obj`, `rig.default.json`, `weights.default.json`, macro targets) | Body mesh, skeleton, skinning, shape targets (D11) | CC0-1.0 | MPFB2 `LICENSE.md` section C ("base mesh", "targets", "rigs", "JSON data with mesh information" are CC0) and `LICENSE.ASSETS.md`; CC0 header in `base.obj`; `"license": "CC0"` in the weights file | Allowed; in the build as `makehuman-body` |
+| MPFB2 and MakeHuman code | Not used | GPL-3.0 (MPFB2), AGPL-3.0 (MakeHuman) | MPFB2 `LICENSE.md` section B, `LICENSE.CODE.md` | Denied; nothing copied or ported |
+| Anny (NAVER LABS) | Parameterisation scheme only (phenotype anchors and products) | Apache-2.0 | `LICENSE`, github.com/naver/anny | Allowed; no Anny code or file is vendored or fetched. Its `smplx`/`smpl` topologies, `smpl.py`, `cached/*.pth`, `keypoints/coco.pth` and `shape_calibration/*.pth` are not used |
+| NumPy 2.3.5 | `tools/bake_avatar` and preview (dev only) | BSD-3-Clause (wheel bundles a GCC runtime under GPL-3.0 WITH GCC-exception-3.1) | `pip show numpy` licence text | Dev-only, never shipped |
+
 ### Open items before adopting a component
 
 These were outside the spike's scope or could not be confirmed. Each must be closed before the
@@ -124,7 +137,7 @@ files (2026-12-06).
 |---|---|---|---|---|---|
 | newton | 1.8.0 | `tools/oracle/` | Apache-2.0 (docs CC-BY-4.0) | https://github.com/newton-physics/newton | Bundles notice files for unittest-parallel (MIT) and the viser viewer and Inter font, unused here |
 | warp-lang | 1.20.0 | `tools/oracle/` (Newton runtime) | Apache-2.0 | https://github.com/NVIDIA/warp | The Windows/Linux wheel also carries NVIDIA-proprietary binaries (CUDA runtime pieces, NVRTC, libmathdx) under the NVIDIA Software License Agreement; acceptable only because nothing is redistributed |
-| numpy | 2.4.6 | `tools/oracle/` (Warp dependency) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | https://github.com/numpy/numpy | The Windows wheel bundles OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1); see below |
+| numpy | 2.4.6 | `tools/oracle/` (Warp dependency); also `tools/bake_avatar` (2.3.5, see the avatar data audit above) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | https://github.com/numpy/numpy | The Windows wheel bundles OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1); see below |
 
 The NVIDIA binaries and the GCC runtime in these wheels fall outside the D14 code list. That is
 acceptable for a tool that runs on a developer's machine and is never redistributed; it would

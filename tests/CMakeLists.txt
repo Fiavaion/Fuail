@@ -1,4 +1,5 @@
 add_subdirectory(unit)
+add_subdirectory(tools)
 
 # fuail-cli smoke tests (FR-APP-09, FR-APP-03).
 add_test(NAME FR-APP-09.cli_version COMMAND fuail-cli --version)
