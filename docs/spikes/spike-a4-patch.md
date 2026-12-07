@@ -52,15 +52,25 @@ colour.
 256, 1024}, with the full step (no under-relaxation, γ = 1). One setting is (S, N, ρ, P), used
 unchanged at both grids.
 
-**A limit of check 1, stated up front.** The cantilever's free part is only 9 cells long at the
-5 mm grid and 17 at the 2.5 mm grid (about 43 mm). The tiles at P = 16, 64 and 256 are 4, 8 and
-16 cells wide. So the free part holds:
-- at the 5 mm grid: 3, 2 and 1 tile columns;
-- at the 2.5 mm grid: 5, 3 and 2.
+**A limit of check 1, stated up front.** The cantilever's free part is small: 9 cells long at
+the 5 mm grid and 17 at the 2.5 mm grid (about 43 mm), and 25 mm wide. The strip is centred on
+y = 0, which is a tile edge, so every tiling also cuts it along its centre line. The free part
+falls into these patches (tile columns along the strip × rows across it):
 
-At P = 256 and 1024, check 1 therefore mostly tests plain Gauss–Seidel. The 30k drape has 36 to
-about 1,900 patches, and only check 2 covers its patch boundaries. The report gives the
-patch count for every run it cites.
+| P | Tile side | 5 mm grid | 2.5 mm grid |
+|---|---|---|---|
+| 16 | 4 cells | 6 (3 × 2) | 20 (5 × 4) |
+| 64 | 8 cells | 4 (2 × 2) | 6 (3 × 2) |
+| 256 | 16 cells | 2 (1 × 2) | 4 (2 × 2) |
+| 1024 | 32 cells | 2 (1 × 2) | 2 (1 × 2) |
+
+The strip bends along its length, so the patch edges that matter most for check 1 are the ones
+across it. At P = 256 there is one at the 2.5 mm grid and none at 5 mm; at P = 1024 there are
+none. So at those sizes check 1 mostly tests plain Gauss–Seidel. The 30k drape has 36 to about
+1,900 patches, and only check 2 covers its patch edges. A unit test pins the counts above.
+
+*Amended before any measurement (2026-12-07):* the first version of this paragraph counted
+tile columns only and missed the cut along the centre line.
 
 ### Decision rule
 
