@@ -1,6 +1,8 @@
 #include "vbd_cpu.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 
 namespace spike {
 
@@ -46,62 +48,10 @@ template <typename T> void CpuVbdT<T>::step(const StepSettings& settings) {
             }
             }
         }
-        const float rho = settings.chebyshev_rho;
-        if (rho > 0) {
-            km1_ = x;
-            km2_.resize(n);
-        }
-        float omega = 1;
-        for (int it = 0; it < settings.iterations; ++it) {
-            for (std::size_t c = 0; c + 1 < model_.color_offset.size(); ++c) {
-                for (std::uint32_t k = model_.color_offset[c]; k < model_.color_offset[c + 1]; ++k) {
-                    const std::uint32_t i = model_.color_vertices[k];
-                    const T m = model_.mass[i];
-                    if (m == 0) {
-                        continue;
-                    }
-                    const T inertia = m / (h * h);
-                    V3<T> gradient = inertia * (x[i] - target_[i]);
-                    S3<T> hessian;
-                    add_diagonal(hessian, inertia);
-                    accumulate_vertex(model_, x, i, gradient, hessian);
-                    V3<T> d;
-                    if (!solve(hessian, T(-1) * gradient, d)) {
-                        continue;
-                    }
-                    if (!settings.line_search) {
-                        x[i] = x[i] + d;
-                        continue;
-                    }
-                    auto local = [&](V3<T> p) {
-                        x[i] = p;
-                        const V3<T> r = p - target_[i];
-                        return vertex_energy(model_, x, i) + 0.5 * inertia * dot(r, r);
-                    };
-                    const V3<T> start = x[i];
-                    const double e0 = local(start);
-                    bool moved = false;
-                    for (int halving = 0; halving <= 8 && !moved; ++halving) {
-                        moved = local(start + d) < e0;
-                        d = T(0.5) * d;
-                    }
-                    if (!moved) {
-                        x[i] = start;
-                    }
-                }
-            }
-            if (rho > 0) {
-                omega = chebyshev_omega(it + 1, rho, omega);
-                for (std::size_t i = 0; i < n; ++i) {
-                    if (model_.mass[i] == 0) {
-                        continue;
-                    }
-                    const V3<T> accelerated = it == 0 ? x[i] : omega * (x[i] - km2_[i]) + km2_[i];
-                    km2_[i] = km1_[i];
-                    km1_[i] = accelerated;
-                    x[i] = accelerated;
-                }
-            }
+        if (settings.jacobi) {
+            jacobi_iterations(settings, h);
+        } else {
+            gauss_seidel_iterations(settings, h);
         }
         const T keep = T(1) / (T(1) + static_cast<T>(model_.damping) * h);
         for (std::size_t i = 0; i < n; ++i) {
@@ -109,6 +59,113 @@ template <typename T> void CpuVbdT<T>::step(const StepSettings& settings) {
             a_prev[i] = (T(1) / h) * (v_new - v[i]);
             v[i] = keep * v_new;
         }
+    }
+}
+
+template <typename T> void CpuVbdT<T>::gauss_seidel_iterations(const StepSettings& settings, T h) {
+    auto& x = state_.x;
+    const std::size_t n = x.size();
+    const float rho = settings.chebyshev_rho;
+    if (rho > 0) {
+        km1_ = x;
+        km2_.resize(n);
+    }
+    float omega = 1;
+    for (int it = 0; it < settings.iterations; ++it) {
+        for (std::size_t c = 0; c + 1 < model_.color_offset.size(); ++c) {
+            for (std::uint32_t k = model_.color_offset[c]; k < model_.color_offset[c + 1]; ++k) {
+                const std::uint32_t i = model_.color_vertices[k];
+                const T m = model_.mass[i];
+                if (m == 0) {
+                    continue;
+                }
+                const T inertia = m / (h * h);
+                V3<T> gradient = inertia * (x[i] - target_[i]);
+                S3<T> hessian;
+                add_diagonal(hessian, inertia);
+                accumulate_vertex(model_, x, i, gradient, hessian);
+                V3<T> d;
+                if (!solve(hessian, T(-1) * gradient, d)) {
+                    continue;
+                }
+                if (!settings.line_search) {
+                    x[i] = x[i] + d;
+                    continue;
+                }
+                auto local = [&](V3<T> p) {
+                    x[i] = p;
+                    const V3<T> r = p - target_[i];
+                    return vertex_energy(model_, x, i) + 0.5 * inertia * dot(r, r);
+                };
+                const V3<T> start = x[i];
+                const double e0 = local(start);
+                bool moved = false;
+                for (int halving = 0; halving <= 8 && !moved; ++halving) {
+                    moved = local(start + d) < e0;
+                    d = T(0.5) * d;
+                }
+                if (!moved) {
+                    x[i] = start;
+                }
+            }
+        }
+        if (rho > 0) {
+            omega = chebyshev_omega(it + 1, rho, omega);
+            for (std::size_t i = 0; i < n; ++i) {
+                if (model_.mass[i] == 0) {
+                    continue;
+                }
+                const V3<T> accelerated = it == 0 ? x[i] : omega * (x[i] - km2_[i]) + km2_[i];
+                km2_[i] = km1_[i];
+                km1_[i] = accelerated;
+                x[i] = accelerated;
+            }
+        }
+    }
+}
+
+// Same arithmetic, in the same order, as jacobi.wgsl.
+template <typename T> void CpuVbdT<T>::jacobi_iterations(const StepSettings& settings, T h) {
+    if (settings.line_search) {
+        std::fprintf(stderr, "FAIL: line search is not implemented for Jacobi iterations\n");
+        std::abort();
+    }
+    auto& x = state_.x;
+    const std::size_t n = x.size();
+    const float rho = settings.chebyshev_rho;
+    const T gamma = static_cast<T>(settings.gamma);
+    next_.resize(n);
+    km2_.resize(n);
+    float omega = 1;
+    for (int it = 0; it < settings.iterations; ++it) {
+        if (rho > 0) {
+            omega = chebyshev_omega(it + 1, rho, omega);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            const T m = model_.mass[i];
+            if (m == 0) {
+                next_[i] = x[i];
+                continue;
+            }
+            const T inertia = m / (h * h);
+            V3<T> gradient = inertia * (x[i] - target_[i]);
+            S3<T> hessian;
+            add_diagonal(hessian, inertia);
+            accumulate_vertex(model_, x, static_cast<std::uint32_t>(i), gradient, hessian);
+            V3<T> d;
+            if (!solve(hessian, T(-1) * gradient, d)) {
+                d = V3<T>{};
+            }
+            V3<T> moved = x[i] + gamma * d;
+            if (rho > 0) {
+                if (it > 0) {
+                    moved = static_cast<T>(omega) * (moved - km2_[i]) + km2_[i];
+                }
+                km2_[i] = x[i];
+            }
+            next_[i] = moved;
+        }
+        std::swap(x, next_);
     }
 }
 

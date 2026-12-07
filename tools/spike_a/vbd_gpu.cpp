@@ -75,11 +75,11 @@ GpuVbd::GpuVbd(fuail::render::Gpu& gpu, const Model& model) : GpuSolver(gpu, mod
     hinges_ = make_buffer(gpu, hinges, storage, "spike hinges");
     km1_ = make_buffer(gpu, zero, storage, "spike chebyshev k-1");
     km2_ = make_buffer(gpu, zero, storage, "spike chebyshev k-2");
-    // Uniform slots: [0] whole mesh, [1, colours] one per colour, then one per Chebyshev
-    // iteration k = 0 (start) to max_iterations.
+    // Uniform slots: [0] whole mesh, [1, colours] one per colour, then one per Chebyshev or
+    // Jacobi iteration k = 0 (Chebyshev start) to max_iterations.
     params_ = make_buffer(gpu, nullptr, param_stride * (colors() + 2 + max_iterations),
                           wgpu::BufferUsage::Uniform, "spike params");
-    program_ = make_program(gpu, vbd_wgsl(),
+    program_ = make_program(gpu, std::string(vbd_common_wgsl()) + std::string(vbd_wgsl()),
                             {params_, x_, prev_, vel_, aux_, index_, tris_, hinges_},
                             sizeof(GpuParams), 4);
     predict_ = program_.pipeline(gpu, "predict");
@@ -88,9 +88,22 @@ GpuVbd::GpuVbd(fuail::render::Gpu& gpu, const Model& model) : GpuSolver(gpu, mod
     chebyshev_program_ =
         make_program(gpu, chebyshev_wgsl(), {params_, x_, km1_, km2_}, sizeof(GpuParams), 3);
     chebyshev_ = chebyshev_program_.pipeline(gpu, "chebyshev");
+    y_ = make_buffer(gpu, zero, storage, "spike x (Jacobi)");
+    const std::string jacobi_source = std::string(vbd_common_wgsl()) + std::string(jacobi_wgsl());
+    for (std::size_t b = 0; b < 2; ++b) {
+        const wgpu::Buffer& in = b == 0 ? x_ : y_;
+        const wgpu::Buffer& out = b == 0 ? y_ : x_;
+        jacobi_program_[b] = make_program(
+            gpu, jacobi_source, {params_, out, km2_, in, aux_, index_, tris_, hinges_},
+            sizeof(GpuParams), 2);
+        jacobi_[b] = jacobi_program_[b].pipeline(gpu, "jacobi");
+    }
 }
 
 std::size_t GpuVbd::dispatches_per_frame(const StepSettings& s) const {
+    if (s.jacobi) {
+        return static_cast<std::size_t>(s.substeps) * (2 + static_cast<std::size_t>(s.iterations));
+    }
     const std::size_t per_iteration = colors() + (s.chebyshev_rho > 0 ? 1 : 0);
     const std::size_t start = s.chebyshev_rho > 0 ? 1 : 0;
     return static_cast<std::size_t>(s.substeps) *
@@ -104,9 +117,14 @@ void GpuVbd::step(const StepSettings& settings) {
     base.bases = {incidence_base + static_cast<std::uint32_t>(model_.incidence.size()), 0, 0, 0};
     const bool accelerate = settings.chebyshev_rho > 0;
     const int iterations = settings.iterations;
-    if (accelerate && iterations > max_iterations) {
-        std::fprintf(stderr, "FAIL: Chebyshev on the GPU supports at most %d iterations\n",
+    const bool slots = accelerate || settings.jacobi; // a uniform slot per iteration
+    if (slots && iterations > max_iterations) {
+        std::fprintf(stderr, "FAIL: Chebyshev or Jacobi on the GPU supports at most %d iterations\n",
                      max_iterations);
+        std::abort();
+    }
+    if (settings.jacobi && iterations % 2 != 0) { // the result must end in x_
+        std::fprintf(stderr, "FAIL: Jacobi on the GPU needs an even iteration count\n");
         std::abort();
     }
     std::vector<GpuParams> params(colors() + 1, base);
@@ -116,17 +134,22 @@ void GpuVbd::step(const StepSettings& settings) {
         params[c].counts = {start, model_.color_offset[c] - start, n, incidence_base};
     }
     const std::size_t chebyshev_base = params.size();
-    if (accelerate) {
+    if (slots) {
+        auto bits = [](float f) {
+            std::uint32_t b = 0;
+            std::memcpy(&b, &f, sizeof(b));
+            return b;
+        };
         float omega = 1;
         for (int k = 0; k <= iterations; ++k) {
             GpuParams p = params[0];
-            if (k > 0) {
+            if (accelerate && k > 0) {
                 omega = chebyshev_omega(k, settings.chebyshev_rho, omega);
             }
-            std::uint32_t bits = 0;
-            std::memcpy(&bits, &omega, sizeof(bits));
-            p.bases[1] = bits;
-            p.bases[2] = k == 0 ? 0U : (k == 1 ? 1U : 2U);
+            const std::uint32_t mode = k == 0 ? 0U : (k == 1 ? 1U : 2U);
+            p.bases[1] = bits(omega);
+            p.bases[2] = settings.jacobi && !accelerate ? 0U : mode;
+            p.bases[3] = bits(settings.gamma);
             params.push_back(p);
         }
     }
@@ -135,8 +158,11 @@ void GpuVbd::step(const StepSettings& settings) {
     const wgpu::CommandEncoder encoder = gpu_.device().CreateCommandEncoder();
     const wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
     const std::uint32_t whole = 0;
+    auto slot = [&](int k) {
+        return static_cast<std::uint32_t>(param_stride * (chebyshev_base + k));
+    };
     auto chebyshev = [&](int k) {
-        const auto offset = static_cast<std::uint32_t>(param_stride * (chebyshev_base + k));
+        const std::uint32_t offset = slot(k);
         pass.SetPipeline(chebyshev_);
         pass.SetBindGroup(0, chebyshev_program_.bind_group, 1, &offset);
         pass.DispatchWorkgroups(groups(n));
@@ -145,18 +171,28 @@ void GpuVbd::step(const StepSettings& settings) {
         pass.SetPipeline(predict_);
         pass.SetBindGroup(0, program_.bind_group, 1, &whole);
         pass.DispatchWorkgroups(groups(n));
-        if (accelerate) {
-            chebyshev(0);
-        }
-        for (int it = 0; it < iterations; ++it) {
-            pass.SetPipeline(solve_);
-            for (std::size_t c = 1; c <= colors(); ++c) {
-                const auto offset = static_cast<std::uint32_t>(param_stride * c);
-                pass.SetBindGroup(0, program_.bind_group, 1, &offset);
-                pass.DispatchWorkgroups(groups(params[c].counts[1]));
+        if (settings.jacobi) {
+            for (int it = 0; it < iterations; ++it) {
+                const std::uint32_t offset = slot(it + 1);
+                const std::size_t b = static_cast<std::size_t>(it) % 2;
+                pass.SetPipeline(jacobi_[b]);
+                pass.SetBindGroup(0, jacobi_program_[b].bind_group, 1, &offset);
+                pass.DispatchWorkgroups(groups(n));
             }
+        } else {
             if (accelerate) {
-                chebyshev(it + 1);
+                chebyshev(0);
+            }
+            for (int it = 0; it < iterations; ++it) {
+                pass.SetPipeline(solve_);
+                for (std::size_t c = 1; c <= colors(); ++c) {
+                    const auto offset = static_cast<std::uint32_t>(param_stride * c);
+                    pass.SetBindGroup(0, program_.bind_group, 1, &offset);
+                    pass.DispatchWorkgroups(groups(params[c].counts[1]));
+                }
+                if (accelerate) {
+                    chebyshev(it + 1);
+                }
             }
         }
         pass.SetPipeline(finish_);
