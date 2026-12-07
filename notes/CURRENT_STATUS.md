@@ -2,45 +2,49 @@
 
 **Last updated:** 2026-12-07
 **Phase / focus:** M0 (foundations and risk spikes).
-- Spikes B, C and D and the app shell are merged.
-- Spike A (GPU solver) is measured. The D5 decision now sits with the product owner.
+- Spikes A, B, C and D and the app shell are merged.
+- Spike A2 (VBD acceleration, D5 option 1) is measured on branch `m0/spike-a2-acceleration`.
+- The D5 decision is back with the product owner.
 
 **Build:** green in CI on Windows (`windows-2025-vs2026`, WARP D3D12) and macOS (`macos-15`,
-Metal), and now also on the development laptop (VS 2026 Build Tools 18.12).
-**Tests:** CTest on the laptop: 26/26 product tests, plus 4/4 Spike A tests.
+Metal), and on the development laptop (VS 2026 Build Tools 18.12).
+**Tests:** CTest on the laptop: 26/26 product tests, plus 5/5 Spike A tests (A2 adds a
+Chebyshev parity test and two unit tests).
 
 ## What works right now
 - [x] App shell: GLFW, Dear ImGui docking and Dawn, with en/ga switching and 100–200% scale.
-  Seen in CI screenshots, and the CTest app tests pass on the laptop.
 - [x] Spike C: CC0 MakeHuman body, with shape and pose in `fuail-core`.
 - [x] Spike B: Newton oracle tooling and the analytic cantilever reference.
-- [x] Spike A (`tools/spike_a/`, throwaway, TD-001):
-  - VBD and XPBD in WGSL compute on Dawn, matching the CPU reference to float rounding.
-  - Benchmarks at 10k, 30k and 100k vertices.
-  - Cantilever accuracy and drape stability sweeps.
-  - Report: `docs/spikes/spike-a-gpu-solver.md`.
+- [x] Spike A and A2 (`tools/spike_a/`, throwaway, TD-001):
+  - VBD (with Chebyshev acceleration) and XPBD in WGSL on Dawn, matching the CPU reference;
+  - a double-precision CPU VBD;
+  - a static L-BFGS equilibrium solver.
 
-## Spike A in one paragraph
-Neither solver passes the pre-registered accuracy check at any setting, so there is no gate
-setting.
-- **Nearest miss:** VBD started from the previous position at 10 substeps × 20 iterations. It
-  is within 10% at the 5 mm grid (−1.9%) but not at 2.5 mm (+10.5%), and costs 34 ms per frame
-  at 30k on the laptop, against a 16.7 ms budget. At 5 × 10 it costs 8.3 ms but is 12–25% too
-  stiff.
-- **Adaptive or inertial start:** VBD gains energy and flails, the bias Spike B found in Newton.
-- **XPBD:** less accurate and unstable on the drape.
-- **Cause:** slow convergence of the global bending mode in local solvers when the membrane is
-  far stiffer than the bending.
+## Spike A2 in one paragraph
+VBD with Chebyshev acceleration has a gate setting: 10 × 20, previous-position start, ρ = 0.95,
+accurate at both grids and stable on the drape. But it costs 62–71 ms per frame at 30k on the
+laptop, against 16.7 ms.
+- **Cause of the cost:** dispatch count. The checkerboard mesh needs 7 colours, which makes
+  1,630 dispatches per frame, and at 10k vertices the same setting is still 36 ms.
+- **Spike A's accuracy numbers were partly wrong.** The scene's one-way diagonals coupled
+  bending to twist, the clamp hinge stood for a whole cell, and one number was taken mid-creep.
+  All three are fixed.
+- **Float32** is fine near the origin but not 1 m away. M2 should simulate in a garment-local
+  frame.
+- **Report:** `docs/spikes/spike-a2-acceleration.md`.
 
 ## What's broken
-- There is no accepted cloth solver design yet (D5 is open; see the report's options).
+- There is no accepted cloth solver design yet (D5 is open; see A2's options 1 to 4).
 - The `ga` strings are machine-drafted and need a fluent reviewer.
 
 ## Next 3 tasks (in order)
-1. **Owner decision on D5**: choose from the Spike A report's options. Option 1, VBD with
-   convergence acceleration and a re-run of the same checks, is the suggested next step.
-2. **T1 and Mac timings** for whichever solver goes forward. CI shows only that Metal runs;
-   showing its timings needs a `.github/` change (approval).
+1. **Owner decision on D5** from A2's options:
+   - accept less headroom;
+   - relax the accuracy rule for interactive draping;
+   - a global solve;
+   - a new spike to cut dispatch count, such as Jacobi-style VBD or fewer colours.
+2. **T1 and Mac timings** for whichever solver goes forward. Showing them in CI needs a
+   `.github/` change, which needs approval.
 3. **PRD §5.1** numbers for sign-off, then the M0 gate. Before the gate: render the Spike C
    body, and do the interactive keyboard, scale and contrast pass on the laptop.
 
@@ -55,4 +59,4 @@ setting.
 ## Reference links
 - Success metric / definition of done: @CLAUDE.md#success-metric
 - Milestone acceptance: `PRD.md` §7
-- Tasks: @notes/TODOs.md   ·   Lessons: @notes/lessons.md   ·   Spike A: `docs/spikes/spike-a-gpu-solver.md`
+- Tasks: @notes/TODOs.md   ·   Lessons: @notes/lessons.md   ·   Spikes: `docs/spikes/`

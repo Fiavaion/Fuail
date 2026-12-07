@@ -65,3 +65,17 @@ Entry format:
 **Fix:** Parity is checked over the first 10 frames of the cantilever (0.0004 mm), and the scene's own amplification is measured with `spike-a parity --against cpu-perturbed`.
 **Prevention:** Before fixing a tolerance for comparing two solvers (CPU vs GPU, NFR-QUAL-04), run the reference against a perturbed copy of itself; the tolerance must sit above that floor, or the scene must be one that does not amplify.
 **Location:** `tools/spike_a/main.cpp` (`command_parity`) · **Impact:** med
+
+#### LESSON-TEST-003: Check an analytic scene against the model's own exact answer before blaming the solver
+**Problem:** Spike A blamed VBD's convergence for a cantilever error that was partly the scene's. The grid's one-way diagonals coupled bending to twist, the clamp hinge stood for a whole cell, and one "settled" number was measured mid-creep.
+**Root cause:** The only reference was the continuum elastica. Solver error, discretisation error and scene error were never separated. The plate-bending unit test bent the grid onto a cylinder, which forbids twist and so could not see the coupling.
+**Fix:** A static L-BFGS solve in double (`spike-a static`) gives the discrete model's own equilibrium. A 1D hinge-chain solve checks the clamp. A unit test checks the bending-twist cross term. A creep check runs 5 s past the rest test.
+**Prevention:** For any analytic physics scene (NFR-QUAL-01, 02), report three numbers: continuum reference, the discrete model's exact equilibrium, and the solver's result. Unit-test energies with every deformation mode free, not only the one the scene expects.
+**Location:** `tools/spike_a/main.cpp` (`command_static`), `tools/spike_a/spike_a_test.cpp` · **Impact:** high
+
+#### LESSON-PERF-001: A GPU Gauss–Seidel solver is bound by dispatch count, not arithmetic
+**Problem:** VBD's gate setting took 62–71 ms per frame at 30k vertices against a 16.7 ms budget, and workgroup tuning gained only about 12%.
+**Root cause:** Each colour of each iteration of each substep is one dispatch plus a barrier: 1,630 per frame at roughly 17–20 µs each through Dawn on D3D12. At 10k vertices, with almost no arithmetic, the setting still took 36 ms.
+**Fix:** None in Spike A2. It is reported as the lever for the next solver decision.
+**Prevention:** When timing a GPU solver, run a tiny mesh as well as the target size. If the tiny mesh is already near the budget, count dispatches before tuning kernels.
+**Location:** `docs/spikes/spike-a2-acceleration.md` · **Impact:** high
