@@ -87,9 +87,9 @@ Entry format:
 **Prevention:** Before building a faster-per-iteration method, estimate iterations needed × measured cost per iteration against the budget, and time a build that skips the expensive terms to find the floor.
 **Location:** `docs/spikes/spike-a3-dispatch.md` · **Impact:** high
 
-#### LESSON-PERF-003: A colour phase costs the same inside one dispatch as in its own
-**Problem:** Patch Gauss–Seidel VBD (Spike A4) does one dispatch per iteration instead of seven, yet its gate setting costs 70–72 ms at 30k, no faster than A2's seven dispatches per iteration (62–71 ms).
-**Root cause:** A2 put its cost down to dispatch overhead. The real cost is the seven colour phases that must run one after another; each has too little work to fill the GPU, whether a barrier or a dispatch boundary separates them.
-**Fix:** None in Spike A4; D5 waits for T1 timings (owner decision 2026-12-07).
-**Prevention:** Before attributing GPU time to dispatch overhead, time the same work with the boundaries removed (one dispatch per frame, wrong answer allowed) to see what the overhead really is.
-**Location:** `docs/spikes/spike-a4-patch.md` · **Impact:** high
+#### LESSON-PERF-003: Rank GPU variants only from interleaved runs in one session
+**Problem:** The first Spike A4 report called patch Gauss–Seidel "the slowest VBD variant so far" (70–72 ms against Gauss–Seidel's 62–71 ms). Interleaved re-runs showed it level with Gauss–Seidel; the same setting drifted 13–36% within one 15-minute run.
+**Root cause:** The variants' timings came from different sessions on a laptop whose speed changes as it heats, and the spread between variants was smaller than the drift.
+**Fix:** Every gate setting and nearest miss timed again, interleaved, three rounds in one session; the report compares only within a round.
+**Prevention:** When a decision compares timings, run the compared settings interleaved in one session, repeat in rounds, and keep the raw output. Treat a difference smaller than the round-to-round drift as no difference.
+**Location:** `docs/spikes/spike-a4-patch.md` · **Impact:** medium

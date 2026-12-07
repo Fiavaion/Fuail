@@ -11,10 +11,12 @@ Metal), and on the development laptop (VS 2026 Build Tools 18.12).
 
 ## Spike A4 in one paragraph
 Patch Gauss–Seidel VBD (colour by colour inside 256-vertex tiles, one dispatch per
-iteration) is accurate, stable and matches the CPU at A2's setting (10 × 20, ρ 0.95), but costs
-70–72 ms per frame at 30k on the laptop. So the cost was the seven colour phases in sequence,
-not the dispatches. On the laptop: Gauss–Seidel 62–71 ms, Jacobi 44–51 ms, patches 70–72 ms,
-against 16.7 ms. Report: `docs/spikes/spike-a4-patch.md`.
+iteration) is accurate, stable and matches the CPU at A2's setting (10 × 20, ρ 0.95), but is no
+faster than plain Gauss–Seidel. Interleaved timings at 30k on the laptop: Gauss–Seidel
+57–68 ms, Jacobi 45–60 ms, patches 59–67 ms, against 16.7 ms; nearest misses 23–33 ms. The
+laptop drifts 13–36% as it warms, so only interleaved runs rank variants (LESSON-PERF-003).
+Untried lever: fewer colours (the VBD paper's cloth uses 3; our grid needs 7). Report:
+`docs/spikes/spike-a4-patch.md`.
 
 ## What's broken
 - There is no accepted cloth solver design yet (D5 waits for T1 timings).

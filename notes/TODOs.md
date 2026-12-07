@@ -7,8 +7,9 @@ session end. Milestone scope and acceptance live in `PRD.md` §7; this list trac
 
 M0 (foundations and risk spikes):
 - [ ] **D5 decision (product owner), after T1 timings** (owner decision 2026-12-07). On the
-      laptop no VBD variant meets 16.7 ms at 30k: Gauss–Seidel 62–71 ms, Jacobi 44–51 ms,
-      patch Gauss–Seidel 70–72 ms (`docs/spikes/spike-a4-patch.md`, "Where this leaves D5")
+      laptop no VBD variant meets 16.7 ms at 30k (interleaved: Gauss–Seidel 57–68 ms, Jacobi
+      45–60 ms, patch Gauss–Seidel 59–67 ms; `docs/spikes/spike-a4-patch.md`, "Where this
+      leaves D5"). Untried lever: fewer colours
 - [ ] Spike A timings on T1 (RTX 3070 Ti) and on a Mac (Metal) for the three VBD gate settings
       and their nearest misses; CI shows only that Metal runs
 - [ ] Check the app interactively on the development laptop: cold start (NFR-PERF-06),
@@ -47,8 +48,8 @@ Later:
 ## Ready for Review
 
 ## Done (recent, rolling)
-- [x] 2026-12-07: Spike A4 measured: patch Gauss–Seidel VBD is accurate but 70–72 ms at 30k;
-      D5 waits for T1 timings
+- [x] 2026-12-07: Spike A4 measured: patch Gauss–Seidel VBD is accurate but no faster than
+      Gauss–Seidel at 30k; D5 waits for T1 timings
 - [x] 2026-12-07: PR #9 merged (Spike A3)
 - [x] 2026-12-07: Spike A3 measured: Jacobi VBD, one dispatch per iteration; D5 back with
       the owner
