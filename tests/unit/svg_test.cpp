@@ -431,15 +431,19 @@ TEST_CASE("FR-EXP-05: export then import gives back every part of the pieces") {
     skirt.notches.push_back({ids.next(), skirt.outline[1].id, 0.5, NotchKind::slit});
     skirt.notches.push_back({ids.next(), skirt.outline[2].id, 0.25, NotchKind::v});
     // A region (an interfacing patch) and a fold line, besides the imported mark line.
+    const auto node = [&ids](Vec2 p) {
+        Node n;
+        n.id = ids.next();
+        n.position = p;
+        return n;
+    };
     Path region{ids.next(), PathKind::region, true, {}};
     for (const Vec2 p : std::vector<Vec2>{{220, -40}, {280, -40}, {280, -90}, {220, -90}}) {
-        region.nodes.push_back(Node{ids.next(), p});
+        region.nodes.push_back(node(p));
     }
     skirt.internals.push_back(region);
-    skirt.internals.push_back(Path{ids.next(),
-                                   PathKind::fold,
-                                   false,
-                                   {Node{ids.next(), {50, -20}}, Node{ids.next(), {50, -280}}}});
+    skirt.internals.push_back(
+        Path{ids.next(), PathKind::fold, false, {node({50, -20}), node({50, -280})}});
     REQUIRE_FALSE(validate(project).has_value());
 
     const std::string svg = export_svg(project);
