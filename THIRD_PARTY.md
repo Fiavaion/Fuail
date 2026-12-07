@@ -14,6 +14,7 @@ two parts:
 | Name (manifest) | Version | Use | Licence | Upstream |
 |---|---|---|---|---|
 | `nlohmann_json` | see manifest | runtime: string tables now, `project.json` later | MIT | https://github.com/nlohmann/json |
+| `miniz` | see manifest | runtime: reading and writing the `.fuail` zip container (D13); amalgamated `miniz.c` built unmodified with `MINIZ_NO_STDIO` and `MINIZ_NO_TIME` | MIT (`LICENSE` read 2026-12-07) | https://github.com/richgel999/miniz |
 | `doctest` | see manifest | unit tests only, not shipped | MIT | https://github.com/doctest/doctest |
 | `Dawn` | see manifest | runtime: WebGPU (D3), Google's prebuilt static Release archives; only `dawn::webgpu_dawn` is linked, DXC is not enabled | BSD-3-Clause | https://github.com/google/dawn |
 | `glfw` | see manifest | runtime: window and input (D4) | Zlib | https://github.com/glfw/glfw |

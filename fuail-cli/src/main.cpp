@@ -1,27 +1,40 @@
-// fuail-cli: headless command-line runner (FR-APP-09). Every message comes from the string
-// tables (D17); --lang switches them (FR-APP-03).
+// fuail-cli: headless command-line runner (FR-APP-09). It opens and saves project files, lists
+// the edit commands with their schemas and runs scripts of them (FR-APP-10). Every message comes
+// from the string tables (D17); --lang switches them (FR-APP-03).
+#include <fuail/core/commands.hpp>
+#include <fuail/core/container.hpp>
+#include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/product.hpp>
 
+#include <nlohmann/json.hpp>
+
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
+// After windows.h, which it needs.
+#include <shellapi.h>
 #endif
 
 namespace {
 
+using fuail::Message;
 using fuail::i18n::Translator;
-
-enum class Action : std::uint8_t { help, version };
+namespace pattern = fuail::pattern;
 
 // A command-line mistake, reported once all arguments are read so --lang applies to it.
 struct UsageError {
@@ -30,19 +43,205 @@ struct UsageError {
     std::string_view value;
 };
 
+struct Options {
+    bool help = false;
+    bool version = false;
+    std::vector<std::string_view> words; // the command and its positional arguments
+    std::optional<std::string_view> in;
+    std::optional<std::string_view> out;
+};
+
 void print_help(const Translator& tr, std::string_view program) {
+    const auto row = [&tr](std::string_view left, std::string_view key) {
+        std::cout << "  " << left << std::string(left.size() < 34 ? 34 - left.size() : 1, ' ')
+                  << tr.get(key) << '\n';
+    };
     std::cout << tr.format("cli.description", {{"product", fuail::product::display_name}}) << "\n\n"
               << tr.format("cli.usage", {{"program", program}}) << "\n\n"
-              << tr.get("cli.options") << '\n'
-              << "  --help        " << tr.get("cli.option.help") << '\n'
-              << "  --version     " << tr.get("cli.option.version") << '\n'
-              << "  --lang en|ga  "
+              << tr.get("cli.commands") << '\n';
+    row("commands", "cli.command.commands");
+    row("new <project.fuail>", "cli.command.new");
+    row("info <project.fuail>", "cli.command.info");
+    row("run <script.json> --out <project.fuail> [--in <project.fuail>]", "cli.command.run");
+    std::cout << '\n' << tr.get("cli.options") << '\n';
+    row("--help", "cli.option.help");
+    row("--version", "cli.option.version");
+    std::cout << "  --lang en|ga" << std::string(22, ' ')
               << tr.format("cli.option.lang",
                            {{"english", tr.get("language.en")}, {"irish", tr.get("language.ga")}})
               << '\n';
 }
 
-int run(std::span<char* const> argv) {
+// Paths arrive as UTF-8 on every platform (see main).
+std::filesystem::path to_path(const std::string& utf8) {
+    return {std::u8string(utf8.begin(), utf8.end())};
+}
+
+std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) {
+    std::ifstream in(to_path(path), std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
+                                    std::istreambuf_iterator<char>());
+    if (in.bad()) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+// Writes beside the target and renames over it, so a failure never leaves a half-written file.
+bool write_file(const std::string& path, const std::vector<std::uint8_t>& bytes) {
+    const std::filesystem::path target = to_path(path);
+    std::filesystem::path partial = target;
+    partial += ".partial";
+    {
+        std::ofstream out(partial, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        if (!out.flush()) {
+            std::error_code ignored;
+            std::filesystem::remove(partial, ignored);
+            return false;
+        }
+    }
+    std::error_code error;
+    std::filesystem::rename(partial, target, error);
+    if (error) {
+        std::filesystem::remove(partial, error);
+        return false;
+    }
+    return true;
+}
+
+class Cli {
+public:
+    explicit Cli(const Translator& tr) : tr_(tr) {}
+
+    int fail(std::string_view key, std::initializer_list<fuail::i18n::Arg> args) const {
+        std::cerr << tr_.format(key, args) << '\n';
+        return 1;
+    }
+    int fail(const Message& m) const {
+        std::cerr << tr_.format(m) << '\n';
+        return 1;
+    }
+
+    std::optional<pattern::ProjectFile> open(const std::string& path, int& status) const {
+        const std::optional<std::vector<std::uint8_t>> bytes = read_file(path);
+        if (!bytes) {
+            status = fail("cli.error.read", {{"path", path}});
+            return std::nullopt;
+        }
+        Message error;
+        std::optional<pattern::ProjectFile> file = pattern::read_container(*bytes, error);
+        if (!file) {
+            std::cerr << path << ": ";
+            status = fail(error);
+        }
+        return file;
+    }
+
+    int save(const std::string& path, const pattern::ProjectFile& file,
+             std::size_t commands) const {
+        Message error;
+        const std::optional<std::vector<std::uint8_t>> bytes =
+            pattern::write_container(file, error);
+        if (!bytes) {
+            return fail(error);
+        }
+        if (!write_file(path, *bytes)) {
+            return fail("cli.error.write", {{"path", path}});
+        }
+        std::cout << tr_.format("cli.saved",
+                                {{"path", path}, {"commands", std::to_string(commands)}})
+                  << '\n';
+        return 0;
+    }
+
+    static int list_commands() {
+        nlohmann::json list = nlohmann::json::array();
+        for (const pattern::CommandInfo& c : pattern::list_commands()) {
+            list.push_back({{"name", c.name}, {"arguments", nlohmann::json::parse(c.schema_json)}});
+        }
+        std::cout << list.dump(2) << '\n';
+        return 0;
+    }
+
+    int info(const std::string& path) const {
+        int status = 0;
+        const std::optional<pattern::ProjectFile> file = open(path, status);
+        if (!file) {
+            return status;
+        }
+        const pattern::Project& p = file->project;
+        std::cout << tr_.format("cli.info.project",
+                                {{"path", path},
+                                 {"pieces", std::to_string(p.pieces.size())},
+                                 {"backgrounds", std::to_string(p.backgrounds.size())}})
+                  << '\n';
+        for (const pattern::Piece& piece : p.pieces) {
+            std::cout << tr_.format("cli.info.piece",
+                                    {{"name", piece.name},
+                                     {"quantity", std::to_string(piece.quantity)},
+                                     {"points", std::to_string(piece.outline.size())},
+                                     {"area", fixed(pattern::signed_area(piece.outline))},
+                                     {"length", fixed(pattern::loop_length(piece.outline))}})
+                      << '\n';
+        }
+        return 0;
+    }
+
+    int run_script(const std::string& script_path, const std::optional<std::string>& in,
+                   const std::string& out) const {
+        pattern::ProjectFile file;
+        if (in) {
+            int status = 0;
+            std::optional<pattern::ProjectFile> opened = open(*in, status);
+            if (!opened) {
+                return status;
+            }
+            file = std::move(*opened);
+        }
+        const std::optional<std::vector<std::uint8_t>> text = read_file(script_path);
+        if (!text) {
+            return fail("cli.error.read", {{"path", script_path}});
+        }
+        const nlohmann::json script =
+            nlohmann::json::parse(text->begin(), text->end(), nullptr, false);
+        if (!script.is_array()) {
+            return fail("cli.error.script", {{"path", script_path}});
+        }
+        pattern::Document doc(file.project);
+        for (std::size_t i = 0; i < script.size(); ++i) {
+            const nlohmann::json& step = script[i];
+            if (!step.is_object() || !step.contains("command") || !step["command"].is_string() ||
+                step.size() != (step.contains("args") ? 2U : 1U)) {
+                return fail("cli.error.script", {{"path", script_path}});
+            }
+            const std::string name = step["command"].get<std::string>();
+            const std::string args = step.contains("args") ? step["args"].dump() : "{}";
+            if (const std::optional<Message> error = doc.run(name, args)) {
+                return fail("cli.error.step", {{"step", std::to_string(i + 1)},
+                                               {"command", name},
+                                               {"reason", tr_.format(*error)}});
+            }
+        }
+        file.project = doc.project();
+        return save(out, file, script.size());
+    }
+
+private:
+    const Translator& tr_;
+
+    static std::string fixed(double value) {
+        std::array<char, 64> buffer{};
+        std::snprintf(buffer.data(), buffer.size(), "%.1f", value);
+        return buffer.data();
+    }
+};
+
+int run(const std::vector<std::string>& argv) {
     const std::vector<std::string_view> args(argv.begin(), argv.end());
     Translator tr;
     if (!tr.error().empty()) {
@@ -51,7 +250,7 @@ int run(std::span<char* const> argv) {
     }
 
     const std::string program = std::string(fuail::product::identifier) + "-cli";
-    std::optional<Action> action;
+    Options options;
     std::optional<UsageError> error;
     const auto fail = [&error](const UsageError& found) {
         if (!error) {
@@ -60,37 +259,104 @@ int run(std::span<char* const> argv) {
     };
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
-        if (arg == "--help" || arg == "--version") {
-            if (!action) {
-                action = arg == "--help" ? Action::help : Action::version;
-            }
+        const bool takes_value = arg == "--lang" || arg == "--in" || arg == "--out";
+        if (takes_value && i + 1 == args.size()) {
+            fail({"cli.error.missing_value", "option", arg});
+        } else if (arg == "--help") {
+            options.help = true;
+        } else if (arg == "--version") {
+            options.version = true;
         } else if (arg == "--lang") {
-            if (i + 1 == args.size()) {
-                fail({"cli.error.missing_value", "option", arg});
-                continue;
-            }
             const std::string_view code = args[++i];
             if (const auto language = fuail::i18n::parse_language(code)) {
                 tr.set_language(*language);
             } else {
                 fail({"cli.error.unknown_language", "language", code});
             }
-        } else {
+        } else if (arg == "--in") {
+            options.in = args[++i];
+        } else if (arg == "--out") {
+            options.out = args[++i];
+        } else if (arg.starts_with("--")) {
             fail({"cli.error.unknown_option", "option", arg});
+        } else {
+            options.words.push_back(arg);
         }
     }
 
+    // Each command and the number of positional arguments it takes.
+    const std::string_view command = options.words.empty() ? "" : options.words[0];
+    const std::size_t positional = options.words.empty() ? 0 : options.words.size() - 1;
+    const bool known =
+        command == "commands" || command == "new" || command == "info" || command == "run";
+    if (!error && !options.help && !options.version) {
+        if (command.empty()) {
+            options.help = true;
+        } else if (!known) {
+            fail({"cli.error.unknown_command", "command", command});
+        } else if (positional != (command == "commands" ? 0U : 1U) ||
+                   (command == "run") != options.out.has_value() ||
+                   (command != "run" && options.in.has_value())) {
+            fail({"cli.error.arguments", "command", command});
+        }
+    }
     if (error) {
         std::cerr << tr.format(error->key, {{error->placeholder, error->value}}) << '\n'
                   << tr.format("cli.error.hint", {{"program", program}}) << '\n';
         return 2;
     }
-    if (action == Action::version) {
+    if (options.version) {
         std::cout << fuail::product::display_name << ' ' << fuail::product::version << '\n';
-    } else {
-        print_help(tr, program);
+        return 0;
     }
-    return 0;
+    if (options.help) {
+        print_help(tr, program);
+        return 0;
+    }
+
+    const Cli cli(tr);
+    if (command == "commands") {
+        return Cli::list_commands();
+    }
+    const std::string target(options.words[1]);
+    if (command == "new") {
+        return cli.save(target, {}, 0);
+    }
+    if (command == "info") {
+        return cli.info(target);
+    }
+    std::optional<std::string> in;
+    if (options.in) {
+        in = std::string(*options.in);
+    }
+    return cli.run_script(target, in, std::string(*options.out));
+}
+
+// The arguments after the program name, as UTF-8. Windows passes argv in the ANSI code page, so
+// there they come from the UTF-16 command line instead; elsewhere argv is already UTF-8.
+std::vector<std::string> utf8_arguments(int argc, char** argv) {
+    std::vector<std::string> out;
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+    int count = 0;
+    LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    for (int i = 1; wide != nullptr && i < count; ++i) {
+        const int bytes =
+            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, nullptr, 0, nullptr, nullptr);
+        std::string arg(bytes > 0 ? static_cast<std::size_t>(bytes - 1) : 0, '\0');
+        if (bytes > 1) {
+            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, arg.data(), bytes, nullptr, nullptr);
+        }
+        out.push_back(std::move(arg));
+    }
+    LocalFree(wide);
+#else
+    for (int i = 1; i < argc; ++i) {
+        out.emplace_back(argv[i]);
+    }
+#endif
+    return out;
 }
 
 } // namespace
@@ -100,7 +366,7 @@ int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
 #endif
     try {
-        return run(std::span<char* const>(argv, static_cast<std::size_t>(argc)).subspan(1));
+        return run(utf8_arguments(argc, argv));
     } catch (const std::exception& e) {
         std::fputs(e.what(), stderr);
         std::fputc('\n', stderr);

@@ -94,3 +94,33 @@ by the reader, usually `{path}`, a location such as `pieces[0].outline[3].p`:
 | `project.error.bad_reference` | a UUID that names nothing, or the wrong kind of thing |
 | `project.error.winding` | an outline running clockwise, or a hole anticlockwise |
 | `project.error.degenerate` | too few nodes, or no area |
+
+## The `.fuail` container
+
+A saved project is a zip archive (D13), read and written by `read_container` and
+`write_container` (`fuail-core/include/fuail/core/container.hpp`).
+
+- `project.json` is the first entry; the other entries follow in name order. Entries are
+  deflated and every timestamp is zero, so saving the same project gives the same bytes.
+- Entry names are relative paths of 1 to 255 bytes in UTF-8, with `/` between segments. No
+  segment is empty, `.` or `..`, and names contain no `\`, `:` or control characters. Folder
+  entries are ignored when reading.
+- Every background's `image` must name an entry. Entries nobody refers to are kept as they are.
+- Limits: 4096 entries, 256 MiB per entry, 1 GiB in all, and no entry may claim to inflate to
+  more than 1032 times its compressed size (deflate's maximum). Encrypted entries and
+  compression methods other than stored and deflate are refused.
+- Simulation caches live beside the project, not inside it (D13).
+
+| Key | Meaning |
+|---|---|
+| `container.error.not_zip` | not a zip archive |
+| `container.error.no_project` | a zip with no `project.json` |
+| `container.error.bad_name` | an entry name that breaks the rules above (`{name}`) |
+| `container.error.duplicate` | two entries with the same name (`{name}`) |
+| `container.error.missing_file` | a background image that is not in the archive (`{name}`) |
+| `container.error.too_large` | a limit exceeded, or a size that cannot be true |
+| `container.error.unsupported` | an encrypted entry or an unknown compression method (`{name}`) |
+| `container.error.damaged` | an entry that fails to inflate or its CRC check (`{name}`) |
+| `container.error.write` | the archive could not be assembled |
+
+`project.json` problems inside a container are reported with the `project.error.*` keys above.

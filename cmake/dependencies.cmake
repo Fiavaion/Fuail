@@ -7,6 +7,13 @@ FetchContent_Declare(nlohmann_json
     URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
     SYSTEM)
 
+# miniz: zip reading and writing for the .fuail container (D13). The release archive holds the
+# amalgamated miniz.c/miniz.h, built by fuail-core.
+FetchContent_Declare(miniz
+    URL https://github.com/richgel999/miniz/releases/download/3.1.2/miniz-3.1.2.zip
+    URL_HASH SHA256=f0446d863f9c19926ad9483c523fdc42e42b8d4a6a431d27e09d49c79a140d9a
+    SYSTEM)
+
 FetchContent_Declare(doctest
     URL https://github.com/doctest/doctest/archive/refs/tags/v2.4.12.tar.gz
     URL_HASH SHA256=73381c7aa4dee704bd935609668cf41880ea7f19fa0504a200e13b74999c2d70
@@ -65,7 +72,7 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 # Linux builds only for the lint job (D19 targets Windows and macOS); X11 alone is enough there.
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(nlohmann_json doctest Dawn glfw imgui stb noto_sans)
+FetchContent_MakeAvailable(nlohmann_json miniz doctest Dawn glfw imgui stb noto_sans)
 
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)

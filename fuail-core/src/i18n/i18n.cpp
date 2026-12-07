@@ -1,15 +1,21 @@
 #include "embedded_tables.hpp"
 
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/product.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace fuail::i18n {
 
 std::string substitute(std::string_view text, std::initializer_list<Arg> args) {
+    return substitute(text, std::span<const Arg>(args.begin(), args.size()));
+}
+
+std::string substitute(std::string_view text, std::span<const Arg> args) {
     std::string out;
     out.reserve(text.size());
     std::size_t pos = 0;
@@ -29,8 +35,8 @@ std::string substitute(std::string_view text, std::initializer_list<Arg> args) {
         }
         out.append(text.substr(pos, open - pos));
         const std::string_view name = text.substr(open + 1, close - open - 1);
-        const auto* const match = std::find_if(args.begin(), args.end(),
-                                               [name](const Arg& arg) { return arg.name == name; });
+        const auto match = std::find_if(args.begin(), args.end(),
+                                        [name](const Arg& arg) { return arg.name == name; });
         out.append(match != args.end() ? match->value : text.substr(open, close - open + 1));
         pos = close + 1;
     }
@@ -114,6 +120,17 @@ std::string_view Translator::get(std::string_view key) const {
 
 std::string Translator::format(std::string_view key, std::initializer_list<Arg> args) const {
     return substitute(get(key), args);
+}
+
+std::string Translator::format(const Message& message) const {
+    std::vector<Arg> args;
+    for (const auto& [name, value] : message.args) {
+        args.push_back({name, value});
+    }
+    if (std::none_of(args.begin(), args.end(), [](const Arg& a) { return a.name == "product"; })) {
+        args.push_back({"product", product::display_name});
+    }
+    return substitute(get(message.key), args);
 }
 
 const StringTable& Translator::table(Language language) const {

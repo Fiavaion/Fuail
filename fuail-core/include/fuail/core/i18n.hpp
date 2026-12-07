@@ -5,6 +5,8 @@
 // a missing placeholder argument stays as "{name}" in the output, so gaps are visible on screen.
 #pragma once
 
+#include <fuail/core/message.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +14,7 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,6 +53,7 @@ struct Arg {
 
 // `text` with each {name} replaced by the matching argument. Unmatched placeholders and
 // unbalanced braces are kept as written, so gaps stay visible.
+[[nodiscard]] std::string substitute(std::string_view text, std::span<const Arg> args);
 [[nodiscard]] std::string substitute(std::string_view text, std::initializer_list<Arg> args);
 
 // Holds the built-in en and ga tables and the current language.
@@ -67,6 +71,9 @@ public:
     [[nodiscard]] std::string_view get(std::string_view key) const;
     // substitute(get(key), args).
     [[nodiscard]] std::string format(std::string_view key, std::initializer_list<Arg> args) const;
+    // A message from the core in the current language. {product} is filled in unless the
+    // message gives it.
+    [[nodiscard]] std::string format(const Message& message) const;
 
     [[nodiscard]] const StringTable& table(Language language) const;
     // Empty when both built-in tables loaded.

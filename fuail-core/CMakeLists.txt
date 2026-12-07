@@ -1,4 +1,4 @@
-# fuail-core: headless library. Links nothing but nlohmann_json (D2, NFR-ENG-02).
+# fuail-core: headless library. Links nothing but nlohmann_json and miniz (D2, NFR-ENG-02).
 set(generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 configure_file(version.hpp.in ${generated_dir}/include/fuail/core/version.hpp @ONLY)
@@ -19,9 +19,16 @@ foreach(lang IN ITEMS en ga)
     list(APPEND table_sources ${table_cpp})
 endforeach()
 
+# miniz, built from its unmodified amalgamated source. Memory only: no stdio, and no clock, so
+# zip entries carry a zero timestamp and saving the same project gives the same bytes.
+add_library(miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
+target_include_directories(miniz SYSTEM PUBLIC ${miniz_SOURCE_DIR})
+target_compile_definitions(miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME)
+
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/i18n/i18n.cpp
+    src/io/container.cpp
     src/pattern/commands.cpp
     src/pattern/geometry.cpp
     src/pattern/pattern.cpp
@@ -33,5 +40,5 @@ add_library(fuail::core ALIAS fuail-core)
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
     PRIVATE src/i18n)
-target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz)
 fuail_first_party_options(fuail-core)
