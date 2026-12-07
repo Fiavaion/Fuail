@@ -6,10 +6,13 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <miniz.h>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace fuail;
@@ -119,6 +122,64 @@ TEST_CASE("FR-APP-01: the reader rejects damaged and hostile containers") {
     // The local header is 30 bytes plus the 12-byte name; the compressed data follows.
     zip[30 + 12 + 4] = static_cast<std::uint8_t>(zip[30 + 12 + 4] ^ 0xff);
     CHECK_FALSE(read_key(zip).empty());
+}
+
+namespace {
+
+// Rewrites the uncompressed size the central directory claims for every entry named `name`.
+void claim_size(std::vector<std::uint8_t>& zip, const std::string& name, std::uint32_t size) {
+    for (std::size_t i = 0; i + 46 <= zip.size(); ++i) {
+        if (zip[i] != 0x50 || zip[i + 1] != 0x4b || zip[i + 2] != 0x01 || zip[i + 3] != 0x02) {
+            continue;
+        }
+        const std::size_t name_length = zip[i + 28] | (zip[i + 29] << 8U);
+        if (std::string(zip.begin() + static_cast<std::ptrdiff_t>(i + 46),
+                        zip.begin() + static_cast<std::ptrdiff_t>(i + 46 + name_length)) == name) {
+            for (std::size_t b = 0; b < 4; ++b) {
+                zip[i + 24 + b] = static_cast<std::uint8_t>(size >> (8U * b));
+            }
+        }
+    }
+}
+
+// Bytes that deflate cannot shrink, so the packed size is about the real size.
+std::string incompressible(std::size_t n, std::uint64_t seed) {
+    std::mt19937_64 rng(seed);
+    std::string out(n, '\0');
+    for (char& c : out) {
+        c = static_cast<char>(rng() & 0xffU);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("NFR-QUAL-05: the reader refuses zip bombs from their declared sizes") {
+    const std::string json = R"({"backgrounds":[],"pieces":[],"schema":1,"units":"mm"})";
+    constexpr std::uint32_t mib = 1024U * 1024U;
+
+    // More than deflate could ever expand 1000 bytes to.
+    std::vector<std::uint8_t> zip =
+        raw_zip({{"project.json", json}, {"a", incompressible(1000, 1)}});
+    claim_size(zip, "a", 2 * mib);
+    CHECK(read_key(zip) == "container.error.too_large");
+
+    // A plausible ratio, but one entry over the 256 MiB limit.
+    zip = raw_zip({{"project.json", json}, {"a", incompressible(400'000, 2)}});
+    claim_size(zip, "a", 300 * mib);
+    CHECK(read_key(zip) == "container.error.too_large");
+
+    // Each entry within limits, but together over 1 GiB.
+    std::vector<std::pair<std::string, std::string>> entries{{"project.json", json}};
+    for (int i = 0; i < 5; ++i) {
+        entries.emplace_back("m" + std::to_string(i),
+                             incompressible(300'000, 10 + static_cast<std::uint64_t>(i)));
+    }
+    zip = raw_zip(entries);
+    for (int i = 0; i < 5; ++i) {
+        claim_size(zip, "m" + std::to_string(i), 250 * mib);
+    }
+    CHECK(read_key(zip) == "container.error.too_large");
 }
 
 TEST_CASE("NFR-QUAL-05: 10,000 mutated containers never crash the reader") {

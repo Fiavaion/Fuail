@@ -155,8 +155,14 @@ std::optional<ProjectFile> read_container(std::span<const std::uint8_t> bytes, M
         error = Message{"container.error.too_large", {}};
         return std::nullopt;
     }
-    ProjectFile file;
-    std::optional<std::string> project_text;
+    // First every entry's name and declared size, so impossible sizes are refused before
+    // anything is allocated or inflated; then the contents.
+    struct Entry {
+        mz_uint index;
+        std::string name;
+        std::uint64_t size;
+    };
+    std::vector<Entry> entries;
     std::set<std::string> seen;
     std::uint64_t total = 0;
     for (mz_uint i = 0; i < count; ++i) {
@@ -183,7 +189,6 @@ std::optional<ProjectFile> read_container(std::span<const std::uint8_t> bytes, M
             error = named("container.error.duplicate", name);
             return std::nullopt;
         }
-        // Refuse impossible sizes before allocating anything for them.
         const std::uint64_t packed = stat.m_comp_size;
         const std::uint64_t size = stat.m_uncomp_size;
         total += size;
@@ -192,16 +197,22 @@ std::optional<ProjectFile> read_container(std::span<const std::uint8_t> bytes, M
             error = Message{"container.error.too_large", {}};
             return std::nullopt;
         }
-        std::vector<std::uint8_t> data(static_cast<std::size_t>(size));
+        entries.push_back({i, name, size});
+    }
+    ProjectFile file;
+    std::optional<std::string> project_text;
+    for (const Entry& entry : entries) {
+        std::vector<std::uint8_t> data(static_cast<std::size_t>(entry.size));
         // miniz checks the CRC and that the data inflates to exactly the stated size.
-        if (mz_zip_reader_extract_to_mem(zip.get(), i, data.data(), data.size(), 0) == 0) {
-            error = named("container.error.damaged", name);
+        if (mz_zip_reader_extract_to_mem(zip.get(), entry.index, data.data(), data.size(), 0) ==
+            0) {
+            error = named("container.error.damaged", entry.name);
             return std::nullopt;
         }
-        if (name == project_entry) {
+        if (entry.name == project_entry) {
             project_text = std::string(data.begin(), data.end());
         } else {
-            file.files.emplace(name, std::move(data));
+            file.files.emplace(entry.name, std::move(data));
         }
     }
     if (!project_text) {
