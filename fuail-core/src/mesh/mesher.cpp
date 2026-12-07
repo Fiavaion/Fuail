@@ -30,6 +30,14 @@ constexpr double interior_merge = 0.1;     // interior samples closer than this 
 constexpr double min_forced_spacing = 0.1; // forced counts may not crowd an edge more than this
 constexpr int smoothing_passes = 4;
 
+// An outline or hole node where the direction turns by more than this is a corner, and stays a
+// mesh vertex; gentler nodes are points along a curve. 30 degrees: polyline curves from DXF
+// exports and traced photos turn a few degrees per node (a 136-node circle: 2.6), while a cut
+// corner turns far more (a right angle: 90). A dropped node of turn under 30 degrees halfway
+// between two boundary samples moves the boundary by at most (h / 2) sin 15 degrees, about
+// 0.13 h: the same order as the chord error a curve already has at that spacing.
+constexpr double feature_turn_degrees = 30.0;
+
 // A whole project may not need more mesh vertices than this: a bound for huge or malformed input.
 constexpr std::size_t max_vertices = 2'000'000;
 
@@ -189,26 +197,49 @@ EdgePoint nearest_on(const pattern::Cubic& c, pattern::SegmentKind kind, Vec2 p)
     return d < best ? EdgePoint{t, d} : EdgePoint{best_t, best};
 }
 
-// A point an internal line or point passes through: on an outline or hole edge (at an
-// arc-length fraction, 0 meaning the edge's start node), or in the interior.
+// A run of consecutive outline or hole edges from one feature node up to the next. A run is
+// sampled as one curve at equal arc length, so the nodes inside it (dense polyline vertices from
+// a DXF export or a traced photo) do not force vertices of their own.
+struct Run {
+    std::uint32_t first_edge = 0; // its feature node starts edge first_edge
+    std::uint32_t edges = 0;      // number of edges in the run
+    double length = 0.0;
+    std::uint32_t segments = 1;
+    bool forced = false;
+    std::vector<double> anchors; // arc positions in (0, length) where internal lines meet it
+    std::uint32_t first_vertex = 0;
+    std::vector<std::uint32_t> anchor_vertices;
+};
+
+// How one closed loop (the outline or a hole) is divided into runs.
+struct LoopPlan {
+    std::vector<double> edge_length;   // per edge
+    std::vector<std::uint32_t> run_of; // per edge: the run holding it
+    std::vector<double> offset;        // per edge: arc position of its start within its run
+    std::vector<Run> runs;             // in loop order, starting at the first feature node
+    std::vector<double> run_start;     // per run: arc position of its start along the loop
+    double perimeter = 0.0;
+};
+
+// A point an internal line or point passes through: on an outline or hole run (at an arc
+// position, 0 meaning the run's feature node), or in the interior.
 struct Sample {
     Vec2 position;
     bool on_boundary = false;
     std::uint32_t loop = 0;
-    std::uint32_t edge = 0;
-    double fraction = 0.0;
+    std::uint32_t run = 0;
+    double arc = 0.0;
 };
 
-// How one outline or hole edge is divided: its segment count, and the fractions where internal
-// lines meet it (anchors), each of which becomes a boundary vertex.
-struct EdgePlan {
-    double length = 0.0;
-    std::uint32_t segments = 1;
-    bool forced = false;
-    std::vector<double> anchors;
-    std::uint32_t first_vertex = 0;
-    std::vector<std::uint32_t> anchor_vertices;
-};
+// The first non-zero of b - a, c - a, d - a: a segment's direction at a.
+Vec2 leaving_direction(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
+    for (const Vec2 v : {b - a, c - a, d - a}) {
+        if (v.x != 0.0 || v.y != 0.0) {
+            return v;
+        }
+    }
+    return {};
+}
 
 class PieceMesher {
 public:
@@ -241,19 +272,11 @@ private:
         for (const auto& hole : piece_.holes) {
             loop_nodes_.push_back(&hole.nodes);
         }
-        for (const auto* nodes : loop_nodes_) {
-            true_loops_.push_back(pattern::flatten_loop(*nodes, flatness_));
-            auto& plans = plans_.emplace_back();
-            for (std::size_t i = 0; i < nodes->size(); ++i) {
-                EdgePlan plan;
-                plan.length = pattern::length(pattern::loop_segment(*nodes, i));
-                const auto it = forced_.find((*nodes)[i].id);
-                plan.forced = it != forced_.end();
-                plan.segments = plan.forced ? it->second : default_segments(plan.length, h_);
-                plans.push_back(plan);
-            }
+        for (std::size_t l = 0; l < loop_nodes_.size(); ++l) {
+            true_loops_.push_back(pattern::flatten_loop(*loop_nodes_[l], flatness_));
+            plan_runs(l);
         }
-        refine_thin_edges();
+        refine_thin_runs();
         // Chords that cross are caught by the triangulation; a hole that crosses nothing must
         // still lie inside the outline and outside every other hole.
         for (std::size_t i = 1; i < loop_nodes_.size(); ++i) {
@@ -269,7 +292,7 @@ private:
                 return std::nullopt;
             }
         }
-        if (!sample_internals(error) || !plan_loops(error)) {
+        if (!sample_internals(error) || !settle_runs(error)) {
             return std::nullopt;
         }
         for (std::size_t l = 0; l < loop_nodes_.size(); ++l) {
@@ -294,68 +317,179 @@ private:
         return std::move(mesh_);
     }
 
-    // Where the piece is narrower than h (a strip, a hole near the edge), triangles spanning the
-    // gap would be slivers. So an edge that comes within w < h of a part of the boundary it does
-    // not touch is divided at spacing w instead (not below the forced-count minimum). Forced
-    // edges keep their count.
-    void refine_thin_edges() {
-        struct Chord {
-            Vec2 a, b;
-            std::size_t loop, edge;
+    // Marks the feature nodes of loop l and splits it into runs between them. Feature nodes:
+    // a turn sharper than feature_turn, the ends of a forced edge, and on the outline the dart
+    // nodes, the ends of the fold edge, and nodes where the seam allowance changes. A loop with
+    // none (a circle) is one run from node 0.
+    void plan_runs(std::size_t l) {
+        const auto& nodes = *loop_nodes_[l];
+        const std::size_t n = nodes.size();
+        LoopPlan& plan = loop_plans_.emplace_back();
+        std::vector<bool> feature(n, false);
+        const auto mark = [&](const Uuid& id) {
+            for (std::size_t i = 0; i < n; ++i) {
+                feature[i] = feature[i] || nodes[i].id == id;
+            }
         };
-        std::vector<Chord> chords;
-        std::vector<std::vector<std::vector<Vec2>>> samples(loop_nodes_.size());
-        for (std::size_t l = 0; l < loop_nodes_.size(); ++l) {
-            const auto& nodes = *loop_nodes_[l];
-            for (std::size_t e = 0; e < nodes.size(); ++e) {
-                const pattern::Cubic c = pattern::loop_segment(nodes, e);
-                // The default samples, with the midpoints between them.
-                auto& points = samples[l].emplace_back();
-                const std::uint32_t n = 2 * plans_[l][e].segments;
-                for (std::uint32_t k = 0; k <= n; ++k) {
-                    points.push_back(
-                        point_at_fraction(c, nodes[e].segment, static_cast<double>(k) / n));
+        const double threshold = std::cos(feature_turn_degrees * std::numbers::pi / 180.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            const pattern::Cubic c = pattern::loop_segment(nodes, i);
+            plan.edge_length.push_back(pattern::length(c));
+            const pattern::Cubic before = pattern::loop_segment(nodes, (i + n - 1) % n);
+            const Vec2 in = -1.0 * leaving_direction(before.p3, before.p2, before.p1, before.p0);
+            const Vec2 out = leaving_direction(c.p0, c.p1, c.p2, c.p3);
+            const double lengths = norm(in) * norm(out);
+            if (lengths > 0.0 && dot(in, out) < threshold * lengths) {
+                feature[i] = true;
+            }
+            if (forced_.contains(nodes[i].id)) {
+                feature[i] = true;
+                feature[(i + 1) % n] = true;
+            }
+        }
+        if (l == 0) {
+            for (const auto& dart : piece_.darts) {
+                mark(dart.leg_a);
+                mark(dart.apex);
+                mark(dart.leg_b);
+            }
+            if (piece_.fold_edge) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (nodes[i].id == *piece_.fold_edge) {
+                        feature[i] = true;
+                        feature[(i + 1) % n] = true;
+                    }
                 }
-                for (std::size_t k = 0; k + 1 < points.size(); ++k) {
-                    chords.push_back({points[k], points[k + 1], l, e});
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                if (nodes[i].seam_allowance != nodes[(i + n - 1) % n].seam_allowance) {
+                    feature[i] = true;
                 }
             }
         }
+        const auto first = static_cast<std::size_t>(
+            std::find(feature.begin(), feature.end(), true) - feature.begin());
+        const std::size_t start = first == n ? 0 : first;
+        feature[start] = true;
+        plan.run_of.assign(n, 0);
+        plan.offset.assign(n, 0.0);
+        for (std::size_t k = 0; k < n; ++k) {
+            const std::size_t e = (start + k) % n;
+            if (feature[e]) {
+                Run run;
+                run.first_edge = static_cast<std::uint32_t>(e);
+                plan.run_start.push_back(plan.perimeter);
+                plan.runs.push_back(run);
+            }
+            Run& run = plan.runs.back();
+            plan.run_of[e] = static_cast<std::uint32_t>(plan.runs.size() - 1);
+            plan.offset[e] = run.length;
+            run.length += plan.edge_length[e];
+            plan.perimeter += plan.edge_length[e];
+            ++run.edges;
+        }
+        for (Run& run : plan.runs) {
+            const auto it = forced_.find(nodes[run.first_edge].id);
+            run.forced = it != forced_.end(); // a forced edge is a run on its own
+            run.segments = run.forced ? it->second : default_segments(run.length, h_);
+        }
+    }
+
+    // The point at arc position s along a run, and the edge and arc-length fraction it lies on.
+    struct RunPoint {
+        Vec2 position;
+        std::uint32_t edge = 0;
+        double fraction = 0.0;
+    };
+    [[nodiscard]] RunPoint point_on_run(std::size_t l, const Run& run, double s) const {
+        const auto& nodes = *loop_nodes_[l];
+        const LoopPlan& plan = loop_plans_[l];
+        const std::size_t n = nodes.size();
+        // The last edge of the run starting at or before s; zero-length edges are passed over.
+        std::uint32_t edge = run.first_edge;
+        for (std::uint32_t k = 1; k < run.edges; ++k) {
+            const auto e = static_cast<std::uint32_t>((run.first_edge + k) % n);
+            if (plan.offset[e] <= s && plan.edge_length[e] > 0.0) {
+                edge = e;
+            }
+        }
+        const double length = plan.edge_length[edge];
+        const double fraction =
+            length > 0.0 ? std::clamp((s - plan.offset[edge]) / length, 0.0, 1.0) : 0.0;
+        const pattern::Cubic c = pattern::loop_segment(nodes, edge);
+        return {point_at_fraction(c, nodes[edge].segment, fraction), edge, fraction};
+    }
+
+    // Where the piece is narrower than h (a strip, a hole near the edge), triangles spanning the
+    // gap would be slivers. So a run that comes within w < h of another part of the boundary
+    // along at least half its length is divided at spacing w instead (not below the forced-count
+    // minimum). "Another part" is anything more than 2 h away along the loop, so a run's own
+    // curve and its neighbours round a corner do not count. Forced runs keep their count.
+    void refine_thin_runs() {
+        struct Chord {
+            Vec2 a, b;
+            std::size_t loop;
+            double arc; // arc position of its midpoint along the loop
+        };
+        struct Probe {
+            Vec2 position;
+            double arc;
+        };
+        std::vector<Chord> chords;
+        std::vector<std::vector<std::vector<Probe>>> probes(loop_nodes_.size());
         for (std::size_t l = 0; l < loop_nodes_.size(); ++l) {
-            const std::size_t count = loop_nodes_[l]->size();
-            for (std::size_t e = 0; e < count; ++e) {
-                EdgePlan& plan = plans_[l][e];
-                if (plan.forced) {
+            const LoopPlan& plan = loop_plans_[l];
+            for (std::size_t r = 0; r < plan.runs.size(); ++r) {
+                const Run& run = plan.runs[r];
+                // The default samples, with the midpoints between them.
+                auto& points = probes[l].emplace_back();
+                const std::uint32_t n = 2 * run.segments;
+                for (std::uint32_t k = 0; k <= n; ++k) {
+                    const double s = run.length * static_cast<double>(k) / n;
+                    points.push_back({point_on_run(l, run, s).position, plan.run_start[r] + s});
+                }
+                for (std::size_t k = 0; k + 1 < points.size(); ++k) {
+                    chords.push_back({points[k].position, points[k + 1].position, l,
+                                      0.5 * (points[k].arc + points[k + 1].arc)});
+                }
+            }
+        }
+        const double reach = 2.0 * h_;
+        for (std::size_t l = 0; l < loop_nodes_.size(); ++l) {
+            LoopPlan& plan = loop_plans_[l];
+            for (std::size_t r = 0; r < plan.runs.size(); ++r) {
+                Run& run = plan.runs[r];
+                if (run.forced) {
                     continue;
                 }
-                // Only an edge that is thin along at least half its samples is refined, at the
-                // widest of its thin samples: refining a whole edge for one close spot would
-                // leave a band of slivers between fine boundary and coarse interior.
                 std::size_t thin = 0;
                 double width = 0.0;
-                for (const Vec2 p : samples[l][e]) {
+                for (const Probe& p : probes[l][r]) {
                     double gap = h_;
                     for (const Chord& chord : chords) {
-                        const bool touching =
-                            chord.loop == l && (chord.edge == e || chord.edge == (e + 1) % count ||
-                                                chord.edge == (e + count - 1) % count);
-                        if (touching || std::min(chord.a.x, chord.b.x) > p.x + gap ||
-                            std::max(chord.a.x, chord.b.x) < p.x - gap ||
-                            std::min(chord.a.y, chord.b.y) > p.y + gap ||
-                            std::max(chord.a.y, chord.b.y) < p.y - gap) {
+                        if (std::min(chord.a.x, chord.b.x) > p.position.x + gap ||
+                            std::max(chord.a.x, chord.b.x) < p.position.x - gap ||
+                            std::min(chord.a.y, chord.b.y) > p.position.y + gap ||
+                            std::max(chord.a.y, chord.b.y) < p.position.y - gap) {
                             continue;
                         }
-                        gap = std::min(gap, distance_to_segment(p, chord.a, chord.b));
+                        if (chord.loop == l) {
+                            const double apart = std::abs(chord.arc - p.arc);
+                            if (std::min(apart, plan.perimeter - apart) <= reach) {
+                                continue;
+                            }
+                        }
+                        gap = std::min(gap, distance_to_segment(p.position, chord.a, chord.b));
                     }
                     if (gap < h_) {
                         ++thin;
                         width = std::max(width, gap);
                     }
                 }
-                if (2 * thin >= samples[l][e].size()) {
-                    plan.segments = std::max(
-                        plan.segments,
-                        default_segments(plan.length, std::max(width, min_forced_spacing * h_)));
+                if (2 * thin >= probes[l][r].size()) {
+                    run.segments = std::max(
+                        run.segments,
+                        default_segments(run.length, std::max(width, min_forced_spacing * h_)));
                 }
             }
         }
@@ -369,6 +503,7 @@ private:
         double best_distance = std::numeric_limits<double>::infinity();
         for (std::uint32_t l = 0; l < loop_nodes_.size(); ++l) {
             const auto& nodes = *loop_nodes_[l];
+            const LoopPlan& plan = loop_plans_[l];
             for (std::uint32_t e = 0; e < nodes.size(); ++e) {
                 const pattern::Cubic c = pattern::loop_segment(nodes, e);
                 const double x0 = std::min({c.p0.x, c.p1.x, c.p2.x, c.p3.x}) - tolerance;
@@ -381,24 +516,23 @@ private:
                 const EdgePoint q = nearest_on(c, nodes[e].segment, p);
                 if (q.distance < best_distance) {
                     best_distance = q.distance;
-                    const double length = plans_[l][e].length;
-                    const double fraction =
-                        nodes[e].segment == pattern::SegmentKind::line || length == 0.0
-                            ? q.t
-                            : pattern::length_to(c, q.t) / length;
-                    best = {p, true, l, e, fraction};
+                    const double length = plan.edge_length[e];
+                    const double along = nodes[e].segment == pattern::SegmentKind::line
+                                             ? q.t * length
+                                             : pattern::length_to(c, q.t);
+                    best = {p, true, l, plan.run_of[e], plan.offset[e] + along};
                 }
             }
         }
         if (best_distance <= tolerance) {
-            // Anchors this close to a node join the node.
-            const double length = plans_[best.loop][best.edge].length;
+            // Points this close to a run's feature node join the node.
+            const LoopPlan& plan = loop_plans_[best.loop];
             const double merge = anchor_merge * h_;
-            if (best.fraction * length < merge) {
-                best.fraction = 0.0;
-            } else if ((1.0 - best.fraction) * length < merge) {
-                best.edge = (best.edge + 1) % static_cast<std::uint32_t>(plans_[best.loop].size());
-                best.fraction = 0.0;
+            if (best.arc < merge) {
+                best.arc = 0.0;
+            } else if (plan.runs[best.run].length - best.arc < merge) {
+                best.run = (best.run + 1) % static_cast<std::uint32_t>(plan.runs.size());
+                best.arc = 0.0;
             }
             return best;
         }
@@ -409,7 +543,7 @@ private:
     }
 
     // Samples every internal line at the particle distance and classifies each sample; samples
-    // on the outline become anchors of the edge they lie on.
+    // on the outline become anchors of the run they lie on.
     bool sample_internals(Message& error) {
         const auto outside = [&](const Uuid& id) {
             error = piece_message("mesh.error.outside_piece", piece_);
@@ -457,53 +591,53 @@ private:
     }
 
     void add_anchor(const Sample& s) {
-        if (s.on_boundary && s.fraction > 0.0) {
-            plans_[s.loop][s.edge].anchors.push_back(s.fraction);
+        if (s.on_boundary && s.arc > 0.0) {
+            loop_plans_[s.loop].runs[s.run].anchors.push_back(s.arc);
         }
     }
 
-    // Settles each edge's anchors and segment count. Anchors closer than the merge distance
+    // Settles each run's anchors and segment count. Anchors closer than the merge distance
     // join; each stretch between anchors gets at least one segment; a forced count that cannot
     // hold its anchors is refused. Every loop gets at least three vertices, so none collapses to
     // a slit.
-    bool plan_loops(Message& error) {
-        for (std::size_t l = 0; l < plans_.size(); ++l) {
-            auto& plans = plans_[l];
+    bool settle_runs(Message& error) {
+        for (std::size_t l = 0; l < loop_plans_.size(); ++l) {
+            auto& runs = loop_plans_[l].runs;
+            const auto& nodes = *loop_nodes_[l];
+            const auto refuse = [&](const Run& run) {
+                error = piece_message("mesh.error.segment_count", piece_);
+                error.args.emplace_back("edge", nodes[run.first_edge].id.to_string());
+                error.args.emplace_back("count", std::to_string(run.segments));
+                return false;
+            };
             std::uint32_t total = 0;
-            for (std::size_t e = 0; e < plans.size(); ++e) {
-                EdgePlan& plan = plans[e];
-                std::sort(plan.anchors.begin(), plan.anchors.end());
+            for (Run& run : runs) {
+                std::sort(run.anchors.begin(), run.anchors.end());
                 std::vector<double> kept;
-                for (const double f : plan.anchors) {
-                    if (kept.empty() || (f - kept.back()) * plan.length >= anchor_merge * h_) {
-                        kept.push_back(f);
+                for (const double s : run.anchors) {
+                    if (kept.empty() || s - kept.back() >= anchor_merge * h_) {
+                        kept.push_back(s);
                     }
                 }
-                plan.anchors = std::move(kept);
-                const auto needed = static_cast<std::uint32_t>(plan.anchors.size() + 1);
-                if (plan.segments < needed) {
-                    if (plan.forced) {
-                        error = piece_message("mesh.error.segment_count", piece_);
-                        error.args.emplace_back("edge", (*loop_nodes_[l])[e].id.to_string());
-                        error.args.emplace_back("count", std::to_string(plan.segments));
-                        return false;
+                run.anchors = std::move(kept);
+                const auto needed = static_cast<std::uint32_t>(run.anchors.size() + 1);
+                if (run.segments < needed) {
+                    if (run.forced) {
+                        return refuse(run);
                     }
-                    plan.segments = needed;
+                    run.segments = needed;
                 }
-                total += plan.segments;
+                total += run.segments;
             }
             while (total < 3) {
-                EdgePlan* longest = nullptr;
-                for (auto& plan : plans) {
-                    if (!plan.forced && (longest == nullptr || plan.length > longest->length)) {
-                        longest = &plan;
+                Run* longest = nullptr;
+                for (Run& run : runs) {
+                    if (!run.forced && (longest == nullptr || run.length > longest->length)) {
+                        longest = &run;
                     }
                 }
                 if (longest == nullptr) {
-                    error = piece_message("mesh.error.segment_count", piece_);
-                    error.args.emplace_back("edge", loop_nodes_[l]->front().id.to_string());
-                    error.args.emplace_back("count", std::to_string(plans.front().segments));
-                    return false;
+                    return refuse(runs.front());
                 }
                 ++longest->segments;
                 ++total;
@@ -512,43 +646,44 @@ private:
         return true;
     }
 
-    // Resamples one closed loop into boundary vertices and boundary edges, following its plan.
+    // Resamples one closed loop into boundary vertices and boundary edges, run by run. Each
+    // vertex records the edge it lies on and its arc-length fraction there (D8).
     void add_loop(std::size_t l) {
         const auto& nodes = *loop_nodes_[l];
         const auto begin = static_cast<std::uint32_t>(positions_.size());
         std::vector<Vec2> loop;
-        for (std::size_t e = 0; e < nodes.size(); ++e) {
-            EdgePlan& plan = plans_[l][e];
-            const pattern::Cubic c = pattern::loop_segment(nodes, e);
-            plan.first_vertex = static_cast<std::uint32_t>(begin + loop.size());
+        for (Run& run : loop_plans_[l].runs) {
+            run.first_vertex = static_cast<std::uint32_t>(begin + loop.size());
             // Stretches between anchors share the segments in proportion to their length
             // (largest remainder, at least one each).
             std::vector<double> stops{0.0};
-            stops.insert(stops.end(), plan.anchors.begin(), plan.anchors.end());
-            stops.push_back(1.0);
+            stops.insert(stops.end(), run.anchors.begin(), run.anchors.end());
+            stops.push_back(run.length);
             const std::size_t stretches = stops.size() - 1;
+            const auto ideal = [&](std::size_t s) {
+                return run.length > 0.0 ? run.segments * (stops[s + 1] - stops[s]) / run.length
+                                        : 1.0;
+            };
             std::vector<std::uint32_t> share(stretches);
             std::uint32_t assigned = 0;
             for (std::size_t s = 0; s < stretches; ++s) {
-                const double ideal = plan.segments * (stops[s + 1] - stops[s]);
-                share[s] = std::max(1U, static_cast<std::uint32_t>(std::floor(ideal)));
+                share[s] = std::max(1U, static_cast<std::uint32_t>(std::floor(ideal(s))));
                 assigned += share[s];
             }
-            while (assigned != plan.segments) {
+            while (assigned != run.segments) {
                 std::size_t pick = 0;
                 double best = 0.0;
                 for (std::size_t s = 0; s < stretches; ++s) {
-                    const double ideal = plan.segments * (stops[s + 1] - stops[s]);
                     // Growing: the stretch most under its ideal; shrinking: the most over it.
                     const double score =
-                        assigned < plan.segments ? ideal / share[s] : share[s] / ideal;
-                    if ((assigned > plan.segments && share[s] == 1) || score <= best) {
+                        assigned < run.segments ? ideal(s) / share[s] : share[s] / ideal(s);
+                    if ((assigned > run.segments && share[s] == 1) || score <= best) {
                         continue;
                     }
                     best = score;
                     pick = s;
                 }
-                if (assigned < plan.segments) {
+                if (assigned < run.segments) {
                     ++share[pick];
                     ++assigned;
                 } else {
@@ -556,17 +691,18 @@ private:
                     --assigned;
                 }
             }
-            plan.anchor_vertices.clear();
+            run.anchor_vertices.clear();
             for (std::size_t s = 0; s < stretches; ++s) {
                 if (s > 0) {
-                    plan.anchor_vertices.push_back(static_cast<std::uint32_t>(begin + loop.size()));
+                    run.anchor_vertices.push_back(static_cast<std::uint32_t>(begin + loop.size()));
                 }
                 for (std::uint32_t k = 0; k < share[s]; ++k) {
-                    const double fraction =
+                    const double arc =
                         stops[s] + (stops[s + 1] - stops[s]) * static_cast<double>(k) / share[s];
-                    mesh_.boundary.push_back(
-                        {static_cast<std::uint32_t>(begin + loop.size()), nodes[e].id, fraction});
-                    loop.push_back(point_at_fraction(c, nodes[e].segment, fraction));
+                    const RunPoint p = point_on_run(l, run, arc);
+                    mesh_.boundary.push_back({static_cast<std::uint32_t>(begin + loop.size()),
+                                              nodes[p.edge].id, p.fraction});
+                    loop.push_back(p.position);
                 }
             }
         }
@@ -583,18 +719,17 @@ private:
     // other interior sample within the merge distance).
     std::uint32_t vertex_of(const Sample& s) {
         if (s.on_boundary) {
-            const EdgePlan& plan = plans_[s.loop][s.edge];
-            if (s.fraction == 0.0) {
-                return plan.first_vertex;
+            const Run& run = loop_plans_[s.loop].runs[s.run];
+            if (s.arc == 0.0) {
+                return run.first_vertex;
             }
             std::size_t best = 0;
-            for (std::size_t k = 1; k < plan.anchors.size(); ++k) {
-                if (std::abs(plan.anchors[k] - s.fraction) <
-                    std::abs(plan.anchors[best] - s.fraction)) {
+            for (std::size_t k = 1; k < run.anchors.size(); ++k) {
+                if (std::abs(run.anchors[k] - s.arc) < std::abs(run.anchors[best] - s.arc)) {
                     best = k;
                 }
             }
-            return plan.anchor_vertices[best];
+            return run.anchor_vertices[best];
         }
         for (auto v = boundary_count_; v < positions_.size(); ++v) {
             if (norm(s.position - positions_[v]) <= interior_merge * h_) {
@@ -919,7 +1054,7 @@ private:
     std::vector<std::uint32_t> loop_begins_;    // first boundary vertex of each loop
     std::vector<std::vector<Vec2>> true_loops_; // the same, flattened to the flatness tolerance
     std::vector<const std::vector<pattern::Node>*> loop_nodes_; // outline, then each hole
-    std::vector<std::vector<EdgePlan>> plans_;                  // per loop, per edge
+    std::vector<LoopPlan> loop_plans_;                          // per loop
     std::vector<std::vector<Sample>> path_samples_;             // per internal line
     std::vector<Sample> point_samples_;                         // per internal point
 };
