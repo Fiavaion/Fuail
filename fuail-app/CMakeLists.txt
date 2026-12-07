@@ -1,0 +1,50 @@
+# fuail-app: the desktop shell, GLFW + Dear ImGui docking on fuail-render (D4).
+
+# Dear ImGui, built from its unmodified sources with the GLFW and WebGPU (Dawn) backends.
+add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_wgpu.cpp)
+target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_compile_definitions(imgui PUBLIC
+    IMGUI_IMPL_WEBGPU_BACKEND_DAWN
+    IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+    IMGUI_DISABLE_DEMO_WINDOWS
+    # Rendering is WebGPU only; stop glfw3.h pulling in OpenGL headers.
+    GLFW_INCLUDE_NONE)
+target_link_libraries(imgui PUBLIC dawn::webgpu_dawn glfw)
+if(APPLE)
+    # The backend's surface helper uses CAMetalLayer, so it must build as Objective-C++.
+    set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_wgpu.cpp
+        PROPERTIES COMPILE_OPTIONS "-x;objective-c++")
+    target_link_libraries(imgui PUBLIC "-framework Cocoa" "-framework QuartzCore")
+endif()
+
+# The UI font, compiled in so it loads from a read-only install (NFR-UX-04, NFR-PLAT-05).
+set(font_cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/noto_sans_regular.cpp)
+add_custom_command(
+    OUTPUT ${font_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${noto_sans_SOURCE_DIR}/NotoSans-Regular.ttf
+            -DOUTPUT=${font_cpp} -DHEADER=embedded_font.hpp -DNAMESPACE=fuail::app::detail
+            -DFUNCTION=noto_sans_regular -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${noto_sans_SOURCE_DIR}/NotoSans-Regular.ttf ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    COMMENT "Embedding NotoSans-Regular.ttf"
+    VERBATIM)
+
+add_executable(fuail-app
+    src/main.cpp
+    src/application.cpp
+    src/shell.cpp
+    src/screenshot.cpp
+    src/surface.cpp
+    ${font_cpp})
+target_include_directories(fuail-app PRIVATE src)
+target_include_directories(fuail-app SYSTEM PRIVATE ${stb_SOURCE_DIR})
+target_link_libraries(fuail-app PRIVATE fuail::core fuail::render imgui glfw)
+if(WIN32)
+    target_compile_definitions(fuail-app PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
+fuail_first_party_options(fuail-app)

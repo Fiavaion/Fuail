@@ -1,0 +1,185 @@
+#include <fuail/render/gpu.hpp>
+
+#include <cstdint>
+#include <limits>
+#include <sstream>
+#include <string_view>
+#include <utility>
+#include <webgpu/webgpu_cpp_print.h>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <array>
+#include <dawn/native/DawnNative.h>
+#include <windows.h>
+#endif
+
+namespace fuail::render {
+
+namespace {
+
+#ifdef _WIN32
+// LESSON-API-001: Dawn's DLL loader needs full paths. Dawn's D3D12 backend loads the FXC shader
+// compiler, d3dcompiler_47.dll, from its runtime search paths with
+// LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, which needs a full path, so its default bare-name entry never
+// succeeds. The compiler ships with Windows in System32; name that directory.
+std::string system_directory() {
+    std::array<char, MAX_PATH> buffer{};
+    const UINT length = GetSystemDirectoryA(buffer.data(), static_cast<UINT>(buffer.size()));
+    if (length == 0 || length >= buffer.size()) {
+        return {};
+    }
+    return std::string(buffer.data(), length) + '\\';
+}
+#endif
+
+std::string to_string(wgpu::StringView text) {
+    return std::string(std::string_view(text));
+}
+
+template <typename T>
+std::string describe(const T& value) {
+    std::ostringstream out;
+    out << value;
+    return out.str();
+}
+
+enum class AdapterResult : std::uint8_t { found, none, failed };
+
+AdapterResult request_adapter(const Gpu& gpu, const wgpu::RequestAdapterOptions& options,
+                              wgpu::Adapter& adapter, std::string& error) {
+    wgpu::RequestAdapterStatus status = wgpu::RequestAdapterStatus::Error;
+    std::string message;
+    const wgpu::Future future = gpu.instance().RequestAdapter(
+        &options, wgpu::CallbackMode::WaitAnyOnly,
+        [&](wgpu::RequestAdapterStatus result, wgpu::Adapter found, wgpu::StringView text) {
+            status = result;
+            adapter = std::move(found);
+            message = to_string(text);
+        });
+    if (!gpu.wait(future, error)) {
+        return AdapterResult::failed;
+    }
+    if (status == wgpu::RequestAdapterStatus::Success && adapter != nullptr) {
+        return AdapterResult::found;
+    }
+    error = message;
+    return status == wgpu::RequestAdapterStatus::Error ? AdapterResult::failed
+                                                       : AdapterResult::none;
+}
+
+} // namespace
+
+Gpu::Gpu() {
+    static constexpr wgpu::InstanceFeatureName features[] = {
+        wgpu::InstanceFeatureName::TimedWaitAny};
+    wgpu::InstanceDescriptor descriptor;
+    descriptor.requiredFeatureCount = std::size(features);
+    descriptor.requiredFeatures = features;
+#ifdef _WIN32
+    const std::string system_dir = system_directory();
+    std::string_view search_path = system_dir;
+    dawn::native::DawnInstanceDescriptor dawn_descriptor;
+    if (!system_dir.empty()) {
+        dawn_descriptor.additionalRuntimeSearchPaths = {&search_path, 1};
+        descriptor.nextInChain = &dawn_descriptor;
+    }
+#endif
+    instance_ = wgpu::CreateInstance(&descriptor);
+}
+
+GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
+    if (instance_ == nullptr) {
+        error = "could not create a WebGPU instance";
+        return GpuStatus::failed;
+    }
+
+    // D3D12 compiles shaders with FXC from Windows, not DXC: DXC's DLLs are under the NCSA licence,
+    // which is not on the D14 list, so they are not shipped (THIRD_PARTY.md). Other backends
+    // ignore this toggle.
+    static constexpr const char* disabled_toggles[] = {"use_dxc"};
+    wgpu::DawnTogglesDescriptor toggles;
+    toggles.disabledToggleCount = std::size(disabled_toggles);
+    toggles.disabledToggles = disabled_toggles;
+
+    wgpu::RequestAdapterOptions adapter_options;
+    adapter_options.nextInChain = &toggles;
+    adapter_options.powerPreference = wgpu::PowerPreference::HighPerformance;
+    adapter_options.compatibleSurface = options.compatible_surface;
+    AdapterResult result = request_adapter(*this, adapter_options, adapter_, error);
+    if (result == AdapterResult::none && options.allow_fallback_adapter) {
+        adapter_options.forceFallbackAdapter = true;
+        result = request_adapter(*this, adapter_options, adapter_, error);
+    }
+    if (result != AdapterResult::found) {
+        return result == AdapterResult::none ? GpuStatus::no_adapter : GpuStatus::failed;
+    }
+
+    wgpu::AdapterInfo info;
+    if (adapter_.GetInfo(&info) != wgpu::Status::Success) {
+        error = "could not read the adapter's details";
+        return GpuStatus::failed;
+    }
+    adapter_name_ = to_string(info.device) + " (" + describe(info.backendType) + ")";
+    if (info.adapterType == wgpu::AdapterType::CPU && !options.allow_fallback_adapter) {
+        error = "only a software adapter is available: " + adapter_name_;
+        return GpuStatus::no_adapter;
+    }
+
+    wgpu::DeviceDescriptor device_descriptor;
+    device_descriptor.SetUncapturedErrorCallback(
+        [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message, Gpu* self) {
+            self->errors_.push_back(describe(type) + " error: " + to_string(message));
+        },
+        this);
+    device_descriptor.SetDeviceLostCallback(
+        // Delivered from ProcessEvents or a wait on this thread, never from another one.
+        wgpu::CallbackMode::AllowProcessEvents,
+        [this](const wgpu::Device&, wgpu::DeviceLostReason reason, wgpu::StringView message) {
+            // Destroyed and CallbackCancelled come from our own shutdown, not a fault.
+            if (reason != wgpu::DeviceLostReason::Destroyed &&
+                reason != wgpu::DeviceLostReason::CallbackCancelled) {
+                errors_.push_back("device lost (" + describe(reason) + "): " + to_string(message));
+            }
+        });
+
+    std::string message;
+    bool created = false;
+    const wgpu::Future future = adapter_.RequestDevice(
+        &device_descriptor, wgpu::CallbackMode::WaitAnyOnly,
+        [&](wgpu::RequestDeviceStatus status, wgpu::Device device, wgpu::StringView text) {
+            created = status == wgpu::RequestDeviceStatus::Success && device != nullptr;
+            device_ = std::move(device);
+            message = to_string(text);
+        });
+    if (!wait(future, error)) {
+        return GpuStatus::failed;
+    }
+    if (!created) {
+        error = "could not create a device on " + adapter_name_ + ": " + message;
+        return GpuStatus::failed;
+    }
+    queue_ = device_.GetQueue();
+    return GpuStatus::ok;
+}
+
+bool Gpu::wait(wgpu::Future future, std::string& error) const {
+    const wgpu::WaitStatus status =
+        instance_.WaitAny(future, std::numeric_limits<std::uint64_t>::max());
+    if (status != wgpu::WaitStatus::Success) {
+        error = "waiting for the GPU failed: " + describe(status);
+        return false;
+    }
+    return true;
+}
+
+std::vector<std::string> Gpu::take_errors() {
+    return std::exchange(errors_, {});
+}
+
+} // namespace fuail::render

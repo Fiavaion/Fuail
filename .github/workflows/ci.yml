@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
+          - os: windows-2025-vs2026
             preset: windows
           - os: macos-15
             preset: macos
@@ -34,6 +34,15 @@ jobs:
 
       - name: Configure, build and test (preset ${{ matrix.preset }})
         run: cmake --workflow --preset ${{ matrix.preset }}
+
+      - name: Keep the app screenshot for review
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-screenshots-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/tests/app_screenshot*.png
+          if-no-files-found: ignore
+          retention-days: 14
 
   checks:
     name: Policy checks
@@ -80,6 +89,11 @@ jobs:
 
       - name: Install Ninja and clang-tidy 23.1.6
         run: python -m pip install ninja clang-tidy==23.1.6
+
+      - name: Install GLFW's X11 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
 
       - name: Use Clang as the compiler
         run: |

@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY = Path(__file__).resolve().parent / "licence_policy.json"
 
-KINDS = {"library", "asset", "dataset", "model", "tool"}
+KINDS = {"library", "asset", "font", "dataset", "model", "tool"}
 USES = {"runtime", "test", "build", "dev-tool"}
 LINKAGES = {"static", "dynamic", "header-only", "none"}
 REQUIRED_FIELDS = {

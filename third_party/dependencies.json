@@ -22,6 +22,56 @@
       "modified": false
     },
     {
+      "name": "Dawn",
+      "version": "v20261204.172925",
+      "source": "https://github.com/google/dawn",
+      "license": "BSD-3-Clause",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "static",
+      "modified": false
+    },
+    {
+      "name": "glfw",
+      "version": "3.5.1",
+      "source": "https://github.com/glfw/glfw",
+      "license": "Zlib",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "static",
+      "modified": false
+    },
+    {
+      "name": "imgui",
+      "version": "v1.93.1-docking",
+      "source": "https://github.com/ocornut/imgui",
+      "license": "MIT",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "static",
+      "modified": false
+    },
+    {
+      "name": "stb",
+      "version": "6b5799bae8a1fe3792691ef4b72ae26434c3e799",
+      "source": "https://github.com/nothings/stb",
+      "license": "MIT OR Unlicense",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "header-only",
+      "modified": false
+    },
+    {
+      "name": "noto_sans",
+      "version": "NotoSans-v2.015",
+      "source": "https://github.com/notofonts/notofonts.github.io",
+      "license": "OFL-1.1",
+      "kind": "font",
+      "use": "runtime",
+      "linkage": "none",
+      "modified": false
+    },
+    {
       "name": "makehuman-body",
       "version": "mpfb2 3dd4b202ab5c2f1ac47e391d89302e0258ca3803",
       "source": "https://github.com/makehumancommunity/mpfb2",

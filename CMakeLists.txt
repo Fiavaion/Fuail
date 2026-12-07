@@ -12,5 +12,7 @@ include(cmake/first_party.cmake)
 enable_testing()
 
 add_subdirectory(fuail-core)
+add_subdirectory(fuail-render)
+add_subdirectory(fuail-app)
 add_subdirectory(fuail-cli)
 add_subdirectory(tests)
