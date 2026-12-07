@@ -28,8 +28,9 @@ struct MeshSettings {
 };
 
 // A mesh vertex on an outline or hole edge. The edge is named by the UUID of its start node
-// (ADR 0002); the fraction is by arc length, in [0, 1). Each outline and hole node is a vertex
-// with fraction 0 on the edge it starts.
+// (ADR 0002); the fraction is by arc length, in [0, 1). Feature nodes (see mesh_project) are
+// vertices with fraction 0 on the edge they start; other nodes need not be vertices, and a short
+// edge inside a smooth run may hold no vertex at all.
 struct BoundaryVertex {
     std::uint32_t vertex = 0;
     Uuid edge;
@@ -61,8 +62,12 @@ struct EdgeCount {
 [[nodiscard]] std::uint32_t match_counts(double length_a_mm, double length_b_mm,
                                          double particle_distance_mm);
 
-// Meshes every piece of a valid project, in project order. Boundary vertices sit at equal arc
-// length along each edge, and every closed loop gets at least three; internal lines (all kinds;
+// Meshes every piece of a valid project, in project order. Each outline and hole is split at its
+// feature nodes: corners turning by more than 30 degrees, the ends of an edge in forced_counts,
+// and on the outline the dart nodes, the fold edge's ends and nodes where the seam allowance
+// changes. The runs between them are sampled at equal arc length, whatever nodes lie inside
+// (dense polylines from DXF or tracing). A forced edge gets exactly its count. Every closed loop
+// gets at least three boundary vertices; internal lines (all kinds;
 // regions closed) become conforming edges, and where one meets or ends within 0.3 h of an
 // outline or hole edge, a boundary vertex is inserted there (spacing between such points on an
 // edge is at least 0.2 h); internal points become vertices; holes stay empty. Interior vertices

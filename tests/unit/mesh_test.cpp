@@ -341,14 +341,90 @@ TEST_CASE("FR-SIM-01: a hole stays empty") {
     const double hole_area = -signed_area(piece.holes[0].nodes); // clockwise
     CHECK(mesh_area(m) > 90000.0 - hole_area);
     CHECK(mesh_area(m) < 90000.0 - hole_area + loop_length(piece.holes[0].nodes) * sagitta);
-    // The hole's edges have boundary records too, at the default count per edge.
-    for (std::size_t i = 0; i < piece.holes[0].nodes.size(); ++i) {
-        const auto& id = piece.holes[0].nodes[i].id;
-        const auto records = static_cast<std::uint32_t>(
+    // The hole has boundary records too. Its four cubics join smoothly, so it is one run, sampled
+    // at the default count for its whole length.
+    std::uint32_t records = 0;
+    for (const auto& n : piece.holes[0].nodes) {
+        records += static_cast<std::uint32_t>(
             std::count_if(m.boundary.begin(), m.boundary.end(),
-                          [&](const BoundaryVertex& b) { return b.edge == id; }));
-        CHECK(records == default_segments(length(loop_segment(piece.holes[0].nodes, i)), h));
+                          [&](const BoundaryVertex& b) { return b.edge == n.id; }));
     }
+    CHECK(records == default_segments(loop_length(piece.holes[0].nodes), h));
+}
+
+TEST_CASE("FR-SIM-01 (M1 A4): a dense polyline circle is sampled at h, not at every node") {
+    UuidSource ids(10);
+    std::vector<Vec2> points;
+    const double r = 100.0;
+    for (int i = 0; i < 200; ++i) {
+        const double a = 2.0 * std::numbers::pi * i / 200.0;
+        points.push_back({r * std::cos(a), r * std::sin(a)});
+    }
+    const Project project = project_of({make_piece(ids, "Polygon", polygon(ids, points))});
+    const double h = 30.0;
+    const auto meshes = mesh_or_fail(project, h);
+    check_well_formed(meshes[0], h);
+    const double expected = loop_length(project.pieces[0].outline) / h;
+    CHECK(static_cast<double>(meshes[0].boundary.size()) >= 0.8 * expected);
+    CHECK(static_cast<double>(meshes[0].boundary.size()) <= 1.2 * expected);
+    std::size_t good = 0;
+    for (const auto& t : meshes[0].triangles) {
+        good += min_angle_degrees(meshes[0], t) >= 25.0 ? 1 : 0;
+    }
+    CHECK(static_cast<double>(good) >= 0.99 * static_cast<double>(meshes[0].triangles.size()));
+    // Every record still names the edge it lies on, at a fraction that puts it there.
+    for (const auto& b : meshes[0].boundary) {
+        const auto it =
+            std::find_if(project.pieces[0].outline.begin(), project.pieces[0].outline.end(),
+                         [&](const Node& n) { return n.id == b.edge; });
+        REQUIRE(it != project.pieces[0].outline.end());
+        const auto i = static_cast<std::size_t>(it - project.pieces[0].outline.begin());
+        const Cubic c = loop_segment(project.pieces[0].outline, i);
+        const Vec2 d =
+            meshes[0].positions[b.vertex] - point_at(c, parameter_at_fraction(c, b.fraction));
+        CHECK(std::hypot(d.x, d.y) < 1e-9);
+    }
+}
+
+TEST_CASE("FR-SIM-01: dart nodes, fold-edge ends and seam-allowance changes stay vertices") {
+    UuidSource ids(11);
+    // A gently curving polyline hem (turns of a few degrees, so no corners), then a dart. The
+    // fold edge and the seam-allowance change are put on hem nodes, where only their own rule
+    // can make them vertices.
+    std::vector<Vec2> points{{0, 0}};
+    for (int i = 1; i < 30; ++i) {
+        points.push_back({10.0 * i, 2.0 * std::sin(i / 5.0)});
+    }
+    points.insert(points.end(),
+                  {{300, 0}, {300, 300}, {170, 300}, {150, 200}, {130, 300}, {0, 300}});
+    Piece piece = make_piece(ids, "Darted", polygon(ids, points));
+    const std::size_t a = points.size() - 4;
+    piece.darts.push_back(
+        {ids.next(), piece.outline[a].id, piece.outline[a + 1].id, piece.outline[a + 2].id});
+    piece.fold_edge = piece.outline[15].id; // from node 15 to node 16
+    for (std::size_t i = 7; i < 22; ++i) {
+        piece.outline[i].seam_allowance = 10.0; // changes at nodes 7 and 22
+    }
+    const auto meshes = mesh_or_fail(project_of({piece}), 30.0);
+    check_well_formed(meshes[0], 30.0);
+    const auto is_vertex = [&](const Node& n) {
+        return std::any_of(meshes[0].boundary.begin(), meshes[0].boundary.end(),
+                           [&](const BoundaryVertex& b) {
+                               return b.edge == n.id && b.fraction == 0.0 &&
+                                      meshes[0].positions[b.vertex] == n.position;
+                           });
+    };
+    for (const std::size_t i :
+         {a, a + 1, a + 2, std::size_t{7}, std::size_t{22}, std::size_t{15}, std::size_t{16}}) {
+        INFO("node ", i);
+        CHECK(is_vertex(piece.outline[i]));
+    }
+    // The hem's other polyline nodes are not forced: far fewer hem vertices than nodes.
+    std::size_t hem = 0;
+    for (std::size_t i = 1; i < 30; ++i) {
+        hem += is_vertex(piece.outline[i]) ? 1 : 0;
+    }
+    CHECK(hem < 12);
 }
 
 TEST_CASE("FR-SIM-01: internal lines and regions are unions of mesh edges; points are vertices") {
@@ -499,19 +575,21 @@ TEST_CASE("FR-SIM-01: boundary records name each edge, at monotone arc-length fr
                 REQUIRE(b.vertex < m.positions.size());
                 by_edge[b.edge].push_back(&b);
             }
-            std::size_t edges = piece.outline.size();
-            for (const auto& hole : piece.holes) {
-                edges += hole.nodes.size();
-            }
-            CHECK(by_edge.size() == edges);
+            // Every record names an outline edge of this piece; within an edge, the fractions
+            // rise in [0, 1) and put each vertex on the edge. A record at fraction 0 is the
+            // node itself.
+            std::size_t named = 0;
             for (std::size_t k = 0; k < piece.outline.size(); ++k) {
                 const Cubic c = loop_segment(piece.outline, k);
-                const auto& records = by_edge[piece.outline[k].id];
-                // At least the default count: thin edges and edges where internal lines end get
-                // more.
-                REQUIRE(records.size() >= default_segments(length(c), h));
-                CHECK(records.front()->fraction == 0.0);
-                CHECK(m.positions[records.front()->vertex] == piece.outline[k].position);
+                const auto found = by_edge.find(piece.outline[k].id);
+                if (found == by_edge.end()) {
+                    continue;
+                }
+                const auto& records = found->second;
+                named += records.size();
+                if (records.front()->fraction == 0.0) {
+                    CHECK(m.positions[records.front()->vertex] == piece.outline[k].position);
+                }
                 for (std::size_t r = 0; r < records.size(); ++r) {
                     CHECK(records[r]->fraction >= 0.0);
                     CHECK(records[r]->fraction < 1.0);
@@ -524,6 +602,14 @@ TEST_CASE("FR-SIM-01: boundary records name each edge, at monotone arc-length fr
                     CHECK(std::hypot(d.x, d.y) < 1e-9);
                 }
             }
+            std::size_t on_holes = 0;
+            for (const auto& hole : piece.holes) {
+                for (const auto& n : hole.nodes) {
+                    on_holes += by_edge.contains(n.id) ? by_edge[n.id].size() : 0;
+                }
+            }
+            CHECK(named + on_holes == m.boundary.size());
+            CHECK(named >= 3);
         }
     }
 }
