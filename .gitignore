@@ -14,5 +14,5 @@ build/
 .scratch/
 __pycache__/
 
-# Python virtual environments of dev-only tools
+# Python virtual environments of dev-only tools (tools/bake_avatar, tools/oracle)
 .venv/
