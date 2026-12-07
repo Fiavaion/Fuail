@@ -11,6 +11,10 @@
 @group(0) @binding(6) var<storage, read> Tris: array<Tri>;
 @group(0) @binding(7) var<storage, read> Hinges: array<Hinge>;
 
+fn pos(j: u32) -> vec3<f32> {
+    return X[j].xyz;
+}
+
 // P.bases.z, the Chebyshev mode: 0 off, 1 first iteration (store k - 1 only), 2 accelerate.
 @compute @workgroup_size(32)
 fn jacobi(@builtin(global_invocation_id) id: vec3<u32>) {

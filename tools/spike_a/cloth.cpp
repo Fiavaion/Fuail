@@ -1,6 +1,7 @@
 #include "cloth.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -195,6 +196,56 @@ State initial_state(const Model& model) {
     s.v.assign(s.x.size(), Vec3{});
     s.a_prev.assign(s.x.size(), Vec3{0, 0, -model.gravity});
     return s;
+}
+
+Patches make_patches(const Model& model, int target) {
+    const std::size_t n = model.vertex_count();
+    float cell = std::numeric_limits<float>::max(); // the grid spacing: the shortest edge
+    for (const Triangle& t : model.triangles) {
+        for (std::size_t e = 0; e < 3; ++e) {
+            cell = std::min(cell, length(model.rest_positions[t.v[e]] -
+                                         model.rest_positions[t.v[(e + 1) % 3]]));
+        }
+    }
+    const long side = std::max(1L, std::lround(std::sqrt(static_cast<double>(target))));
+    const double width = static_cast<double>(side) * cell;
+    const auto tile = [width](float coord) { // a vertex on a tile edge joins the tile above it
+        return static_cast<long>(std::floor(coord / width + 1e-4));
+    };
+    std::vector<std::pair<long, long>> key(n);
+    std::map<std::pair<long, long>, std::uint32_t> ids;
+    for (std::size_t i = 0; i < n; ++i) {
+        key[i] = {tile(model.rest_positions[i].y), tile(model.rest_positions[i].x)};
+        ids.emplace(key[i], 0);
+    }
+    Patches p;
+    for (auto& [tile_key, id] : ids) {
+        id = p.count++;
+    }
+    p.colors = static_cast<std::uint32_t>(model.color_offset.size() - 1);
+    std::vector<std::uint32_t> color(n);
+    for (std::uint32_t c = 0; c < p.colors; ++c) {
+        for (std::uint32_t k = model.color_offset[c]; k < model.color_offset[c + 1]; ++k) {
+            color[model.color_vertices[k]] = c;
+        }
+    }
+    p.patch_of.resize(n);
+    p.offset.assign(static_cast<std::size_t>(p.count) * p.colors + 1, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        p.patch_of[i] = ids.at(key[i]);
+        ++p.offset[static_cast<std::size_t>(p.patch_of[i]) * p.colors + color[i] + 1];
+    }
+    for (std::size_t s = 1; s < p.offset.size(); ++s) {
+        p.largest_color = std::max(p.largest_color, p.offset[s]);
+        p.offset[s] += p.offset[s - 1];
+    }
+    p.vertices.resize(n);
+    std::vector<std::uint32_t> fill(p.offset.begin(), p.offset.end() - 1);
+    for (std::size_t i = 0; i < n; ++i) {
+        p.vertices[fill[static_cast<std::size_t>(p.patch_of[i]) * p.colors + color[i]]++] =
+            static_cast<std::uint32_t>(i);
+    }
+    return p;
 }
 
 template <typename T>

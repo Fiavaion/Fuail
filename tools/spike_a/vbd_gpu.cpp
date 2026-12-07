@@ -47,6 +47,7 @@ GpuVbd::GpuVbd(fuail::render::Gpu& gpu, const Model& model) : GpuSolver(gpu, mod
         index.push_back((inc.element << 3U) | (inc.hinge ? 4U : 0U) | inc.local);
     }
     index.insert(index.end(), model.color_vertices.begin(), model.color_vertices.end());
+    index_words_ = index;
     struct TriGpu {
         std::array<std::uint32_t, 4> v;
         std::array<float, 4> b, k;
@@ -100,8 +101,42 @@ GpuVbd::GpuVbd(fuail::render::Gpu& gpu, const Model& model) : GpuSolver(gpu, mod
     }
 }
 
+void GpuVbd::build_patches(int target) {
+    patches_ = make_patches(model_, target);
+    patch_target_ = target;
+    std::vector<std::uint32_t> index = index_words_;
+    const auto at = [&index] { return static_cast<std::uint32_t>(index.size()); };
+    patch_bases_[0] = at();
+    index.insert(index.end(), patches_.patch_of.begin(), patches_.patch_of.end());
+    patch_bases_[1] = at();
+    index.insert(index.end(), patches_.offset.begin(), patches_.offset.end());
+    patch_bases_[2] = at();
+    index.insert(index.end(), patches_.vertices.begin(), patches_.vertices.end());
+    patch_bases_[3] = patches_.colors;
+    patch_index_ = make_buffer(gpu_, index, wgpu::BufferUsage::Storage, "spike index (patches)");
+
+    const std::uint32_t largest = std::max<std::uint32_t>(patches_.largest_color, 1);
+    const std::uint32_t threads = std::min<std::uint32_t>(256, (largest + 31) / 32 * 32);
+    std::string source = std::string(vbd_common_wgsl()) + std::string(patch_wgsl());
+    const std::string line = "const threads: u32 = 64u;";
+    const std::size_t found = source.find(line);
+    if (found == std::string::npos) {
+        std::fprintf(stderr, "FAIL: patch.wgsl has no threads constant\n");
+        std::abort();
+    }
+    source.replace(found, line.size(), "const threads: u32 = " + std::to_string(threads) + "u;");
+    for (std::size_t b = 0; b < 2; ++b) {
+        const wgpu::Buffer& in = b == 0 ? x_ : y_;
+        const wgpu::Buffer& out = b == 0 ? y_ : x_;
+        patch_program_[b] = make_program(
+            gpu_, source, {params_, out, km2_, in, aux_, patch_index_, tris_, hinges_},
+            sizeof(GpuParams), 2);
+        patch_[b] = patch_program_[b].pipeline(gpu_, "patch_solve");
+    }
+}
+
 std::size_t GpuVbd::dispatches_per_frame(const StepSettings& s) const {
-    if (s.jacobi) {
+    if (s.jacobi || s.patch > 0) {
         return static_cast<std::size_t>(s.substeps) * (2 + static_cast<std::size_t>(s.iterations));
     }
     const std::size_t per_iteration = colors() + (s.chebyshev_rho > 0 ? 1 : 0);
@@ -117,14 +152,24 @@ void GpuVbd::step(const StepSettings& settings) {
     base.bases = {incidence_base + static_cast<std::uint32_t>(model_.incidence.size()), 0, 0, 0};
     const bool accelerate = settings.chebyshev_rho > 0;
     const int iterations = settings.iterations;
-    const bool slots = accelerate || settings.jacobi; // a uniform slot per iteration
-    if (slots && iterations > max_iterations) {
-        std::fprintf(stderr, "FAIL: Chebyshev or Jacobi on the GPU supports at most %d iterations\n",
-                     max_iterations);
+    const bool patched = settings.patch > 0;
+    if (settings.jacobi && patched) {
+        std::fprintf(stderr, "FAIL: choose Jacobi or patch iterations, not both\n");
         std::abort();
     }
-    if (settings.jacobi && iterations % 2 != 0) { // the result must end in x_
-        std::fprintf(stderr, "FAIL: Jacobi on the GPU needs an even iteration count\n");
+    if (patched && patch_target_ != settings.patch) {
+        build_patches(settings.patch);
+    }
+    base.patches = patch_bases_;
+    const bool ping_pong = settings.jacobi || patched;
+    const bool slots = accelerate || ping_pong; // a uniform slot per iteration
+    if (slots && iterations > max_iterations) {
+        std::fprintf(stderr, "FAIL: the GPU supports at most %d Chebyshev, Jacobi or patch "
+                             "iterations\n", max_iterations);
+        std::abort();
+    }
+    if (ping_pong && iterations % 2 != 0) { // the result must end in x_
+        std::fprintf(stderr, "FAIL: Jacobi or patches on the GPU need an even iteration count\n");
         std::abort();
     }
     std::vector<GpuParams> params(colors() + 1, base);
@@ -148,7 +193,7 @@ void GpuVbd::step(const StepSettings& settings) {
             }
             const std::uint32_t mode = k == 0 ? 0U : (k == 1 ? 1U : 2U);
             p.bases[1] = bits(omega);
-            p.bases[2] = settings.jacobi && !accelerate ? 0U : mode;
+            p.bases[2] = ping_pong && !accelerate ? 0U : mode;
             p.bases[3] = bits(settings.gamma);
             params.push_back(p);
         }
@@ -171,13 +216,19 @@ void GpuVbd::step(const StepSettings& settings) {
         pass.SetPipeline(predict_);
         pass.SetBindGroup(0, program_.bind_group, 1, &whole);
         pass.DispatchWorkgroups(groups(n));
-        if (settings.jacobi) {
+        if (ping_pong) {
             for (int it = 0; it < iterations; ++it) {
                 const std::uint32_t offset = slot(it + 1);
                 const std::size_t b = static_cast<std::size_t>(it) % 2;
-                pass.SetPipeline(jacobi_[b]);
-                pass.SetBindGroup(0, jacobi_program_[b].bind_group, 1, &offset);
-                pass.DispatchWorkgroups(groups(n));
+                if (patched) {
+                    pass.SetPipeline(patch_[b]);
+                    pass.SetBindGroup(0, patch_program_[b].bind_group, 1, &offset);
+                    pass.DispatchWorkgroups(patches_.count);
+                } else {
+                    pass.SetPipeline(jacobi_[b]);
+                    pass.SetBindGroup(0, jacobi_program_[b].bind_group, 1, &offset);
+                    pass.DispatchWorkgroups(groups(n));
+                }
             }
         } else {
             if (accelerate) {

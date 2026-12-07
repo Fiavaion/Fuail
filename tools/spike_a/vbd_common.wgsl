@@ -1,6 +1,7 @@
-// Spike A: one vertex's VBD Newton step, shared by vbd.wgsl (Gauss–Seidel by colour) and
-// jacobi.wgsl (Spike A3). Each includer declares P, X, Aux, Index, Tris and Hinges. Mirrors
-// cloth.cpp line for line.
+// Spike A: one vertex's VBD Newton step, shared by vbd.wgsl (Gauss–Seidel by colour),
+// jacobi.wgsl (Spike A3) and patch.wgsl (Spike A4). Each includer declares P, Aux, Index, Tris
+// and Hinges, and pos(j), the position the step reads for vertex j. Mirrors cloth.cpp line for
+// line.
 
 struct Params {
     gravity_h: vec4<f32>, // xyz gravity (m/s²), w = substep h (s)
@@ -9,7 +10,10 @@ struct Params {
     sphere: vec4<f32>,    // centre, radius
     cap_a: vec4<f32>,
     cap_b: vec4<f32>,     // w = capsule radius
-    bases: vec4<u32>,     // x = colour list base; jacobi.wgsl: y = omega, z = mode, w = gamma (f32 bits)
+    bases: vec4<u32>,     // x = colour list base; jacobi and patch.wgsl: y = omega, z = mode,
+                          // w = gamma (f32 bits)
+    patches: vec4<u32>,   // patch.wgsl, bases into Index: x = patch of each vertex, y = offsets,
+                          // z = vertex lists; w = colours
 }
 
 struct Tri {
@@ -54,10 +58,10 @@ fn newton_step(i: u32, xi: vec3<f32>, m: f32) -> vec3<f32> {
         let elem = packed >> 3u;
         if ((packed & 4u) != 0u) {
             let hg = Hinges[elem];
-            let p0 = X[hg.v.x].xyz;
-            let p1 = X[hg.v.y].xyz;
-            let p2 = X[hg.v.z].xyz;
-            let p3 = X[hg.v.w].xyz;
+            let p0 = pos(hg.v.x);
+            let p1 = pos(hg.v.y);
+            let p2 = pos(hg.v.z);
+            let p3 = pos(hg.v.w);
             let ev = p3 - p2;
             let n1 = cross(p0 - p2, p0 - p3);
             let n2 = cross(p1 - p3, p1 - p2);
@@ -86,9 +90,9 @@ fn newton_step(i: u32, xi: vec3<f32>, m: f32) -> vec3<f32> {
         let t = Tris[elem];
         let b0u = -t.b.x - t.b.z;
         let b0v = -t.b.y - t.b.w;
-        let x0 = X[t.v.x].xyz;
-        let x1 = X[t.v.y].xyz;
-        let x2 = X[t.v.z].xyz;
+        let x0 = pos(t.v.x);
+        let x1 = pos(t.v.y);
+        let x2 = pos(t.v.z);
         let fu = b0u * x0 + t.b.x * x1 + t.b.z * x2;
         let fv = b0v * x0 + t.b.y * x1 + t.b.w * x2;
         let euu = 0.5 * (dot(fu, fu) - 1.0);

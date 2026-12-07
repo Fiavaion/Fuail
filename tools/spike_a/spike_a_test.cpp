@@ -4,7 +4,10 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <set>
 
 using spike::Vec3;
 
@@ -160,6 +163,52 @@ TEST_CASE("Spike A: no element has two vertices of one colour (VBD and XPBD)") {
             }
         }
     }
+}
+
+TEST_CASE("Spike A4: patches list every vertex once, by patch and colour") {
+    const spike::Scene scene = spike::drape(40);
+    const spike::Model& model = scene.model;
+    std::vector<std::uint32_t> color(model.vertex_count());
+    for (std::uint32_t c = 0; c + 1 < model.color_offset.size(); ++c) {
+        for (std::uint32_t k = model.color_offset[c]; k < model.color_offset[c + 1]; ++k) {
+            color[model.color_vertices[k]] = c;
+        }
+    }
+    const spike::Patches p = spike::make_patches(model, 64);
+    REQUIRE(p.offset.size() == std::size_t{p.count} * p.colors + 1);
+    REQUIRE(p.offset.back() == model.vertex_count());
+    std::vector<int> seen(model.vertex_count());
+    for (std::uint32_t s = 0; s + 1 < p.offset.size(); ++s) {
+        for (std::uint32_t k = p.offset[s]; k < p.offset[s + 1]; ++k) {
+            const std::uint32_t i = p.vertices[k];
+            ++seen[i];
+            CHECK(p.patch_of[i] == s / p.colors);
+            CHECK(color[i] == s % p.colors);
+        }
+    }
+    CHECK(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+}
+
+TEST_CASE("Spike A4: tiles cut the cantilever's free part as pre-registered") {
+    // docs/spikes/spike-a4-patch.md: patches over the free part for P = 16, 64, 256 (tile
+    // columns times rows; the strip is centred on y = 0, a tile edge).
+    const std::array<std::array<std::size_t, 3>, 2> expected{{{6, 4, 2}, {20, 6, 4}}};
+    const std::array<float, 2> cells{0.005F, 0.0025F};
+    const std::array<int, 3> targets{16, 64, 256};
+    for (std::size_t g = 0; g < cells.size(); ++g) {
+        const spike::Scene scene = spike::cantilever(cells[g]);
+        for (std::size_t t = 0; t < targets.size(); ++t) {
+            const spike::Patches p = spike::make_patches(scene.model, targets[t]);
+            std::set<std::uint32_t> free;
+            for (std::size_t i = 0; i < scene.model.vertex_count(); ++i) {
+                if (scene.model.mass[i] > 0) {
+                    free.insert(p.patch_of[i]);
+                }
+            }
+            CHECK(free.size() == expected[g][t]);
+        }
+    }
+    CHECK(spike::make_patches(spike::drape(173).model, 1024).count == 36);
 }
 
 TEST_CASE("Spike A: elastica reproduces Spike B's cantilever reference") {
