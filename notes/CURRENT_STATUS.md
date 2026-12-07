@@ -1,12 +1,12 @@
 # Current Status
 
 **Last updated:** 2026-12-07
-**Phase / focus:** M1 (pattern workspace) is built and in review as PR #12 (`m1/integration`).
-M0 is open only for owner and hardware items (D5 after T1 timings).
+**Phase / focus:** M1 (pattern workspace) is merged (PR #12) and green on Windows and macOS;
+it closes when the owner settles the A1 exporter gap. M0 is open only for owner and hardware
+items (D5 after T1 timings).
 
-**Build:** Windows green on the development laptop (clean build); CI runs Windows and macOS on
-every push to PR #12.
-**Tests:** CTest on the laptop: 132/132 (unit, CLI, app editor, GPU and GUI smoke tests).
+**Build:** green in CI on Windows and macOS at `ad4a298` (PR #12 head), and on the laptop.
+**Tests:** CTest 132/132 on Windows and on macOS (unit, CLI, app editor, GPU and GUI smoke).
 
 ## M1 in one paragraph
 A pattern model with a command registry and snapshot undo (ADR 0002; the history shares
@@ -31,7 +31,7 @@ the `.fuail` container, `fuail-cli` (new, info, run, mesh, import, export-svg, c
 - The `ga` strings are machine-drafted and need a fluent reviewer.
 
 ## Next 3 tasks (in order)
-1. **Close M1:** green CI on PR #12 (Windows and macOS), then merge; the A1 exporter decision.
+1. **Close M1:** the owner's A1 decision (a third DXF exporter, or accept two).
 2. **T1 and Mac timings** of the three VBD gate settings and their nearest misses, then the
    owner's D5 decision.
 3. **M2 prep** once D5 is decided: `ISolver`, the D6 material model and the first presets.
