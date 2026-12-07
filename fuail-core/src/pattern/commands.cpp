@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -1499,8 +1502,59 @@ std::vector<CommandInfo> list_commands() {
     return out;
 }
 
-Document::Document(Project project, UuidSource ids)
-    : base_(project), project_(std::move(project)), ids_(ids) {
+namespace {
+
+// The memory a piece's copy takes, roughly: enough to keep the history within its budget.
+std::size_t footprint(const Piece& p) {
+    std::size_t bytes = sizeof(Piece) + p.name.size() + p.outline.size() * sizeof(Node) +
+                        p.points.size() * sizeof(InternalPoint) + p.notches.size() * sizeof(Notch) +
+                        p.darts.size() * sizeof(Dart);
+    for (const Hole& h : p.holes) {
+        bytes += sizeof(Hole) + h.nodes.size() * sizeof(Node);
+    }
+    for (const Path& path : p.internals) {
+        bytes += sizeof(Path) + path.nodes.size() * sizeof(Node);
+    }
+    return bytes;
+}
+
+} // namespace
+
+Document::Snapshot Document::share(const Project& project, const Snapshot& previous,
+                                   std::size_t& added) {
+    std::map<Uuid, const std::shared_ptr<const Piece>*> before;
+    for (const std::shared_ptr<const Piece>& p : previous.pieces) {
+        before.emplace(p->id, &p);
+    }
+    Snapshot out;
+    out.backgrounds = project.backgrounds;
+    out.pieces.reserve(project.pieces.size());
+    for (const Piece& piece : project.pieces) {
+        const auto it = before.find(piece.id);
+        if (it != before.end() && **it->second == piece) {
+            out.pieces.push_back(*it->second);
+        } else {
+            out.pieces.push_back(std::make_shared<const Piece>(piece));
+            added += footprint(piece);
+        }
+    }
+    return out;
+}
+
+Project Document::restore(const Snapshot& snapshot) {
+    Project p;
+    p.pieces.reserve(snapshot.pieces.size());
+    for (const std::shared_ptr<const Piece>& piece : snapshot.pieces) {
+        p.pieces.push_back(*piece);
+    }
+    p.backgrounds = snapshot.backgrounds;
+    return p;
+}
+
+Document::Document(Project project, UuidSource ids, std::size_t history_budget)
+    : project_(std::move(project)), ids_(ids), history_budget_(history_budget) {
+    std::size_t ignored = 0;
+    base_ = share(project_, {}, ignored);
 }
 
 std::optional<Message> Document::run(std::string_view name, std::string_view args_json) {
@@ -1525,11 +1579,24 @@ std::optional<Message> Document::run(std::string_view name, std::string_view arg
     if (std::optional<Message> invalid = validate(next)) {
         return invalid;
     }
+    for (std::size_t i = position_; i < history_.size(); ++i) {
+        history_bytes_ -= history_[i].bytes; // the steps that could have been redone
+    }
     history_.resize(position_);
-    history_.push_back({{cmd->name, args.dump()}, next});
+    std::size_t added = 0;
+    Snapshot after = share(next, position_ == 0 ? base_ : history_.back().after, added);
+    history_.push_back({{cmd->name, args.dump()}, std::move(after), added});
+    history_bytes_ += added;
     project_ = std::move(next);
     ids_ = ids;
     ++position_;
+    // Over budget: forget the oldest steps, keeping the one just run.
+    while (history_bytes_ > history_budget_ && history_.size() > 1) {
+        history_bytes_ -= history_.front().bytes;
+        base_ = std::move(history_.front().after);
+        history_.erase(history_.begin());
+        --position_;
+    }
     return std::nullopt;
 }
 
@@ -1538,7 +1605,7 @@ bool Document::undo() {
         return false;
     }
     --position_;
-    project_ = position_ == 0 ? base_ : history_[position_ - 1].after;
+    project_ = restore(position_ == 0 ? base_ : history_[position_ - 1].after);
     return true;
 }
 
@@ -1546,7 +1613,7 @@ bool Document::redo() {
     if (!can_redo()) {
         return false;
     }
-    project_ = history_[position_].after;
+    project_ = restore(history_[position_].after);
     ++position_;
     return true;
 }

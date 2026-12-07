@@ -9,6 +9,7 @@
 #include <fuail/core/uuid.hpp>
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -35,12 +36,18 @@ struct CommandRecord {
     friend bool operator==(const CommandRecord&, const CommandRecord&) = default;
 };
 
-// A project with its edit history.
+// A project with its edit history. Undo has no step limit. The history keeps each piece once
+// for as long as it is unchanged, so a step costs only the pieces it changed; if those copies
+// pass `history_budget` bytes, the oldest steps are forgotten (never the latest), so a long
+// session on very large pieces cannot exhaust memory.
 class Document {
 public:
+    static constexpr std::size_t default_history_budget = std::size_t{512} << 20U; // 512 MiB
+
     Document() = default;
     // `project` must pass validate().
-    explicit Document(Project project, UuidSource ids = UuidSource{});
+    explicit Document(Project project, UuidSource ids = UuidSource{},
+                      std::size_t history_budget = default_history_budget);
 
     [[nodiscard]] const Project& project() const { return project_; }
 
@@ -59,18 +66,31 @@ public:
     [[nodiscard]] std::size_t undo_count() const { return position_; }
 
 private:
+    // A project as the history keeps it: pieces unchanged between snapshots are shared.
+    struct Snapshot {
+        std::vector<std::shared_ptr<const Piece>> pieces;
+        std::vector<Background> backgrounds;
+    };
     // The project after each command; the project before command k is entry k - 1's, or base_
     // (ADR 0002: undo restores a snapshot).
     struct Entry {
         CommandRecord record;
-        Project after;
+        Snapshot after;
+        std::size_t bytes = 0; // the pieces this snapshot holds that the one before did not
     };
 
-    Project base_;
+    // `project` as a snapshot sharing each piece unchanged since `previous`; adds the size of
+    // the new copies to `added`.
+    static Snapshot share(const Project& project, const Snapshot& previous, std::size_t& added);
+    static Project restore(const Snapshot& snapshot);
+
+    Snapshot base_;
     Project project_;
     UuidSource ids_;
     std::vector<Entry> history_;
     std::size_t position_ = 0;
+    std::size_t history_bytes_ = 0;
+    std::size_t history_budget_ = default_history_budget;
 };
 
 } // namespace fuail::pattern

@@ -337,6 +337,38 @@ TEST_CASE("FR-PAT-11: undo and redo; a new command discards the redo list") {
     CHECK(last_piece(doc).quantity == 2);
 }
 
+TEST_CASE("FR-PAT-11: the history forgets its oldest steps only past its memory budget") {
+    // A two-piece project; moving one piece copies only that piece into the history.
+    Document doc(Project{}, UuidSource(3), 200'000);
+    json ring = json::array(); // 400 points: about 40 kB a copy
+    for (int i = 0; i < 400; ++i) {
+        const double a = 2.0 * std::numbers::pi * i / 400.0;
+        ring.push_back(pt(100.0 * std::cos(a), 100.0 * std::sin(a)));
+    }
+    ok(doc, "piece.create_polygon", {{"name", "Big"}, {"points", ring}});
+    ok(doc, "piece.create_rectangle",
+       {{"name", "Small"}, {"origin", pt(300, 0)}, {"width", 10}, {"height", 10}});
+    const std::string small = id_of(last_piece(doc));
+    for (int i = 0; i < 100; ++i) {
+        ok(doc, "piece.move", {{"piece", small}, {"offset", pt(1, 0)}});
+    }
+    // Each move stores one small piece, so all 102 steps fit.
+    CHECK(doc.undo_count() == 102);
+    const std::string big = id_of(doc.project().pieces.front());
+    for (int i = 0; i < 100; ++i) {
+        ok(doc, "piece.move", {{"piece", big}, {"offset", pt(0, 1)}});
+    }
+    // The big piece's copies pass the budget: old steps are gone, recent ones still undo.
+    CHECK(doc.undo_count() < 202);
+    CHECK(doc.undo_count() >= 1);
+    CHECK(doc.history().size() == doc.undo_count());
+    const double y = doc.project().pieces.front().outline.front().position.y;
+    CHECK(doc.undo());
+    CHECK(doc.project().pieces.front().outline.front().position.y == doctest::Approx(y - 1));
+    while (doc.undo()) {
+    }
+    CHECK(doc.project().pieces.size() == 2); // the creations were forgotten, not undone
+}
 namespace {
 
 // Arguments for `name` that are usually valid for the current project (M1 criterion A3). When
