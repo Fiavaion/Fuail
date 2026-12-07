@@ -4,13 +4,20 @@ Files that the SVG and DXF importers are tested against (M1 criterion A1, FR-IMP
 NFR-QUAL-06). Each `<name>.svg` or `<name>.dxf` has a sidecar `<name>.expect.json`:
 
 ```json
-{"source": "...", "synthetic": false, "pieces": [{"width": 100, "height": 200, "perimeter": 600}]}
+{"source": "...", "synthetic": false,
+ "pieces": [{"width": 100, "height": 200, "perimeter": 600, "area": 20000, "name": "Rectangle",
+             "holes": 0}]}
 ```
 
-`width` and `height` are the piece's bounding box and `perimeter` the length of its outline
-(the stitch line), all in millimetres. The tests in `tests/unit/svg_test.cpp` and
-`tests/unit/dxf_test.cpp` import every file, match each expected piece to the nearest imported
-one, and fail when any measurement is more than 0.5 mm out.
+`width` and `height` are the piece's bounding box, `perimeter` the length of its outline (the
+stitch line) and `area` the area it encloses, in millimetres and square millimetres. `name`,
+`holes`, `internals` and `notches` are optional: the piece's name and how many holes, internal
+lines and notches it has, given only where the file is known to hold them. The tests in
+`tests/unit/svg_test.cpp` and `tests/unit/dxf_test.cpp` (through `tests/unit/corpus_check.hpp`)
+import every file, which must have a sidecar, and match each expected piece to a different
+imported piece: by name when the sidecar gives one, else by the nearest area. They fail when a
+length is more than 0.5 mm out, the area more than 0.5 mm times the perimeter, or a count
+differs. A missing corpus directory is a failure.
 
 `"synthetic": true` marks a hand-written file that copies a program's layout. `false` marks a
 file written by the program named in `source`.
@@ -33,6 +40,8 @@ from the roots of the derivative), never read back from Fuáil's importers.
 | Hole | rectangle 200 × 150 with a 60 × 40 cut-out at (70,55) | 200 × 150, 700 |
 
 Files rotated or scaled by an SVG transform have the transformed bounding box in their sidecar.
+Names are given only for the SVG exports, where Seamly2D writes them as group ids; the DXF
+exports do not carry them. `seamly2d_hole_cm_aama_2004.dxf` has no hole count (see below).
 
 The programs, run on Windows 11 x64:
 
@@ -55,8 +64,9 @@ The programs, run on Windows 11 x64:
 
 The pattern files are written in the 0.6 pattern format each program reads (Seamly2D 0.6.8,
 Valentina 0.6.0); both programs convert them on load. Pieces have no seam allowance, except
-`seamly2d_bodice_sa_mm_aama_r12.dxf`, which has 10 mm, so its cut line (layer 1) differs from
-its sew line (layer 14).
+`seamly2d_bodice_sa_mm_aama_r12.dxf` and `seamly2d_bodice_sa_mm.svg`, which have 10 mm: the
+DXF has the cut line on layer 1 and the sew line on layer 14, the SVG draws both as separate
+paths.
 
 To regenerate, with the three programs installed:
 
@@ -87,7 +97,11 @@ LF line endings, so the DXF files' CRLF line ends become LF. Nothing else is cha
   220.398 mm for 833.591 px (220.554 mm at 96 per inch): a 0.07% scale error and 0.52 mm on a
   727 mm outline. The scale confirmation step (FR-IMP-01) is where a user corrects this.
 - Illustrator, Affinity and CLO exports: those programs are commercial and were not available.
-  The synthetic files copy their documented layout.
+  The synthetic files copy their documented layout. `illustrator_px_switch.svg` is in the form
+  Illustrator writes with "Preserve Illustrator Editing Capabilities" (px at 72 per inch, the
+  drawing in a `switch` after a `foreignObject`, the `i:` namespace); its sidecar is computed by
+  hand from the geometry in millimetres. `synthetic_pt_groups.svg` is a pt document with group
+  transforms, not in any one program's form.
 
 ## Licence
 

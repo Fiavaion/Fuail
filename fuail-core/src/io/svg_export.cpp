@@ -1,5 +1,9 @@
 // SVG pattern export (FR-EXP-05). The document is in millimetres; SVG user coordinates are the
-// model's with y negated, so the import reads every node back exactly where it was.
+// model's with y negated, so the import reads every node back exactly where it was. Each element
+// names its role in `data-fuail-role`, so the import reads holes, regions, the grainline and
+// notches back as what they were.
+#include "import_shared.hpp"
+
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/svg.hpp>
 
@@ -122,9 +126,9 @@ std::string export_svg(const pattern::Project& project) {
         for (const pattern::Path& p : piece.internals) {
             all.add(pattern::flatten_path(p.nodes, 0.01));
         }
-        if (piece.grainline) {
-            all.add(piece.grainline->start);
-            all.add(piece.grainline->end);
+        if (const std::optional<pattern::Grainline>& grain = piece.grainline; grain.has_value()) {
+            all.add(grain->start);
+            all.add(grain->end);
         }
     }
     if (all.empty()) {
@@ -147,16 +151,17 @@ std::string export_svg(const pattern::Project& project) {
     for (const pattern::Piece& piece : project.pieces) {
         out += "<g id=\"piece-" + piece.id.to_string() + "\" inkscape:label=\"" +
                escape(piece.name) + "\" fill=\"none\" stroke=\"#000000\" stroke-width=\"0.5\">\n";
-        out += "<path d=\"" + path_data(piece.outline, true) + "\"/>\n";
+        out += "<path data-fuail-role=\"outline\" d=\"" + path_data(piece.outline, true) + "\"/>\n";
         for (const pattern::Hole& h : piece.holes) {
-            out += "<path d=\"" + path_data(h.nodes, true) + "\"/>\n";
+            out += "<path data-fuail-role=\"hole\" d=\"" + path_data(h.nodes, true) + "\"/>\n";
         }
         for (const pattern::Path& p : piece.internals) {
-            out += "<path stroke-dasharray=\"2 1\" d=\"" + path_data(p.nodes, p.closed) + "\"/>\n";
+            out += "<path data-fuail-role=\"" + std::string(shared::path_kind_name(p.kind)) +
+                   "\" stroke-dasharray=\"2 1\" d=\"" + path_data(p.nodes, p.closed) + "\"/>\n";
         }
-        if (piece.grainline) {
-            out += line(piece.grainline->start, piece.grainline->end,
-                        "marker-end=\"url(#fuail-arrow)\"");
+        if (const std::optional<pattern::Grainline>& grain = piece.grainline; grain.has_value()) {
+            out += line(grain->start, grain->end,
+                        "data-fuail-role=\"grainline\" marker-end=\"url(#fuail-arrow)\"");
         }
         for (const pattern::Notch& notch : piece.notches) {
             const auto it = std::find_if(piece.outline.begin(), piece.outline.end(),
@@ -178,7 +183,10 @@ std::string export_svg(const pattern::Project& project) {
             // The outline runs anticlockwise, so the inside is to the left.
             const Vec2 inward{-tangent.y / len, tangent.x / len};
             const Vec2 at = pattern::point_at(c, t);
-            out += line(at, at + notch_length * inward, "");
+            out += line(at, at + notch_length * inward,
+                        notch.kind == pattern::NotchKind::v
+                            ? "data-fuail-role=\"notch\" data-fuail-kind=\"v\""
+                            : "data-fuail-role=\"notch\" data-fuail-kind=\"slit\"");
         }
         Bounds own;
         own.add(pattern::flatten_loop(piece.outline, 0.01));
