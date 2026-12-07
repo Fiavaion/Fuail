@@ -144,6 +144,10 @@ struct StepSettings {
     // Chebyshev semi-iterative acceleration (Spike A2): assumed spectral radius of one VBD
     // iteration; 0 turns it off.
     float chebyshev_rho = 0;
+    // Spike A3: Jacobi iterations (every vertex steps from the previous iterate) instead of
+    // Gauss–Seidel by colour, with the Newton step scaled by `gamma`.
+    bool jacobi = false;
+    float gamma = 1;
 };
 
 // Chebyshev weight for iteration k (1-based), given the previous weight.

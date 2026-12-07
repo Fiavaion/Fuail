@@ -1,5 +1,5 @@
 // Spike A: Vertex Block Descent and XPBD in WGSL compute on Dawn. One compute pass per simulated
-// frame; each colour is one dispatch.
+// frame; each colour is one dispatch, or (Spike A3, Jacobi) each VBD iteration is one.
 #pragma once
 
 #include "gpu_util.hpp"
@@ -7,11 +7,13 @@
 
 namespace spike {
 
+std::string_view vbd_common_wgsl(); // embedded vbd_common.wgsl, prepended to vbd and jacobi
 std::string_view vbd_wgsl();  // embedded vbd.wgsl
+std::string_view jacobi_wgsl(); // embedded jacobi.wgsl
 std::string_view xpbd_wgsl(); // embedded xpbd.wgsl
 std::string_view chebyshev_wgsl(); // embedded chebyshev.wgsl
 
-// Most VBD iterations per substep the uniform buffer has room for.
+// Most accelerated or Jacobi VBD iterations per substep the uniform buffer has room for.
 inline constexpr int max_iterations = 128;
 
 // Common uniform block; each shader reads the fields it needs.
@@ -62,8 +64,11 @@ public:
 
 private:
     wgpu::Buffer aux_, index_, tris_, hinges_, km1_, km2_;
+    wgpu::Buffer y_; // Jacobi: the other position buffer
     ComputeProgram program_, chebyshev_program_;
+    std::array<ComputeProgram, 2> jacobi_program_; // [0] reads x_, writes y_; [1] the reverse
     wgpu::ComputePipeline predict_, solve_, finish_, chebyshev_;
+    std::array<wgpu::ComputePipeline, 2> jacobi_;
 };
 
 class GpuXpbd final : public GpuSolver {

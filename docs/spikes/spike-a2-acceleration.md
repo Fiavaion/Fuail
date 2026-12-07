@@ -1,5 +1,8 @@
 # Spike A2: VBD convergence acceleration (M0)
 
+> **Followed by Spike A3** (`spike-a3-dispatch.md`), which measured option 4 below and replaces
+> this report's list of options.
+
 **Question.** Spike A (`spike-a-gpu-solver.md`) found that VBD is fast enough at a cheap
 setting but not accurate there, because the per-vertex solve converges slowly on the global
 bending mode. Does Chebyshev semi-iterative acceleration (Wang 2015, as used in the VBD paper)

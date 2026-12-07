@@ -1,7 +1,7 @@
 # Spike A (M0): GPU cloth solver spike. Throwaway; M2 deletes this directory
 # (docs/spikes/spike-a-gpu-solver.md).
 set(spike_wgsl_sources)
-foreach(shader IN ITEMS vbd xpbd chebyshev)
+foreach(shader IN ITEMS vbd_common vbd jacobi xpbd chebyshev)
     set(out ${CMAKE_CURRENT_BINARY_DIR}/${shader}_wgsl.cpp)
     add_custom_command(
         OUTPUT ${out}
@@ -36,6 +36,12 @@ set_tests_properties(spike-a.gpu_cpu_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEO
 add_test(NAME spike-a.gpu_cpu_parity_chebyshev
          COMMAND spike-a parity --scene cantilever --frames 10 --init previous --rho 0.99)
 set_tests_properties(spike-a.gpu_cpu_parity_chebyshev PROPERTIES
+    SKIP_RETURN_CODE 77 TIMEOUT 120 LABELS gpu)
+# Spike A3: Jacobi iterations with under-relaxation and Chebyshev acceleration.
+add_test(NAME spike-a.gpu_cpu_parity_jacobi
+         COMMAND spike-a parity --scene cantilever --frames 10 --init previous --jacobi yes
+                 --gamma 0.7 --rho 0.95 --iterations 10)
+set_tests_properties(spike-a.gpu_cpu_parity_jacobi PROPERTIES
     SKIP_RETURN_CODE 77 TIMEOUT 120 LABELS gpu)
 # Short timing runs so CI logs show the solvers working on D3D12 (WARP) and Metal. Not the gate:
 # CI GPUs are not T1 or T2.

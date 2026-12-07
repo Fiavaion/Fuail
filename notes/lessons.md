@@ -79,3 +79,10 @@ Entry format:
 **Fix:** None in Spike A2. It is reported as the lever for the next solver decision.
 **Prevention:** When timing a GPU solver, run a tiny mesh as well as the target size. If the tiny mesh is already near the budget, count dispatches before tuning kernels.
 **Location:** `docs/spikes/spike-a2-acceleration.md` · **Impact:** high
+
+#### LESSON-PERF-002: Cutting dispatches can trade one bottleneck for convergence
+**Problem:** Jacobi VBD cut a frame from 1,630 dispatches to 420, but the gate setting still took 44–51 ms at 30k against 16.7 ms.
+**Root cause:** Jacobi needs twice Gauss–Seidel's iterations for the same accuracy (400 per frame, against 200), and once dispatches stop dominating, each iteration costs about 0.11 ms of arithmetic at 30k. The saving went into more iterations.
+**Fix:** None in Spike A3; reported with the options for D5.
+**Prevention:** Before building a faster-per-iteration method, estimate iterations needed × measured cost per iteration against the budget, and time a build that skips the expensive terms to find the floor.
+**Location:** `docs/spikes/spike-a3-dispatch.md` · **Impact:** high

@@ -13,7 +13,9 @@ execute_process(
     COMMAND "${APP}" --lang ${LANG} --ui-scale ${SCALE} --screenshot "${OUTPUT}" --frames 3
     RESULT_VARIABLE result
     OUTPUT_VARIABLE stdout
-    ERROR_VARIABLE stderr)
+    ERROR_VARIABLE stderr
+    # The app writes UTF-8 ("×", Irish text); the default decodes with the console code page.
+    ENCODING UTF8)
 message("${stdout}${stderr}")
 if(result EQUAL 77)
     message("SKIP: fuail-app found no display or GPU adapter")

@@ -1,7 +1,8 @@
 // Spike A driver. Commands:
 //   cantilever [--solver cpu|cpu64|gpu] [--cell m] [--substeps S] [--iterations N] [--init mode]
-//              [--rho r] [--max-time s] [--offset m]
-//   sweep      [--solver cpu|gpu] [--cell m] [--init mode] [--rhos r1,r2]   cantilever over S x N
+//              [--rho r] [--jacobi yes --gamma g] [--max-time s] [--offset m]
+//   sweep      [--solver cpu|gpu] [--cell m] [--init mode] [--rhos r1,r2] [--gammas g1,g2]
+//              [--iteration-list 5,10,20]   cantilever over S x N
 //   static     [--cell m]   cantilever equilibrium by L-BFGS in double precision
 //   drape      [--solver cpu|gpu] [--n verts-per-side] [--substeps S] [--iterations N] [--frames F]
 //   bench      [--method vbd|xpbd] [--substeps S] [--iterations N] [--sizes 100,173,316]
@@ -58,6 +59,8 @@ StepSettings settings_from(const Args& args) {
                                   : spike::Init::adaptive;
     s.line_search = args.get("line-search", "no") == "yes";
     s.chebyshev_rho = static_cast<float>(args.number("rho", 0));
+    s.jacobi = args.get("jacobi", "no") == "yes";
+    s.gamma = static_cast<float>(args.number("gamma", 1));
     return s;
 }
 
@@ -273,10 +276,11 @@ void print_cantilever(float cell, const StepSettings& s, const CantileverResult&
     const double c = spike::bending_length(fabric.bending_warp, fabric.density);
     const double ref = spike::elastica_drop(scene.overhang / c) * scene.overhang;
     const bool pass = r.settled && !r.creeping && std::abs(r.error_pct) <= 10.0;
-    std::printf("cantilever cell=%.2fmm S=%d N=%d init=%s rho=%g settled=%s creeping=%s t=%.2fs "
-                "settle_drop=%.2fmm drop=%.2fmm ref=%.2fmm c_eff=%.2fmm c=%.2fmm error=%+.1f%% "
-                "pass=%s wall=%.1fs\n",
+    std::printf("cantilever cell=%.2fmm S=%d N=%d init=%s rho=%g jacobi=%s gamma=%g settled=%s "
+                "creeping=%s t=%.2fs settle_drop=%.2fmm drop=%.2fmm ref=%.2fmm c_eff=%.2fmm "
+                "c=%.2fmm error=%+.1f%% pass=%s wall=%.1fs\n",
                 cell * 1e3, s.substeps, s.iterations, init_name(s.init), s.chebyshev_rho,
+                s.jacobi ? "yes" : "no", s.gamma,
                 r.settled ? "yes" : (r.finite ? "no" : "NaN"), r.creeping ? "yes" : "no", r.time,
                 r.settle_drop * 1e3, r.drop * 1e3, ref * 1e3, r.c_eff * 1e3, c * 1e3, r.error_pct,
                 pass ? "yes" : "no", r.wall);
@@ -445,27 +449,38 @@ int command_static(const Args& args) {
     return EXIT_SUCCESS;
 }
 
+// A comma-separated list option, e.g. --rhos 0.9,0.95.
+std::vector<float> list_option(const Args& args, const std::string& key, const std::string& fallback) {
+    std::vector<float> values;
+    std::stringstream list(args.get(key, fallback));
+    std::string item;
+    while (std::getline(list, item, ',')) {
+        values.push_back(std::stof(item));
+    }
+    return values;
+}
+
 int command_sweep(const Args& args, fuail::render::Gpu* gpu) {
     const auto cell = static_cast<float>(args.number("cell", 0.0025));
     StepSettings s = settings_from(args);
-    // --rhos 0.9,0.95: Chebyshev values to cross with S x N (default: --rho alone).
-    std::vector<float> rhos;
-    std::stringstream list(args.get("rhos", std::to_string(s.chebyshev_rho)));
-    std::string item;
-    while (std::getline(list, item, ',')) {
-        rhos.push_back(std::stof(item));
-    }
-    for (const float rho : rhos) {
-        for (const int substeps : {1, 2, 5, 10}) {
-            for (const int iterations : {5, 10, 20}) {
-                s.substeps = substeps;
-                s.iterations = iterations;
-                s.chebyshev_rho = rho;
-                const CantileverResult r =
-                    run_cantilever(cell, s, args.get("solver", "cpu"), args.get("method", "vbd"),
-                                   gpu, args.number("max-time", 60));
-                print_cantilever(cell, s, r);
-                std::fflush(stdout);
+    // Values crossed with S x N; each defaults to the single setting.
+    const std::vector<float> rhos = list_option(args, "rhos", std::to_string(s.chebyshev_rho));
+    const std::vector<float> gammas = list_option(args, "gammas", std::to_string(s.gamma));
+    const std::vector<float> iteration_list = list_option(args, "iteration-list", "5,10,20");
+    for (const float gamma : gammas) {
+        for (const float rho : rhos) {
+            for (const int substeps : {1, 2, 5, 10}) {
+                for (const float iterations : iteration_list) {
+                    s.substeps = substeps;
+                    s.iterations = static_cast<int>(iterations);
+                    s.chebyshev_rho = rho;
+                    s.gamma = gamma;
+                    const CantileverResult r =
+                        run_cantilever(cell, s, args.get("solver", "cpu"),
+                                       args.get("method", "vbd"), gpu, args.number("max-time", 60));
+                    print_cantilever(cell, s, r);
+                    std::fflush(stdout);
+                }
             }
         }
     }
@@ -505,10 +520,11 @@ int command_drape(const Args& args, fuail::render::Gpu* gpu) {
     }
     const double penetration = finite ? spike::max_penetration(scene.model, state.x) : 0;
     const bool stable = finite && worst_strain <= 0.10 && penetration <= 1e-3;
-    std::printf("drape-summary method=%s solver=%s vertices=%zu S=%d N=%d frames=%d finite=%s "
-                "worst_strain=%.2f%% end_penetration=%.2fmm stable=%s\n",
+    std::printf("drape-summary method=%s solver=%s vertices=%zu S=%d N=%d rho=%g jacobi=%s gamma=%g "
+                "frames=%d finite=%s worst_strain=%.2f%% end_penetration=%.2fmm stable=%s\n",
                 args.get("method", "vbd").c_str(), args.get("solver", "cpu").c_str(),
-                scene.model.vertex_count(), s.substeps, s.iterations, frames,
+                scene.model.vertex_count(), s.substeps, s.iterations, s.chebyshev_rho,
+                s.jacobi ? "yes" : "no", s.gamma, frames,
                 finite ? "yes" : "no", 100.0 * worst_strain, 1e3 * penetration,
                 stable ? "yes" : "no");
     std::fflush(stdout);
@@ -558,10 +574,11 @@ int command_bench(const Args& args, fuail::render::Gpu& gpu) {
         }
         const double mean =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() / timed;
-        std::printf("bench %s vertices=%zu colors=%zu S=%d N=%d rho=%g dispatches=%zu "
-                    "mean=%.2fms worst=%.2fms encode=%.2fms\n",
+        std::printf("bench %s vertices=%zu colors=%zu S=%d N=%d rho=%g jacobi=%s gamma=%g "
+                    "dispatches=%zu mean=%.2fms worst=%.2fms encode=%.2fms\n",
                     method.c_str(), scene.model.vertex_count(), solver.colors(), s.substeps,
-                    s.iterations, s.chebyshev_rho, solver.dispatches_per_frame(s), mean * 1e3,
+                    s.iterations, s.chebyshev_rho, s.jacobi ? "yes" : "no", s.gamma,
+                    solver.dispatches_per_frame(s), mean * 1e3,
                     worst * 1e3, encode / timed * 1e3);
         std::fflush(stdout);
     }
