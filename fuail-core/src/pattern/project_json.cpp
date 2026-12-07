@@ -158,7 +158,7 @@ public:
         }
         for (const char* key : required) {
             if (!j.contains(key)) {
-                fail("project.error.missing", path + "." + key);
+                fail("project.error.missing", std::string(path).append(".").append(key));
                 return false;
             }
         }
