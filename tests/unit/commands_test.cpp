@@ -1,0 +1,516 @@
+// Edit commands, the registry and undo (ADR 0002, FR-PAT-02, FR-PAT-11, FR-APP-10; M1 criteria
+// A2 and A3).
+#include <fuail/core/commands.hpp>
+#include <fuail/core/geometry.hpp>
+#include <fuail/core/project_json.hpp>
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <numbers>
+#include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace fuail;
+using namespace fuail::pattern;
+using nlohmann::json;
+
+namespace {
+
+// Runs a command that must succeed.
+void ok(Document& doc, const std::string& name, const json& args) {
+    const std::optional<Message> error = doc.run(name, args.dump());
+    INFO(name << " " << args.dump() << " -> " << (error ? error->key : std::string("ok")));
+    REQUIRE_FALSE(error.has_value());
+}
+
+std::string key_of(Document& doc, const std::string& name, const std::string& args) {
+    const std::optional<Message> error = doc.run(name, args);
+    return error ? error->key : std::string();
+}
+
+json pt(double x, double y) {
+    return json::array({x, y});
+}
+
+const Piece& last_piece(const Document& doc) {
+    return doc.project().pieces.back();
+}
+
+std::string id_of(const Piece& p) {
+    return p.id.to_string();
+}
+
+std::string node_id(const Piece& p, std::size_t i) {
+    return p.outline[i].id.to_string();
+}
+
+// Where a notch sits in the layout.
+Vec2 notch_position(const Piece& p, const Notch& n) {
+    for (std::size_t i = 0; i < p.outline.size(); ++i) {
+        if (p.outline[i].id == n.edge) {
+            const Cubic c = loop_segment(p.outline, i);
+            return point_at(c, parameter_at_fraction(c, n.fraction));
+        }
+    }
+    return {std::nan(""), std::nan("")};
+}
+
+double distance(Vec2 a, Vec2 b) {
+    return std::hypot(a.x - b.x, a.y - b.y);
+}
+
+Document rectangle_document() {
+    Document doc(Project{}, UuidSource(7));
+    ok(doc, "piece.create_rectangle",
+       {{"name", "Front"}, {"origin", pt(0, 0)}, {"width", 100}, {"height", 200}});
+    return doc;
+}
+
+} // namespace
+
+TEST_CASE("FR-APP-10: every command is listed with a JSON schema") {
+    const std::vector<CommandInfo> commands = list_commands();
+    REQUIRE(commands.size() >= 30);
+    for (std::size_t i = 0; i < commands.size(); ++i) {
+        CAPTURE(commands[i].name);
+        if (i > 0) {
+            CHECK(commands[i - 1].name < commands[i].name);
+        }
+        const json schema = json::parse(commands[i].schema_json);
+        CHECK(schema["title"] == commands[i].name);
+        CHECK(schema["type"] == "object");
+        CHECK(schema["additionalProperties"] == false);
+        for (const json& required : schema["required"]) {
+            CHECK(schema["properties"].contains(required.get<std::string>()));
+        }
+    }
+}
+
+TEST_CASE("FR-PAT-02: rectangle, circle and polygon pieces") {
+    Document doc(Project{}, UuidSource(1));
+    ok(doc, "piece.create_rectangle",
+       {{"name", "Back"}, {"origin", pt(10, 20)}, {"width", 100}, {"height", 200}});
+    CHECK(signed_area(last_piece(doc).outline) == doctest::Approx(20000.0));
+    CHECK(last_piece(doc).name == "Back");
+
+    ok(doc, "piece.create_circle", {{"name", "Circle"}, {"centre", pt(0, 0)}, {"radius", 50}});
+    const double circle = signed_area(last_piece(doc).outline);
+    CHECK(circle == doctest::Approx(std::numbers::pi * 2500.0).epsilon(1e-3));
+    CHECK(loop_length(last_piece(doc).outline) ==
+          doctest::Approx(2.0 * std::numbers::pi * 50.0).epsilon(1e-3));
+
+    // Clockwise input comes out anticlockwise.
+    ok(doc, "piece.create_polygon",
+       {{"name", "Tri"}, {"points", json::array({pt(0, 0), pt(0, 30), pt(40, 0)})}});
+    CHECK(signed_area(last_piece(doc).outline) == doctest::Approx(600.0));
+    CHECK(doc.project().pieces.size() == 3);
+}
+
+TEST_CASE("FR-PAT-11: a refused command changes nothing") {
+    Document doc = rectangle_document();
+    const std::string before = to_json(doc.project());
+    const std::string piece = id_of(last_piece(doc));
+
+    CHECK(key_of(doc, "piece.explode", "{}") == "command.error.unknown");
+    CHECK(key_of(doc, "piece.delete", "{not json") == "command.error.not_json");
+    CHECK(key_of(doc, "piece.delete", "[]") == "command.error.wrong_type");
+    CHECK(key_of(doc, "piece.delete", "{}") == "command.error.missing");
+    CHECK(key_of(doc, "piece.delete", R"({"piece":")" + piece + R"(","colour":1})") ==
+          "command.error.unknown_field");
+    CHECK(key_of(doc, "piece.delete", R"({"piece":3})") == "command.error.wrong_type");
+    CHECK(key_of(doc, "piece.delete", R"({"piece":"00000000-0000-0000-0000-000000000000"})") ==
+          "command.error.bad_value");
+    CHECK(key_of(doc, "piece.delete", R"({"piece":"0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b4a3f2e"})") ==
+          "command.error.not_found");
+    CHECK(key_of(doc, "piece.create_rectangle",
+                 R"({"name":"x","origin":[0,0],"width":-1,"height":5})") ==
+          "command.error.bad_value");
+    CHECK(key_of(doc, "piece.set_quantity", R"({"piece":")" + piece + R"(","quantity":1.5})") ==
+          "command.error.wrong_type");
+    CHECK(key_of(doc, "notch.add",
+                 R"({"piece":")" + piece + R"(","edge":")" + piece +
+                     R"(","fraction":0.5,"kind":"slit"})") == "command.error.not_found");
+    CHECK(key_of(doc, "notch.add",
+                 R"({"piece":")" + piece + R"(","edge":")" + node_id(last_piece(doc), 0) +
+                     R"(","fraction":0.5,"kind":"round"})") == "command.error.bad_value");
+    // A command whose result would not validate: a node moved so the outline turns clockwise.
+    CHECK(key_of(doc, "node.move",
+                 json{{"piece", piece},
+                      {"node", node_id(last_piece(doc), 2)},
+                      {"position", pt(-300, -300)}}
+                     .dump()) == "project.error.winding");
+    // A new object may not reuse an identifier.
+    CHECK(key_of(doc, "point.add",
+                 json{{"piece", piece}, {"id", piece}, {"position", pt(5, 5)}, {"kind", "drill"}}
+                     .dump()) == "project.error.duplicate_id");
+
+    CHECK(to_json(doc.project()) == before);
+    CHECK(doc.undo_count() == 1);
+    CHECK(doc.history().size() == 1);
+}
+
+TEST_CASE("FR-PAT-02: inserting a node keeps the curve and the notches in place") {
+    Document doc = rectangle_document();
+    const std::string piece = id_of(last_piece(doc));
+    const std::string edge = node_id(last_piece(doc), 1); // (100,0) -> (100,200)
+    // A straight segment has no handles to set.
+    CHECK(key_of(doc, "segment.set_handles",
+                 json{{"piece", piece},
+                      {"node", edge},
+                      {"handle_out", pt(0, 0)},
+                      {"handle_in", pt(0, 0)}}
+                     .dump()) == "command.error.not_cubic");
+
+    ok(doc, "segment.set_kind", {{"piece", piece}, {"node", edge}, {"kind", "cubic"}});
+    ok(doc, "segment.set_handles",
+       {{"piece", piece},
+        {"node", edge},
+        {"handle_out", pt(160, 40)},
+        {"handle_in", pt(140, 180)}});
+    for (const double f : {0.2, 0.5, 0.9}) {
+        ok(doc, "notch.add", {{"piece", piece}, {"edge", edge}, {"fraction", f}, {"kind", "slit"}});
+    }
+    const Piece before = last_piece(doc);
+    const Cubic curve = loop_segment(before.outline, 1);
+
+    ok(doc, "node.insert", {{"piece", piece}, {"node", edge}, {"fraction", 0.4}});
+    const Piece& after = last_piece(doc);
+    REQUIRE(after.outline.size() == 5);
+    // The new node sits on the old curve at 40% of its length, and the halves retrace it.
+    const Vec2 split_at = point_at(curve, parameter_at_fraction(curve, 0.4));
+    CHECK(distance(after.outline[2].position, split_at) < 1e-9);
+    CHECK(length(loop_segment(after.outline, 1)) + length(loop_segment(after.outline, 2)) ==
+          doctest::Approx(length(curve)).epsilon(1e-9));
+    for (std::size_t i = 0; i < before.notches.size(); ++i) {
+        CHECK(distance(notch_position(before, before.notches[i]),
+                       notch_position(after, after.notches[i])) < 1e-6);
+    }
+    CHECK(after.notches[0].edge == before.outline[1].id);
+    CHECK(after.notches[1].edge == after.outline[2].id);
+
+    // Deleting it again merges the halves back into one cubic with the original handles.
+    ok(doc, "node.delete", {{"piece", piece}, {"node", after.outline[2].id.to_string()}});
+    const Piece& merged = last_piece(doc);
+    REQUIRE(merged.outline.size() == 4);
+    CHECK(distance(merged.outline[1].handle_out, before.outline[1].handle_out) > 0.0);
+    CHECK(merged.outline[1].segment == SegmentKind::cubic);
+    for (const Notch& n : merged.notches) {
+        CHECK(n.edge == merged.outline[1].id);
+        CHECK(n.fraction >= 0.0);
+        CHECK(n.fraction <= 1.0);
+    }
+    CHECK(merged.notches[0].fraction < merged.notches[1].fraction);
+    CHECK(merged.notches[1].fraction < merged.notches[2].fraction);
+}
+
+TEST_CASE("FR-PAT-02: numeric edge length, node moves and seam allowance") {
+    Document doc = rectangle_document();
+    const std::string piece = id_of(last_piece(doc));
+
+    // A straight edge: the end node moves along it.
+    ok(doc, "edge.set_length",
+       {{"piece", piece}, {"node", node_id(last_piece(doc), 0)}, {"length", 120}});
+    CHECK(length(loop_segment(last_piece(doc).outline, 0)) == doctest::Approx(120.0));
+    CHECK(last_piece(doc).outline[1].position == Vec2{120, 0});
+
+    // A curve: scaled about its start, so its length is exact.
+    const std::string edge = node_id(last_piece(doc), 2);
+    ok(doc, "segment.set_kind", {{"piece", piece}, {"node", edge}, {"kind", "cubic"}});
+    ok(doc, "segment.set_handles",
+       {{"piece", piece}, {"node", edge}, {"handle_out", pt(80, 240)}, {"handle_in", pt(30, 160)}});
+    ok(doc, "edge.set_length", {{"piece", piece}, {"node", edge}, {"length", 150}});
+    CHECK(length(loop_segment(last_piece(doc).outline, 2)) == doctest::Approx(150.0).epsilon(1e-9));
+
+    // Moving a node carries the handles either side of it.
+    const Piece before = last_piece(doc);
+    ok(doc, "node.move",
+       {{"piece", piece},
+        {"node", edge},
+        {"position", pt(before.outline[2].position.x + 5, before.outline[2].position.y + 7)}});
+    const Piece moved = last_piece(doc);
+    CHECK(moved.outline[2].handle_out == before.outline[2].handle_out + Vec2{5, 7});
+    CHECK(moved.outline[1].handle_in == before.outline[1].handle_in); // segment 1 is a line
+
+    ok(doc, "piece.set_seam_allowance", {{"piece", piece}, {"seam_allowance", 15}});
+    ok(doc, "edge.set_seam_allowance",
+       {{"piece", piece}, {"edge", node_id(moved, 3)}, {"seam_allowance", 40}});
+    CHECK(last_piece(doc).outline[0].seam_allowance == 15.0);
+    CHECK(last_piece(doc).outline[3].seam_allowance == 40.0);
+    CHECK(key_of(doc, "edge.set_seam_allowance",
+                 json{{"piece", piece}, {"edge", node_id(moved, 3)}, {"seam_allowance", 101}}
+                     .dump()) == "command.error.bad_value");
+}
+
+TEST_CASE("FR-PAT-04: dart and fold nodes are protected") {
+    Document doc = rectangle_document();
+    Project p = doc.project();
+    Piece& piece = p.pieces[0];
+    piece.darts.push_back(Dart{Uuid::parse("0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b4a3f2e").value(),
+                               piece.outline[0].id, piece.outline[1].id, piece.outline[2].id});
+    piece.fold_edge = piece.outline[3].id;
+    REQUIRE_FALSE(validate(p).has_value());
+    Document dart(p, UuidSource(3));
+    const std::string id = id_of(piece);
+    CHECK(key_of(dart, "node.delete", json{{"piece", id}, {"node", node_id(piece, 1)}}.dump()) ==
+          "command.error.dart");
+    CHECK(key_of(dart, "node.insert",
+                 json{{"piece", id}, {"node", node_id(piece, 0)}, {"fraction", 0.5}}.dump()) ==
+          "command.error.dart");
+    CHECK(key_of(dart, "node.insert",
+                 json{{"piece", id}, {"node", node_id(piece, 3)}, {"fraction", 0.5}}.dump()) ==
+          "command.error.fold");
+    CHECK(key_of(dart, "segment.set_kind",
+                 json{{"piece", id}, {"node", node_id(piece, 3)}, {"kind", "cubic"}}.dump()) ==
+          "command.error.fold");
+    ok(dart, "fold.clear", {{"piece", id}});
+    ok(dart, "segment.set_kind", {{"piece", id}, {"node", node_id(piece, 3)}, {"kind", "cubic"}});
+    CHECK(key_of(dart, "fold.set", json{{"piece", id}, {"edge", node_id(piece, 3)}}.dump()) ==
+          "command.error.bad_value");
+}
+
+TEST_CASE("FR-PAT-03: internal lines, points, holes, grainline and backgrounds") {
+    Document doc = rectangle_document();
+    const std::string piece = id_of(last_piece(doc));
+    ok(doc, "internal.add",
+       {{"piece", piece}, {"kind", "fold"}, {"points", json::array({pt(50, 10), pt(50, 190)})}});
+    ok(doc, "internal.add",
+       {{"piece", piece},
+        {"kind", "region"},
+        {"points", json::array({pt(10, 150), pt(40, 150), pt(40, 190)})}});
+    CHECK(last_piece(doc).internals[1].closed);
+    ok(doc, "point.add", {{"piece", piece}, {"position", pt(30, 60)}, {"kind", "drill"}});
+    ok(doc, "hole.add",
+       {{"piece", piece}, {"points", json::array({pt(60, 60), pt(80, 60), pt(70, 80)})}});
+    CHECK(signed_area(last_piece(doc).holes[0].nodes) < 0.0); // stored clockwise
+    ok(doc, "grainline.set", {{"piece", piece}, {"start", pt(50, 20)}, {"end", pt(50, 180)}});
+    ok(doc, "background.add",
+       {{"image", "maps/photo.png"}, {"origin", pt(0, 0)}, {"mm_per_pixel", 0.25}});
+    const std::string bg = doc.project().backgrounds[0].id.to_string();
+    ok(doc, "background.set", {{"background", bg}, {"locked", false}, {"opacity", 0.5}});
+    CHECK_FALSE(doc.project().backgrounds[0].locked);
+    CHECK(doc.project().backgrounds[0].opacity == 0.5);
+
+    // Moving and rotating the piece carries everything on it.
+    ok(doc, "piece.move", {{"piece", piece}, {"offset", pt(10, -5)}});
+    CHECK(last_piece(doc).points[0].position == Vec2{40, 55});
+    CHECK(last_piece(doc).grainline->start == Vec2{60, 15});
+    ok(doc, "piece.rotate", {{"piece", piece}, {"centre", pt(0, 0)}, {"degrees", 90}});
+    CHECK(distance(last_piece(doc).points[0].position, Vec2{-55, 40}) < 1e-9);
+    CHECK(signed_area(last_piece(doc).outline) == doctest::Approx(20000.0));
+
+    ok(doc, "internal.delete",
+       {{"piece", piece}, {"internal", last_piece(doc).internals[0].id.to_string()}});
+    ok(doc, "hole.delete", {{"piece", piece}, {"hole", last_piece(doc).holes[0].id.to_string()}});
+    ok(doc, "grainline.clear", {{"piece", piece}});
+    ok(doc, "background.delete", {{"background", bg}});
+    CHECK(last_piece(doc).internals.size() == 1);
+    CHECK(last_piece(doc).holes.empty());
+    CHECK_FALSE(last_piece(doc).grainline.has_value());
+    CHECK(doc.project().backgrounds.empty());
+}
+
+TEST_CASE("FR-PAT-11: undo and redo; a new command discards the redo list") {
+    Document doc = rectangle_document();
+    const std::string piece = id_of(last_piece(doc));
+    ok(doc, "piece.set_name", {{"piece", piece}, {"name", "Back"}});
+    CHECK(doc.undo());
+    CHECK(last_piece(doc).name == "Front");
+    CHECK(doc.can_redo());
+    ok(doc, "piece.set_quantity", {{"piece", piece}, {"quantity", 2}});
+    CHECK_FALSE(doc.can_redo());
+    CHECK(doc.history().size() == 2);
+    CHECK(doc.undo());
+    CHECK(doc.undo());
+    CHECK(doc.project().pieces.empty());
+    CHECK_FALSE(doc.undo());
+    CHECK(doc.redo());
+    CHECK(doc.redo());
+    CHECK_FALSE(doc.redo());
+    CHECK(last_piece(doc).quantity == 2);
+}
+
+namespace {
+
+// One random command that is usually valid for the current project (M1 criterion A3).
+std::pair<std::string, json> random_command(const Project& project, std::mt19937_64& rng) {
+    const auto uniform = [&rng](double lo, double hi) {
+        return std::uniform_real_distribution<double>(lo, hi)(rng);
+    };
+    const auto index = [&rng](std::size_t n) {
+        return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng);
+    };
+    if (project.pieces.empty() || index(10) == 0) {
+        switch (index(3)) {
+        case 0:
+            return {"piece.create_rectangle",
+                    {{"name", "R"},
+                     {"origin", pt(uniform(-500, 500), uniform(-500, 500))},
+                     {"width", uniform(20, 300)},
+                     {"height", uniform(20, 300)}}};
+        case 1:
+            return {"piece.create_circle",
+                    {{"name", "C"},
+                     {"centre", pt(uniform(-500, 500), uniform(-500, 500))},
+                     {"radius", uniform(10, 150)}}};
+        default: {
+            json points = json::array();
+            const std::size_t n = 3 + index(6);
+            const double r = uniform(20, 200);
+            for (std::size_t i = 0; i < n; ++i) {
+                const double a =
+                    2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
+                points.push_back(pt(r * std::cos(a), r * std::sin(a)));
+            }
+            return {"piece.create_polygon", {{"name", "P"}, {"points", points}}};
+        }
+        }
+    }
+    const Piece& p = project.pieces[index(project.pieces.size())];
+    const std::string piece = p.id.to_string();
+    const Node& node = p.outline[index(p.outline.size())];
+    const std::string nid = node.id.to_string();
+    const auto near = [&](Vec2 v, double r) {
+        return pt(v.x + uniform(-r, r), v.y + uniform(-r, r));
+    };
+    switch (index(20)) {
+    case 0:
+        return {"piece.move",
+                {{"piece", piece}, {"offset", pt(uniform(-50, 50), uniform(-50, 50))}}};
+    case 1:
+        return {"piece.rotate",
+                {{"piece", piece},
+                 {"centre", near(node.position, 10)},
+                 {"degrees", uniform(-180, 180)}}};
+    case 2:
+        return {"node.insert",
+                {{"piece", piece}, {"node", nid}, {"fraction", uniform(0.05, 0.95)}}};
+    case 3:
+        return {"node.move",
+                {{"piece", piece}, {"node", nid}, {"position", near(node.position, 5)}}};
+    case 4:
+        return {"node.delete", {{"piece", piece}, {"node", nid}}};
+    case 5:
+        return {"segment.set_kind",
+                {{"piece", piece}, {"node", nid}, {"kind", index(2) == 0 ? "line" : "cubic"}}};
+    case 6: {
+        // Aim at a curved segment when the piece has one; a straight one is refused.
+        const auto cubic = std::find_if(p.outline.begin(), p.outline.end(), [](const Node& n) {
+            return n.segment == SegmentKind::cubic;
+        });
+        const Node& target = cubic == p.outline.end() ? node : *cubic;
+        return {"segment.set_handles",
+                {{"piece", piece},
+                 {"node", target.id.to_string()},
+                 {"handle_out", near(target.handle_out, 3)},
+                 {"handle_in", near(target.handle_in, 3)}}};
+    }
+    case 7:
+        return {"edge.set_length", {{"piece", piece}, {"node", nid}, {"length", uniform(10, 300)}}};
+    case 8:
+        return {"edge.set_seam_allowance",
+                {{"piece", piece}, {"edge", nid}, {"seam_allowance", uniform(0, 30)}}};
+    case 9:
+        return {"notch.add",
+                {{"piece", piece}, {"edge", nid}, {"fraction", uniform(0, 1)}, {"kind", "v"}}};
+    case 10:
+        if (!p.notches.empty()) {
+            return {"notch.move",
+                    {{"piece", piece},
+                     {"notch", p.notches[index(p.notches.size())].id.to_string()},
+                     {"edge", nid},
+                     {"fraction", uniform(0, 1)}}};
+        }
+        return {"piece.set_name", {{"piece", piece}, {"name", "Notchless"}}};
+    case 11:
+        return {"grainline.set",
+                {{"piece", piece},
+                 {"start", near(node.position, 20)},
+                 {"end", near(node.position, 80)}}};
+    case 12:
+        return {"fold.set", {{"piece", piece}, {"edge", nid}}};
+    case 13:
+        return {"internal.add",
+                {{"piece", piece},
+                 {"kind", "mark"},
+                 {"points", json::array({near(node.position, 30), near(node.position, 30)})}}};
+    case 14:
+        return {"point.add",
+                {{"piece", piece}, {"position", near(node.position, 20)}, {"kind", "mark"}}};
+    case 15: {
+        const Vec2 c = node.position;
+        return {"hole.add",
+                {{"piece", piece},
+                 {"points", json::array({pt(c.x, c.y), pt(c.x + 5, c.y), pt(c.x, c.y + 5)})}}};
+    }
+    case 16:
+        return {"piece.set_quantity",
+                {{"piece", piece}, {"quantity", 1 + static_cast<int>(index(4))}}};
+    case 17:
+        return {"piece.set_name", {{"piece", piece}, {"name", "Piece áéíóú"}}};
+    case 18:
+        return {"background.add",
+                {{"image", "maps/bg.png"},
+                 {"origin", near(node.position, 100)},
+                 {"mm_per_pixel", uniform(0.1, 1)}}};
+    default:
+        return {"piece.delete", {{"piece", piece}}};
+    }
+}
+
+} // namespace
+
+TEST_CASE("FR-PAT-11: 200 commands, 200 undos and 200 redos are byte-identical (M1 A3)") {
+    Document doc(Project{}, UuidSource(20261207));
+    std::mt19937_64 rng(42);
+    std::vector<std::string> states{to_json(doc.project())};
+    std::size_t attempts = 0;
+    std::map<std::string, int> succeeded;
+    while (doc.undo_count() < 200 && attempts < 20'000) {
+        ++attempts;
+        const auto [name, args] = random_command(doc.project(), rng);
+        if (!doc.run(name, args.dump())) {
+            states.push_back(to_json(doc.project()));
+            ++succeeded[name];
+        }
+    }
+    REQUIRE(doc.undo_count() == 200);
+    for (const char* name : {"node.insert", "node.delete", "node.move", "segment.set_kind",
+                             "segment.set_handles", "edge.set_length", "notch.add", "notch.move",
+                             "piece.rotate", "hole.add", "piece.delete"}) {
+        INFO(std::string(name));
+        CHECK(succeeded[name] > 0);
+    }
+    MESSAGE("200 commands from " << attempts << " attempts; final project " << states.back().size()
+                                 << " bytes");
+
+    for (std::size_t i = 200; i > 0; --i) {
+        REQUIRE(doc.undo());
+        REQUIRE(to_json(doc.project()) == states[i - 1]);
+    }
+    CHECK_FALSE(doc.can_undo());
+    for (std::size_t i = 1; i <= 200; ++i) {
+        REQUIRE(doc.redo());
+        REQUIRE(to_json(doc.project()) == states[i]);
+    }
+
+    // Replaying the recorded commands on a fresh document gives the same bytes (M1 A2).
+    Document replay;
+    for (const CommandRecord& r : doc.history()) {
+        REQUIRE_FALSE(replay.run(r.name, r.args_json).has_value());
+    }
+    CHECK(to_json(replay.project()) == states.back());
+    CHECK(replay.history() == doc.history());
+
+    // And the saved file reads back to the same project.
+    Message error;
+    const std::optional<Project> read = from_json(states.back(), error);
+    REQUIRE(read.has_value());
+    CHECK(*read == doc.project());
+}

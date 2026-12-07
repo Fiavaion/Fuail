@@ -1,5 +1,6 @@
-add_executable(fuail-unit-tests avatar_test.cpp i18n_test.cpp pattern_test.cpp)
-target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main)
+add_executable(fuail-unit-tests avatar_test.cpp commands_test.cpp i18n_test.cpp pattern_test.cpp)
+target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main
+    nlohmann_json::nlohmann_json)
 target_compile_definitions(fuail-unit-tests PRIVATE
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar")
 fuail_first_party_options(fuail-unit-tests)
