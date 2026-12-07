@@ -11,7 +11,7 @@
 
 namespace spike {
 
-inline constexpr std::uint32_t workgroup = 64;
+inline constexpr std::uint32_t workgroup = 32; // every shader's @workgroup_size; 32 timed best (Spike A2)
 inline constexpr std::uint64_t param_stride = 256; // minUniformBufferOffsetAlignment
 
 inline std::uint32_t groups(std::uint32_t count) { return (count + workgroup - 1) / workgroup; }

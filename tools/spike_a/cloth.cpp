@@ -6,20 +6,20 @@
 
 namespace spike {
 
-bool solve(const Sym3& h, Vec3 f, Vec3& d) {
+template <typename T> bool solve(const S3<T>& h, V3<T> f, V3<T>& d) {
     // Cofactors of the symmetric matrix.
-    const float c00 = h.yy * h.zz - h.yz * h.yz;
-    const float c01 = h.xz * h.yz - h.xy * h.zz;
-    const float c02 = h.xy * h.yz - h.xz * h.yy;
-    const float c11 = h.xx * h.zz - h.xz * h.xz;
-    const float c12 = h.xy * h.xz - h.xx * h.yz;
-    const float c22 = h.xx * h.yy - h.xy * h.xy;
-    const float det = h.xx * c00 + h.xy * c01 + h.xz * c02;
-    const float scale = std::max({std::abs(h.xx), std::abs(h.yy), std::abs(h.zz)});
-    if (!(std::abs(det) > 1e-12F * scale * scale * scale)) {
+    const T c00 = h.yy * h.zz - h.yz * h.yz;
+    const T c01 = h.xz * h.yz - h.xy * h.zz;
+    const T c02 = h.xy * h.yz - h.xz * h.yy;
+    const T c11 = h.xx * h.zz - h.xz * h.xz;
+    const T c12 = h.xy * h.xz - h.xx * h.yz;
+    const T c22 = h.xx * h.yy - h.xy * h.xy;
+    const T det = h.xx * c00 + h.xy * c01 + h.xz * c02;
+    const T scale = std::max({std::abs(h.xx), std::abs(h.yy), std::abs(h.zz)});
+    if (!(std::abs(det) > static_cast<T>(1e-12F) * scale * scale * scale)) {
         return false;
     }
-    const float inv = 1.0F / det;
+    const T inv = T(1) / det;
     d = {inv * (c00 * f.x + c01 * f.y + c02 * f.z), inv * (c01 * f.x + c11 * f.y + c12 * f.z),
          inv * (c02 * f.x + c12 * f.y + c22 * f.z)};
     return true;
@@ -74,8 +74,15 @@ Model build_model(const Grid& grid, const Fabric& fabric, const std::vector<bool
             const std::uint32_t v1 = v0 + 1;
             const auto v3 = static_cast<std::uint32_t>(v0 + grid.nu);
             const std::uint32_t v2 = v3 + 1;
-            add_triangle(model, grid, fabric, v0, v1, v3);
-            add_triangle(model, grid, fabric, v1, v2, v3);
+            // Diagonals alternate in a checkerboard. With every diagonal one way, grain hinges
+            // couple bending to twist (Spike A2; unit test "do not couple bending to twist").
+            if ((i + j) % 2 == 0) {
+                add_triangle(model, grid, fabric, v0, v1, v3);
+                add_triangle(model, grid, fabric, v1, v2, v3);
+            } else {
+                add_triangle(model, grid, fabric, v0, v1, v2);
+                add_triangle(model, grid, fabric, v0, v2, v3);
+            }
         }
     }
 
@@ -190,28 +197,29 @@ State initial_state(const Model& model) {
     return s;
 }
 
-float hinge_angle(const std::array<Vec3, 4>& p, std::array<Vec3, 4>* gradient) {
-    const Vec3 e = p[3] - p[2];
-    const Vec3 n1 = cross(p[0] - p[2], p[0] - p[3]);
-    const Vec3 n2 = cross(p[1] - p[3], p[1] - p[2]);
-    const float n1sq = dot(n1, n1);
-    const float n2sq = dot(n2, n2);
-    const float elen = length(e);
+template <typename T>
+T hinge_angle(const std::array<V3<T>, 4>& p, std::array<V3<T>, 4>* gradient) {
+    const V3<T> e = p[3] - p[2];
+    const V3<T> n1 = cross(p[0] - p[2], p[0] - p[3]);
+    const V3<T> n2 = cross(p[1] - p[3], p[1] - p[2]);
+    const T n1sq = dot(n1, n1);
+    const T n2sq = dot(n2, n2);
+    const T elen = length(e);
     if (n1sq <= 0 || n2sq <= 0 || elen <= 0) {
         if (gradient != nullptr) {
-            gradient->fill(Vec3{});
+            gradient->fill(V3<T>{});
         }
         return 0;
     }
-    const Vec3 m1 = (1.0F / std::sqrt(n1sq)) * n1;
-    const Vec3 m2 = (1.0F / std::sqrt(n2sq)) * n2;
-    const float sin_theta = dot(cross(m1, m2), (1.0F / elen) * e);
-    const float cos_theta = dot(m1, m2);
-    const float theta = std::atan2(sin_theta, cos_theta);
+    const V3<T> m1 = (T(1) / std::sqrt(n1sq)) * n1;
+    const V3<T> m2 = (T(1) / std::sqrt(n2sq)) * n2;
+    const T sin_theta = dot(cross(m1, m2), (T(1) / elen) * e);
+    const T cos_theta = dot(m1, m2);
+    const T theta = std::atan2(sin_theta, cos_theta);
     if (gradient != nullptr) {
         // Bridson, Marino and Fedkiw (2003), with the sign of this angle convention.
-        const Vec3 g1 = (1.0F / n1sq) * n1;
-        const Vec3 g2 = (1.0F / n2sq) * n2;
+        const V3<T> g1 = (T(1) / n1sq) * n1;
+        const V3<T> g2 = (T(1) / n2sq) * n2;
         (*gradient)[0] = -elen * g1;
         (*gradient)[1] = -elen * g2;
         (*gradient)[2] = -((dot(p[0] - p[3], e) / elen) * g1 + (dot(p[1] - p[3], e) / elen) * g2);
@@ -222,11 +230,11 @@ float hinge_angle(const std::array<Vec3, 4>& p, std::array<Vec3, 4>* gradient) {
 
 namespace {
 
-double triangle_energy(const Triangle& t, const std::vector<Vec3>& x) {
+template <typename T> double triangle_energy(const Triangle& t, const std::vector<V3<T>>& x) {
     const float b0u = -t.b[0] - t.b[2];
     const float b0v = -t.b[1] - t.b[3];
-    const Vec3 fu = b0u * x[t.v[0]] + t.b[0] * x[t.v[1]] + t.b[2] * x[t.v[2]];
-    const Vec3 fv = b0v * x[t.v[0]] + t.b[1] * x[t.v[1]] + t.b[3] * x[t.v[2]];
+    const V3<T> fu = b0u * x[t.v[0]] + t.b[0] * x[t.v[1]] + t.b[2] * x[t.v[2]];
+    const V3<T> fv = b0v * x[t.v[0]] + t.b[1] * x[t.v[1]] + t.b[3] * x[t.v[2]];
     const double euu = 0.5 * (static_cast<double>(dot(fu, fu)) - 1.0);
     const double evv = 0.5 * (static_cast<double>(dot(fv, fv)) - 1.0);
     const double euv = 0.5 * static_cast<double>(dot(fu, fv));
@@ -235,19 +243,19 @@ double triangle_energy(const Triangle& t, const std::vector<Vec3>& x) {
     return 0.5 * kw * euu * euu + 0.5 * kf * evv * evv + 2.0 * t.k[2] * euv * euv;
 }
 
-double hinge_energy(const Hinge& h, const std::vector<Vec3>& x) {
-    const double theta = hinge_angle({x[h.v[0]], x[h.v[1]], x[h.v[2]], x[h.v[3]]}, nullptr);
+template <typename T> double hinge_energy(const Hinge& h, const std::vector<V3<T>>& x) {
+    const double theta = hinge_angle<T>({x[h.v[0]], x[h.v[1]], x[h.v[2]], x[h.v[3]]}, nullptr);
     return 0.5 * h.k * theta * theta;
 }
 
-double contact_energy(float radius, float dist, float stiffness) {
+template <typename T> double contact_energy(float radius, T dist, float stiffness) {
     const double depth = radius - dist;
     return depth > 0 ? 0.5 * stiffness * depth * depth : 0.0;
 }
 
 } // namespace
 
-double elastic_energy(const Model& model, const std::vector<Vec3>& x) {
+template <typename T> double elastic_energy(const Model& model, const std::vector<V3<T>>& x) {
     double energy = 0;
     for (const Triangle& t : model.triangles) {
         energy += triangle_energy(t, x);
@@ -258,7 +266,8 @@ double elastic_energy(const Model& model, const std::vector<Vec3>& x) {
     return energy;
 }
 
-double vertex_energy(const Model& model, const std::vector<Vec3>& x, std::uint32_t vertex) {
+template <typename T>
+double vertex_energy(const Model& model, const std::vector<V3<T>>& x, std::uint32_t vertex) {
     double energy = 0;
     for (std::uint32_t i = model.incidence_offset[vertex]; i < model.incidence_offset[vertex + 1];
          ++i) {
@@ -266,15 +275,16 @@ double vertex_energy(const Model& model, const std::vector<Vec3>& x, std::uint32
         energy += inc.hinge ? hinge_energy(model.hinges[inc.element], x)
                             : triangle_energy(model.triangles[inc.element], x);
     }
-    const Vec3 p = x[vertex];
+    const V3<T> p = x[vertex];
     for (const Sphere& s : model.spheres) {
-        energy += contact_energy(s.radius + model.thickness, length(p - s.centre),
+        energy += contact_energy(s.radius + model.thickness, length(p - convert<T>(s.centre)),
                                  model.contact_stiffness);
     }
     for (const Capsule& c : model.capsules) {
-        const Vec3 ab = c.b - c.a;
-        const float t = std::clamp(dot(p - c.a, ab) / dot(ab, ab), 0.0F, 1.0F);
-        energy += contact_energy(c.radius + model.thickness, length(p - (c.a + t * ab)),
+        const V3<T> a = convert<T>(c.a);
+        const V3<T> ab = convert<T>(c.b) - a;
+        const T t = std::clamp(dot(p - a, ab) / dot(ab, ab), T(0), T(1));
+        energy += contact_energy(c.radius + model.thickness, length(p - (a + t * ab)),
                                  model.contact_stiffness);
     }
     return energy;
@@ -282,80 +292,98 @@ double vertex_energy(const Model& model, const std::vector<Vec3>& x, std::uint32
 
 namespace {
 
-void add_contact(Vec3 x, Vec3 closest, float radius, float stiffness, Vec3& gradient,
-                 Sym3& hessian) {
-    const Vec3 d = x - closest;
-    const float dist = length(d);
-    const float depth = radius - dist;
+template <typename T>
+void add_contact(V3<T> x, V3<T> closest, T radius, T stiffness, V3<T>& gradient,
+                 S3<T>& hessian) {
+    const V3<T> d = x - closest;
+    const T dist = length(d);
+    const T depth = radius - dist;
     if (depth <= 0 || dist <= 0) {
         return;
     }
-    const Vec3 n = (1.0F / dist) * d;
+    const V3<T> n = (T(1) / dist) * d;
     gradient = gradient - (stiffness * depth) * n;
     add_outer(hessian, stiffness, n);
 }
 
 } // namespace
 
-void accumulate_vertex(const Model& model, const std::vector<Vec3>& x, std::uint32_t vertex,
-                       Vec3& gradient, Sym3& hessian) {
+template <typename T>
+void accumulate_vertex(const Model& model, const std::vector<V3<T>>& x, std::uint32_t vertex,
+                       V3<T>& gradient, S3<T>& hessian) {
     for (std::uint32_t i = model.incidence_offset[vertex]; i < model.incidence_offset[vertex + 1];
          ++i) {
         const Incidence& inc = model.incidence[i];
         if (inc.hinge) {
             const Hinge& h = model.hinges[inc.element];
-            const std::array<Vec3, 4> p = {x[h.v[0]], x[h.v[1]], x[h.v[2]], x[h.v[3]]};
-            std::array<Vec3, 4> g;
-            const float theta = hinge_angle(p, &g);
-            const Vec3 gi = g[inc.local];
-            gradient = gradient + (h.k * theta) * gi;
-            add_outer(hessian, h.k, gi);
+            const std::array<V3<T>, 4> p = {x[h.v[0]], x[h.v[1]], x[h.v[2]], x[h.v[3]]};
+            std::array<V3<T>, 4> g;
+            const T theta = hinge_angle(p, &g);
+            const V3<T> gi = g[inc.local];
+            const T k = h.k;
+            gradient = gradient + (k * theta) * gi;
+            add_outer(hessian, k, gi);
             continue;
         }
         const Triangle& t = model.triangles[inc.element];
-        const float b1u = t.b[0];
-        const float b1v = t.b[1];
-        const float b2u = t.b[2];
-        const float b2v = t.b[3];
-        const float b0u = -b1u - b2u;
-        const float b0v = -b1v - b2v;
-        const Vec3 x0 = x[t.v[0]];
-        const Vec3 x1 = x[t.v[1]];
-        const Vec3 x2 = x[t.v[2]];
-        const Vec3 fu = b0u * x0 + b1u * x1 + b2u * x2;
-        const Vec3 fv = b0v * x0 + b1v * x1 + b2v * x2;
-        const float euu = 0.5F * (dot(fu, fu) - 1.0F);
-        const float evv = 0.5F * (dot(fv, fv) - 1.0F);
-        const float euv = 0.5F * dot(fu, fv);
-        const float kw = t.k[0] * (euu < 0 ? t.k[3] : 1.0F);
-        const float kf = t.k[1] * (evv < 0 ? t.k[3] : 1.0F);
-        const float ks = t.k[2];
-        const float bu = inc.local == 0 ? b0u : (inc.local == 1 ? b1u : b2u);
-        const float bv = inc.local == 0 ? b0v : (inc.local == 1 ? b1v : b2v);
-        const Vec3 g_shear = bu * fv + bv * fu;
-        gradient = gradient + (kw * euu * bu) * fu + (kf * evv * bv) * fv + (2.0F * ks * euv) * g_shear;
+        const T b1u = t.b[0];
+        const T b1v = t.b[1];
+        const T b2u = t.b[2];
+        const T b2v = t.b[3];
+        const T b0u = -b1u - b2u;
+        const T b0v = -b1v - b2v;
+        const V3<T> x0 = x[t.v[0]];
+        const V3<T> x1 = x[t.v[1]];
+        const V3<T> x2 = x[t.v[2]];
+        const V3<T> fu = b0u * x0 + b1u * x1 + b2u * x2;
+        const V3<T> fv = b0v * x0 + b1v * x1 + b2v * x2;
+        const T euu = T(0.5) * (dot(fu, fu) - T(1));
+        const T evv = T(0.5) * (dot(fv, fv) - T(1));
+        const T euv = T(0.5) * dot(fu, fv);
+        const T kw = t.k[0] * (euu < 0 ? t.k[3] : 1.0F);
+        const T kf = t.k[1] * (evv < 0 ? t.k[3] : 1.0F);
+        const T ks = t.k[2];
+        const T bu = inc.local == 0 ? b0u : (inc.local == 1 ? b1u : b2u);
+        const T bv = inc.local == 0 ? b0v : (inc.local == 1 ? b1v : b2v);
+        const V3<T> g_shear = bu * fv + bv * fu;
+        gradient = gradient + (kw * euu * bu) * fu + (kf * evv * bv) * fv + (T(2) * ks * euv) * g_shear;
         add_outer(hessian, kw * bu * bu, fu);
         add_outer(hessian, kf * bv * bv, fv);
         add_outer(hessian, ks, g_shear);
         // Geometric stiffness from tension only; it is isotropic, so compressive stress would make
         // the block indefinite.
-        const float geometric = kw * euu * bu * bu + kf * evv * bv * bv + 4.0F * ks * euv * bu * bv;
+        const T geometric = kw * euu * bu * bu + kf * evv * bv * bv + T(4) * ks * euv * bu * bv;
         if (geometric > 0) {
             add_diagonal(hessian, geometric);
         }
     }
 
-    const Vec3 xi = x[vertex];
+    const V3<T> xi = x[vertex];
+    const T radius_pad = model.thickness;
+    const T stiffness = model.contact_stiffness;
     for (const Sphere& s : model.spheres) {
-        add_contact(xi, s.centre, s.radius + model.thickness, model.contact_stiffness, gradient,
+        add_contact(xi, convert<T>(s.centre), T(s.radius) + radius_pad, stiffness, gradient,
                     hessian);
     }
     for (const Capsule& c : model.capsules) {
-        const Vec3 ab = c.b - c.a;
-        const float t = std::clamp(dot(xi - c.a, ab) / dot(ab, ab), 0.0F, 1.0F);
-        add_contact(xi, c.a + t * ab, c.radius + model.thickness, model.contact_stiffness, gradient,
-                    hessian);
+        const V3<T> a = convert<T>(c.a);
+        const V3<T> ab = convert<T>(c.b) - a;
+        const T t = std::clamp(dot(xi - a, ab) / dot(ab, ab), T(0), T(1));
+        add_contact(xi, a + t * ab, T(c.radius) + radius_pad, stiffness, gradient, hessian);
     }
 }
+
+template bool solve<float>(const S3<float>&, V3<float>, V3<float>&);
+template bool solve<double>(const S3<double>&, V3<double>, V3<double>&);
+template float hinge_angle<float>(const std::array<V3<float>, 4>&, std::array<V3<float>, 4>*);
+template double hinge_angle<double>(const std::array<V3<double>, 4>&, std::array<V3<double>, 4>*);
+template double elastic_energy<float>(const Model&, const std::vector<V3<float>>&);
+template double elastic_energy<double>(const Model&, const std::vector<V3<double>>&);
+template double vertex_energy<float>(const Model&, const std::vector<V3<float>>&, std::uint32_t);
+template double vertex_energy<double>(const Model&, const std::vector<V3<double>>&, std::uint32_t);
+template void accumulate_vertex<float>(const Model&, const std::vector<V3<float>>&, std::uint32_t,
+                                       V3<float>&, S3<float>&);
+template void accumulate_vertex<double>(const Model&, const std::vector<V3<double>>&,
+                                        std::uint32_t, V3<double>&, S3<double>&);
 
 } // namespace spike

@@ -6,10 +6,9 @@ session end. Milestone scope and acceptance live in `PRD.md` §7; this list trac
 ## Backlog
 
 M0 (foundations and risk spikes):
-- [ ] **D5 decision (product owner)** from Spike A (`docs/spikes/spike-a-gpu-solver.md`): neither
-      VBD nor XPBD passes the pre-registered accuracy check; options 1 to 4 in the report
-- [ ] Spike A follow-up if option 1 is chosen: convergence acceleration (Chebyshev or a coarse
-      correction) for VBD, then re-run the same checks
+- [ ] **D5 decision (product owner)** from Spike A2 (`docs/spikes/spike-a2-acceleration.md`):
+      VBD with Chebyshev acceleration is accurate and stable at 10 x 20 but about 4x over the
+      speed budget (dispatch-bound); options 1 to 4 in the report
 - [ ] Spike A timings on T1 (RTX 3070 Ti) and on a Mac (Metal); CI shows only that Metal runs
 - [ ] Check the app interactively on the development laptop: cold start (NFR-PERF-06),
       keyboard-only pass, 200% scale, high-contrast theme (the CTest app tests pass here)
@@ -20,7 +19,13 @@ M0 (foundations and risk spikes):
 M2 (from the spikes):
 - [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
       Newton for contact only, or a later Newton/XPBD (`docs/spikes/spike-b-oracle.md`)
-- [ ] General per-hinge bending mapping for mesher output, checked against plate energy
+- [ ] General per-hinge bending mapping for mesher output, checked against plate energy with
+      twist free (no bending-twist coupling) and under grid refinement (Spike A2: the
+      checkerboard grid's error grows from -2.2% to -6.9% as the cell halves)
+- [ ] Virtual cantilever (FR-FAB-05, NFR-QUAL-01): the clamp hinge carries half a cell, or
+      the error is about 2 x particle distance / overhang (Spike A2)
+- [ ] Simulate in a garment-local frame or with float-pair positions: float32 1 m from the
+      origin moves the 2.5 mm cantilever from -1.8% to -7.8% (Spike A2)
 - [ ] Stretch defaults per fabric class from the hang test (5000 N/m is provisional)
 - [ ] Delete `tools/spike_a/` when `ISolver` lands (TECHNICAL_DEBT TD-001)
 
@@ -39,9 +44,12 @@ Later:
 ## In Progress
 
 ## Ready for Review
-- [ ] Spike A branch `m0/spike-a-gpu-solver` (PR to follow)
+- [ ] Spike A2 branch `m0/spike-a2-acceleration` (PR to follow)
 
 ## Done (recent, rolling)
+- [x] 2026-12-07: Spike A2 measured: Chebyshev acceleration, three scene faults fixed, float vs
+      double, static equilibrium; D5 back with the owner
+- [x] 2026-12-07: PR #7 merged (Spike A)
 - [x] 2026-12-07: Spike A measured; report written; D5 decision handed to the owner
 - [x] 2026-12-07: VS 2026 Build Tools installed on the development laptop; full CTest suite
       passes here (app smoke test and screenshots included)

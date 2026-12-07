@@ -1,5 +1,12 @@
 # Spike A: GPU cloth solver (M0)
 
+> **Superseded in part by Spike A2** (`spike-a2-acceleration.md`):
+> - The cantilever numbers below come from a scene with two faults: one-way diagonals that
+>   couple bending to twist, and a full-cell clamp hinge.
+> - The "−2.4% at 5 × 100" check was measured mid-creep.
+>
+> The timings and the stability results for the old mesh still stand.
+
 **Question.** Does Vertex Block Descent (PRD D5) in WGSL compute on Dawn meet NFR-PERF-01 at
 30k vertices with body collision and at least 2× headroom, and is it accurate enough to build
 on? If not, does XPBD (the D5 fallback) do better?

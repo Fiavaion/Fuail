@@ -1,24 +1,28 @@
 // Spike A: Vertex Block Descent on the CPU, single-threaded, in colour order. The GPU solver
-// reproduces this sequence exactly (vertices of one colour never share an element).
+// reproduces the float version exactly (vertices of one colour never share an element). The
+// double version (Spike A2) shows what float32 positions cost.
 #pragma once
 
 #include "cloth.hpp"
 
 namespace spike {
 
-class CpuVbd {
+template <typename T> class CpuVbdT {
 public:
-    explicit CpuVbd(const Model& model) : model_(model), state_(initial_state(model)) {}
+    explicit CpuVbdT(const Model& model);
 
     void step(const StepSettings& settings);
-    [[nodiscard]] const State& state() const { return state_; }
-    State& state() { return state_; }
+    [[nodiscard]] const StateT<T>& state() const { return state_; }
+    StateT<T>& state() { return state_; }
 
 private:
     const Model& model_;
-    State state_;
-    std::vector<Vec3> prev_, target_;
+    StateT<T> state_;
+    std::vector<V3<T>> prev_, target_;
+    std::vector<V3<T>> km1_, km2_; // Chebyshev: x of the last two iterations
 };
+using CpuVbd = CpuVbdT<float>;
+using CpuVbd64 = CpuVbdT<double>;
 
 // Diagnostics shared by both solvers.
 float max_speed(const Model& model, const std::vector<Vec3>& v);

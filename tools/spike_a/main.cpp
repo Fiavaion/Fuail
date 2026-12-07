@@ -1,6 +1,8 @@
 // Spike A driver. Commands:
-//   cantilever [--solver cpu|gpu] [--cell m] [--substeps S] [--iterations N] [--init mode] [--max-time s]
-//   sweep      [--solver cpu|gpu] [--cell m] [--init mode]   cantilever over S x N
+//   cantilever [--solver cpu|cpu64|gpu] [--cell m] [--substeps S] [--iterations N] [--init mode]
+//              [--rho r] [--max-time s] [--offset m]
+//   sweep      [--solver cpu|gpu] [--cell m] [--init mode] [--rhos r1,r2]   cantilever over S x N
+//   static     [--cell m]   cantilever equilibrium by L-BFGS in double precision
 //   drape      [--solver cpu|gpu] [--n verts-per-side] [--substeps S] [--iterations N] [--frames F]
 //   bench      [--method vbd|xpbd] [--substeps S] [--iterations N] [--sizes 100,173,316]
 //              [--warmup 30] [--timed 60]   GPU ms per frame
@@ -55,6 +57,7 @@ StepSettings settings_from(const Args& args) {
              : init == "previous" ? spike::Init::previous
                                   : spike::Init::adaptive;
     s.line_search = args.get("line-search", "no") == "yes";
+    s.chebyshev_rho = static_cast<float>(args.number("rho", 0));
     return s;
 }
 
@@ -73,6 +76,8 @@ public:
             }
         } else if (solver == "gpu") {
             gpu_vbd_ = std::make_unique<GpuVbd>(*gpu, scene.model);
+        } else if (solver == "cpu64") {
+            cpu_vbd64_ = std::make_unique<spike::CpuVbd64>(scene.model);
         } else {
             cpu_vbd_ = std::make_unique<CpuVbd>(scene.model);
         }
@@ -80,6 +85,8 @@ public:
     void step(const StepSettings& s) {
         if (cpu_vbd_) {
             cpu_vbd_->step(s);
+        } else if (cpu_vbd64_) {
+            cpu_vbd64_->step(s);
         } else if (cpu_xpbd_) {
             cpu_xpbd_->step(s);
         } else if (gpu_vbd_) {
@@ -93,6 +100,18 @@ public:
             out = cpu_vbd_->state();
             return true;
         }
+        if (cpu_vbd64_) { // diagnostics run in float
+            const auto& s = cpu_vbd64_->state();
+            out.x.resize(s.x.size());
+            out.v.resize(s.v.size());
+            out.a_prev.resize(s.a_prev.size());
+            for (std::size_t i = 0; i < s.x.size(); ++i) {
+                out.x[i] = spike::convert<float>(s.x[i]);
+                out.v[i] = spike::convert<float>(s.v[i]);
+                out.a_prev[i] = spike::convert<float>(s.a_prev[i]);
+            }
+            return true;
+        }
         if (cpu_xpbd_) {
             out = cpu_xpbd_->state();
             return true;
@@ -103,6 +122,7 @@ public:
 private:
     spike::XpbdModel xpbd_model_;
     std::unique_ptr<CpuVbd> cpu_vbd_;
+    std::unique_ptr<spike::CpuVbd64> cpu_vbd64_;
     std::unique_ptr<spike::CpuXpbd> cpu_xpbd_;
     std::unique_ptr<GpuVbd> gpu_vbd_;
     std::unique_ptr<spike::GpuXpbd> gpu_xpbd_;
@@ -128,13 +148,45 @@ int init_gpu(fuail::render::Gpu& gpu) {
 struct CantileverResult {
     bool settled = false;
     bool finite = true;
-    double time = 0, drop = 0, c_eff = 0, error_pct = 0, wall = 0;
+    bool creeping = false; // Spike A2: tip drop moved 1% or more in the 5 s after settling
+    double time = 0, drop = 0, settle_drop = 0, c_eff = 0, error_pct = 0, wall = 0;
 };
+
+double tip_drop(const Scene& scene, const State& state) {
+    double drop = 0;
+    for (const std::uint32_t i : scene.tip) {
+        drop -= state.x[i].z - scene.model.rest_positions[i].z;
+    }
+    return drop / static_cast<double>(scene.tip.size());
+}
+
+// --offset m moves the cantilever away from the origin, which coarsens float32 spacing (Spike
+// A2's precision check).
+Scene offset_cantilever(float cell, float offset) {
+    Scene scene = spike::cantilever(cell, g_stretch_scale);
+    for (spike::Vec3& p : scene.model.rest_positions) {
+        p = p + spike::Vec3{offset, offset, offset};
+    }
+    return scene;
+}
+float g_offset = 0;
+
+const char* init_name(spike::Init init) {
+    switch (init) {
+    case spike::Init::inertia:
+        return "inertia";
+    case spike::Init::previous:
+        return "previous";
+    case spike::Init::adaptive:
+        return "adaptive";
+    }
+    return "?";
+}
 
 CantileverResult run_cantilever(float cell, const StepSettings& s, const std::string& solver,
                                 const std::string& method,
                                 fuail::render::Gpu* gpu, double max_time) {
-    const Scene scene = spike::cantilever(cell, g_stretch_scale);
+    const Scene scene = offset_cantilever(cell, g_offset);
     Runner runner(scene, solver, method, gpu);
     CantileverResult r;
     int quiet = 0;
@@ -166,7 +218,7 @@ CantileverResult run_cantilever(float cell, const StepSettings& s, const std::st
             }
             for (const spike::Hinge& h : scene.model.hinges) {
                 max_theta = std::max(
-                    max_theta, std::abs(spike::hinge_angle({state.x[h.v[0]], state.x[h.v[1]],
+                    max_theta, std::abs(spike::hinge_angle<float>({state.x[h.v[0]], state.x[h.v[1]],
                                                             state.x[h.v[2]], state.x[h.v[3]]},
                                                            nullptr)));
             }
@@ -187,11 +239,25 @@ CantileverResult run_cantilever(float cell, const StepSettings& s, const std::st
             break;
         }
     }
-    r.wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    for (const std::uint32_t i : scene.tip) {
-        r.drop -= state.x[i].z;
+    r.drop = tip_drop(scene, state);
+    r.settle_drop = r.drop;
+    if (r.settled) {
+        // Spike A2 creep check: 5 s more; the drop must move by less than 1% of itself.
+        const int extra = static_cast<int>(5.0 / s.frame_dt);
+        for (int frame = 1; frame <= extra && r.finite; ++frame) {
+            runner.step(s);
+            if (!runner.read(state, error)) {
+                std::fprintf(stderr, "FAIL: %s\n", error.c_str());
+                r.finite = false;
+                return r;
+            }
+            r.finite = spike::all_finite(state.x);
+        }
+        r.time += extra * s.frame_dt;
+        r.drop = tip_drop(scene, state);
+        r.creeping = !r.finite || std::abs(r.drop - r.settle_drop) >= 0.01 * r.settle_drop;
     }
-    r.drop /= static_cast<double>(scene.tip.size());
+    r.wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const spike::Fabric fabric;
     const double c = spike::bending_length(fabric.bending_warp, fabric.density);
     if (r.finite && r.drop > 0) {
@@ -206,10 +272,14 @@ void print_cantilever(float cell, const StepSettings& s, const CantileverResult&
     const Scene scene = spike::cantilever(cell, g_stretch_scale);
     const double c = spike::bending_length(fabric.bending_warp, fabric.density);
     const double ref = spike::elastica_drop(scene.overhang / c) * scene.overhang;
-    std::printf("cantilever cell=%.2fmm S=%d N=%d settled=%s t=%.2fs drop=%.2fmm ref=%.2fmm "
-                "c_eff=%.2fmm c=%.2fmm error=%+.1f%% wall=%.1fs\n",
-                cell * 1e3, s.substeps, s.iterations, r.settled ? "yes" : (r.finite ? "no" : "NaN"),
-                r.time, r.drop * 1e3, ref * 1e3, r.c_eff * 1e3, c * 1e3, r.error_pct, r.wall);
+    const bool pass = r.settled && !r.creeping && std::abs(r.error_pct) <= 10.0;
+    std::printf("cantilever cell=%.2fmm S=%d N=%d init=%s rho=%g settled=%s creeping=%s t=%.2fs "
+                "settle_drop=%.2fmm drop=%.2fmm ref=%.2fmm c_eff=%.2fmm c=%.2fmm error=%+.1f%% "
+                "pass=%s wall=%.1fs\n",
+                cell * 1e3, s.substeps, s.iterations, init_name(s.init), s.chebyshev_rho,
+                r.settled ? "yes" : (r.finite ? "no" : "NaN"), r.creeping ? "yes" : "no", r.time,
+                r.settle_drop * 1e3, r.drop * 1e3, ref * 1e3, r.c_eff * 1e3, c * 1e3, r.error_pct,
+                pass ? "yes" : "no", r.wall);
 }
 
 int command_cantilever(const Args& args, fuail::render::Gpu* gpu) {
@@ -222,17 +292,181 @@ int command_cantilever(const Args& args, fuail::render::Gpu* gpu) {
     return r.finite ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+// Spike A2: the cantilever's static equilibrium by L-BFGS on the total potential in double
+// precision, independent of VBD. The reference for how far a VBD run is from the model's own
+// answer.
+// LESSON-TEST-003: separate solver, discretisation and scene error before blaming the solver.
+int command_static(const Args& args) {
+    using spike::Vec3d;
+    const auto cell = static_cast<float>(args.number("cell", 0.0025));
+    const Scene scene = offset_cantilever(cell, 0);
+    const spike::Model& model = scene.model;
+    const std::size_t n = model.vertex_count();
+    const double g = model.gravity;
+    std::vector<Vec3d> x(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        x[i] = spike::convert<double>(model.rest_positions[i]);
+    }
+    auto energy = [&](const std::vector<Vec3d>& p) {
+        double e = spike::elastic_energy(model, p);
+        for (std::size_t i = 0; i < n; ++i) {
+            e += model.mass[i] * g * p[i].z;
+        }
+        return e;
+    };
+    auto gradient = [&](const std::vector<Vec3d>& p, std::vector<double>& out) {
+        out.assign(3 * n, 0.0);
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (model.mass[i] == 0) {
+                continue;
+            }
+            Vec3d grad{0, 0, model.mass[i] * g};
+            spike::S3<double> unused;
+            spike::accumulate_vertex(model, p, i, grad, unused);
+            out[3 * i] = grad.x;
+            out[3 * i + 1] = grad.y;
+            out[3 * i + 2] = grad.z;
+        }
+    };
+    auto moved = [&](const std::vector<Vec3d>& p, const std::vector<double>& d, double t) {
+        std::vector<Vec3d> q = p;
+        for (std::size_t i = 0; i < n; ++i) {
+            q[i] = q[i] + t * Vec3d{d[3 * i], d[3 * i + 1], d[3 * i + 2]};
+        }
+        return q;
+    };
+    auto dotv = [](const std::vector<double>& a, const std::vector<double>& b) {
+        double s = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            s += a[i] * b[i];
+        }
+        return s;
+    };
+    // Residual measure: largest net force on a free vertex over that vertex's weight.
+    auto residual = [&](const std::vector<double>& gr) {
+        double worst = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (model.mass[i] > 0) {
+                const double f = std::sqrt(gr[3 * i] * gr[3 * i] + gr[3 * i + 1] * gr[3 * i + 1] +
+                                           gr[3 * i + 2] * gr[3 * i + 2]);
+                worst = std::max(worst, f / (model.mass[i] * g));
+            }
+        }
+        return worst;
+    };
+    const int history = 30;
+    std::vector<std::vector<double>> s_hist, y_hist;
+    std::vector<double> grad;
+    gradient(x, grad);
+    double e = energy(x);
+    const int max_iterations = static_cast<int>(args.number("max-iterations", 200000));
+    const double tolerance = args.number("tolerance", 1e-6);
+    int it = 0;
+    for (; it < max_iterations && residual(grad) > tolerance; ++it) {
+        // Two-loop recursion.
+        std::vector<double> q = grad;
+        std::vector<double> alpha(s_hist.size());
+        for (int k = static_cast<int>(s_hist.size()) - 1; k >= 0; --k) {
+            alpha[k] = dotv(s_hist[k], q) / dotv(y_hist[k], s_hist[k]);
+            for (std::size_t j = 0; j < q.size(); ++j) {
+                q[j] -= alpha[k] * y_hist[k][j];
+            }
+        }
+        const double gamma = s_hist.empty() ? 1e-3 / std::sqrt(dotv(grad, grad))
+                                            : dotv(s_hist.back(), y_hist.back()) /
+                                                  dotv(y_hist.back(), y_hist.back());
+        for (double& v : q) {
+            v *= gamma;
+        }
+        for (std::size_t k = 0; k < s_hist.size(); ++k) {
+            const double beta = dotv(y_hist[k], q) / dotv(y_hist[k], s_hist[k]);
+            for (std::size_t j = 0; j < q.size(); ++j) {
+                q[j] += (alpha[k] - beta) * s_hist[k][j];
+            }
+        }
+        for (double& v : q) {
+            v = -v;
+        }
+        double slope = dotv(grad, q);
+        if (slope >= 0) { // not a descent direction: restart from steepest descent
+            s_hist.clear();
+            y_hist.clear();
+            q = grad;
+            const double scale = -1e-3 / std::sqrt(dotv(grad, grad));
+            for (double& v : q) {
+                v *= scale;
+            }
+            slope = dotv(grad, q);
+        }
+        double t = 1;
+        std::vector<Vec3d> next;
+        double e_next = 0;
+        for (int tries = 0; tries < 60; ++tries, t *= 0.5) {
+            next = moved(x, q, t);
+            e_next = energy(next);
+            if (e_next <= e + 1e-4 * t * slope) {
+                break;
+            }
+        }
+        if (!(e_next < e)) {
+            break; // no progress possible at double precision
+        }
+        std::vector<double> grad_next;
+        gradient(next, grad_next);
+        std::vector<double> s(3 * n), y(3 * n);
+        for (std::size_t j = 0; j < 3 * n; ++j) {
+            s[j] = t * q[j];
+            y[j] = grad_next[j] - grad[j];
+        }
+        if (dotv(s, y) > 0) {
+            s_hist.push_back(std::move(s));
+            y_hist.push_back(std::move(y));
+            if (static_cast<int>(s_hist.size()) > history) {
+                s_hist.erase(s_hist.begin());
+                y_hist.erase(y_hist.begin());
+            }
+        }
+        x = std::move(next);
+        e = e_next;
+        grad = std::move(grad_next);
+    }
+    double drop = 0;
+    for (const std::uint32_t i : scene.tip) {
+        drop -= x[i].z;
+    }
+    drop /= static_cast<double>(scene.tip.size());
+    const spike::Fabric fabric;
+    const double c = spike::bending_length(fabric.bending_warp, fabric.density);
+    const double c_eff = spike::elastica_bending_length(scene.overhang, drop);
+    std::printf("static cell=%.2fmm iterations=%d residual=%.2e energy=%.9e drop=%.3fmm "
+                "c_eff=%.2fmm error=%+.1f%%\n",
+                cell * 1e3, it, residual(grad), e, drop * 1e3, c_eff * 1e3,
+                100.0 * (c_eff / c - 1.0));
+    return EXIT_SUCCESS;
+}
+
 int command_sweep(const Args& args, fuail::render::Gpu* gpu) {
     const auto cell = static_cast<float>(args.number("cell", 0.0025));
     StepSettings s = settings_from(args);
-    for (const int substeps : {1, 2, 5, 10}) {
-        for (const int iterations : {5, 10, 20}) {
-            s.substeps = substeps;
-            s.iterations = iterations;
-            const CantileverResult r = run_cantilever(cell, s, args.get("solver", "cpu"), args.get("method", "vbd"), gpu,
-                                                      args.number("max-time", 60));
-            print_cantilever(cell, s, r);
-            std::fflush(stdout);
+    // --rhos 0.9,0.95: Chebyshev values to cross with S x N (default: --rho alone).
+    std::vector<float> rhos;
+    std::stringstream list(args.get("rhos", std::to_string(s.chebyshev_rho)));
+    std::string item;
+    while (std::getline(list, item, ',')) {
+        rhos.push_back(std::stof(item));
+    }
+    for (const float rho : rhos) {
+        for (const int substeps : {1, 2, 5, 10}) {
+            for (const int iterations : {5, 10, 20}) {
+                s.substeps = substeps;
+                s.iterations = iterations;
+                s.chebyshev_rho = rho;
+                const CantileverResult r =
+                    run_cantilever(cell, s, args.get("solver", "cpu"), args.get("method", "vbd"),
+                                   gpu, args.number("max-time", 60));
+                print_cantilever(cell, s, r);
+                std::fflush(stdout);
+            }
         }
     }
     return EXIT_SUCCESS;
@@ -309,10 +543,12 @@ int command_bench(const Args& args, fuail::render::Gpu& gpu) {
         }
         const int timed = static_cast<int>(args.number("timed", 60));
         double worst = 0;
+        double encode = 0; // CPU time to encode and submit, which a real app overlaps with the GPU
         const auto start = std::chrono::steady_clock::now();
         for (int frame = 0; frame < timed; ++frame) {
             const auto t0 = std::chrono::steady_clock::now();
             solver.step(s);
+            encode += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (!solver.finish(error)) {
                 std::fprintf(stderr, "FAIL: %s\n", error.c_str());
                 return EXIT_FAILURE;
@@ -322,10 +558,11 @@ int command_bench(const Args& args, fuail::render::Gpu& gpu) {
         }
         const double mean =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() / timed;
-        std::printf("bench %s vertices=%zu colors=%zu S=%d N=%d dispatches=%zu "
-                    "mean=%.2fms worst=%.2fms\n",
+        std::printf("bench %s vertices=%zu colors=%zu S=%d N=%d rho=%g dispatches=%zu "
+                    "mean=%.2fms worst=%.2fms encode=%.2fms\n",
                     method.c_str(), scene.model.vertex_count(), solver.colors(), s.substeps,
-                    s.iterations, solver.dispatches_per_frame(s), mean * 1e3, worst * 1e3);
+                    s.iterations, s.chebyshev_rho, solver.dispatches_per_frame(s), mean * 1e3,
+                    worst * 1e3, encode / timed * 1e3);
         std::fflush(stdout);
     }
     return EXIT_SUCCESS;
@@ -410,6 +647,7 @@ int main(int argc, char** argv) {
 
     g_trace = args.get("trace", "no") == "yes";
     g_stretch_scale = static_cast<float>(args.number("stretch-scale", 1.0));
+    g_offset = static_cast<float>(args.number("offset", 0.0));
     const bool needs_gpu = args.command == "bench" || args.command == "parity" ||
                            args.get("solver", "cpu") == "gpu";
     fuail::render::Gpu gpu;
@@ -420,6 +658,9 @@ int main(int argc, char** argv) {
     }
     if (args.command == "cantilever") {
         return command_cantilever(args, &gpu);
+    }
+    if (args.command == "static") {
+        return command_static(args);
     }
     if (args.command == "sweep") {
         return command_sweep(args, &gpu);
