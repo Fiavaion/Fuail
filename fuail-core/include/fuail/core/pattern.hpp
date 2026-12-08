@@ -3,10 +3,12 @@
 // one 2D layout space with y up (D10).
 #pragma once
 
+#include <fuail/core/fabric.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/uuid.hpp>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -161,9 +163,58 @@ struct Background {
     friend bool operator==(const Background&, const Background&) = default;
 };
 
+// A place on a piece's outline, on a hole, or on an internal path: the UUID of the node that starts
+// the segment, and an arc-length fraction along that segment (ADR 0002).
+struct EdgePoint {
+    Uuid edge;
+    double fraction = 0.0;
+
+    friend bool operator==(const EdgePoint&, const EdgePoint&) = default;
+};
+
+// One stretch of a piece's outline, of a hole, or of one internal path, sewn as part of a seam
+// (FR-SEW-01, FR-SEW-02; ADR 0003). It covers the loop or path from `from` to `to` in the loop's
+// own direction: on a closed loop it may run past node 0, and a `to` at the same place as `from`
+// covers the whole loop. `from.fraction` is in [0, 1) and `to.fraction` in (0, 1]. Dart legs inside
+// the stretch are not sewn (the dart is closed first); a run never ends on a dart leg or touches
+// the fold edge. `reversed` sews the stretch from `to` back to `from`.
+struct SeamRun {
+    Uuid piece;
+    EdgePoint from;
+    EdgePoint to;
+    bool reversed = false;
+
+    friend bool operator==(const SeamRun&, const SeamRun&) = default;
+};
+
+// A seam (FR-SEW-01 to 03): side `a` sewn to side `b`. Each side is one or more runs, sewn one
+// after the other; the sides are matched by arc length, so unequal lengths gather or ease. No two
+// runs of one seam overlap.
+struct Seam {
+    Uuid id;
+    std::vector<SeamRun> a;
+    std::vector<SeamRun> b;
+
+    friend bool operator==(const Seam&, const Seam&) = default;
+};
+
+// A fabric of the project (FR-FAB-02): the content of a .fufab file and the UUID that assignments
+// name. Projects carry copies, so they open the same on any machine.
+struct ProjectFabric {
+    Uuid id;
+    fabric::Fabric fabric;
+
+    friend bool operator==(const ProjectFabric&, const ProjectFabric&) = default;
+};
+
 struct Project {
     std::vector<Piece> pieces;
     std::vector<Background> backgrounds;
+    std::vector<Seam> seams;
+    std::vector<ProjectFabric> fabrics;
+    // Piece UUID to fabric UUID (FR-FAB-02). A piece without an entry is cut from the default
+    // fabric, the calico preset (ADR 0003).
+    std::map<Uuid, Uuid> assignments;
 
     friend bool operator==(const Project&, const Project&) = default;
 };
@@ -173,9 +224,9 @@ struct Project {
 [[nodiscard]] Piece* find_piece(Project& project, const Uuid& id);
 [[nodiscard]] const Piece* find_piece(const Project& project, const Uuid& id);
 
-// Checks every rule of ADR 0002 and docs/formats/project.md: finite numbers, unique UUIDs,
-// valid references, winding, non-degenerate outlines, names and image paths in valid UTF-8.
-// Returns the first problem found.
+// Checks every rule of ADRs 0002 and 0003 and docs/formats/project.md: finite numbers, unique
+// UUIDs, valid references, winding, non-degenerate outlines, names and image paths in valid UTF-8,
+// seam runs, fabric values and assignments. Returns the first problem found.
 [[nodiscard]] std::optional<Message> validate(const Project& project);
 
 // True when 	ext is well-formed UTF-8 (no overlong forms, surrogates or code points past

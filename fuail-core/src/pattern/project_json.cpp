@@ -1,3 +1,5 @@
+#include "../fabric/fabric_json.hpp"
+
 #include <fuail/core/project_json.hpp>
 
 #include <nlohmann/json.hpp>
@@ -5,8 +7,11 @@
 #include <algorithm>
 #include <array>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fuail::pattern {
 
@@ -131,6 +136,30 @@ json background_json(const Background& b) {
             {"opacity", b.opacity},
             {"locked", b.locked},
             {"visible", b.visible}};
+}
+
+json edge_point_json(const EdgePoint& p) {
+    return {{"edge", p.edge.to_string()}, {"fraction", p.fraction}};
+}
+
+json seam_json(const Seam& seam) {
+    const auto runs = [](const std::vector<SeamRun>& list) {
+        json out = json::array();
+        for (const SeamRun& r : list) {
+            out.push_back({{"piece", r.piece.to_string()},
+                           {"from", edge_point_json(r.from)},
+                           {"to", edge_point_json(r.to)},
+                           {"reversed", r.reversed}});
+        }
+        return out;
+    };
+    return {{"id", seam.id.to_string()}, {"a", runs(seam.a)}, {"b", runs(seam.b)}};
+}
+
+json fabric_entry_json(const ProjectFabric& f) {
+    json j = fabric::detail::to_json(f.fabric);
+    j["id"] = f.id.to_string();
+    return j;
 }
 
 // --- reading --------------------------------------------------------------------------------
@@ -378,6 +407,71 @@ public:
         b.visible = boolean(j["visible"], path + ".visible");
         return b;
     }
+
+    EdgePoint edge_point(const json& j, const std::string& path) {
+        EdgePoint p;
+        if (keys(j, path, {"edge", "fraction"})) {
+            p.edge = uuid(j["edge"], path + ".edge");
+            p.fraction = number(j["fraction"], path + ".fraction");
+        }
+        return p;
+    }
+
+    Seam seam(const json& j, const std::string& path) {
+        Seam s;
+        if (!keys(j, path, {"id", "a", "b"})) {
+            return s;
+        }
+        s.id = uuid(j["id"], path + ".id");
+        for (const auto& [name, side] : {std::pair{"a", &s.a}, std::pair{"b", &s.b}}) {
+            each(j[name], std::string(path).append(".").append(name),
+                 [&](const json& r, const std::string& at) {
+                     if (keys(r, at, {"piece", "from", "to", "reversed"})) {
+                         side->push_back({uuid(r["piece"], at + ".piece"),
+                                          edge_point(r["from"], at + ".from"),
+                                          edge_point(r["to"], at + ".to"),
+                                          boolean(r["reversed"], at + ".reversed")});
+                     }
+                 });
+        }
+        return s;
+    }
+
+    ProjectFabric fabric_entry(const json& j, const std::string& path) {
+        ProjectFabric f;
+        if (!j.is_object() || !j.contains("id")) {
+            fail(j.is_object() ? "project.error.missing" : "project.error.wrong_type",
+                 j.is_object() ? path + ".id" : path);
+            return f;
+        }
+        f.id = uuid(j["id"], path + ".id");
+        if (ok()) {
+            std::optional<fabric::Fabric> read =
+                fabric::detail::from_json(j, "project", path, {"id"}, error);
+            if (read) {
+                f.fabric = std::move(*read);
+            }
+        }
+        return f;
+    }
+
+    std::map<Uuid, Uuid> assignments(const json& j, const std::string& path) {
+        std::map<Uuid, Uuid> out;
+        if (!j.is_object()) {
+            fail("project.error.wrong_type", path);
+            return out;
+        }
+        for (const auto& [piece, fabric] : j.items()) {
+            const std::string at = std::string(path).append(".").append(piece);
+            const std::optional<Uuid> id = Uuid::parse(piece);
+            if (!id) {
+                fail("project.error.bad_value", at);
+                return out;
+            }
+            out[*id] = uuid(fabric, at);
+        }
+        return out;
+    }
 };
 
 } // namespace
@@ -391,10 +485,25 @@ std::string to_json(const Project& project) {
     for (const Background& b : project.backgrounds) {
         backgrounds.push_back(background_json(b));
     }
+    json seams = json::array();
+    for (const Seam& seam : project.seams) {
+        seams.push_back(seam_json(seam));
+    }
+    json fabrics = json::array();
+    for (const ProjectFabric& f : project.fabrics) {
+        fabrics.push_back(fabric_entry_json(f));
+    }
+    json assignments = json::object();
+    for (const auto& [piece, fabric] : project.assignments) {
+        assignments[piece.to_string()] = fabric.to_string();
+    }
     const json root{{"schema", project_schema},
                     {"units", "mm"},
                     {"pieces", std::move(pieces)},
-                    {"backgrounds", std::move(backgrounds)}};
+                    {"backgrounds", std::move(backgrounds)},
+                    {"seams", std::move(seams)},
+                    {"fabrics", std::move(fabrics)},
+                    {"assignments", std::move(assignments)}};
     return root.dump(2) + "\n";
 }
 
@@ -406,12 +515,22 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
     }
     Reader read;
     Project project;
-    if (read.keys(root, "project", {"schema", "units", "pieces", "backgrounds"})) {
-        const int schema = read.integer(root["schema"], "schema");
-        if (read.ok() && schema != project_schema) {
-            error = Message{"project.error.schema", {{"version", std::to_string(schema)}}};
+    // A newer file is reported as such before its unknown keys are.
+    if (root.is_object() && root.contains("schema") && root["schema"].is_number_integer()) {
+        const json& version = root["schema"];
+        if (version != 1 && version != project_schema) {
+            error = Message{"project.error.schema", {{"version", version.dump()}}};
             return std::nullopt;
         }
+    }
+    // Schema 1 (M1) had no seams, fabrics or assignments: it reads as a project with none.
+    const bool current =
+        root.is_object() && root.contains("schema") && root["schema"] == project_schema;
+    const std::initializer_list<const char*> v1{"schema", "units", "pieces", "backgrounds"};
+    const std::initializer_list<const char*> v2{"schema", "units",   "pieces",     "backgrounds",
+                                                "seams",  "fabrics", "assignments"};
+    if (read.keys(root, "project", current ? v2 : v1)) {
+        read.integer(root["schema"], "schema");
         if (read.text(root["units"], "units") != "mm") {
             read.fail("project.error.bad_value", "units");
         }
@@ -421,6 +540,15 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
         read.each(root["backgrounds"], "backgrounds", [&](const json& b, const std::string& at) {
             project.backgrounds.push_back(read.background(b, at));
         });
+        if (current) {
+            read.each(root["seams"], "seams", [&](const json& j, const std::string& at) {
+                project.seams.push_back(read.seam(j, at));
+            });
+            read.each(root["fabrics"], "fabrics", [&](const json& j, const std::string& at) {
+                project.fabrics.push_back(read.fabric_entry(j, at));
+            });
+            project.assignments = read.assignments(root["assignments"], "assignments");
+        }
     }
     if (!read.ok()) {
         error = read.error;

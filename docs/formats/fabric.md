@@ -1,0 +1,71 @@
+# Fabric file (`.fufab`), schema 1
+
+One fabric's physical parameters (PRD D6, D7, §4.5; FR-FAB-03, FR-FAB-06; ADR 0003). Read and
+written by `fuail::fabric::to_fufab` and `from_fufab`
+(`fuail-core/include/fuail/core/fabric.hpp`). A project holds copies of its fabrics in the same
+form (see [project.md](project.md)).
+
+## Conventions
+
+As `project.json`:
+- UTF-8 JSON with sorted keys, two-space indent, shortest exact numbers and a final newline, so
+  an unchanged fabric saves to the same bytes.
+- Readers reject unknown keys, missing keys, wrong types, numbers that are not finite and values
+  out of range, and never load part of a file.
+
+Values are in the units students measure (D7). Keys name their unit; the solver converts to SI
+(D10).
+
+## Top level
+
+| Key | Type | Notes |
+|---|---|---|
+| `schema` | integer | `1` |
+| `name` | string | non-empty |
+| `provenance` | object | where the values came from (FR-FAB-03), below |
+| `parameters` | object | below |
+
+**Provenance** is `{"status": "provisional"}` for values not yet measured, or
+`{"status": "measured", "date": "YYYY-MM-DD", "swatch": "<reference>"}` once a real swatch has
+been tested; `swatch` is non-empty. A provisional fabric has neither `date` nor `swatch`.
+
+## Parameters
+
+Every key is required except `bending_bias_un_m`. Ranges are inclusive.
+
+| Key | Unit | Range | Meaning |
+|---|---|---|---|
+| `density_g_m2` | g/m² | 5 to 2000 | areal density (weight) |
+| `thickness_mm` | mm | 0.01 to 20 | collision offset and render thickness |
+| `stretch_warp_n_m` | N/m | 1 to 10⁶ | stretch stiffness along the grain |
+| `stretch_weft_n_m` | N/m | 1 to 10⁶ | stretch stiffness across the grain |
+| `shear_n_m` | N/m | 0.1 to 10⁶ | shear stiffness |
+| `compression_ratio` | | 0 to 1 | share of the stretch stiffness kept in compression |
+| `bending_warp_un_m` | µN·m | 0.01 to 10⁵ | bending stiffness along the warp |
+| `bending_weft_un_m` | µN·m | 0.01 to 10⁵ | bending stiffness along the weft |
+| `bending_bias_un_m` | µN·m | 0.01 to 10⁵ | optional: explicit bias bending stiffness; without it the bias is interpolated |
+| `bend_stiffening` | | 0 to 1 | how much stiffer bending gets as the fold angle grows |
+| `strain_limit_percent` | % | 0.5 to 1000 | the most the cloth may stretch |
+| `damping` | | 0 to 1 | internal damping |
+| `friction_body` | µ | 0 to 2 | Coulomb friction against the body |
+| `friction_cloth` | µ | 0 to 2 | Coulomb friction against cloth |
+| `air_drag` | | 0 to 1 | air drag |
+
+Bending stiffness is the rigidity per unit width. Kawabata (KES-F) bending rigidity converts
+as 1 gf·cm²/cm ≈ 98 µN·m (PRD §4.5.1).
+
+## Errors
+
+Every rejection names a string-table key; `{path}` is a location such as
+`fabric.parameters.damping`.
+
+| Key | Meaning |
+|---|---|
+| `fabric.error.not_json` | not JSON at all |
+| `fabric.error.schema` | another schema version (`{version}`) |
+| `fabric.error.missing` | a required key is absent |
+| `fabric.error.unknown_field` | a key this schema does not define |
+| `fabric.error.wrong_type` | a value of the wrong JSON type |
+| `fabric.error.bad_value` | a value outside its range, an empty name, or a bad provenance |
+
+Fabrics inside `project.json` report the same problems with the `project.error.*` keys.

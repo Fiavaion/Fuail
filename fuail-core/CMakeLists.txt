@@ -28,6 +28,7 @@ target_compile_definitions(miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME)
 
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
+    src/fabric/fabric.cpp
     src/i18n/i18n.cpp
     src/io/container.cpp
     src/io/dxf_import.cpp
@@ -40,6 +41,7 @@ add_library(fuail-core STATIC
     src/pattern/geometry.cpp
     src/pattern/pattern.cpp
     src/pattern/project_json.cpp
+    src/pattern/sewing.cpp
     src/pattern/uuid.cpp
     ${table_sources})
 add_library(fuail::core ALIAS fuail-core)

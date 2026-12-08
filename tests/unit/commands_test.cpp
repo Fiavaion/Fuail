@@ -651,3 +651,51 @@ TEST_CASE("FR-PAT-11: 200 commands, 200 undos and 200 redos are byte-identical (
     REQUIRE(read.has_value());
     CHECK(*read == doc.project());
 }
+
+TEST_CASE("ADR 0003: deleting a piece drops its seams and fabric assignment; undo restores them") {
+    Document doc = rectangle_document();
+    ok(doc, "piece.create_rectangle",
+       {{"name", "Back"}, {"origin", pt(150, 0)}, {"width", 100}, {"height", 200}});
+    Project project = doc.project();
+    const Piece& front = project.pieces[0];
+    const Piece& back = project.pieces[1];
+    // Front's right side (segment 1, going up) to back's left side (segment 3, going down).
+    project.seams.push_back(
+        {UuidSource(5).next(),
+         {{front.id, {front.outline[1].id, 0.0}, {front.outline[1].id, 1.0}, false}},
+         {{back.id, {back.outline[3].id, 0.0}, {back.outline[3].id, 1.0}, false}}});
+    ProjectFabric fabric;
+    fabric.id = UuidSource(6).next();
+    fabric.fabric.name = "Calico";
+    fabric.fabric.parameters = {.density_g_m2 = 150,
+                                .thickness_mm = 0.35,
+                                .stretch_warp_n_m = 5000,
+                                .stretch_weft_n_m = 4000,
+                                .shear_n_m = 60,
+                                .compression_ratio = 0.1,
+                                .bending_warp_un_m = 15,
+                                .bending_weft_un_m = 12,
+                                .bending_bias_un_m = std::nullopt,
+                                .bend_stiffening = 0,
+                                .strain_limit_percent = 10,
+                                .damping = 0.1,
+                                .friction_body = 0.4,
+                                .friction_cloth = 0.3,
+                                .air_drag = 0.02};
+    project.fabrics.push_back(fabric);
+    project.assignments[front.id] = fabric.id;
+    project.assignments[back.id] = fabric.id;
+    REQUIRE_FALSE(validate(project).has_value());
+    const std::string before = to_json(project);
+
+    Document sewn(project, UuidSource(8));
+    ok(sewn, "piece.delete", {{"piece", project.pieces[1].id.to_string()}});
+    CHECK(sewn.project().seams.empty());
+    CHECK(sewn.project().assignments.size() == 1);
+    CHECK(sewn.project().fabrics.size() == 1); // the fabric stays in the project
+    ok(sewn, "piece.delete", {{"piece", project.pieces[0].id.to_string()}});
+    CHECK(sewn.project().assignments.empty());
+    CHECK(sewn.undo());
+    CHECK(sewn.undo());
+    CHECK(to_json(sewn.project()) == before);
+}

@@ -1,0 +1,27 @@
+// The JSON form of a fabric, shared by .fufab files and the fabrics in project.json.
+#pragma once
+
+#include <fuail/core/fabric.hpp>
+#include <fuail/core/message.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace fuail::fabric::detail {
+
+// The fabric's keys: name, provenance and parameters.
+[[nodiscard]] nlohmann::json to_json(const Fabric& fabric);
+
+// Reads a fabric from the object `j`, which must hold exactly the fabric's keys plus `extra`
+// (read by the caller). Errors are "<prefix>.error.*" keys with a {path} under `path`. Checks
+// types only; the caller validates.
+[[nodiscard]] std::optional<Fabric> from_json(const nlohmann::json& j, std::string_view prefix,
+                                              const std::string& path,
+                                              std::initializer_list<const char*> extra,
+                                              Message& error);
+
+} // namespace fuail::fabric::detail

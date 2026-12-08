@@ -1,5 +1,7 @@
+#include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/sewing.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +10,9 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 namespace fuail::pattern {
 
@@ -15,7 +20,9 @@ namespace {
 
 constexpr double max_seam_allowance = 100.0; // mm
 constexpr int max_quantity = 1000;
-constexpr double min_area = 1e-6; // mm²
+constexpr double min_area = 1e-6;          // mm²
+constexpr double min_run_length = 0.01;    // mm
+constexpr double overlap_tolerance = 1e-9; // in segments
 
 Message problem(const char* key, std::string path) {
     return Message{key, {{"path", std::move(path)}}};
@@ -164,6 +171,120 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
     }
 }
 
+bool on_dart_leg(const Piece& piece, const Uuid& edge) {
+    return std::any_of(piece.darts.begin(), piece.darts.end(),
+                       [&edge](const Dart& d) { return d.leg_a == edge || d.apex == edge; });
+}
+
+// A stretch of a track sewn by one run, in segments: segment index plus fraction.
+struct Interval {
+    Uuid piece;
+    Uuid track;
+    double from = 0.0;
+    double to = 0.0;
+};
+
+// Checks one run and appends the stretches it covers, merged where they touch. Returns false
+// after a failure.
+bool check_run(Checker& check, const Project& project, const SeamRun& run, const std::string& at,
+               std::vector<Interval>& covered) {
+    const Piece* piece = find_piece(project, run.piece);
+    if (piece == nullptr) {
+        check.fail(problem("project.error.bad_reference", at + ".piece"));
+        return false;
+    }
+    const std::optional<TrackSegment> start = find_segment(*piece, run.from.edge);
+    if (!start) {
+        check.fail(problem("project.error.bad_reference", at + ".from.edge"));
+        return false;
+    }
+    const std::optional<TrackSegment> end = find_segment(*piece, run.to.edge);
+    if (!end || end->track.id != start->track.id) {
+        check.fail(problem("project.error.bad_reference", at + ".to.edge"));
+        return false;
+    }
+    const std::optional<std::vector<SegmentSpan>> spans = covered_spans(*piece, run);
+    if (!spans) {
+        check.fail(problem("project.error.bad_value", at));
+        return false;
+    }
+    if (start->track.outline) {
+        const auto on_fold = [piece](const Uuid& edge) {
+            return piece->fold_edge && *piece->fold_edge == edge;
+        };
+        if (on_dart_leg(*piece, run.from.edge) || on_dart_leg(*piece, run.to.edge) ||
+            on_fold(run.from.edge) || on_fold(run.to.edge) ||
+            std::any_of(spans->begin(), spans->end(), [&](const SegmentSpan& s) {
+                return on_fold(start->track.nodes[s.segment].id);
+            })) {
+            check.fail(problem("project.error.bad_value", at));
+            return false;
+        }
+    }
+    if (!(spans_length(start->track, *spans) >= min_run_length)) {
+        check.fail(problem("project.error.seam", at));
+        return false;
+    }
+    std::vector<Interval> own;
+    for (const SegmentSpan& s : *spans) {
+        own.push_back({piece->id, start->track.id, static_cast<double>(s.segment) + s.from,
+                       static_cast<double>(s.segment) + s.to});
+    }
+    std::sort(own.begin(), own.end(),
+              [](const Interval& x, const Interval& y) { return x.from < y.from; });
+    for (const Interval& x : own) {
+        if (!covered.empty() && covered.back().piece == x.piece &&
+            covered.back().track == x.track &&
+            std::abs(covered.back().to - x.from) <= overlap_tolerance) {
+            covered.back().to = x.to;
+        } else {
+            covered.push_back(x);
+        }
+    }
+    return true;
+}
+
+// Seams: references, runs, and no two runs of one seam sewing the same stretch.
+void check_seams(Checker& check, const Project& project) {
+    for (std::size_t i = 0; i < project.seams.size() && !check.found; ++i) {
+        const Seam& seam = project.seams[i];
+        const std::string at = "seams[" + std::to_string(i) + "]";
+        check.id(seam.id, at);
+        if (seam.a.empty() || seam.b.empty()) {
+            check.fail(problem("project.error.seam", at));
+            return;
+        }
+        std::vector<Interval>
+            covered; // each run's stretches, merged; runs do not overlap themselves
+        for (const auto& [name, runs] : {std::pair{"a", &seam.a}, std::pair{"b", &seam.b}}) {
+            for (std::size_t k = 0; k < runs->size(); ++k) {
+                const std::string run_at = std::string(at)
+                                               .append(".")
+                                               .append(name)
+                                               .append("[")
+                                               .append(std::to_string(k))
+                                               .append("]");
+                if (!check_run(check, project, (*runs)[k], run_at, covered)) {
+                    return;
+                }
+            }
+        }
+        std::sort(covered.begin(), covered.end(), [](const Interval& x, const Interval& y) {
+            return std::tie(x.piece, x.track, x.from) < std::tie(y.piece, y.track, y.from);
+        });
+        for (std::size_t k = 1; k < covered.size(); ++k) {
+            const Interval& before = covered[k - 1];
+            const Interval& x = covered[k];
+            // Sorted by start, an overlap shows against the preceding stretch's end.
+            if (before.piece == x.piece && before.track == x.track &&
+                x.from < before.to - overlap_tolerance) {
+                check.fail(problem("project.error.bad_value", at));
+                return;
+            }
+        }
+    }
+}
+
 template <typename ProjectT>
 auto* find_piece_in(ProjectT& project, const Uuid& id) {
     const auto it = std::find_if(project.pieces.begin(), project.pieces.end(),
@@ -262,6 +383,23 @@ std::optional<Message> validate(const Project& project) {
             !std::isfinite(b.rotation_degrees) || !(b.mm_per_pixel > 0.0) ||
             !std::isfinite(b.mm_per_pixel) || !(b.opacity >= 0.0 && b.opacity <= 1.0)) {
             check.fail(problem("project.error.bad_value", at));
+        }
+    }
+    check_seams(check, project);
+    for (std::size_t i = 0; i < project.fabrics.size(); ++i) {
+        const std::string at = "fabrics[" + std::to_string(i) + "]";
+        check.id(project.fabrics[i].id, at);
+        if (std::optional<Message> bad =
+                fabric::validate(project.fabrics[i].fabric, "project", at)) {
+            check.fail(*bad);
+        }
+    }
+    for (const auto& [piece, fabric] : project.assignments) {
+        const std::string at = "assignments." + piece.to_string();
+        if (find_piece(project, piece) == nullptr ||
+            std::none_of(project.fabrics.begin(), project.fabrics.end(),
+                         [&fabric](const ProjectFabric& f) { return f.id == fabric; })) {
+            check.fail(problem("project.error.bad_reference", at));
         }
     }
     return check.found;

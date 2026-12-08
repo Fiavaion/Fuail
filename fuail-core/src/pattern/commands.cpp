@@ -1,6 +1,7 @@
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
 #include <fuail/core/geometry.hpp>
+#include <fuail/core/sewing.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -1025,6 +1026,23 @@ void sync_symmetry(const Project& before, Project& next) {
     }
 }
 
+// Drops what an edit left pointing at nothing: assignments of deleted pieces, and seam runs on
+// deleted pieces or on segments that no longer exist; a seam left with an empty side goes too.
+void prune_references(Project& next) {
+    std::erase_if(next.assignments,
+                  [&next](const auto& entry) { return find_piece(next, entry.first) == nullptr; });
+    const auto gone = [&next](const SeamRun& run) {
+        const Piece* piece = find_piece(next, run.piece);
+        return piece == nullptr || !find_segment(*piece, run.from.edge) ||
+               !find_segment(*piece, run.to.edge);
+    };
+    for (Seam& seam : next.seams) {
+        std::erase_if(seam.a, gone);
+        std::erase_if(seam.b, gone);
+    }
+    std::erase_if(next.seams, [](const Seam& s) { return s.a.empty() || s.b.empty(); });
+}
+
 // --- background layers -----------------------------------------------------------------------
 std::optional<Message> add_background(const Call& c) {
     Background b;
@@ -1504,6 +1522,17 @@ std::vector<CommandInfo> list_commands() {
 
 namespace {
 
+// What a snapshot holds besides its pieces, roughly.
+std::size_t footprint_rest(const Project& p) {
+    std::size_t bytes = p.backgrounds.size() * sizeof(Background) +
+                        p.fabrics.size() * sizeof(ProjectFabric) +
+                        p.assignments.size() * 2 * sizeof(Uuid);
+    for (const Seam& seam : p.seams) {
+        bytes += sizeof(Seam) + (seam.a.size() + seam.b.size()) * sizeof(SeamRun);
+    }
+    return bytes;
+}
+
 // The memory a piece's copy takes, roughly: enough to keep the history within its budget.
 std::size_t footprint(const Piece& p) {
     std::size_t bytes = sizeof(Piece) + p.name.size() + p.outline.size() * sizeof(Node) +
@@ -1528,6 +1557,10 @@ Document::Snapshot Document::share(const Project& project, const Snapshot& previ
     }
     Snapshot out;
     out.backgrounds = project.backgrounds;
+    out.seams = project.seams;
+    out.fabrics = project.fabrics;
+    out.assignments = project.assignments;
+    added += footprint_rest(project);
     out.pieces.reserve(project.pieces.size());
     for (const Piece& piece : project.pieces) {
         const auto it = before.find(piece.id);
@@ -1548,6 +1581,9 @@ Project Document::restore(const Snapshot& snapshot) {
         p.pieces.push_back(*piece);
     }
     p.backgrounds = snapshot.backgrounds;
+    p.seams = snapshot.seams;
+    p.fabrics = snapshot.fabrics;
+    p.assignments = snapshot.assignments;
     return p;
 }
 
@@ -1576,6 +1612,7 @@ std::optional<Message> Document::run(std::string_view name, std::string_view arg
         return failed;
     }
     sync_symmetry(project_, next);
+    prune_references(next);
     if (std::optional<Message> invalid = validate(next)) {
         return invalid;
     }
