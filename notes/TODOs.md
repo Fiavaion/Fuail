@@ -39,8 +39,9 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
 - [ ] Mesher: a vertex where another internal line crosses a sewn internal line is not paired
       (documented limit in `mesh.hpp`)
 - [ ] Slice 4, app: sewing tool and fabric editor
-- [ ] Slice 5, OBJ export
+- [x] Slice 5, OBJ export (opened in Blender 5.1: 100 mm square in m measures 0.1 m, UVs match)
 - [ ] Slice 6, review and gate on Windows and macOS
+- [ ] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
 
 M2 (from the spikes):
 - [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
