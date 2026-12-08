@@ -3,6 +3,7 @@
 #include <fuail/core/dxf.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/sewing.hpp>
 #include <fuail/core/svg.hpp>
 
 #include <doctest/doctest.h>
@@ -19,6 +20,7 @@
 #include <iterator>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <set>
 #include <span>
@@ -98,6 +100,16 @@ Project project_of(std::vector<Piece> pieces) {
     Project project;
     project.pieces = std::move(pieces);
     return project;
+}
+
+// A run over the whole of outline segment i.
+SeamRun whole_edge(const Piece& p, std::size_t i, bool reversed = false) {
+    return SeamRun{p.id, {p.outline[i].id, 0.0}, {p.outline[i].id, 1.0}, reversed};
+}
+
+// Outline segment i of `a` sewn to segment k of `b`, sewn backward so the seam is not twisted.
+Seam edge_seam(UuidSource& ids, const Piece& a, std::size_t i, const Piece& b, std::size_t k) {
+    return Seam{ids.next(), {whole_edge(a, i)}, {whole_edge(b, k, true)}};
 }
 
 // A synthetic 20-piece garment: bodice fronts and backs with darts and curved armholes and
@@ -189,13 +201,16 @@ Project garment() {
     return project_of(std::move(pieces));
 }
 
-std::vector<PieceMesh> mesh_or_fail(const Project& project, double h,
-                                    std::span<const EdgeCount> forced = {}) {
+ProjectMesh sewn_or_fail(const Project& project, double h) {
     Message error;
-    auto meshes = mesh_project(project, {.particle_distance_mm = h}, forced, error);
+    auto mesh = mesh_project(project, {.particle_distance_mm = h, .flatness_mm = 0.05}, error);
     INFO("error key: ", error.key);
-    REQUIRE(meshes.has_value());
-    return std::move(*meshes);
+    REQUIRE(mesh.has_value());
+    return std::move(*mesh);
+}
+
+std::vector<PieceMesh> mesh_or_fail(const Project& project, double h) {
+    return sewn_or_fail(project, h).pieces;
 }
 
 double triangle_area(const PieceMesh& m, const std::array<std::uint32_t, 3>& t) {
@@ -203,9 +218,8 @@ double triangle_area(const PieceMesh& m, const std::array<std::uint32_t, 3>& t) 
            cross(m.positions[t[1]] - m.positions[t[0]], m.positions[t[2]] - m.positions[t[0]]);
 }
 
-bool meshes_ok(const Project& project, const MeshSettings& settings,
-               std::span<const EdgeCount> forced, Message& error) {
-    return mesh_project(project, settings, forced, error).has_value();
+bool meshes_ok(const Project& project, const MeshSettings& settings, Message& error) {
+    return mesh_project(project, settings, error).has_value();
 }
 
 double mesh_area(const PieceMesh& m) {
@@ -347,7 +361,7 @@ TEST_CASE("FR-SIM-01: a hole stays empty") {
     for (const auto& n : piece.holes[0].nodes) {
         records += static_cast<std::uint32_t>(
             std::count_if(m.boundary.begin(), m.boundary.end(),
-                          [&](const BoundaryVertex& b) { return b.edge == n.id; }));
+                          [&](const TrackVertex& b) { return b.edge == n.id; }));
     }
     CHECK(records == default_segments(loop_length(piece.holes[0].nodes), h));
 }
@@ -409,7 +423,7 @@ TEST_CASE("FR-SIM-01: dart nodes, fold-edge ends and seam-allowance changes stay
     check_well_formed(meshes[0], 30.0);
     const auto is_vertex = [&](const Node& n) {
         return std::any_of(meshes[0].boundary.begin(), meshes[0].boundary.end(),
-                           [&](const BoundaryVertex& b) {
+                           [&](const TrackVertex& b) {
                                return b.edge == n.id && b.fraction == 0.0 &&
                                       meshes[0].positions[b.vertex] == n.position;
                            });
@@ -450,7 +464,7 @@ TEST_CASE("FR-SIM-01: internal lines and regions are unions of mesh edges; point
         // The fold's ends are boundary vertices with their edge and arc-length fraction:
         // 105 mm up the right edge (node 1, running up) and down the left edge (node 3).
         const auto has_record = [&](const Uuid& edge, double fraction, Vec2 at) {
-            return std::any_of(m.boundary.begin(), m.boundary.end(), [&](const BoundaryVertex& b) {
+            return std::any_of(m.boundary.begin(), m.boundary.end(), [&](const TrackVertex& b) {
                 const Vec2 d = m.positions[b.vertex] - at;
                 return b.edge == edge && std::abs(b.fraction - fraction) < 1e-12 &&
                        std::hypot(d.x, d.y) < 1e-9;
@@ -513,54 +527,8 @@ TEST_CASE("NFR-QUAL-05: a pattern too large to mesh is refused before allocating
     UuidSource ids(9);
     Message error;
     const Project huge = project_of({rectangle(ids, 1e6, 1e6)});
-    CHECK_FALSE(meshes_ok(huge, {.particle_distance_mm = 3.0}, {}, error));
+    CHECK_FALSE(meshes_ok(huge, {.particle_distance_mm = 3.0, .flatness_mm = 0.05}, error));
     CHECK(error.key == "mesh.error.too_large");
-}
-
-TEST_CASE("FR-SIM-01: forced segment counts are respected and sewn pairs match") {
-    CHECK(default_segments(0.4, 10.0) == 1);
-    CHECK(default_segments(104.0, 10.0) == 10);
-    CHECK(match_counts(300.0, 150.0, 10.0) == match_counts(150.0, 300.0, 10.0));
-    CHECK(match_counts(300.0, 150.0, 10.0) == 23);
-
-    UuidSource ids(5);
-    Piece a = rectangle(ids, 300, 200); // a gathered edge of 300 mm ...
-    Piece b = rectangle(ids, 150, 100); // ... sewn to 150 mm
-    const Project project = project_of({a, b});
-    const double h = 10.0;
-    const std::uint32_t n = match_counts(300.0, 150.0, h);
-    const std::vector<EdgeCount> forced{
-        {a.id, a.outline[0].id, n}, {b.id, b.outline[0].id, n}, {a.id, a.outline[1].id, 7}};
-    const auto meshes = mesh_or_fail(project, h, forced);
-    const auto count = [](const PieceMesh& m, const Uuid& edge) {
-        return static_cast<std::uint32_t>(
-            std::count_if(m.boundary.begin(), m.boundary.end(),
-                          [&](const BoundaryVertex& v) { return v.edge == edge; }));
-    };
-    CHECK(count(meshes[0], a.outline[0].id) == n);
-    CHECK(count(meshes[1], b.outline[0].id) == n);
-    CHECK(count(meshes[0], a.outline[1].id) == 7);
-    CHECK(count(meshes[0], a.outline[2].id) == 30); // default
-    check_well_formed(meshes[0], h);
-    check_well_formed(meshes[1], h);
-
-    Message error;
-    const MeshSettings settings;
-    const std::vector<EdgeCount> unknown{{a.id, b.outline[0].id, 10}};
-    CHECK_FALSE(meshes_ok(project, settings, unknown, error));
-    CHECK(error.key == "mesh.error.unknown_edge");
-    const std::vector<EdgeCount> no_piece{{ids.next(), a.outline[0].id, 10}};
-    CHECK_FALSE(meshes_ok(project, settings, no_piece, error));
-    CHECK(error.key == "mesh.error.unknown_edge");
-    const std::vector<EdgeCount> zero{{a.id, a.outline[0].id, 0}};
-    CHECK_FALSE(meshes_ok(project, settings, zero, error));
-    CHECK(error.key == "mesh.error.segment_count");
-    const std::vector<EdgeCount> crowded{{a.id, a.outline[0].id, 10000}};
-    CHECK_FALSE(meshes_ok(project, settings, crowded, error));
-    CHECK(error.key == "mesh.error.segment_count");
-    const std::vector<EdgeCount> twice{{a.id, a.outline[0].id, 20}, {a.id, a.outline[0].id, 20}};
-    CHECK_FALSE(meshes_ok(project, settings, twice, error));
-    CHECK(error.key == "mesh.error.segment_count");
 }
 
 TEST_CASE("FR-SIM-01: boundary records name each edge, at monotone arc-length fractions") {
@@ -570,7 +538,7 @@ TEST_CASE("FR-SIM-01: boundary records name each edge, at monotone arc-length fr
         for (std::size_t i = 0; i < meshes.size(); ++i) {
             const Piece& piece = project.pieces[i];
             const PieceMesh& m = meshes[i];
-            std::map<Uuid, std::vector<const BoundaryVertex*>> by_edge;
+            std::map<Uuid, std::vector<const TrackVertex*>> by_edge;
             for (const auto& b : m.boundary) {
                 REQUIRE(b.vertex < m.positions.size());
                 by_edge[b.edge].push_back(&b);
@@ -655,9 +623,8 @@ std::vector<Vec2> sharp_corners(const Piece& piece, double degrees) {
 // piece is under 25 degrees, every triangle touching that corner has an angle under 25 degrees
 // whatever the mesher does. Those triangles, and only those, are left out of the share and
 // reported separately as "at sharp corners".
-double angle_share(const char* set, const Project& project, double h,
-                   std::span<const EdgeCount> forced = {}) {
-    const auto meshes = mesh_or_fail(project, h, forced);
+double angle_share(const char* set, const Project& project, double h) {
+    const auto meshes = mesh_or_fail(project, h);
     constexpr std::array<double, 7> edges{15, 20, 25, 30, 40, 50, 60.0001};
     std::array<std::size_t, 8> bins{};
     std::size_t total = 0;
@@ -775,21 +742,17 @@ TEST_CASE("FR-SIM-01 (M1 A4): hard cases mesh validly; their angle share is repo
     curve(lens, 0, {60, -60}, {140, -60});
     curve(lens, 1, {140, 60}, {60, 60});
     pieces.push_back(make_piece(ids, "Lens", std::move(lens)));
-    // Gathered seams, 2:1 and 3:1: each pair shares one count.
+    // Gathered seams, 2:1 and 3:1.
     Piece two = rectangle(ids, 300, 150);
     Piece one = rectangle(ids, 150, 100);
     Piece three = rectangle(ids, 450, 150);
     Piece third = rectangle(ids, 150, 100);
     pieces.insert(pieces.end(), {two, one, three, third});
-    const Project project = project_of(std::move(pieces));
+    Project project = project_of(std::move(pieces));
+    project.seams.push_back(edge_seam(ids, two, 0, one, 0));
+    project.seams.push_back(edge_seam(ids, three, 0, third, 0));
     for (const double h : {3.0, 10.0, 30.0}) {
-        const std::uint32_t n2 = match_counts(300, 150, h);
-        const std::uint32_t n3 = match_counts(450, 150, h);
-        const std::vector<EdgeCount> forced{{two.id, two.outline[0].id, n2},
-                                            {one.id, one.outline[0].id, n2},
-                                            {three.id, three.outline[0].id, n3},
-                                            {third.id, third.outline[0].id, n3}};
-        const double share = angle_share("hard cases", project, h, forced);
+        const double share = angle_share("hard cases", project, h);
         CHECK(share > 0.0);
     }
 }
@@ -840,44 +803,411 @@ TEST_CASE("FR-SIM-01: bad settings and bad internals are refused with a string-t
     Message error;
     const Project ok = project_of({rectangle(ids, 100, 100)});
     for (const double h : {2.9, 30.1, std::nan("")}) {
-        CHECK_FALSE(meshes_ok(ok, {.particle_distance_mm = h}, {}, error));
+        CHECK_FALSE(meshes_ok(ok, {.particle_distance_mm = h, .flatness_mm = 0.05}, error));
         CHECK(error.key == "mesh.error.particle_distance");
     }
     for (const double f : {0.0, -1.0, 11.0}) {
-        CHECK_FALSE(meshes_ok(ok, {.particle_distance_mm = 10.0, .flatness_mm = f}, {}, error));
+        CHECK_FALSE(meshes_ok(ok, {.particle_distance_mm = 10.0, .flatness_mm = f}, error));
         CHECK(error.key == "mesh.error.flatness");
     }
 
     Piece outside = rectangle(ids, 100, 100);
     outside.points.push_back({ids.next(), {150, 50}, PointKind::drill});
-    CHECK_FALSE(meshes_ok(project_of({outside}), {}, {}, error));
+    CHECK_FALSE(meshes_ok(project_of({outside}), {}, error));
     CHECK(error.key == "mesh.error.outside_piece");
 
     Piece in_hole = rectangle(ids, 300, 300);
     in_hole.holes.push_back(hole_circle(ids, {150, 150}, 50));
     in_hole.internals.push_back(open_path(ids, PathKind::mark, {{140, 150}, {160, 150}}));
-    CHECK_FALSE(meshes_ok(project_of({in_hole}), {}, {}, error));
+    CHECK_FALSE(meshes_ok(project_of({in_hole}), {}, error));
     CHECK(error.key == "mesh.error.outside_piece");
 
     Piece crossing = rectangle(ids, 300, 300);
     // Starts inside the piece (at its node 0) and runs out across the left edge.
     crossing.holes.push_back(hole_circle(ids, {10, 150}, 50));
-    CHECK_FALSE(meshes_ok(project_of({crossing}), {}, {}, error));
+    CHECK_FALSE(meshes_ok(project_of({crossing}), {}, error));
     CHECK(error.key == "mesh.error.crossing");
 
     Piece hole_outside = rectangle(ids, 100, 100);
     hole_outside.holes.push_back(hole_circle(ids, {300, 50}, 20));
-    CHECK_FALSE(meshes_ok(project_of({hole_outside}), {}, {}, error));
+    CHECK_FALSE(meshes_ok(project_of({hole_outside}), {}, error));
     CHECK(error.key == "mesh.error.hole_outside");
 
     Piece nested = rectangle(ids, 300, 300);
     nested.holes.push_back(hole_circle(ids, {150, 150}, 80));
     nested.holes.push_back(hole_circle(ids, {150, 150}, 20));
-    CHECK_FALSE(meshes_ok(project_of({nested}), {}, {}, error));
+    CHECK_FALSE(meshes_ok(project_of({nested}), {}, error));
     CHECK(error.key == "mesh.error.hole_outside");
 
     Piece invalid = rectangle(ids, 100, 100);
     std::reverse(invalid.outline.begin(), invalid.outline.end()); // clockwise
-    CHECK_FALSE(meshes_ok(project_of({invalid}), {}, {}, error));
+    CHECK_FALSE(meshes_ok(project_of({invalid}), {}, error));
     CHECK(error.key == "project.error.winding");
+}
+
+// --- seams (FR-SIM-01 "matched along sewn edges", ADR 0003; M2 prep criterion P5) -------------
+
+namespace {
+
+// One run of a seam side, laid out for looking up sewn distances.
+struct RunMap {
+    const Piece* piece = nullptr;
+    std::vector<Node> nodes;
+    std::vector<SegmentSpan> spans;
+    bool reversed = false;
+    double start = 0.0; // sewn distance where it starts
+    double length = 0.0;
+};
+
+std::vector<RunMap> side_map(const Project& project, const std::vector<SeamRun>& runs,
+                             double& total) {
+    std::vector<RunMap> out;
+    total = 0.0;
+    for (const SeamRun& run : runs) {
+        RunMap m;
+        m.piece = find_piece(project, run.piece);
+        REQUIRE(m.piece != nullptr);
+        const auto at = find_segment(*m.piece, run.from.edge);
+        const auto spans = covered_spans(*m.piece, run);
+        REQUIRE(at.has_value());
+        REQUIRE(spans.has_value());
+        m.nodes.assign(at->track.nodes.begin(), at->track.nodes.end());
+        m.spans = *spans;
+        m.reversed = run.reversed;
+        m.start = total;
+        m.length = spans_length(at->track, *spans);
+        total += m.length;
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+// Every sewn distance along a side at which a vertex recorded at (edge, fraction) of `piece` lies.
+std::vector<double> distances_of(const std::vector<RunMap>& side, const Uuid& piece,
+                                 const Uuid& edge, double fraction) {
+    std::vector<double> out;
+    for (const RunMap& r : side) {
+        if (r.piece->id != piece) {
+            continue;
+        }
+        double along = 0.0;
+        for (const SegmentSpan& s : r.spans) {
+            const double len = length(loop_segment(r.nodes, s.segment));
+            const double covered = (s.to - s.from) * len;
+            const auto add = [&](double d) {
+                out.push_back(r.start + (r.reversed ? r.length - d : d));
+            };
+            if (r.nodes[s.segment].id == edge && fraction >= s.from - 1e-12 &&
+                fraction <= s.to + 1e-12) {
+                add(along + (fraction - s.from) * len);
+            }
+            if (fraction == 0.0 && s.to == 1.0 &&
+                r.nodes[(s.segment + 1) % r.nodes.size()].id == edge) {
+                add(along + covered);
+            }
+            along += covered;
+        }
+    }
+    return out;
+}
+
+// Where each vertex of a piece's mesh is recorded on outline, holes and internal paths.
+std::map<std::uint32_t, std::vector<const TrackVertex*>> records_of(const PieceMesh& m) {
+    std::map<std::uint32_t, std::vector<const TrackVertex*>> out;
+    for (const TrackVertex& t : m.boundary) {
+        out[t.vertex].push_back(&t);
+    }
+    for (const TrackVertex& t : m.lines) {
+        out[t.vertex].push_back(&t);
+    }
+    return out;
+}
+
+// P5: for every seam, both sides have one vertex per pair, in sewing order from the side's start
+// to its end, with a vertex at every run end, and no mesh vertex inside a sewn stretch is left
+// out of the pairs.
+void check_sewn(const Project& project, const ProjectMesh& mesh, double h) {
+    REQUIRE(mesh.seams.size() == project.seams.size());
+    std::map<Uuid, const PieceMesh*> by_piece;
+    std::map<Uuid, std::map<std::uint32_t, std::vector<const TrackVertex*>>> records;
+    for (const PieceMesh& m : mesh.pieces) {
+        by_piece[m.piece] = &m;
+        records[m.piece] = records_of(m);
+    }
+    constexpr double tol = 1e-6;
+    for (std::size_t q = 0; q < project.seams.size(); ++q) {
+        CAPTURE(q);
+        const Seam& seam = project.seams[q];
+        const SewnPairs& sewn = mesh.seams[q];
+        CHECK(sewn.id == seam.id);
+        REQUIRE(sewn.pairs.size() >= 2);
+        double lengths[2] = {0.0, 0.0};
+        for (int x = 0; x < 2; ++x) {
+            CAPTURE(x);
+            double total = 0.0;
+            const std::vector<RunMap> side = side_map(project, x == 0 ? seam.a : seam.b, total);
+            lengths[x] = total;
+            std::vector<double> got;
+            for (const VertexPair& pair : sewn.pairs) {
+                const VertexRef& ref = x == 0 ? pair.a : pair.b;
+                REQUIRE(by_piece.contains(ref.piece));
+                REQUIRE(ref.vertex < by_piece[ref.piece]->positions.size());
+                const double after = got.empty() ? -tol : got.back() + 1e-9;
+                std::optional<double> next;
+                for (const TrackVertex* t : records[ref.piece][ref.vertex]) {
+                    for (const double s : distances_of(side, ref.piece, t->edge, t->fraction)) {
+                        if (s > after && (!next || s < *next)) {
+                            next = s;
+                        }
+                    }
+                }
+                REQUIRE(next.has_value());
+                got.push_back(*next);
+            }
+            CHECK(got.front() < tol);
+            CHECK(std::abs(got.back() - total) < tol);
+            for (const RunMap& r : side) {
+                for (const double end : {r.start, r.start + r.length}) {
+                    CHECK(std::any_of(got.begin(), got.end(),
+                                      [&](double s) { return std::abs(s - end) < tol; }));
+                }
+            }
+            std::size_t unpaired = 0;
+            for (const RunMap& r : side) {
+                for (const auto& [vertex, list] : records[r.piece->id]) {
+                    for (const TrackVertex* t : list) {
+                        for (const double s :
+                             distances_of(side, r.piece->id, t->edge, t->fraction)) {
+                            unpaired += std::none_of(got.begin(), got.end(), [&](double g) {
+                                return std::abs(g - s) < tol;
+                            });
+                        }
+                    }
+                }
+            }
+            CHECK(unpaired == 0);
+        }
+        CHECK(sewn.pairs.size() - 1 >= match_counts(lengths[0], lengths[1], h));
+    }
+}
+
+// A T-shirt-like garment: front and back with curved armholes and necklines, two sleeves with
+// curved caps. Side seams and shoulders join front to back; each cap is sewn into the armhole as
+// one run against two (1:N); each sleeve's underarm is sewn to itself.
+Project tshirt() {
+    UuidSource ids(50);
+    const auto body = [&](const char* name, double x, double neck) {
+        auto o = polygon(ids, {{x, 0},
+                               {x + 400, 0},
+                               {x + 400, 400},
+                               {x + 380, 520},
+                               {x + 260, 560},
+                               {x + 140, 560},
+                               {x + 20, 520},
+                               {x, 400}});
+        curve(o, 2, {x + 400, 470}, {x + 390, 500});   // armhole
+        curve(o, 4, {x + 230, neck}, {x + 170, neck}); // neckline
+        curve(o, 6, {x + 10, 500}, {x, 470});          // armhole
+        Piece p = make_piece(ids, name, std::move(o));
+        p.grainline = Grainline{{x + 200, 50}, {x + 200, 400}};
+        return p;
+    };
+    const auto sleeve = [&](double x) {
+        auto o = polygon(ids, {{x, 0}, {x + 300, 0}, {x + 260, 200}, {x + 40, 200}});
+        curve(o, 2, {x + 220, 300}, {x + 80, 300}); // cap
+        return make_piece(ids, "Sleeve", std::move(o));
+    };
+    Piece front = body("Front", 0, 480);
+    Piece back = body("Back", 500, 540);
+    Piece left = sleeve(1000);
+    Piece right = sleeve(1400);
+    Project p = project_of({front, back, left, right});
+    p.seams.push_back(edge_seam(ids, front, 1, back, 7)); // side seams
+    p.seams.push_back(edge_seam(ids, front, 7, back, 1));
+    p.seams.push_back(edge_seam(ids, front, 3, back, 5)); // shoulders
+    p.seams.push_back(edge_seam(ids, front, 5, back, 3));
+    p.seams.push_back(Seam{ids.next(),
+                           {whole_edge(left, 2)}, // caps into armholes
+                           {whole_edge(front, 2, true), whole_edge(back, 6, true)}});
+    p.seams.push_back(Seam{ids.next(),
+                           {whole_edge(right, 2)},
+                           {whole_edge(back, 2, true), whole_edge(front, 6, true)}});
+    p.seams.push_back(edge_seam(ids, left, 1, left, 3)); // underarms
+    p.seams.push_back(edge_seam(ids, right, 1, right, 3));
+    return p;
+}
+
+} // namespace
+
+TEST_CASE("FR-SIM-01, FR-SEW-01, FR-SEW-03 (P5): a sewn T-shirt pairs every seam vertex") {
+    const Project project = tshirt();
+    REQUIRE_FALSE(validate(project).has_value());
+    for (const double h : {3.0, 10.0, 30.0}) {
+        CAPTURE(h);
+        const ProjectMesh mesh = sewn_or_fail(project, h);
+        check_sewn(project, mesh, h);
+        CHECK(mesh.darts.empty());
+        CHECK(angle_share("sewn T-shirt", project, h) >= 0.99);
+    }
+}
+
+TEST_CASE("FR-SEW-03 (P5): a gathered seam, 300 mm sewn to 150 mm, pairs one to one") {
+    CHECK(match_counts(300.0, 150.0, 10.0) == match_counts(150.0, 300.0, 10.0));
+    CHECK(match_counts(300.0, 150.0, 10.0) == 23);
+    UuidSource ids(5);
+    const Piece skirt = rectangle(ids, 300, 200);
+    Piece band = rectangle(ids, 150, 100);
+    for (Node& n : band.outline) {
+        n.position.x += 400;
+    }
+    Project project = project_of({skirt, band});
+    project.seams.push_back(edge_seam(ids, skirt, 2, band, 0));
+    for (const double h : {3.0, 10.0, 30.0}) {
+        CAPTURE(h);
+        const ProjectMesh mesh = sewn_or_fail(project, h);
+        check_sewn(project, mesh, h);
+        REQUIRE(mesh.seams.size() == 1);
+        CHECK(mesh.seams[0].pairs.size() == match_counts(300, 150, h) + 1);
+        // Equal spacing on each side: the gathered side's segments twice the other's.
+        const auto& pairs = mesh.seams[0].pairs;
+        const Vec2 a0 = mesh.pieces[0].positions[pairs[0].a.vertex];
+        const Vec2 a1 = mesh.pieces[0].positions[pairs[1].a.vertex];
+        const Vec2 b0 = mesh.pieces[1].positions[pairs[0].b.vertex];
+        const Vec2 b1 = mesh.pieces[1].positions[pairs[1].b.vertex];
+        CHECK(std::hypot(a1.x - a0.x, a1.y - a0.y) ==
+              doctest::Approx(2.0 * std::hypot(b1.x - b0.x, b1.y - b0.y)).epsilon(1e-9));
+        CHECK(a0 == Vec2{300, 200}); // the skirt's top edge runs right to left
+        CHECK(b0 == Vec2{550, 0});   // the band's bottom edge, sewn backward, starts at its right
+        check_well_formed(mesh.pieces[0], h);
+        check_well_formed(mesh.pieces[1], h);
+    }
+}
+
+TEST_CASE(
+    "FR-SEW-02, FR-SIM-01 (P5): seams on holes, internal lines, past node 0 and across darts") {
+    UuidSource ids(60);
+    // A panel with a waist dart, a round hole and a straight internal line.
+    Piece panel = make_piece(
+        ids, "Panel",
+        polygon(ids, {{0, 0}, {400, 0}, {400, 300}, {220, 300}, {200, 200}, {180, 300}, {0, 300}}));
+    panel.darts.push_back(
+        {ids.next(), panel.outline[3].id, panel.outline[4].id, panel.outline[5].id});
+    panel.holes.push_back(hole_circle(ids, {100, 120}, 40));
+    panel.internals.push_back(open_path(ids, PathKind::placement, {{250, 60}, {350, 160}}));
+    // Partners: a waistband, a circle sewn into the hole, a strip sewn along the line, a hem.
+    Piece band = rectangle(ids, 380, 60);
+    for (Node& n : band.outline) {
+        n.position.y += 500;
+    }
+    Piece disc = make_piece(ids, "Disc", circle(ids, {700, 100}, 40));
+    Piece strip = rectangle(ids, 150, 30);
+    for (Node& n : strip.outline) {
+        n.position.x += 600;
+        n.position.y += 300;
+    }
+    Piece hem = rectangle(ids, 600, 40);
+    for (Node& n : hem.outline) {
+        n.position.y -= 200;
+    }
+    Project project = project_of({panel, band, disc, strip, hem});
+    const Uuid line = panel.internals[0].nodes[0].id;
+    const Uuid hole = panel.holes[0].nodes[0].id;
+    // Waist, across the dart (segments 2 to 5, leaving out the legs), to the band's bottom.
+    project.seams.push_back(
+        Seam{ids.next(),
+             {SeamRun{panel.id, {panel.outline[2].id, 0.0}, {panel.outline[5].id, 1.0}, false}},
+             {whole_edge(band, 0, true)}});
+    // The whole hole, from the middle of a segment round to the same place, to the disc.
+    project.seams.push_back(
+        Seam{ids.next(),
+             {SeamRun{panel.id, {hole, 0.5}, {hole, 0.5}, false}},
+             {SeamRun{disc.id, {disc.outline[1].id, 0.25}, {disc.outline[1].id, 0.25}, true}}});
+    // Part of the internal line to the strip's top edge.
+    project.seams.push_back(Seam{
+        ids.next(), {SeamRun{panel.id, {line, 0.1}, {line, 0.9}, false}}, {whole_edge(strip, 2)}});
+    // Past node 0: the left side's lower half and the bottom edge, to the hem's top.
+    project.seams.push_back(
+        Seam{ids.next(),
+             {SeamRun{panel.id, {panel.outline[6].id, 0.5}, {panel.outline[0].id, 1.0}, false}},
+             {whole_edge(hem, 2, true)}});
+    REQUIRE_FALSE(validate(project).has_value());
+    for (const double h : {3.0, 10.0, 30.0}) {
+        CAPTURE(h);
+        const ProjectMesh mesh = sewn_or_fail(project, h);
+        check_sewn(project, mesh, h);
+        for (const PieceMesh& m : mesh.pieces) {
+            check_well_formed(m, h);
+        }
+        // The dart: its legs pair from the leg ends to the apex, which ends paired with itself.
+        REQUIRE(mesh.darts.size() == 1);
+        const auto& dart = mesh.darts[0].pairs;
+        CHECK(mesh.darts[0].id == panel.darts[0].id);
+        const PieceMesh& m = mesh.pieces[0];
+        CHECK(m.positions[dart.front().a.vertex] == Vec2{220, 300});
+        CHECK(m.positions[dart.front().b.vertex] == Vec2{180, 300});
+        CHECK(dart.back().a.vertex == dart.back().b.vertex);
+        CHECK(m.positions[dart.back().a.vertex] == Vec2{200, 200});
+        // The waist seam names the first leg end it reaches: (220, 300).
+        const auto& waist = mesh.seams[0].pairs;
+        CHECK(std::any_of(waist.begin(), waist.end(), [&](const VertexPair& p) {
+            return p.a.vertex == dart.front().a.vertex;
+        }));
+        // Every sewn vertex of the internal line is recorded on it.
+        for (const VertexPair& pair : mesh.seams[2].pairs) {
+            CHECK(std::any_of(m.lines.begin(), m.lines.end(), [&](const TrackVertex& t) {
+                return t.edge == line && t.vertex == pair.a.vertex;
+            }));
+        }
+    }
+}
+
+TEST_CASE("FR-PAT-04, FR-SIM-01 (P5): each dart's legs get the same vertices, paired") {
+    Project project = garment();
+    UuidSource ids(80);
+    // The bodice fronts' waist darts and the backs' shoulder darts.
+    for (const auto& [piece, leg] : {std::pair{0, 1}, {1, 4}, {6, 1}, {7, 4}}) {
+        auto& o = project.pieces[piece].outline;
+        project.pieces[piece].darts.push_back(
+            {ids.next(), o[leg].id, o[leg + 1].id, o[leg + 2].id});
+    }
+    REQUIRE_FALSE(validate(project).has_value());
+    const ProjectMesh mesh = sewn_or_fail(project, 10.0);
+    std::size_t darts = 0;
+    for (std::size_t i = 0; i < project.pieces.size(); ++i) {
+        const Piece& piece = project.pieces[i];
+        for (const Dart& d : piece.darts) {
+            REQUIRE(darts < mesh.darts.size());
+            const SewnPairs& sewn = mesh.darts[darts++];
+            CHECK(sewn.id == d.id);
+            const auto on = [&](const Uuid& edge) {
+                return std::count_if(mesh.pieces[i].boundary.begin(), mesh.pieces[i].boundary.end(),
+                                     [&](const TrackVertex& t) { return t.edge == edge; });
+            };
+            CHECK(static_cast<std::size_t>(on(d.leg_a)) + 1 == sewn.pairs.size());
+            CHECK(static_cast<std::size_t>(on(d.apex)) + 1 == sewn.pairs.size());
+            CHECK(sewn.pairs.back().a.vertex == sewn.pairs.back().b.vertex);
+        }
+    }
+    CHECK(darts == mesh.darts.size());
+    CHECK(darts == 4);
+}
+
+TEST_CASE("FR-SIM-01: two seams sewing one stretch are refused until layers arrive (M3)") {
+    UuidSource ids(70);
+    const Piece a = rectangle(ids, 100, 100);
+    const Piece b = rectangle(ids, 100, 100);
+    const Piece c = rectangle(ids, 100, 100);
+    Project project = project_of({a, b, c});
+    project.seams.push_back(edge_seam(ids, a, 1, b, 3));
+    project.seams.push_back(
+        Seam{ids.next(),
+             {SeamRun{a.id, {a.outline[1].id, 0.5}, {a.outline[2].id, 0.5}, false}},
+             {whole_edge(c, 3, true)}});
+    REQUIRE_FALSE(validate(project).has_value());
+    Message error;
+    CHECK_FALSE(meshes_ok(project, {}, error));
+    CHECK(error.key == "mesh.error.layered_seams");
+    // Touching is not overlapping.
+    project.seams[1].a[0].from = {a.outline[2].id, 0.0};
+    CHECK(meshes_ok(project, {}, error));
 }

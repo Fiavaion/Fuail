@@ -10,6 +10,7 @@
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/product.hpp>
+#include <fuail/core/sewing.hpp>
 #include <fuail/core/svg.hpp>
 #include <fuail/core/uuid.hpp>
 
@@ -270,10 +271,24 @@ public:
                                      {"length", fixed(pattern::loop_length(piece.outline))}})
                       << '\n';
         }
+        // Each seam's sewn lengths, their difference and whether it is twisted (FR-SEW-04).
+        for (const pattern::Seam& seam : p.seams) {
+            const std::optional<pattern::SeamMeasure> m = pattern::measure_seam(p, seam);
+            if (!m) {
+                continue; // open() validated the project, so every seam measures
+            }
+            std::cout << tr_.format(m->twisted ? "cli.info.seam_twisted" : "cli.info.seam",
+                                    {{"id", seam.id.to_string()},
+                                     {"a", fixed(m->length_a)},
+                                     {"b", fixed(m->length_b)},
+                                     {"mismatch", fixed(m->mismatch)}})
+                      << '\n';
+        }
         return 0;
     }
 
-    // Meshes every piece (FR-SIM-01) and reports each mesh's size and triangle quality.
+    // Meshes every piece along its seams and darts (FR-SIM-01) and reports each mesh's size and
+    // triangle quality, and how many vertex pairs the seams and darts got.
     int mesh(const std::string& path, double distance) const {
         int status = 0;
         const std::optional<pattern::ProjectFile> file = open(path, status);
@@ -283,14 +298,26 @@ public:
         fuail::mesh::MeshSettings settings;
         settings.particle_distance_mm = distance;
         Message error;
-        const auto meshes = fuail::mesh::mesh_project(file->project, settings, {}, error);
-        if (!meshes) {
+        const auto meshed = fuail::mesh::mesh_project(file->project, settings, error);
+        if (!meshed) {
             return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
         }
         std::cout << tr_.format("cli.mesh.project", {{"path", path}, {"distance", fixed(distance)}})
                   << '\n';
-        for (std::size_t i = 0; i < meshes->size(); ++i) {
-            const fuail::mesh::PieceMesh& m = (*meshes)[i];
+        const auto pairs = [](const std::vector<fuail::mesh::SewnPairs>& list) {
+            std::size_t n = 0;
+            for (const fuail::mesh::SewnPairs& sewn : list) {
+                n += sewn.pairs.size();
+            }
+            return std::to_string(n);
+        };
+        std::cout << tr_.format("cli.mesh.pairs", {{"seams", std::to_string(meshed->seams.size())},
+                                                   {"pairs", pairs(meshed->seams)},
+                                                   {"darts", std::to_string(meshed->darts.size())},
+                                                   {"dart_pairs", pairs(meshed->darts)}})
+                  << '\n';
+        for (std::size_t i = 0; i < meshed->pieces.size(); ++i) {
+            const fuail::mesh::PieceMesh& m = meshed->pieces[i];
             const std::string& name = file->project.pieces[i].name;
             double smallest = 180.0;
             std::size_t good = 0;
