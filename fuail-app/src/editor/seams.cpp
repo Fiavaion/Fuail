@@ -163,22 +163,31 @@ std::optional<SeamRun> free_run(const Piece& piece, const EdgeHit& start, const 
     if (std::abs(at_a - at_b) <= same_place) {
         return std::nullopt;
     }
-    const bool reversed = at_b < at_a;
-    const pattern::TrackSegment& lo = reversed ? *b : *a;
-    const pattern::TrackSegment& hi = reversed ? *a : *b;
+    const std::span<const pattern::Node> nodes = a->track.nodes;
+    const bool closed = a->track.closed;
+    const std::size_t segments = closed ? nodes.size() : nodes.size() - 1;
+    // A run covers its track forwards from `from` to `to`, past node 0 on a closed track (ADR
+    // 0003). Dragging forwards gives start..end; dragging backwards gives end..start, reversed.
+    // On a closed track the drag means the shorter way round, which may cross node 0.
+    bool reversed = at_b < at_a;
+    if (closed) {
+        const double n = static_cast<double>(segments);
+        const double forwards = std::fmod(at_b - at_a + n, n);
+        reversed = forwards > n - forwards;
+    }
+    const pattern::TrackSegment& first = reversed ? *b : *a;
+    const pattern::TrackSegment& last = reversed ? *a : *b;
     double from_fraction = reversed ? end.fraction : start.fraction;
     double to_fraction = reversed ? start.fraction : end.fraction;
-    const std::span<const pattern::Node> nodes = lo.track.nodes;
-    const std::size_t segments = lo.track.closed ? nodes.size() : nodes.size() - 1;
-    std::size_t from_segment = lo.segment;
-    std::size_t to_segment = hi.segment;
-    // A run starts before the end of a segment and ends after the start of one (ADR 0003).
+    std::size_t from_segment = first.segment;
+    std::size_t to_segment = last.segment;
+    // A run starts before the end of a segment and ends after the start of one.
     if (from_fraction >= 1.0) {
         from_segment = (from_segment + 1) % segments;
         from_fraction = 0.0;
     }
     if (to_fraction <= 0.0) {
-        if (to_segment == 0 && !lo.track.closed) {
+        if (to_segment == 0 && !closed) {
             return std::nullopt;
         }
         to_segment = (to_segment + segments - 1) % segments;
@@ -249,7 +258,8 @@ bool Editor::sew_enter() {
         return true;
     }
     // Clicked edges say nothing about direction: sew side B the way that does not twist the seam
-    // (ADR 0003), as seam.reverse would. A dragged stretch keeps the direction it was dragged.
+    // (ADR 0003), as seam.reverse would (agreed for the Sew tool, P8). A dragged stretch keeps
+    // the direction it was dragged.
     if (!sew_.directed) {
         const pattern::Seam seam{.id = {}, .a = sew_.a, .b = sew_.b};
         const std::optional<pattern::SeamMeasure> m = pattern::measure_seam(doc_.project(), seam);
@@ -311,7 +321,14 @@ bool Editor::set_draft_fraction(bool side_b, std::size_t index, bool end, double
         status_ = Message{"app.error.sew_fraction", {}};
         return false;
     }
-    (end ? side[index].to : side[index].from).fraction = fraction;
+    SeamRun run = side[index];
+    (end ? run.to : run.from).fraction = fraction;
+    // On one segment a start after the end would wrap round the whole track (ADR 0003).
+    if (run.from.edge == run.to.edge && run.from.fraction >= run.to.fraction) {
+        status_ = Message{"app.error.sew_order", {}};
+        return false;
+    }
+    side[index] = run;
     status_.reset();
     return true;
 }

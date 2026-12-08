@@ -24,6 +24,7 @@
   "app.error.screenshot_write": "Níorbh fhéidir comhad an ghrianghraif scáileáin {path} a scríobh. Seiceáil go bhfuil an fillteán ann agus gur féidir scríobh ann.",
   "app.error.sew_empty_side": "Cuir stráice amháin ar a laghad leis an taobh seo ar dtús.",
   "app.error.sew_fraction": "Úsáid tús ó 0 suas go dtí faoi bhun 100%, agus deireadh os cionn 0 suas go 100%.",
+  "app.error.sew_order": "Ar imeall amháin caithfidh an tús teacht roimh an deireadh. Chun an stráice a fhuáil an treo eile, tarraing siar é.",
   "app.error.smoke_layout": "Theip ar an tástáil deataigh: tar éis an teanga a athrú, ní raibh na painéil duganta le teidil sa teanga nua.",
   "app.error.smoke_test": "Theip ar an tástáil deataigh: dúnadh an fhuinneog tar éis {frames} as {total} fráma.",
   "app.error.surface": "Níorbh fhéidir le {product} tarraingt ina fhuinneog. Nuashonraigh tiománaí na grafaice; má tharlaíonn sé arís, atosaigh an ríomhaire.",

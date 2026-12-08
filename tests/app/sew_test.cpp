@@ -140,6 +140,33 @@ TEST_CASE("FR-SEW-02: dragging backwards sews the stretch backwards") {
     CHECK(near(*start, {400.0, 300.0}));
 }
 
+TEST_CASE("FR-SEW-02: a drag round the corner at node 0 sews the short way, past node 0") {
+    // The first piece's outline starts at its corner (0, 0): the left edge ends there and the
+    // bottom edge starts there. Dragging from 100 mm up the left edge to 100 mm along the bottom
+    // sews those 200 mm, not the other three sides; the reverse drag sews them backwards.
+    for (const bool backwards : {false, true}) {
+        CAPTURE(backwards);
+        Editor e = two_pieces();
+        const Vec2 on_left{0.0, 100.0};
+        const Vec2 on_bottom{100.0, 0.0};
+        drag(e, backwards ? on_bottom : on_left, backwards ? on_left : on_bottom);
+        REQUIRE(e.sew_draft().a.size() == 1);
+        const pattern::SeamRun run = e.sew_draft().a[0];
+        CHECK(run.reversed == backwards);
+        const std::optional<Vec2> start = run_point(e.project().pieces[0], run, 0.0);
+        const std::optional<Vec2> end = run_point(e.project().pieces[0], run, 1.0);
+        REQUIRE(start);
+        REQUIRE(end);
+        CHECK(near(*start, backwards ? on_bottom : on_left));
+        CHECK(near(*end, backwards ? on_left : on_bottom));
+        REQUIRE(e.key_press(Key::enter));
+        e.click({500.0, 250.0});
+        REQUIRE(e.key_press(Key::enter));
+        INFO(status_key(e));
+        CHECK(measure(e).length_a == doctest::Approx(200.0));
+    }
+}
+
 TEST_CASE("FR-SEW-01 NFR-UX-03: segment sewing by keyboard: Tab picks, Space adds, Enter") {
     Editor mouse = two_pieces();
     mouse.click({400.0, 250.0});
@@ -190,6 +217,13 @@ TEST_CASE("FR-SEW-02 NFR-UX-03: a free stretch by typed start and end") {
     CHECK(status_key(e) == "app.error.sew_fraction");
     CHECK_FALSE(e.set_draft_fraction(false, 0, false, 1.0));
     CHECK_FALSE(e.set_draft_fraction(true, 0, false, 0.5)); // side B has no stretch yet
+    // A start after the end on one edge would sew round the whole outline: refused, unchanged.
+    CHECK_FALSE(e.set_draft_fraction(false, 0, false, 0.8));
+    CHECK(status_key(e) == "app.error.sew_order");
+    CHECK_FALSE(e.set_draft_fraction(false, 0, true, 0.25));
+    CHECK(status_key(e) == "app.error.sew_order");
+    CHECK(e.sew_draft().a[0].from.fraction == doctest::Approx(0.25));
+    CHECK(e.sew_draft().a[0].to.fraction == doctest::Approx(0.75));
     REQUIRE(e.key_press(Key::enter));
     e.click({500.0, 250.0});
     REQUIRE(e.key_press(Key::enter));

@@ -239,9 +239,11 @@ public:
 
     // --- seams (FR-SEW-01 to 04; logic in seams.cpp) --------------------------------------------
     // With the Sew tool: a click on an edge adds all of its segment to the current side, a drag
-    // along one outline, hole or line adds that stretch (dragged backwards, it is sewn backwards).
-    // Keys: Tab picks an edge, Space adds it, Enter goes on to side B and then makes the seam,
-    // Backspace removes the last stretch, Escape cancels.
+    // along one outline, hole or line adds that stretch (dragged backwards, it is sewn backwards;
+    // round a closed outline or hole, the shorter way). If every stretch was clicked, not
+    // dragged, side B is sewn the way that leaves the seam untwisted when it is made. Keys: Tab
+    // picks an edge, Space adds it, Enter goes on to side B and then makes the seam, Backspace
+    // removes the last stretch, Escape cancels.
     [[nodiscard]] const SewDraft& sew_draft() const { return sew_; }
     // The edge picked with Tab, if any.
     [[nodiscard]] const std::optional<EdgeHit>& sew_cursor() const { return sew_cursor_; }
