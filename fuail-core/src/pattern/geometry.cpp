@@ -143,6 +143,42 @@ double parameter_at_fraction(const Cubic& c, double fraction) {
     return t;
 }
 
+Nearest nearest_point(const Cubic& c, SegmentKind kind, Vec2 p) {
+    if (kind == SegmentKind::line) {
+        const Vec2 ab = c.p3 - c.p0;
+        const double len2 = dot(ab, ab);
+        const double t = len2 > 0.0 ? std::clamp(dot(p - c.p0, ab) / len2, 0.0, 1.0) : 0.0;
+        return {t, norm(p - (c.p0 + t * ab))};
+    }
+    // A coarse scan, then golden-section search in the best bracket.
+    constexpr int coarse = 32;
+    const auto distance = [&](double t) { return norm(point_at(c, t) - p); };
+    double best_t = 0.0;
+    double best = distance(0.0);
+    for (int i = 1; i <= coarse; ++i) {
+        const double t = static_cast<double>(i) / coarse;
+        if (const double d = distance(t); d < best) {
+            best = d;
+            best_t = t;
+        }
+    }
+    double lo = std::max(0.0, best_t - 1.0 / coarse);
+    double hi = std::min(1.0, best_t + 1.0 / coarse);
+    const double ratio = (std::sqrt(5.0) - 1.0) / 2.0;
+    for (int i = 0; i < 48; ++i) {
+        const double a = hi - ratio * (hi - lo);
+        const double b = lo + ratio * (hi - lo);
+        if (distance(a) < distance(b)) {
+            hi = b;
+        } else {
+            lo = a;
+        }
+    }
+    const double t = 0.5 * (lo + hi);
+    const double d = distance(t);
+    return d < best ? Nearest{t, d} : Nearest{best_t, best};
+}
+
 Cubic loop_segment(std::span<const Node> nodes, std::size_t i) {
     return segment_curve(nodes[i], nodes[(i + 1) % nodes.size()]);
 }
