@@ -8,12 +8,18 @@
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/uuid.hpp>
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace fuail::app::editor {
+
+// Where the two sides of a seam are tied together on screen, as fractions of each side's length.
+inline constexpr std::array<double, 5> seam_ticks{0.0, 0.25, 0.5, 0.75, 1.0};
+// Points per segment stretch when drawing (and hit-testing) a seam line.
+inline constexpr int seam_samples = 16;
 
 // Points along a run in sewing order (from `to` back to `from` when reversed): `samples` + 1 per
 // stretch of a segment it covers. Empty for a run that is not valid on the piece.

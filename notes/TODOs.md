@@ -42,7 +42,8 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
 - [x] App command line: read arguments as UTF-16 on Windows (CommandLineToArgvW, as fuail-cli
       does), so --open, --fabric-library and --screenshot accept non-ASCII paths (2026-12-08:
       one core helper, `utf8_arguments`, used by both binaries)
-- [ ] Sew tool: select a seam by clicking its line on the canvas (now only from Properties)
+- [x] Sew tool: select a seam by clicking its line on the canvas (now only from Properties)
+      (2026-12-08: Sew tool, stretches and ties; select tool, ties)
 - [ ] Seam labels can still sit over a piece name or seam lines in crowded layouts
 - [ ] Irish strings added in M2 prep (fabric panel, sew tool, CLI) need a fluent reviewer
 - [x] Slice 5, OBJ export (opened in Blender 5.1: 100 mm square in m measures 0.1 m, UVs match)

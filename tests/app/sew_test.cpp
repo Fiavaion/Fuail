@@ -291,12 +291,69 @@ TEST_CASE("FR-SEW-04: reverse and delete the selected seam, each undoable") {
     REQUIRE(e.undo());
     CHECK(e.project().seams.size() == 1);
 
-    // Escape clears a seam selection (in the Select tool: in the Sew tool it leaves the tool).
+    // Escape clears a seam selection.
     REQUIRE(e.key_press(Key::letter, {}, 'V'));
     e.select({.kind = SelectionKind::seam, .piece = {}, .item = e.project().seams[0].id});
     REQUIRE(e.selected_seam() != nullptr);
     REQUIRE(e.key_press(Key::escape));
     CHECK(e.selection().kind == SelectionKind::none);
+}
+
+TEST_CASE("FR-SEW-04 NFR-UX-03: clicking a seam selects it and Escape clears the selection") {
+    Editor e = two_pieces();
+    e.click({400.0, 250.0});
+    REQUIRE(e.key_press(Key::enter));
+    e.click({500.0, 250.0});
+    REQUIRE(e.key_press(Key::enter));
+    REQUIRE(e.project().seams.size() == 1);
+    const Uuid seam = e.project().seams[0].id;
+
+    // Sew tool, no seam being made: Escape clears the new seam's selection and keeps the tool.
+    REQUIRE(e.key_press(Key::escape));
+    CHECK(e.selection().kind == SelectionKind::none);
+    CHECK(e.tool() == Tool::sew);
+    // A click on a sewn stretch (8 mm off the line, inside the 12 mm reach) selects its seam and
+    // starts nothing.
+    e.click({408.0, 100.0});
+    REQUIRE(e.selected_seam() != nullptr);
+    CHECK(e.selected_seam()->id == seam);
+    CHECK(e.sew_draft().empty());
+    CHECK(status_key(e).empty());
+    REQUIRE(e.key_press(Key::escape));
+    CHECK(e.selection().kind == SelectionKind::none);
+    CHECK(e.tool() == Tool::sew);
+    // A click on an edge not yet sewn still starts a seam; once one is started, a click on a
+    // sewn stretch adds it to the draft rather than selecting.
+    e.click({200.0, 0.0});
+    CHECK(e.sew_draft().a.size() == 1);
+    e.click({400.0, 100.0});
+    CHECK(e.sew_draft().a.size() == 2);
+    CHECK(e.selection().kind == SelectionKind::none);
+    REQUIRE(e.key_press(Key::escape)); // cancels the draft
+    REQUIRE(e.key_press(Key::escape)); // leaves the Sew tool
+    CHECK(e.tool() == Tool::select);
+
+    // Select tool: a click on a stretch selects the edge under it; a click on one of the dashed
+    // ties between the sides (here across the gap at y = 250) selects the seam.
+    e.click({400.0, 100.0});
+    CHECK(e.selection().kind == SelectionKind::edge);
+    e.click({450.0, 255.0});
+    REQUIRE(e.selected_seam() != nullptr);
+    CHECK(e.selected_seam()->id == seam);
+    REQUIRE(e.key_press(Key::escape));
+    CHECK(e.selection().kind == SelectionKind::none);
+    // Between ties, out of reach: nothing.
+    e.click({450.0, 190.0});
+    CHECK(e.selection().kind == SelectionKind::none);
+
+    // The reach is in screen pixels, from the UI scale: 20 mm off a tie is out of reach at 100%
+    // (12 px at 1 px per mm) and within it at 200% (24 px).
+    e.click({450.0, 270.0});
+    CHECK(e.selection().kind == SelectionKind::none);
+    e.set_hit_radius(24.0);
+    e.click({450.0, 270.0});
+    REQUIRE(e.selected_seam() != nullptr);
+    CHECK(e.selected_seam()->id == seam);
 }
 
 TEST_CASE("FR-SEW-03: points along a side follow its runs in sewing order") {

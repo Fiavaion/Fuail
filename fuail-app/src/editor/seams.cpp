@@ -77,6 +77,17 @@ std::optional<Vec2> point_at_length(const std::vector<Stretch>& list, double tar
     return std::nullopt;
 }
 
+// The distance from `p` to the line segment a-b.
+double segment_distance(Vec2 p, Vec2 a, Vec2 b) {
+    const Vec2 d = b - a;
+    const double length2 = d.x * d.x + d.y * d.y;
+    const double t = length2 > 0.0
+                         ? std::clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / length2, 0.0, 1.0)
+                         : 0.0;
+    const Vec2 q = a + t * d;
+    return std::hypot(p.x - q.x, p.y - q.y);
+}
+
 json edge_point(const pattern::EdgePoint& p) {
     return {{"edge", p.edge.to_string()}, {"fraction", p.fraction}};
 }
@@ -228,6 +239,14 @@ bool shows_mismatch(double mismatch_mm) {
 // --- the Sew tool ----------------------------------------------------------------------------
 
 void Editor::sew_click(Vec2 press, Vec2 release, bool dragged) {
+    // With no seam being made, a click on a seam selects it.
+    if (sew_.empty() && !dragged) {
+        if (const std::optional<Uuid> seam = seam_at(press, true)) {
+            selection_ = {.kind = SelectionKind::seam, .piece = {}, .item = *seam};
+            status_.reset();
+            return;
+        }
+    }
     const std::optional<EdgeHit> start = edge_at(press, false);
     if (!start) {
         status_ = Message{"app.error.no_edge", {}};
@@ -342,6 +361,41 @@ const pattern::Seam* Editor::selected_seam() const {
         return s.id == selection_.item;
     });
     return it == seams.end() ? nullptr : &*it;
+}
+
+std::optional<Uuid> Editor::seam_at(Vec2 at, bool stretches) const {
+    const pattern::Project& project = doc_.project();
+    std::optional<Uuid> best;
+    double best_distance = hit_radius_mm();
+    const auto consider = [&](const pattern::Seam& seam, Vec2 a, Vec2 b) {
+        if (const double d = segment_distance(at, a, b); d <= best_distance) {
+            best_distance = d;
+            best = seam.id;
+        }
+    };
+    for (const pattern::Seam& seam : project.seams) {
+        for (const double t : seam_ticks) {
+            const std::optional<Vec2> a = side_point(project, seam.a, t);
+            const std::optional<Vec2> b = side_point(project, seam.b, t);
+            if (a && b) {
+                consider(seam, *a, *b);
+            }
+        }
+        if (!stretches) {
+            continue;
+        }
+        for (const std::vector<SeamRun>* side : {&seam.a, &seam.b}) {
+            for (const SeamRun& run : *side) {
+                const Piece* piece = pattern::find_piece(project, run.piece);
+                const std::vector<Vec2> line =
+                    piece != nullptr ? run_points(*piece, run, seam_samples) : std::vector<Vec2>{};
+                for (std::size_t i = 1; i < line.size(); ++i) {
+                    consider(seam, line[i - 1], line[i]);
+                }
+            }
+        }
+    }
+    return best;
 }
 
 bool Editor::reverse_seam() {

@@ -521,6 +521,10 @@ Selection Editor::hit_test(Vec2 at, Drag& drag) const {
         const bool hole = p != nullptr && has_id(p->holes, e->owner);
         return {hole ? SelectionKind::hole : SelectionKind::internal, e->piece, e->owner};
     }
+    if (const std::optional<Uuid> seam = seam_at(at, false)) {
+        drag.kind = DragKind::none;
+        return {SelectionKind::seam, {}, *seam};
+    }
     if (const Piece* p = piece_at(at)) {
         drag.kind = DragKind::piece;
         return {SelectionKind::piece, p->id, {}};
@@ -1016,11 +1020,13 @@ bool Editor::key_press(Key key, Modifiers mods, char letter) {
             preview_.reset();
         } else if (!points_.empty() || pending_edge_ || press_ || !sew_.empty()) {
             cancel_tool();
+        } else if ((selection_.kind == SelectionKind::seam &&
+                    (tool_ == Tool::select || tool_ == Tool::sew)) ||
+                   (selection_.kind == SelectionKind::piece && tool_ == Tool::select)) {
+            // A seam picked with the Sew tool too: the next Escape leaves the tool.
+            selection_ = {};
         } else if (tool_ != Tool::select) {
             set_tool(Tool::select);
-        } else if (selection_.kind == SelectionKind::piece ||
-                   selection_.kind == SelectionKind::seam) {
-            selection_ = {};
         } else if (selection_.kind != SelectionKind::none) {
             selection_ = {SelectionKind::piece, selection_.piece, {}};
         } else {

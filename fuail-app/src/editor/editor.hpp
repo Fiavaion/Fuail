@@ -252,6 +252,11 @@ public:
     bool set_draft_fraction(bool side_b, std::size_t index, bool end, double fraction);
     [[nodiscard]] const pattern::Seam* selected_seam() const;
     bool reverse_seam();
+    // The seam drawn nearest `at` within the pointer's reach: one of its dashed ties between the
+    // sides, or, when `stretches`, one of its sewn stretches. A click selects it with the Sew
+    // tool when no seam is being made (stretches and ties) and with the select tool (ties, since
+    // a stretch lies on an edge, which the click selects).
+    [[nodiscard]] std::optional<Uuid> seam_at(Vec2 at, bool stretches) const;
 
     // --- fabrics (FR-FAB-01, FR-FAB-02; docs/formats/fabric.md; logic in fabrics.cpp) ---------
     // Each adds a copy and returns its UUID, or nullopt with status() set.
