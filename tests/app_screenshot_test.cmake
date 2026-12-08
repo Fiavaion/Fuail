@@ -2,15 +2,45 @@
 # Script mode: cmake -DAPP=<fuail-app> -DOUTPUT=<file.png> -DLANG=<en|ga> -DSCALE=<1.0..2.0>
 #              -P app_screenshot_test.cmake
 # Prints "SKIP:" (the test's SKIP_REGULAR_EXPRESSION) when the app exits 77: no display or GPU.
+# With -DCLI=<fuail-cli> -DWORK=<scratch dir> -DPRESETS=<fuail-core/fabrics> it first makes a
+# project with a piece and two fabrics, one assigned, and a fabric library folder holding a good
+# and a broken .fufab file, and opens both, so the Fabric panel is drawn with content (FR-FAB-01,
+# FR-FAB-02, FR-FAB-06).
 foreach(var APP OUTPUT LANG SCALE)
     if(NOT DEFINED ${var})
         message(FATAL_ERROR "app_screenshot_test.cmake: ${var} is not set")
     endif()
 endforeach()
 
+set(extra)
+if(DEFINED CLI)
+    file(REMOVE_RECURSE "${WORK}")
+    file(MAKE_DIRECTORY "${WORK}/library")
+    file(COPY "${PRESETS}/satin.fufab" DESTINATION "${WORK}/library")
+    file(WRITE "${WORK}/library/broken.fufab" "{")
+    file(WRITE "${WORK}/script.json" [=[
+[{"command": "piece.create_rectangle",
+  "args": {"id": "0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b4a3f2e", "name": "Front",
+           "origin": [0, 0], "width": 250, "height": 420}},
+ {"command": "fabric.add_preset",
+  "args": {"id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f", "preset": "denim"}},
+ {"command": "fabric.add_preset", "args": {"preset": "cotton_jersey"}},
+ {"command": "fabric.assign",
+  "args": {"pieces": ["0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b4a3f2e"],
+           "fabric": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"}}]
+]=])
+    execute_process(COMMAND "${CLI}" run "${WORK}/script.json" --out "${WORK}/fabrics.fuail"
+                    RESULT_VARIABLE made OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT made EQUAL 0)
+        message(FATAL_ERROR "fuail-cli could not make the project:\n${out}${err}")
+    endif()
+    set(extra --open "${WORK}/fabrics.fuail" --fabric-library "${WORK}/library")
+endif()
+
 file(REMOVE "${OUTPUT}")
 execute_process(
     COMMAND "${APP}" --lang ${LANG} --ui-scale ${SCALE} --screenshot "${OUTPUT}" --frames 3
+            ${extra}
     RESULT_VARIABLE result
     OUTPUT_VARIABLE stdout
     ERROR_VARIABLE stderr

@@ -1,6 +1,6 @@
 # The pattern window's editor logic, driven headless through its input events (FR-PAT-02 to 12,
 # M1 criterion A2). Links the editor library and fuail-core, not ImGui.
-add_executable(fuail-editor-tests editor_test.cpp)
+add_executable(fuail-editor-tests editor_test.cpp fabric_test.cpp)
 target_link_libraries(fuail-editor-tests PRIVATE fuail-editor doctest::doctest_with_main)
 target_compile_definitions(fuail-editor-tests PRIVATE
     FUAIL_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}")

@@ -203,6 +203,9 @@ ExitCode Application::start() {
     if (!imgui_glfw_ || !imgui_wgpu_) {
         return fail(ExitCode::failed, "app.error.ui_start", {});
     }
+    if (options_.fabric_library) {
+        shell_.set_fabric_library(*options_.fabric_library);
+    }
     if (options_.open) {
         if (const std::optional<Message> problem = shell_.open_project(*options_.open)) {
             std::cerr << tr_.format(*problem) << '\n';

@@ -9,6 +9,7 @@
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
 #include <fuail/core/container.hpp>
+#include <fuail/core/fabric.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/uuid.hpp>
@@ -215,6 +216,25 @@ public:
     bool clear_grainline();
     bool unlink();
 
+    // --- fabrics (FR-FAB-01, FR-FAB-02; docs/formats/fabric.md; logic in fabrics.cpp) ---------
+    // Each adds a copy and returns its UUID, or nullopt with status() set.
+    std::optional<Uuid> add_preset_fabric(std::string_view preset, const std::string& name);
+    std::optional<Uuid> add_fabric(const fabric::Fabric& fabric);
+    // Sets one parameter (a key of fabric_fields()). A value out of its range is refused with
+    // "app.fabric.out_of_range". `now_provisional` is true when the edit turned a measured
+    // fabric provisional (docs/formats/fabric.md).
+    struct FabricEdit {
+        bool done = false;
+        bool now_provisional = false;
+    };
+    FabricEdit set_fabric_parameter(const Uuid& fabric, std::string_view key, double value);
+    FabricEdit clear_fabric_bias(const Uuid& fabric);
+    bool rename_fabric(const Uuid& fabric, const std::string& name);
+    bool delete_fabric(const Uuid& fabric);
+    // Cuts the selected piece from the fabric, or returns it to the default fabric.
+    bool assign_fabric(const Uuid& fabric);
+    bool unassign_fabric();
+
     // --- feedback -------------------------------------------------------------------------
     // The last refusal or failure, cleared by the next successful edit or tool change.
     [[nodiscard]] const std::optional<Message>& status() const { return status_; }
@@ -244,6 +264,7 @@ private:
     };
 
     bool run(std::string_view name, const std::string& args_json);
+    FabricEdit edit_fabric(const Uuid& fabric, std::string_view name, const std::string& args_json);
     void after_change();
     void cancel_tool();
     [[nodiscard]] Vec2 snapped(Vec2 at, Modifiers mods, std::optional<Vec2> from);

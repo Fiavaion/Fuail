@@ -1,5 +1,9 @@
 #include "properties_panel.hpp"
 
+#include "editor/fabrics.hpp"
+#include "fabric_panel.hpp"
+#include "widgets.hpp"
+
 #include <fuail/core/geometry.hpp>
 
 #include <algorithm>
@@ -26,17 +30,6 @@ constexpr int max_quantity = 1000;
 
 std::string text(const i18n::Translator& tr, const char* key) {
     return std::string(tr.get(key));
-}
-
-// Headings and labels wrap, so long Irish text is never clipped (NFR-UX-04).
-void heading(const std::string& title) {
-    ImGui::Spacing();
-    ImGui::TextWrapped("%s", title.c_str());
-    ImGui::Separator();
-}
-
-void wrapped(const std::string& line) {
-    ImGui::TextWrapped("%s", line.c_str());
 }
 
 // A checkbox with a wrapping label beside it; clicking the label toggles it too.
@@ -154,6 +147,12 @@ void PropertiesPanel::piece(Editor& editor, const i18n::Translator& tr) {
     ImGui::InputInt("###quantity", &quantity, 0, 0);
     if (ImGui::IsItemDeactivatedAfterEdit() && quantity != p.quantity) {
         editor.set_piece_quantity(std::clamp(quantity, 1, max_quantity));
+    }
+
+    if (const pattern::ProjectFabric* f = editor::piece_fabric(editor.project(), p.id)) {
+        wrapped(tr.format("app.prop.fabric", {{"name", f->fabric.name}}));
+    } else {
+        wrapped(tr.format("app.prop.fabric", {{"name", default_fabric_name(tr)}}));
     }
 
     double mm = 0.0;

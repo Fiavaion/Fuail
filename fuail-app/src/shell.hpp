@@ -1,8 +1,9 @@
-// The application's UI: menu bar, dock space, the Pattern (2D), Properties and Garment (3D)
-// panels, and the file dialogs.
+// The application's UI: menu bar, dock space, the Pattern (2D), Properties, Fabric and Garment
+// (3D) panels, and the file dialogs.
 #pragma once
 
 #include "editor/editor.hpp"
+#include "fabric_panel.hpp"
 #include "pattern_canvas.hpp"
 #include "properties_panel.hpp"
 
@@ -34,6 +35,9 @@ public:
     // Opens a project file, as --open does. On failure returns the reason.
     std::optional<Message> open_project(const std::string& path);
 
+    // Reads a fabric library folder, as --fabric-library does (FR-FAB-06).
+    void set_fabric_library(const std::string& folder) { fabric_.set_library(folder); }
+
     // The window's close button: true when it may close now; otherwise asks first about unsaved
     // changes, and quit_requested() turns true if the user then confirms.
     bool may_close();
@@ -52,6 +56,7 @@ private:
     void handle_shortcuts();
     void draw_pattern_panel();
     void draw_properties_panel();
+    void draw_fabric_panel();
     void draw_garment_panel(const render::Gpu& gpu);
     void draw_dialogs();
     void path_dialog(const char* id, const char* title_key, const char* action_key, bool saving);
@@ -64,6 +69,7 @@ private:
     editor::Editor editor_;
     CanvasState canvas_;
     PropertiesPanel properties_;
+    FabricPanel fabric_;
     render::RenderTarget garment_target_;
     bool layout_built_ = false;
 
