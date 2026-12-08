@@ -13,6 +13,7 @@
 #include <map>
 #include <new>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -1482,9 +1483,10 @@ void complete(Stretch& st, const PieceMesher& m) {
     st.breaks = std::move(inner);
 }
 
-// A seam side's stretches in sewing order (the runs are valid: validate() passed).
-Side side_of(const pattern::Project& project, const std::vector<PieceMesher>& meshers,
-             const std::vector<pattern::SeamRun>& runs) {
+// A seam side's stretches in sewing order; nullopt only for a run that validate() refuses.
+std::optional<Side> side_of(const pattern::Project& project,
+                            const std::vector<PieceMesher>& meshers,
+                            const std::vector<pattern::SeamRun>& runs) {
     Side side;
     for (const pattern::SeamRun& run : runs) {
         std::size_t index = 0;
@@ -1493,10 +1495,17 @@ Side side_of(const pattern::Project& project, const std::vector<PieceMesher>& me
         }
         const PieceMesher& m = meshers[index];
         const pattern::Piece& piece = m.piece();
-        const std::uint32_t t = *m.track_of(pattern::find_segment(piece, run.from.edge)->track.id);
+        const std::optional<pattern::TrackSegment> at = pattern::find_segment(piece, run.from.edge);
+        const std::optional<std::uint32_t> track = at ? m.track_of(at->track.id) : std::nullopt;
+        const std::optional<std::vector<pattern::SegmentSpan>> covered =
+            pattern::covered_spans(piece, run);
+        if (!track || !covered) {
+            return std::nullopt;
+        }
+        const std::uint32_t t = *track;
         const TrackGeometry& g = m.track(t);
         const std::size_t segments = g.length.size();
-        const std::vector<pattern::SegmentSpan> spans = *pattern::covered_spans(piece, run);
+        const std::vector<pattern::SegmentSpan>& spans = *covered;
         std::vector<Stretch> own;
         for (std::size_t k = 0; k < spans.size(); ++k) {
             const pattern::SegmentSpan& s = spans[k];
@@ -1615,18 +1624,19 @@ std::array<std::vector<double>, 2> plan_vertices(const std::array<Side, 2>& side
         std::vector<double> at(clusters.size());
         std::size_t before = 0;
         for (std::size_t k = 0; k < clusters.size(); ++k) {
-            if (clusters[k].own[x]) {
-                at[k] = *clusters[k].own[x];
+            if (const std::optional<double> own = clusters[k].own[x]) {
+                at[k] = *own;
                 before = k;
                 continue;
             }
             std::size_t after = k + 1;
-            while (!clusters[after].own[x]) {
-                ++after;
+            std::optional<double> next = clusters[after].own[x];
+            while (!next) {
+                next = clusters[++after].own[x];
             }
             const double t = (rep(clusters[k]) - rep(clusters[before])) /
                              (rep(clusters[after]) - rep(clusters[before]));
-            at[k] = at[before] + t * (*clusters[after].own[x] - at[before]);
+            at[k] = at[before] + t * (*next - at[before]);
         }
         const double length = sides[x].length;
         for (std::size_t k = 0; k + 1 < clusters.size(); ++k) {
@@ -1779,7 +1789,13 @@ std::optional<ProjectMesh> mesh_project(const pattern::Project& project,
     std::vector<std::array<Side, 2>> sewn;
     std::vector<Uuid> ids;
     for (const pattern::Seam& seam : project.seams) {
-        sewn.push_back({side_of(project, meshers, seam.a), side_of(project, meshers, seam.b)});
+        std::optional<Side> a = side_of(project, meshers, seam.a);
+        std::optional<Side> b = side_of(project, meshers, seam.b);
+        if (!a || !b) {
+            error = {"mesh.error.failed", {{"piece", seam.id.to_string()}}};
+            return std::nullopt;
+        }
+        sewn.push_back({std::move(*a), std::move(*b)});
         ids.push_back(seam.id);
     }
     if (const auto both = layered(sewn, meshers)) {
@@ -1827,11 +1843,13 @@ std::optional<ProjectMesh> mesh_project(const pattern::Project& project,
         SewnPairs pairs{ids[q], {}};
         for (std::size_t k = 0; k < counts[q]; ++k) {
             // Every seam vertex lands on a mesh vertex; a gap would be a mesher fault.
-            if (!slots[q][0][k] || !slots[q][1][k]) {
+            const std::optional<VertexRef>& a = slots[q][0][k];
+            const std::optional<VertexRef>& b = slots[q][1][k];
+            if (!a || !b) {
                 error = {"mesh.error.failed", {{"piece", ids[q].to_string()}}};
                 return std::nullopt;
             }
-            pairs.pairs.push_back({*slots[q][0][k], *slots[q][1][k]});
+            pairs.pairs.push_back({*a, *b});
         }
         (q < seam_count ? out.seams : out.darts).push_back(std::move(pairs));
     }
