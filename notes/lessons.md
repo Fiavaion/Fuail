@@ -128,3 +128,10 @@ Entry format:
 **Fix:** Gave `Preset::id` a default member initialiser.
 **Prevention:** Local Windows lint covers `.cpp` files only. Give every member of a new or changed struct in `fuail-*/include/` a default initialiser, and treat the CI lint job as the header check.
 **Location:** `.clang-tidy`, `fuail-core/include/` · **Impact:** low
+
+#### LESSON-BUILD-009: Platform branches written on Windows broke clang twice
+**Problem:** `path_text` (UTF-16 decoding on Windows only) failed macOS and Linux lint two commits in a row, while every local check passed.
+**Root cause:** First `if constexpr` in a function that is not a template, so clang still checked the wide branch on POSIX; then a helper used only in a discarded branch, which clang reports as an unneeded internal declaration (`-Werror`). Local builds compile only the Windows branch, so neither error can show locally.
+**Fix:** Split the two implementations with `#ifdef _WIN32`, the helper inside the Windows block.
+**Prevention:** Platform-specific code goes in `#ifdef _WIN32` / `#else` blocks, with nothing shared that only one side uses. Treat macOS CI as the only check of the non-Windows side and wait for it before calling a slice done.
+**Location:** `fuail-core/src/io/paths.cpp` · **Impact:** low
