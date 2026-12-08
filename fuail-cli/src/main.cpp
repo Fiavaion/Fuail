@@ -1,9 +1,11 @@
 // fuail-cli: headless command-line runner (FR-APP-09). It opens and saves project files, lists
-// the edit commands with their schemas and runs scripts of them (FR-APP-10). Every message comes
-// from the string tables (D17); --lang switches them (FR-APP-03).
+// the edit commands with their schemas and runs scripts of them (FR-APP-10), and lists and checks
+// fabrics (FR-FAB-03, FR-FAB-06). Every message comes from the string tables (D17); --lang
+// switches them (FR-APP-03).
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
 #include <fuail/core/dxf.hpp>
+#include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/mesh.hpp>
@@ -76,6 +78,7 @@ void print_help(const Translator& tr, std::string_view program) {
     const std::string script(tr.get("cli.arg.script"));
     const std::string source(tr.get("cli.arg.pattern"));
     const std::string svg(tr.get("cli.arg.svg"));
+    const std::string fabric(tr.get("cli.arg.fabric"));
     row("commands", "cli.command.commands");
     row("new " + project, "cli.command.new");
     row("info " + project, "cli.command.info");
@@ -84,6 +87,8 @@ void print_help(const Translator& tr, std::string_view program) {
     row("import " + source + " --out " + project + " [--in " + project + "] [--scale <factor>]",
         "cli.command.import");
     row("export-svg " + project + " --out " + svg, "cli.command.export_svg");
+    row("fabrics", "cli.command.fabrics");
+    row("fabric-check " + fabric, "cli.command.fabric_check");
     std::cout << '\n' << tr.get("cli.options") << '\n';
     row("--distance <mm>", "cli.option.distance");
     row("--force", "cli.option.force");
@@ -99,6 +104,11 @@ void print_help(const Translator& tr, std::string_view program) {
 // Paths arrive as UTF-8 on every platform (see main).
 std::filesystem::path to_path(const std::string& utf8) {
     return {std::u8string(utf8.begin(), utf8.end())};
+}
+
+std::string from_path(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
 }
 
 std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) {
@@ -455,6 +465,58 @@ public:
         return 0;
     }
 
+    // The built-in fabrics (FR-FAB-03).
+    int list_fabrics() const {
+        for (const fuail::fabric::Preset& p : fuail::fabric::presets()) {
+            std::cout << tr_.format("cli.fabrics.preset",
+                                    {{"id", p.id},
+                                     {"name", tr_.get(std::string("fabric.preset.").append(p.id))},
+                                     {"weight", precise(p.fabric.parameters.density_g_m2)},
+                                     {"thickness", precise(p.fabric.parameters.thickness_mm)}})
+                      << '\n';
+        }
+        return 0;
+    }
+
+    // Checks one .fufab file, or every one in a library folder (FR-FAB-06). Fails if any has a
+    // problem.
+    int check_fabrics(const std::string& path) const {
+        const std::filesystem::path target = to_path(path);
+        std::error_code ec;
+        if (!std::filesystem::is_directory(target, ec)) {
+            Message error;
+            const std::optional<fuail::fabric::Fabric> f = fuail::fabric::read_fufab(target, error);
+            if (!f) {
+                return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+            }
+            std::cout << tr_.format("cli.fabric_check.ok", {{"path", path}, {"name", f->name}})
+                      << '\n';
+            return 0;
+        }
+        Message error;
+        const auto entries = fuail::fabric::read_library(target, error);
+        if (!entries) {
+            return fail(error);
+        }
+        std::size_t bad = 0;
+        for (const fuail::fabric::LibraryEntry& e : *entries) {
+            const std::string file = from_path(e.path);
+            if (e.fabric) {
+                std::cout << tr_.format("cli.fabric_check.ok",
+                                        {{"path", file}, {"name", e.fabric->name}})
+                          << '\n';
+            } else {
+                ++bad;
+                fail("cli.error.file", {{"path", file}, {"reason", tr_.format(e.error)}});
+            }
+        }
+        std::cout << tr_.format("cli.fabric_check.summary",
+                                {{"good", std::to_string(entries->size() - bad)},
+                                 {"bad", std::to_string(bad)}})
+                  << '\n';
+        return bad == 0 ? 0 : 1;
+    }
+
 private:
     const Translator& tr_;
 
@@ -566,15 +628,15 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     const std::string_view command = options.words.empty() ? "" : options.words[0];
     const std::size_t positional = options.words.empty() ? 0 : options.words.size() - 1;
     const bool writes = command == "run" || command == "import" || command == "export-svg";
-    const bool known = writes || command == "commands" || command == "new" || command == "info" ||
-                       command == "mesh";
+    const bool listing = command == "commands" || command == "fabrics";
+    const bool known = writes || listing || command == "new" || command == "info" ||
+                       command == "mesh" || command == "fabric-check";
     if (!error && !options.help && !options.version) {
         if (command.empty()) {
             options.help = true;
         } else if (!known) {
             fail({"cli.error.unknown_command", "command", command});
-        } else if (positional != (command == "commands" ? 0U : 1U) ||
-                   writes != options.out.has_value() ||
+        } else if (positional != (listing ? 0U : 1U) || writes != options.out.has_value() ||
                    (command != "run" && command != "import" && options.in.has_value()) ||
                    (!writes && command != "new" && options.force) ||
                    (command != "mesh" && options.distance.has_value()) ||
@@ -600,12 +662,18 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     if (command == "commands") {
         return Cli::list_commands();
     }
+    if (command == "fabrics") {
+        return cli.list_fabrics();
+    }
     const std::string target(options.words[1]);
     if (command == "new") {
         return cli.create(target, options.force);
     }
     if (command == "info") {
         return cli.info(target);
+    }
+    if (command == "fabric-check") {
+        return cli.check_fabrics(target);
     }
     if (command == "mesh") {
         const std::optional<double> distance = parse_distance(options.distance);

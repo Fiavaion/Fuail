@@ -88,7 +88,7 @@ lab's network. `fuail::fabric::read_library` lists the files directly inside it 
 subfolders) whose name ends in `.fufab` in any letter case, sorted by the UTF-8 bytes of the file
 name. A file that cannot be used is listed with its problem and never stops the others loading.
 Files larger than 1 MiB are refused unread. Nothing is ever written, so a read-only share works
-(NFR-PLAT-05).
+(NFR-PLAT-05). `fuail-cli fabric-check <file | folder>` reports the same problems.
 
 | Key | Meaning |
 |---|---|
