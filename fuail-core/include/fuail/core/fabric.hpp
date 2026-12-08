@@ -87,7 +87,7 @@ inline constexpr double max_bending_un_m = 1e5;
 // A built-in fabric (FR-FAB-03), compiled in so it loads from a read-only install. `id` is a
 // stable key; the display name is the string "fabric.preset.<id>".
 struct Preset {
-    const char* id;
+    const char* id = nullptr;
     Fabric fabric;
 };
 
