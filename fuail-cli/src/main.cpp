@@ -8,6 +8,7 @@
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/product.hpp>
+#include <fuail/core/sewing.hpp>
 #include <fuail/core/svg.hpp>
 #include <fuail/core/uuid.hpp>
 
@@ -258,6 +259,19 @@ public:
                                      {"points", std::to_string(piece.outline.size())},
                                      {"area", fixed(pattern::signed_area(piece.outline))},
                                      {"length", fixed(pattern::loop_length(piece.outline))}})
+                      << '\n';
+        }
+        // Each seam's sewn lengths, their difference and whether it is twisted (FR-SEW-04).
+        for (const pattern::Seam& seam : p.seams) {
+            const std::optional<pattern::SeamMeasure> m = pattern::measure_seam(p, seam);
+            if (!m) {
+                continue; // open() validated the project, so every seam measures
+            }
+            std::cout << tr_.format(m->twisted ? "cli.info.seam_twisted" : "cli.info.seam",
+                                    {{"id", seam.id.to_string()},
+                                     {"a", fixed(m->length_a)},
+                                     {"b", fixed(m->length_b)},
+                                     {"mismatch", fixed(m->mismatch)}})
                       << '\n';
         }
         return 0;

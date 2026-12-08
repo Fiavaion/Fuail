@@ -65,6 +65,49 @@ endif()
 cli(1 mesh "${WORK}/two.fuail" --distance 2)
 cli(2 info "${WORK}/two.fuail" --distance 5)
 
+# Sewing from the command line (FR-SEW-01, FR-SEW-03, FR-SEW-04): a skirt's 300 mm top edge
+# gathered onto a band's 150 mm lower edge. At 10 mm the seam gets match_counts(300, 150) = 23
+# segments, so 24 vertex pairs. Reversing the band's side twists the seam.
+file(WRITE "${WORK}/gather.json" [=[
+[{"command": "piece.create_rectangle",
+  "args": {"id": "a0000000-0000-4000-8000-000000000001", "name": "Skirt", "origin": [0, 0],
+           "width": 300, "height": 200,
+           "node_ids": ["a0000000-0000-4000-8000-000000000010", "a0000000-0000-4000-8000-000000000011",
+                        "a0000000-0000-4000-8000-000000000012", "a0000000-0000-4000-8000-000000000013"]}},
+ {"command": "piece.create_rectangle",
+  "args": {"id": "b0000000-0000-4000-8000-000000000001", "name": "Band", "origin": [400, 0],
+           "width": 150, "height": 60,
+           "node_ids": ["b0000000-0000-4000-8000-000000000010", "b0000000-0000-4000-8000-000000000011",
+                        "b0000000-0000-4000-8000-000000000012", "b0000000-0000-4000-8000-000000000013"]}},
+ {"command": "seam.create",
+  "args": {"id": "c0000000-0000-4000-8000-000000000001",
+           "a": [{"piece": "a0000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "a0000000-0000-4000-8000-000000000012", "fraction": 0},
+                  "to": {"edge": "a0000000-0000-4000-8000-000000000012", "fraction": 1}}],
+           "b": [{"piece": "b0000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "b0000000-0000-4000-8000-000000000010", "fraction": 0},
+                  "to": {"edge": "b0000000-0000-4000-8000-000000000010", "fraction": 1},
+                  "reversed": true}]}}]
+]=])
+cli(0 run "${WORK}/gather.json" --out "${WORK}/gather.fuail")
+cli(0 info "${WORK}/gather.fuail")
+if(NOT out MATCHES "seam c0000000-0000-4000-8000-000000000001: side A 300.0 mm, side B 150.0 mm, mismatch 150.0 mm\n"
+   OR out MATCHES "twisted")
+    message(FATAL_ERROR "unexpected seam info:\n${out}")
+endif()
+cli(0 mesh "${WORK}/gather.fuail")
+if(NOT out MATCHES "1 seams sewn with 24 vertex pairs; 0 darts closed with 0 vertex pairs")
+    message(FATAL_ERROR "unexpected sewn mesh output:\n${out}")
+endif()
+file(WRITE "${WORK}/twist.json" [=[
+[{"command": "seam.reverse", "args": {"seam": "c0000000-0000-4000-8000-000000000001"}}]
+]=])
+cli(0 run "${WORK}/twist.json" --in "${WORK}/gather.fuail" --out "${WORK}/twisted.fuail")
+cli(0 info "${WORK}/twisted.fuail")
+if(NOT out MATCHES "mismatch 150.0 mm, twisted")
+    message(FATAL_ERROR "a reversed seam must show as twisted:\n${out}")
+endif()
+
 # An existing project is never replaced by accident: `new` and `run --out` refuse it unless
 # --force is given, except when the output is the input being edited.
 cli(1 new "${WORK}/two.fuail")

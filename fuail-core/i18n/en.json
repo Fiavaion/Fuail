@@ -214,6 +214,8 @@
   "cli.import.warning": "  {warning}",
   "cli.info.piece": "  {name}: cut {quantity}, {points} points, area {area} mm², stitch line {length} mm",
   "cli.info.project": "{path}: {pieces} pieces, {backgrounds} background images",
+  "cli.info.seam": "  seam {id}: side A {a} mm, side B {b} mm, mismatch {mismatch} mm",
+  "cli.info.seam_twisted": "  seam {id}: side A {a} mm, side B {b} mm, mismatch {mismatch} mm, twisted: one side is sewn the wrong way round",
   "cli.mesh.pairs": "  {seams} seams sewn with {pairs} vertex pairs; {darts} darts closed with {dart_pairs} vertex pairs",
   "cli.mesh.piece": "  {name}: {vertices} vertices, {triangles} triangles, smallest angle {angle}°, {share}% of triangles at 25° or more",
   "cli.mesh.project": "{path}: meshed at {distance} mm",

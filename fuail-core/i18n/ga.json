@@ -214,6 +214,8 @@
   "cli.import.warning": "  {warning}",
   "cli.info.piece": "  {name}: gearr {quantity}, {points} pointe, achar {area} mm², líne fuála {length} mm",
   "cli.info.project": "{path}: {pieces} píosa, {backgrounds} íomhá chúlra",
+  "cli.info.seam": "  uaim {id}: taobh A {a} mm, taobh B {b} mm, difríocht {mismatch} mm",
+  "cli.info.seam_twisted": "  uaim {id}: taobh A {a} mm, taobh B {b} mm, difríocht {mismatch} mm, casta: tá taobh amháin fuaite an treo mícheart",
   "cli.mesh.pairs": "  {seams} uaim fuaite le {pairs} péire rinn; {darts} dairt dúnta le {dart_pairs} péire rinn",
   "cli.mesh.piece": "  {name}: {vertices} rinn, {triangles} triantán, an uillinn is lú {angle}°, {share}% de na triantáin ag 25° nó níos mó",
   "cli.mesh.project": "{path}: mogalra déanta ag {distance} mm",
