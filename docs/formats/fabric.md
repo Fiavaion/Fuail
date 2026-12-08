@@ -98,3 +98,24 @@ Files larger than 1 MiB are refused unread. Nothing is ever written, so a read-o
 | `fabric.library.error.read` | a file cannot be read |
 | `fabric.library.error.too_large` | a file is larger than 1 MiB |
 
+## Commands
+
+A project's fabrics are edited with these commands (FR-FAB-02, FR-APP-10); `fuail-cli commands`
+lists their schemas. Each is one undo step. A command that would leave a value out of range, or a
+fabric without a name, is refused and changes nothing.
+
+| Command | Arguments | Effect |
+|---|---|---|
+| `fabric.add` | `id` (new), `fabric` | adds a copy of a fabric given as its JSON object (this file's keys without `schema`), for example one read from a library |
+| `fabric.add_preset` | `id` (new), `preset`, optional `name` | adds a copy of a preset; `name` replaces the English name, so a shell can pass the name in the user's language |
+| `fabric.set` | `fabric`, `parameter`, `value` | sets one parameter, named by its key in the table above (including `bending_bias_un_m`) |
+| `fabric.clear_bias` | `fabric` | removes the explicit bias bending stiffness, so the bias is interpolated again |
+| `fabric.rename` | `fabric`, `name` | renames the fabric |
+| `fabric.delete` | `fabric` | removes the fabric and its assignments; those pieces are cut from the default fabric again |
+| `fabric.assign` | `pieces`, `fabric` | cuts the pieces from the fabric |
+| `fabric.unassign` | `pieces` | returns the pieces to the default fabric |
+
+**Editing a measured fabric by hand makes it provisional again.** When `fabric.set` changes a
+value, or `fabric.clear_bias` removes one, of a fabric tagged `measured`, its provenance becomes
+`provisional` and its date and swatch are cleared, because the values are no longer the ones
+measured. Setting a parameter to the value it already has, and renaming, keep the tag.
