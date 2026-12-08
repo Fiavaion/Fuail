@@ -12,6 +12,8 @@
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace fuail;
 using namespace fuail::app::editor;
@@ -354,6 +356,74 @@ TEST_CASE("FR-SEW-04 NFR-UX-03: clicking a seam selects it and Escape clears the
     e.click({450.0, 270.0});
     REQUIRE(e.selected_seam() != nullptr);
     CHECK(e.selected_seam()->id == seam);
+}
+
+TEST_CASE("FR-SEW-04 NFR-UX-03: a twisted seam's label is never left out, however crowded") {
+    // Four seams round the two pieces; the last is reversed, so it is twisted.
+    Editor e = two_pieces();
+    for (const auto& [a, b] : {std::pair<Vec2, Vec2>{{400.0, 250.0}, {500.0, 250.0}},
+                               {{200.0, 500.0}, {700.0, 500.0}},
+                               {{200.0, 0.0}, {700.0, 0.0}},
+                               {{0.0, 250.0}, {900.0, 250.0}}}) {
+        e.click(a);
+        REQUIRE(e.key_press(Key::enter));
+        e.click(b);
+        REQUIRE(e.key_press(Key::enter));
+        REQUIRE(e.key_press(Key::escape)); // clears the new seam's selection
+    }
+    REQUIRE(e.project().seams.size() == 4);
+    e.select({.kind = SelectionKind::seam, .piece = {}, .item = e.project().seams[3].id});
+    REQUIRE(e.reverse_seam());
+    REQUIRE(measure(e, 3).twisted);
+    REQUIRE(e.key_press(Key::escape));
+
+    // The whole garment fitted into a small canvas, with label sizes as at 200% UI scale (32 px
+    // font): one-line labels, and the twisted seam's three lines.
+    e.view().set_canvas({0.0, 0.0}, {360.0, 220.0});
+    e.view().reset({450.0, 250.0}, 0.35);
+    constexpr double font = 32.0;
+    const Vec2 plain{58.0, 30.0};
+    const Vec2 warning{148.0, 74.0};
+    const auto inside = [&e](const ScreenBox& box) {
+        const Vec2 hi = e.view().canvas_min() + e.view().canvas_size();
+        return box.min.x >= 0.0 && box.min.y >= 0.0 && box.max.x <= hi.x && box.max.y <= hi.y;
+    };
+    // As the canvas places them: the seams' tags first, then the label with a warning, then
+    // the rest. The canvas is too small for every label, so some are left out; not the warning.
+    std::vector<ScreenBox> taken;
+    for (const pattern::Seam& seam : e.project().seams) {
+        for (const auto* side : {&seam.a, &seam.b}) {
+            const Vec2 at = e.view().to_screen(*side_point(e.project(), *side, 0.0));
+            taken.push_back({at - Vec2{24.0, 30.0}, at + Vec2{24.0, 30.0}});
+        }
+    }
+    const std::optional<LabelPlace> twisted =
+        place_seam_label(e.project(), e.project().seams[3], e.view(), warning, font, taken, true);
+    REQUIRE(twisted);
+    CHECK(inside(twisted->box));
+    taken.push_back(twisted->box);
+    int left_out = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::optional<LabelPlace> place = place_seam_label(
+            e.project(), e.project().seams[i], e.view(), plain, font, taken, false);
+        if (place) {
+            CHECK(inside(place->box));
+            taken.push_back(place->box);
+        } else {
+            ++left_out;
+        }
+    }
+    CHECK(left_out > 0);
+
+    // With the whole canvas taken, a label without a warning is left out; one with a warning
+    // still gets a place inside the canvas.
+    const std::vector<ScreenBox> full{{{0.0, 0.0}, {360.0, 220.0}}};
+    CHECK_FALSE(
+        place_seam_label(e.project(), e.project().seams[0], e.view(), plain, font, full, false));
+    const std::optional<LabelPlace> kept =
+        place_seam_label(e.project(), e.project().seams[3], e.view(), warning, font, full, true);
+    REQUIRE(kept);
+    CHECK(inside(kept->box));
 }
 
 TEST_CASE("FR-SEW-03: points along a side follow its runs in sewing order") {

@@ -65,6 +65,10 @@ M2 (from the spikes):
       origin moves the 2.5 mm cantilever from -1.8% to -7.8% (Spike A2)
 - [ ] Stretch defaults per fabric class from the hang test (5000 N/m is provisional)
 - [ ] Delete `tools/spike_a/` when `ISolver` lands (TECHNICAL_DEBT TD-001)
+- [ ] Seam tags ("1A", "1B") sit at fixed side starts and overlap each other in crowded layouts
+      (seen on the 20-piece garment at 100% and 200%)
+- [ ] The selected piece's edge-length labels are drawn after the seam labels and do not keep
+      clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
 - [ ] Measurement-to-parameter solve (the height parameter is not in mm)

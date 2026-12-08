@@ -54,4 +54,30 @@ inline constexpr int seam_samples = 16;
 // Whether a seam's difference in length (mm) is worth showing: 0.05 mm or more either way.
 [[nodiscard]] bool shows_mismatch(double mismatch_mm);
 
+// A rectangle on screen, in pixels.
+struct ScreenBox {
+    Vec2 min;
+    Vec2 max;
+};
+
+// Where a seam's label goes: its box and, when the box is moved well away from the seam, the
+// place on the seam a leader line runs to.
+struct LabelPlace {
+    ScreenBox box;
+    Vec2 anchor;
+    bool leader = false;
+};
+
+// Where to put a seam's label, `half` its half-size in pixels (its panel included) and `font_px`
+// the font size, which carries the UI scale. It goes between the middles of the two sides if
+// that place covers nothing in `taken` (piece names, tags, labels placed so far) and is inside the
+// canvas; otherwise at the first such place beside either side's line, nearest the middle first,
+// then farther out with a leader line. With no such place: nullopt, so the label is left out at
+// this zoom, unless `always` (the selected seam, or one whose label carries a warning such as
+// "twisted"): then the place inside the canvas that covers least. Also nullopt when a side is
+// not valid.
+[[nodiscard]] std::optional<LabelPlace>
+place_seam_label(const pattern::Project& project, const pattern::Seam& seam, const View& view,
+                 Vec2 half, double font_px, std::span<const ScreenBox> taken, bool always);
+
 } // namespace fuail::app::editor
