@@ -255,9 +255,11 @@ struct Tack {
     friend bool operator==(const Tack&, const Tack&) = default;
 };
 
-// Where a piece starts in 3D (ADR 0005). The piece's pattern plane is bent round a vertical
-// cylinder of `wrap_radius_mm` when one is given, then rotated by XYZ Euler angles in degrees,
-// then translated.
+// Where a piece starts in 3D (ADR 0005), in its own frame: pattern space less the centre of the
+// outline's bounding box, so moving a piece in the 2D layout does not move it in 3D. The frame is
+// bent round a vertical cylinder of `wrap_radius_mm` when one is given, then rotated by
+// `rotation_deg` (extrinsic X, then Y, then Z), then translated by `position_mm`. See
+// place_point() in geometry.hpp.
 struct Placement {
     Uuid piece;
     Point3 position_mm;
@@ -288,8 +290,8 @@ struct SimulationOverrides {
     std::optional<int> substeps;                // 1 to max_substeps
     std::optional<int> iterations;              // 1 to max_iterations
     std::optional<double> gravity_m_s2;         // 0 to max_gravity_m_s2
-    std::optional<double> air_damping;          // 0 to 1
-    std::optional<double> global_damping;       // 0 to 1
+    std::optional<double> air_damping;          // times each fabric's air drag, 0 to 10
+    std::optional<double> global_damping;       // mass-proportional, 1/s, 0 to 100
 
     friend bool operator==(const SimulationOverrides&, const SimulationOverrides&) = default;
 };
@@ -297,6 +299,8 @@ struct SimulationOverrides {
 inline constexpr int max_substeps = 100;
 inline constexpr int max_iterations = 1000;
 inline constexpr double max_gravity_m_s2 = 100.0;
+inline constexpr double max_air_damping = 10.0;
+inline constexpr double max_global_damping_per_s = 100.0;
 inline constexpr double max_wrap_radius_mm = 10'000.0;
 inline constexpr double max_rotation_deg = 360.0;
 inline constexpr double max_body_scale = 1000.0;

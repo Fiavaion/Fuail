@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -690,7 +691,11 @@ TEST_CASE("ADR 0005, FR-SEW-09, FR-SIM-02: pins, tacks and the scene are validat
     CHECK(overridden([](O& o) { o.iterations = 1001; }) == "project.error.bad_value");
     CHECK(overridden([](O& o) { o.gravity_m_s2 = -1.0; }) == "project.error.bad_value");
     CHECK(overridden([&](O& o) { o.gravity_m_s2 = inf; }) == "project.error.bad_value");
-    CHECK(overridden([](O& o) { o.air_damping = 1.5; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.air_damping = 10.0; }) == "valid");
+    CHECK(overridden([](O& o) { o.air_damping = 10.5; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.air_damping = -0.1; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.global_damping = 100.0; }) == "valid");
+    CHECK(overridden([](O& o) { o.global_damping = 101.0; }) == "project.error.bad_value");
     CHECK(overridden([](O& o) { o.global_damping = -0.1; }) == "project.error.bad_value");
 
     Project frozen = sample_project();
@@ -746,4 +751,61 @@ TEST_CASE("ADR 0005: the reader rejects bad drape data with a string-table key")
     json placed_twice = good;
     placed_twice["scene"]["placements"].push_back(placed_twice["scene"]["placements"][0]);
     rejects(placed_twice, "project.error.duplicate_entry");
+}
+
+TEST_CASE("ADR 0005: a piece's own frame is centred on its outline's bounding box") {
+    const Project project = sample_project();
+    const Piece& bodice = project.pieces[0];
+    // x from 0 to 220; y from 0 to the top of the curved neckline, above its end nodes at 300.
+    double top = 0.0;
+    for (const Vec2 v : flatten_loop(bodice.outline, 1e-4)) {
+        top = std::max(top, v.y);
+    }
+    REQUIRE(top > 300.0);
+    const Vec2 centre = outline_centre(bodice);
+    CHECK(centre.x == doctest::Approx(110.0).epsilon(1e-12));
+    CHECK(centre.y == doctest::Approx(0.5 * top).epsilon(1e-6));
+    CHECK(outline_centre(project.pieces[1]) == Vec2{100, -80}); // the band
+}
+
+TEST_CASE("ADR 0005: place_point maps the piece's frame into 3D") {
+    const Project project = sample_project();
+    const Piece& band = project.pieces[1]; // (0,-100)-(200,-60), centred on (100,-80)
+    const auto near = [](Point3 a, Point3 b) {
+        return std::abs(a.x - b.x) < 1e-9 && std::abs(a.y - b.y) < 1e-9 &&
+               std::abs(a.z - b.z) < 1e-9;
+    };
+    // No placement is the identity placement: the piece's frame at the origin, facing +Z.
+    const Placement still{band.id, {}, {}, std::nullopt};
+    CHECK(near(place_point(band, still, {200, -60}), {100, 20, 0}));
+    CHECK(near(place_point(band, still, {100, -80}), {0, 0, 0}));
+    // Moving the piece in the layout does not move it in 3D.
+    Piece moved = band;
+    for (Node& n : moved.outline) {
+        n.position = n.position + Vec2{500, 40};
+    }
+    CHECK(near(place_point(moved, still, {700, -20}), {100, 20, 0}));
+
+    // A wrap keeps lengths along x: each local x lands on the cylinder at arc length x from the
+    // centre, which stays at the origin; y is untouched.
+    const Placement wrapped{band.id, {}, {}, 150.0};
+    CHECK(near(place_point(band, wrapped, {100, -80}), {0, 0, 0}));
+    for (const double x : {-100.0, -37.5, 12.0, 100.0}) {
+        const Point3 q = place_point(band, wrapped, {100 + x, -70});
+        CAPTURE(x);
+        CHECK(std::hypot(q.x, q.z + 150.0) == doctest::Approx(150.0).epsilon(1e-12));
+        CHECK(std::abs(150.0 * std::atan2(q.x, q.z + 150.0) - x) <= 1e-9 * std::abs(x));
+        CHECK(q.z < 0.0); // the sides curve back, round a body behind
+        CHECK(q.y == doctest::Approx(10.0));
+    }
+
+    // A quarter turn about Y takes the right side from +Z to +X, then the translation applies.
+    const Placement turned{band.id, {10, 1000, -5}, {0, 90, 0}, std::nullopt};
+    CHECK(near(place_point(band, turned, {200, -80}), {10, 1000, -105}));
+    CHECK(near(place_point(band, turned, {100, -60}), {10, 1020, -5}));
+    // Extrinsic X then Y then Z: 90 degrees about X, then about Z, sends local +y to world +Z
+    // (Z leaves it alone) and local +x to world +Y.
+    const Placement both{band.id, {}, {90, 0, 90}, std::nullopt};
+    CHECK(near(place_point(band, both, {100, -79}), {0, 0, 1}));
+    CHECK(near(place_point(band, both, {101, -80}), {0, 1, 0}));
 }

@@ -176,9 +176,22 @@ Joins a cloth point to another, or to the body (FR-SEW-09).
 | `simulation` | simulation | |
 | `frozen` | array of UUID | pieces held still while draping (FR-SIM-06); each piece at most once |
 
-A **placement** says where a piece starts in 3D. The piece's pattern plane is bent round a
-vertical cylinder of `wrap_radius_mm` when given, so it starts curved round the body, then
-rotated by XYZ Euler angles, then translated.
+A **placement** says where a piece starts in 3D, in the piece's own frame, so moving a piece in
+the 2D layout does not move it in 3D. `place_point` (`fuail-core/include/fuail/core/geometry.hpp`)
+is the one implementation:
+
+1. **Local frame.** A pattern point less the centre of the bounding box of the piece's outline
+   (of the curves, not their handles) is (x, y), placed at (x, y, 0): the right side (outer face)
+   of the cloth faces +Z.
+2. **Wrap.** With `wrap_radius_mm` R, the point moves onto a vertical cylinder (axis parallel to
+   +Y): x' = R sin(x / R), z' = R cos(x / R) − R, y unchanged. The centre stays at the origin and
+   the sides curve back towards −Z, round a body behind the piece; lengths along x are kept.
+3. **Rotation.** By `rotation_deg` [a, b, c] as extrinsic rotations about the fixed world axes:
+   first a about X, then b about Y, then c about Z (the matrix Rz(c) · Ry(b) · Rx(a)), each
+   anticlockwise looking down its positive axis towards the origin.
+4. **Translation** by `position_mm`.
+
+A piece with no placement is placed as if by the identity: no wrap, no rotation, no translation.
 
 | Key | Type | Notes |
 |---|---|---|
@@ -209,8 +222,8 @@ The **simulation** settings (FR-SIM-02, 08, 11):
 | `substeps` | integer | 1 to 100 |
 | `iterations` | integer | 1 to 1000 |
 | `gravity_m_s2` | number | 0 to 100 |
-| `air_damping` | number | 0 to 1 |
-| `global_damping` | number | 0 to 1 |
+| `air_damping` | number | 0 to 10: a dimensionless multiplier on each fabric's `air_drag`; the presets use 1 |
+| `global_damping` | number | 0 to 100, per second (1/s): mass-proportional damping (ADR 0004) |
 
 **Pattern edits and the drape set-up.** Pins, tacks, placements and frozen entries go with their
 piece: deleting a piece removes them in the same undoable command. Moving or rotating a piece

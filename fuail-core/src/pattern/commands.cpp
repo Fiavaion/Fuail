@@ -1590,8 +1590,8 @@ std::vector<Command> scene_commands() {
           bounded("substeps", Type::integer, 1.0, max_substeps),
           bounded("iterations", Type::integer, 1.0, max_iterations),
           bounded("gravity_m_s2", Type::number, 0.0, max_gravity_m_s2),
-          bounded("air_damping", Type::number, 0.0, 1.0),
-          bounded("global_damping", Type::number, 0.0, 1.0)},
+          bounded("air_damping", Type::number, 0.0, max_air_damping),
+          bounded("global_damping", Type::number, 0.0, max_global_damping_per_s)},
          set_simulation},
     };
 }

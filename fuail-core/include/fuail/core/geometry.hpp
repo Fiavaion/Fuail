@@ -60,4 +60,20 @@ void reverse_loop(std::vector<Node>& nodes);
 // within `tolerance` mm (above 0) of the outline or a hole.
 [[nodiscard]] bool piece_contains(const Piece& piece, Vec2 p, double tolerance);
 
+// The centre of the bounding box of a piece's outline: of the curves themselves, not their
+// handles. The origin of the piece's own frame (ADR 0005).
+[[nodiscard]] Vec2 outline_centre(const Piece& piece);
+
+// Where pattern-space point p of a piece starts in 3D, mm (ADR 0005). With `centre` the piece's
+// outline_centre(), the local point (x, y) = p - centre is placed at (x, y, 0), the right side of
+// the cloth facing +Z. With a wrap radius R it is bent onto a vertical cylinder first:
+// x' = R sin(x / R), z' = R cos(x / R) - R, so the centre stays at the origin and the sides curve
+// back towards -Z (round a body behind the piece), keeping lengths along x. It is then rotated
+// by rotation_deg as extrinsic rotations about the world X, then Y, then Z axes (the matrix
+// Rz * Ry * Rx, each angle anticlockwise looking down its positive axis), then translated by
+// position_mm.
+[[nodiscard]] Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p);
+// The same, finding the piece's centre (once per call: pass the centre for many points).
+[[nodiscard]] Point3 place_point(const Piece& piece, const Placement& placement, Vec2 p);
+
 } // namespace fuail::pattern

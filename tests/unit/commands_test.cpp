@@ -1176,7 +1176,8 @@ TEST_CASE("ADR 0005: drape commands refuse bad arguments and changes nothing") {
                                                    {"substeps", 101},
                                                    {"iterations", 0},
                                                    {"gravity_m_s2", -1},
-                                                   {"air_damping", 2},
+                                                   {"air_damping", 11},
+                                                   {"global_damping", 101},
                                                    {"global_damping", -0.5}}) {
         CAPTURE(field);
         CHECK(key("scene.set_simulation",

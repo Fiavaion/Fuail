@@ -355,8 +355,8 @@ void check_overrides(Checker& check, const SimulationOverrides& o) {
     number(o.particle_distance_mm, "particle_distance_mm", mesh::min_particle_distance_mm,
            mesh::max_particle_distance_mm);
     number(o.gravity_m_s2, "gravity_m_s2", 0.0, max_gravity_m_s2);
-    number(o.air_damping, "air_damping", 0.0, 1.0);
-    number(o.global_damping, "global_damping", 0.0, 1.0);
+    number(o.air_damping, "air_damping", 0.0, max_air_damping);
+    number(o.global_damping, "global_damping", 0.0, max_global_damping_per_s);
     if (o.substeps && (*o.substeps < 1 || *o.substeps > max_substeps)) {
         check.fail(problem("project.error.bad_value", at + "substeps"));
     }
