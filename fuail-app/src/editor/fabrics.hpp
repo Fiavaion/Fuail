@@ -32,11 +32,11 @@ namespace fuail::app::editor {
 // One row of the fabric editor: a parameter of fabric::parameter_table(), or the optional bias
 // bending stiffness, which the table leaves out.
 struct FabricField {
-    const char* key;  // the parameter's key; its label is "fabric.param.<key>", its tip "<...>.tip"
-    const char* unit; // "" when dimensionless
-    double minimum;
-    double maximum;
-    bool optional; // the bias: may be absent, and then the bias is interpolated
+    const char* key = "";  // its label is "fabric.param.<key>", its tooltip "<...>.tip"
+    const char* unit = ""; // "" when dimensionless
+    double minimum = 0.0;
+    double maximum = 0.0;
+    bool optional = false; // the bias: may be absent, and then the bias is interpolated
 };
 
 // Every row, in the order the editor shows them: the table, then the bias.
