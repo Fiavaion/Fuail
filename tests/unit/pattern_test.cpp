@@ -7,10 +7,13 @@
 #include <fuail/core/sewing.hpp>
 
 #include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
@@ -21,6 +24,7 @@ using fuail::Message;
 using fuail::Uuid;
 using fuail::UuidSource;
 using namespace fuail::pattern;
+using nlohmann::json;
 
 namespace {
 
@@ -118,6 +122,33 @@ Project sample_project(std::uint64_t seed = 7) {
                                 .air_drag = 0.02};
     project.fabrics.push_back(calico);
     project.assignments[p.id] = calico.id;
+
+    // The drape set-up (ADR 0005): a welded seam, pins (one on the band's corner), tacks to the
+    // cloth and to the body, placements, a mesh body, settings and a frozen piece.
+    project.seams[0].welded = true;
+    project.pins.push_back({ids.next(), {p.id, {50, 150}}, Point3{0, 1200, 100}});
+    project.pins.push_back({ids.next(), {band.id, {0, -100}}, std::nullopt});
+    project.tacks.push_back({ids.next(), {p.id, {200, 250}}, ClothPoint{band.id, {100, -80}}});
+    project.tacks.push_back({ids.next(), {p.id, {150, 280}}, BodyPoint{{0, 1300, 120}}});
+    project.scene.placements.push_back({p.id, {0, 1100, 150}, {0, 0, 0}, 180.0});
+    project.scene.placements.push_back({band.id, {0, 1000, 150}, {90, -12.5, 0}, std::nullopt});
+    project.scene.body = {BodySource::mesh, "bodies/form.obj", 0.001};
+    project.scene.simulation.solver = SolverChoice::cpu;
+    project.scene.simulation.overrides.particle_distance_mm = 8.0;
+    project.scene.simulation.overrides.substeps = 12;
+    project.scene.simulation.overrides.global_damping = 0.05;
+    project.scene.frozen.push_back(band.id);
+    return project;
+}
+
+// The same project without anything schema 3 added.
+Project without_drape(Project project) {
+    project.pins.clear();
+    project.tacks.clear();
+    project.scene = Scene{};
+    for (Seam& seam : project.seams) {
+        seam.welded = false;
+    }
     return project;
 }
 
@@ -212,7 +243,7 @@ TEST_CASE("NFR-ENG-03: project.json round-trips to the same bytes") {
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == project);
     CHECK(to_json(*read) == text);
-    CHECK(text.find("\"schema\": 2") != std::string::npos);
+    CHECK(text.find("\"schema\": 3") != std::string::npos);
     CHECK(text.back() == '\n');
 }
 
@@ -250,8 +281,8 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
     rejects("", "project.error.not_json");
     rejects("{", "project.error.not_json");
     rejects("[]", "project.error.wrong_type");
-    rejects(replaced("\"schema\": 2", "\"schema\": 3"), "project.error.schema");
-    rejects(replaced("\"schema\": 2", "\"schema\": 3, \"later\": 1"), "project.error.schema");
+    rejects(replaced("\"schema\": 3", "\"schema\": 4"), "project.error.schema");
+    rejects(replaced("\"schema\": 3", "\"schema\": 4, \"later\": 1"), "project.error.schema");
     rejects(replaced("\"units\": \"mm\"", "\"units\": \"in\""), "project.error.bad_value");
     rejects(replaced("\"quantity\": 2", "\"quantity\": 2, \"colour\": 3"),
             "project.error.unknown_field");
@@ -318,6 +349,8 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
     CHECK(validate(lens).has_value());
     p.darts.clear();
     lens.seams.clear();
+    lens.pins.clear(); // the lens no longer holds the pins and tacks
+    lens.tacks.clear();
     const std::optional<Message> lens_problem = validate(lens);
     INFO((lens_problem ? lens_problem->key : std::string("valid")));
     CHECK_FALSE(lens_problem.has_value()); // the lens itself is fine
@@ -346,33 +379,74 @@ TEST_CASE("NFR-QUAL-05: 10,000 mutated project files never crash the reader") {
 }
 
 TEST_CASE("ADR 0003: a schema 1 project reads as one with no seams, fabrics or assignments") {
-    Project project = sample_project();
+    Project project = without_drape(sample_project());
     project.seams.clear();
     project.fabrics.clear();
     project.assignments.clear();
-    std::string text = to_json(project);
-    for (const std::string key : {"seams", "fabrics", "assignments"}) {
-        const std::size_t at = text.find("  \"" + key + "\"");
-        REQUIRE(at != std::string::npos);
-        text.erase(at, text.find('\n', at) + 1 - at);
+    json file = json::parse(to_json(project));
+    for (const char* key : {"seams", "fabrics", "assignments", "pins", "tacks", "scene"}) {
+        file.erase(key);
     }
-    const std::size_t schema = text.find("\"schema\": 2");
-    REQUIRE(schema != std::string::npos);
-    text.replace(schema, 11, "\"schema\": 1");
+    file["schema"] = 1;
     Message error;
-    const std::optional<Project> read = from_json(text, error);
+    const std::optional<Project> read = from_json(file.dump(2), error);
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == project);
-    CHECK(to_json(*read).find("\"schema\": 2") != std::string::npos);
-    // Schema 1 never had these keys, and schema 2 needs all three.
-    const std::string v2 = to_json(project);
-    text.replace(text.find("\"backgrounds\""), 13, "\"seams\": [], \"backgrounds\"");
-    CHECK_FALSE(from_json(text, error).has_value());
+    CHECK(to_json(*read).find("\"schema\": 3") != std::string::npos);
+    // Schema 1 never had these keys, and schema 3 needs them all.
+    json later = file;
+    later["seams"] = json::array();
+    CHECK_FALSE(from_json(later.dump(), error).has_value());
     CHECK(error.key == "project.error.unknown_field");
-    std::string missing = v2;
-    missing.erase(missing.find("  \"seams\""), missing.find('\n', missing.find("  \"seams\"")) + 1 -
-                                                   missing.find("  \"seams\""));
-    CHECK_FALSE(from_json(missing, error).has_value());
+    json missing = json::parse(to_json(project));
+    missing.erase("seams");
+    CHECK_FALSE(from_json(missing.dump(), error).has_value());
+    CHECK(error.key == "project.error.missing");
+}
+
+TEST_CASE("ADR 0005: a schema 2 project reads with no pins or tacks, seams not welded and the "
+          "default scene") {
+    const Project project = without_drape(sample_project());
+    json file = json::parse(to_json(project));
+    for (const char* key : {"pins", "tacks", "scene"}) {
+        file.erase(key);
+    }
+    for (json& seam : file["seams"]) {
+        seam.erase("welded");
+    }
+    file["schema"] = 2;
+    Message error;
+    const std::optional<Project> read = from_json(file.dump(2), error);
+    REQUIRE_MESSAGE(read.has_value(), error.key);
+    CHECK(*read == project);
+    CHECK(read->scene == Scene{});
+    CHECK(read->scene.body.source == BodySource::builtin);
+    CHECK(read->scene.simulation.quality == Quality::normal);
+    CHECK(read->scene.simulation.solver == SolverChoice::automatic);
+    // It saves as schema 3, which reads back to the same bytes.
+    const std::string saved = to_json(*read);
+    CHECK(saved.find("\"schema\": 3") != std::string::npos);
+    CHECK(saved.find("\"welded\": false") != std::string::npos);
+    const std::optional<Project> again = from_json(saved, error);
+    REQUIRE(again.has_value());
+    CHECK(to_json(*again) == saved);
+
+    // Each schema has only its own keys.
+    json welded = file;
+    welded["seams"][0]["welded"] = true;
+    CHECK_FALSE(from_json(welded.dump(), error).has_value());
+    CHECK(error.key == "project.error.unknown_field");
+    json pins = file;
+    pins["pins"] = json::array();
+    CHECK_FALSE(from_json(pins.dump(), error).has_value());
+    CHECK(error.key == "project.error.unknown_field");
+    json unwelded = json::parse(to_json(sample_project()));
+    unwelded["seams"][0].erase("welded");
+    CHECK_FALSE(from_json(unwelded.dump(), error).has_value());
+    CHECK(error.key == "project.error.missing");
+    json no_scene = json::parse(to_json(sample_project()));
+    no_scene.erase("scene");
+    CHECK_FALSE(from_json(no_scene.dump(), error).has_value());
     CHECK(error.key == "project.error.missing");
 }
 
@@ -491,4 +565,247 @@ TEST_CASE("FR-SEW-01, FR-FAB-02, ADR 0003: seams, fabrics and assignments are va
     Project no_fabric = sample_project();
     no_fabric.assignments.begin()->second = nobody;
     CHECK(key(no_fabric) == "project.error.bad_reference");
+}
+
+TEST_CASE("ADR 0005: a point is on a piece inside its outline, outside its holes, or on either") {
+    const Project project = sample_project();
+    const Piece& bodice = project.pieces[0];
+    constexpr double tolerance = 0.01;
+    CHECK(piece_contains(bodice, {50, 150}, tolerance));
+    CHECK(piece_contains(bodice, {0, 0}, tolerance));         // a corner
+    CHECK(piece_contains(bodice, {220, 120}, tolerance));     // on a straight edge
+    CHECK(piece_contains(bodice, {220.009, 120}, tolerance)); // just off it
+    CHECK_FALSE(piece_contains(bodice, {220.02, 120}, tolerance));
+    CHECK_FALSE(piece_contains(bodice, {110, 40}, tolerance)); // in the dart's opening
+    CHECK_FALSE(piece_contains(bodice, {60, 200}, tolerance)); // in the hole
+    CHECK(piece_contains(bodice, {65, 200}, tolerance));       // on the hole's edge
+    CHECK_FALSE(piece_contains(bodice, {-500, 150}, tolerance));
+    // On the curved neckline, and just above it.
+    const Cubic neck = loop_segment(bodice.outline, 5);
+    const Vec2 on = point_at(neck, 0.4);
+    CHECK(piece_contains(bodice, on, tolerance));
+    CHECK_FALSE(piece_contains(bodice, on + Vec2{0, 0.05}, tolerance));
+    CHECK(piece_contains(bodice, on - Vec2{0, 0.05}, tolerance));
+}
+
+TEST_CASE("ADR 0005, FR-SEW-09, FR-SIM-02: pins, tacks and the scene are validated") {
+    const auto key = [](const Project& p) {
+        const std::optional<Message> m = validate(p);
+        return m ? m->key : std::string("valid");
+    };
+    const auto path = [](const Project& p) {
+        const std::optional<Message> m = validate(p);
+        return m && !m->args.empty() ? m->args[0].second : std::string();
+    };
+    REQUIRE(key(sample_project()) == "valid");
+    const Uuid nobody = UuidSource(99).next();
+    const double nan = std::nan("");
+    const double inf = std::numeric_limits<double>::infinity();
+
+    Project outside = sample_project();
+    outside.pins[0].at.point_mm = {300, 150};
+    CHECK(key(outside) == "project.error.outside_piece");
+    CHECK(path(outside) == "pins[0].at.point_mm");
+    Project in_hole = sample_project();
+    in_hole.pins[0].at.point_mm = {60, 200};
+    CHECK(key(in_hole) == "project.error.outside_piece");
+    Project missing_piece = sample_project();
+    missing_piece.pins[0].at.piece = nobody;
+    CHECK(key(missing_piece) == "project.error.bad_reference");
+    Project nan_point = sample_project();
+    nan_point.pins[0].at.point_mm = {nan, 0};
+    CHECK(key(nan_point) == "project.error.bad_value");
+    Project far_world = sample_project();
+    far_world.pins[0].world_mm = Point3{0, inf, 0};
+    CHECK(key(far_world) == "project.error.bad_value");
+    Project pin_id = sample_project();
+    pin_id.pins[1].id = pin_id.pins[0].id;
+    CHECK(key(pin_id) == "project.error.duplicate_id");
+
+    Project tack_b = sample_project();
+    tack_b.tacks[0].b = ClothPoint{tack_b.pieces[1].id, {100, 0}}; // off the band
+    CHECK(key(tack_b) == "project.error.outside_piece");
+    CHECK(path(tack_b) == "tacks[0].b.point_mm");
+    Project tack_a = sample_project();
+    tack_a.tacks[1].a.piece = nobody;
+    CHECK(key(tack_a) == "project.error.bad_reference");
+    Project body_point = sample_project();
+    body_point.tacks[1].b = BodyPoint{{nan, 0, 0}};
+    CHECK(key(body_point) == "project.error.bad_value");
+
+    Project twice = sample_project();
+    twice.scene.placements[1].piece = twice.scene.placements[0].piece;
+    CHECK(key(twice) == "project.error.duplicate_entry");
+    CHECK(path(twice) == "scene.placements[1].piece");
+    Project unplaced = sample_project();
+    unplaced.scene.placements[0].piece = nobody;
+    CHECK(key(unplaced) == "project.error.bad_reference");
+    Project position = sample_project();
+    position.scene.placements[0].position_mm.z = inf;
+    CHECK(key(position) == "project.error.bad_value");
+    Project rotation = sample_project();
+    rotation.scene.placements[0].rotation_deg.y = 361;
+    CHECK(key(rotation) == "project.error.bad_value");
+    Project rotation_nan = sample_project();
+    rotation_nan.scene.placements[0].rotation_deg.x = nan;
+    CHECK(key(rotation_nan) == "project.error.bad_value");
+    Project wrap = sample_project();
+    wrap.scene.placements[0].wrap_radius_mm = 0.0;
+    CHECK(key(wrap) == "project.error.bad_value");
+    wrap.scene.placements[0].wrap_radius_mm = 10'001.0;
+    CHECK(key(wrap) == "project.error.bad_value");
+
+    for (const char* name : {"", "../form.obj", "bodies//form.obj", "C:/form.obj",
+                             "bodies\\form.obj", "project.json", "bodies/\xC0\xAF.obj"}) {
+        Project body = sample_project();
+        body.scene.body.file = name;
+        CAPTURE(name);
+        CHECK(key(body) == "project.error.bad_value");
+        CHECK(path(body) == "scene.body.file");
+    }
+    Project scale = sample_project();
+    scale.scene.body.scale = 0.0;
+    CHECK(key(scale) == "project.error.bad_value");
+    scale.scene.body.scale = nan;
+    CHECK(key(scale) == "project.error.bad_value");
+    Project builtin = sample_project();
+    builtin.scene.body.source = BodySource::builtin; // the built-in body names no file
+    CHECK(key(builtin) == "project.error.bad_value");
+    builtin.scene.body = Body{};
+    CHECK(key(builtin) == "valid");
+
+    const auto overridden = [&key](auto set) {
+        Project p = sample_project();
+        set(p.scene.simulation.overrides);
+        return key(p);
+    };
+    using O = SimulationOverrides;
+    CHECK(overridden([](O& o) { o.particle_distance_mm = 3.0; }) == "valid");
+    CHECK(overridden([](O& o) { o.particle_distance_mm = 30.0; }) == "valid");
+    CHECK(overridden([](O& o) { o.particle_distance_mm = 2.9; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.particle_distance_mm = 31.0; }) == "project.error.bad_value");
+    CHECK(overridden([&](O& o) { o.particle_distance_mm = nan; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.substeps = 0; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.substeps = 101; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.iterations = 0; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.iterations = 1001; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.gravity_m_s2 = -1.0; }) == "project.error.bad_value");
+    CHECK(overridden([&](O& o) { o.gravity_m_s2 = inf; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.air_damping = 10.0; }) == "valid");
+    CHECK(overridden([](O& o) { o.air_damping = 10.5; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.air_damping = -0.1; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.global_damping = 100.0; }) == "valid");
+    CHECK(overridden([](O& o) { o.global_damping = 101.0; }) == "project.error.bad_value");
+    CHECK(overridden([](O& o) { o.global_damping = -0.1; }) == "project.error.bad_value");
+
+    Project frozen = sample_project();
+    frozen.scene.frozen.push_back(frozen.scene.frozen[0]);
+    CHECK(key(frozen) == "project.error.duplicate_entry");
+    frozen.scene.frozen = {nobody};
+    CHECK(key(frozen) == "project.error.bad_reference");
+}
+
+TEST_CASE("ADR 0005: the reader rejects bad drape data with a string-table key") {
+    const json good = json::parse(to_json(sample_project()));
+    const auto rejects = [](const json& file, const std::string& key) {
+        Message error;
+        CHECK_FALSE(from_json(file.dump(), error).has_value());
+        CHECK(error.key == key);
+    };
+    json quality = good;
+    quality["scene"]["simulation"]["quality"] = "ultra";
+    rejects(quality, "project.error.bad_value");
+    json solver = good;
+    solver["scene"]["simulation"]["solver"] = "gpu";
+    rejects(solver, "project.error.bad_value");
+    json source = good;
+    source["scene"]["body"]["source"] = "cloud";
+    rejects(source, "project.error.bad_value");
+    json no_scale = good;
+    no_scale["scene"]["body"].erase("scale");
+    rejects(no_scale, "project.error.missing");
+    json default_file = good;
+    default_file["scene"]["body"] = {{"source", "default"}, {"file", "bodies/form.obj"}};
+    rejects(default_file, "project.error.unknown_field");
+    json override_key = good;
+    override_key["scene"]["simulation"]["overrides"]["wind"] = 3;
+    rejects(override_key, "project.error.unknown_field");
+    json fractional = good;
+    fractional["scene"]["simulation"]["overrides"]["substeps"] = 2.5;
+    rejects(fractional, "project.error.wrong_type");
+    json low = good;
+    low["scene"]["simulation"]["overrides"]["particle_distance_mm"] = 1;
+    rejects(low, "project.error.bad_value");
+    json body_extra = good;
+    body_extra["tacks"][1]["b"]["piece"] = good["pieces"][0]["id"];
+    rejects(body_extra, "project.error.unknown_field");
+    json short_point = good;
+    short_point["pins"][0]["world_mm"] = json::array({1, 2});
+    rejects(short_point, "project.error.wrong_type");
+    json pin_key = good;
+    pin_key["pins"][0]["at"]["vertex"] = 3; // never a mesh vertex (D8)
+    rejects(pin_key, "project.error.unknown_field");
+    json off = good;
+    off["pins"][0]["at"]["point_mm"] = json::array({-50, -50});
+    rejects(off, "project.error.outside_piece");
+    json placed_twice = good;
+    placed_twice["scene"]["placements"].push_back(placed_twice["scene"]["placements"][0]);
+    rejects(placed_twice, "project.error.duplicate_entry");
+}
+
+TEST_CASE("ADR 0005: a piece's own frame is centred on its outline's bounding box") {
+    const Project project = sample_project();
+    const Piece& bodice = project.pieces[0];
+    // x from 0 to 220; y from 0 to the top of the curved neckline, above its end nodes at 300.
+    double top = 0.0;
+    for (const Vec2 v : flatten_loop(bodice.outline, 1e-4)) {
+        top = std::max(top, v.y);
+    }
+    REQUIRE(top > 300.0);
+    const Vec2 centre = outline_centre(bodice);
+    CHECK(centre.x == doctest::Approx(110.0).epsilon(1e-12));
+    CHECK(centre.y == doctest::Approx(0.5 * top).epsilon(1e-6));
+    CHECK(outline_centre(project.pieces[1]) == Vec2{100, -80}); // the band
+}
+
+TEST_CASE("ADR 0005: place_point maps the piece's frame into 3D") {
+    const Project project = sample_project();
+    const Piece& band = project.pieces[1]; // (0,-100)-(200,-60), centred on (100,-80)
+    const auto near = [](Point3 a, Point3 b) {
+        return std::abs(a.x - b.x) < 1e-9 && std::abs(a.y - b.y) < 1e-9 &&
+               std::abs(a.z - b.z) < 1e-9;
+    };
+    // No placement is the identity placement: the piece's frame at the origin, facing +Z.
+    const Placement still{band.id, {}, {}, std::nullopt};
+    CHECK(near(place_point(band, still, {200, -60}), {100, 20, 0}));
+    CHECK(near(place_point(band, still, {100, -80}), {0, 0, 0}));
+    // Moving the piece in the layout does not move it in 3D.
+    Piece moved = band;
+    for (Node& n : moved.outline) {
+        n.position = n.position + Vec2{500, 40};
+    }
+    CHECK(near(place_point(moved, still, {700, -20}), {100, 20, 0}));
+
+    // A wrap keeps lengths along x: each local x lands on the cylinder at arc length x from the
+    // centre, which stays at the origin; y is untouched.
+    const Placement wrapped{band.id, {}, {}, 150.0};
+    CHECK(near(place_point(band, wrapped, {100, -80}), {0, 0, 0}));
+    for (const double x : {-100.0, -37.5, 12.0, 100.0}) {
+        const Point3 q = place_point(band, wrapped, {100 + x, -70});
+        CAPTURE(x);
+        CHECK(std::hypot(q.x, q.z + 150.0) == doctest::Approx(150.0).epsilon(1e-12));
+        CHECK(std::abs(150.0 * std::atan2(q.x, q.z + 150.0) - x) <= 1e-9 * std::abs(x));
+        CHECK(q.z < 0.0); // the sides curve back, round a body behind
+        CHECK(q.y == doctest::Approx(10.0));
+    }
+
+    // A quarter turn about Y takes the right side from +Z to +X, then the translation applies.
+    const Placement turned{band.id, {10, 1000, -5}, {0, 90, 0}, std::nullopt};
+    CHECK(near(place_point(band, turned, {200, -80}), {10, 1000, -105}));
+    CHECK(near(place_point(band, turned, {100, -60}), {10, 1020, -5}));
+    // Extrinsic X then Y then Z: 90 degrees about X, then about Z, sends local +y to world +Z
+    // (Z leaves it alone) and local +x to world +Y.
+    const Placement both{band.id, {}, {90, 0, 90}, std::nullopt};
+    CHECK(near(place_point(band, both, {100, -79}), {0, 0, 1}));
+    CHECK(near(place_point(band, both, {101, -80}), {0, 1, 0}));
 }
