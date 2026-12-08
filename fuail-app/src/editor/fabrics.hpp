@@ -59,6 +59,18 @@ struct FabricField {
 // Not-a-number is out of range too.
 [[nodiscard]] std::optional<Message> check_value(const FabricField& field, double value);
 
+// Paths here are UTF-8 text, as typed (fuail/core/paths.hpp).
+
+// Reads a .fufab file; on failure sets `error` as fabric::read_fufab does.
+[[nodiscard]] std::optional<fabric::Fabric> import_fufab(const std::string& path, Message& error);
+
+// Reads a fabric library folder, as fabric::read_library does.
+[[nodiscard]] std::optional<std::vector<fabric::LibraryEntry>>
+read_library(const std::string& folder, Message& error);
+
+// A library entry's file name as UTF-8 text for showing.
+[[nodiscard]] std::string file_name(const fabric::LibraryEntry& entry);
+
 // Writes the fabric as a .fufab file (docs/formats/fabric.md). On failure returns
 // "app.file.error.write" with the {path}.
 [[nodiscard]] std::optional<Message> export_fufab(const fabric::Fabric& fabric,

@@ -1,5 +1,7 @@
 #include "project_file.hpp"
 
+#include <fuail/core/paths.hpp>
+
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -11,11 +13,6 @@
 namespace fuail::app::editor {
 
 namespace {
-
-// Paths arrive as UTF-8 on every platform.
-std::filesystem::path to_path(const std::string& utf8) {
-    return {std::u8string(utf8.begin(), utf8.end())};
-}
 
 Message with_path(const char* key, const std::string& path) {
     return Message{key, {{"path", path}}};

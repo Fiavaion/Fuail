@@ -6,6 +6,7 @@
 
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/paths.hpp>
 
 #include <doctest/doctest.h>
 
@@ -248,4 +249,40 @@ TEST_CASE("FR-FAB-06: export a fabric to .fufab, import it back as a new fabric"
     REQUIRE(failed);
     CHECK(failed->key == "app.file.error.write");
     CHECK(arg(*failed, "path") == nowhere);
+}
+
+TEST_CASE("FR-FAB-06: .fufab export, import and library read take UTF-8 paths with Irish names") {
+    Editor e = editor_with_piece();
+    const std::optional<Uuid> id = e.add_preset_fabric("satin", "Síoda");
+    REQUIRE(id);
+    const fabric::Fabric original = find_fabric(e.project(), *id)->fabric;
+
+    // "Síoda" and "Seán.fufab" as UTF-8 bytes, as the panel's text fields hold them.
+    const std::string folder =
+        path_text(std::filesystem::path(FUAIL_TEST_WORK_DIR)) + "/S\xC3\xADoda";
+    const std::string file = "Se\xC3\xA1n.fufab";
+    std::filesystem::remove_all(to_path(folder));
+    std::filesystem::create_directories(to_path(folder));
+    const std::string path = folder + "/" + file;
+    REQUIRE_FALSE(export_fufab(original, path));
+
+    // The file on disk carries the Unicode name, not an ANSI misreading of the bytes.
+    bool found = false;
+    for (const std::filesystem::directory_entry& entry :
+         std::filesystem::directory_iterator(to_path(folder))) {
+        found = found || entry.path().filename().u8string() == u8"Seán.fufab";
+    }
+    CHECK(found);
+
+    Message error;
+    const std::optional<fabric::Fabric> read = import_fufab(path, error);
+    REQUIRE(read);
+    CHECK(*read == original);
+
+    const std::optional<std::vector<fabric::LibraryEntry>> library = read_library(folder, error);
+    REQUIRE(library);
+    REQUIRE(library->size() == 1);
+    CHECK(file_name(library->front()) == file);
+    REQUIRE(library->front().fabric);
+    CHECK(*library->front().fabric == original);
 }

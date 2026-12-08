@@ -63,7 +63,7 @@ std::string default_fabric_name(const i18n::Translator& tr) {
 void FabricPanel::set_library(const std::string& folder) {
     copy_to(library_folder_, folder);
     library_error_ = {};
-    library_ = fabric::read_library(folder, library_error_);
+    library_ = editor::read_library(folder, library_error_);
 }
 
 void FabricPanel::result(const editor::Editor& editor, bool done, const char* where) {
@@ -206,7 +206,7 @@ void FabricPanel::add_fabrics(editor::Editor& editor, const i18n::Translator& tr
     if (button(tr, "app.fabric.import_action", "###import") && import_path_.front() != '\0') {
         Message error;
         if (const std::optional<fabric::Fabric> f =
-                fabric::read_fufab(import_path_.data(), error)) {
+                editor::import_fufab(import_path_.data(), error)) {
             added(editor, editor.add_fabric(*f), "add");
         } else {
             problem_ = error;
@@ -232,7 +232,7 @@ void FabricPanel::library(editor::Editor& editor, const i18n::Translator& tr) {
         wrapped(text(tr, "app.fabric.library_empty"));
     } else {
         for (const fabric::LibraryEntry& entry : *library_) {
-            const std::string file = entry.path.filename().string();
+            const std::string file = editor::file_name(entry);
             ImGui::PushID(file.c_str());
             if (entry.fabric) {
                 wrapped(tr.format("app.fabric.library_entry",

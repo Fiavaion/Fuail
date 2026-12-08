@@ -2,6 +2,8 @@
 
 #include "editor.hpp"
 
+#include <fuail/core/paths.hpp>
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -105,9 +107,22 @@ std::optional<Message> check_value(const FabricField& field, double value) {
     return m;
 }
 
+std::optional<fabric::Fabric> import_fufab(const std::string& path, Message& error) {
+    return fabric::read_fufab(to_path(path), error);
+}
+
+std::optional<std::vector<fabric::LibraryEntry>> read_library(const std::string& folder,
+                                                              Message& error) {
+    return fabric::read_library(to_path(folder), error);
+}
+
+std::string file_name(const fabric::LibraryEntry& entry) {
+    return path_text(entry.path.filename());
+}
+
 std::optional<Message> export_fufab(const fabric::Fabric& fabric, const std::string& path) {
     const std::string text = fabric::to_fufab(fabric);
-    std::ofstream out(path, std::ios::binary); // output mode truncates
+    std::ofstream out(to_path(path), std::ios::binary); // output mode truncates
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
     out.close();
     if (!out) {
