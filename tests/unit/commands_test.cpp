@@ -19,6 +19,7 @@
 #include <random>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace fuail;
@@ -454,6 +455,9 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
                 };
                 return {name, {{"seam", id}, {"a", side(seam.b)}, {"b", side(seam.a)}}};
             }
+            if (name == "seam.set_welded") {
+                return {name, {{"seam", id}, {"welded", !seam.welded}}};
+            }
             return {name, {{"seam", id}}};
         }
     }
@@ -519,6 +523,31 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
         return {name, {{"fabric", fab}}}; // fabric.delete, fabric.clear_bias
     }
     const auto near_origin = [&](double r) { return pt(uniform(-r, r), uniform(-r, r)); };
+    const auto point3 = [&](double lo, double hi) {
+        return json::array({uniform(lo, hi), uniform(lo, hi), uniform(lo, hi)});
+    };
+    if (name == "scene.set_body") {
+        if (index(2) == 0) {
+            return {name, {{"source", "default"}}};
+        }
+        return {name, {{"source", "mesh"}, {"file", "bodies/form.obj"}, {"scale", 0.001}}};
+    }
+    if (name == "scene.set_simulation") {
+        const std::vector<const char*> qualities{"draft", "normal", "fine"};
+        json args{{"quality", qualities[index(3)]}, {"solver", index(2) == 0 ? "auto" : "cpu"}};
+        if (index(2) == 0) {
+            args["particle_distance_mm"] = uniform(3, 30);
+            args["substeps"] = 1 + static_cast<int>(index(20));
+            args["global_damping"] = uniform(0, 1);
+        }
+        return {name, args};
+    }
+    if (name == "pin.delete" && !project.pins.empty()) {
+        return {name, {{"pin", pick(project.pins)}}};
+    }
+    if (name == "tack.delete" && !project.tacks.empty()) {
+        return {name, {{"tack", pick(project.tacks)}}};
+    }
     if (name.starts_with("background.")) {
         if (name == "background.add" || project.backgrounds.empty()) {
             return {"background.add",
@@ -551,6 +580,35 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
 
     if (name == "piece.move") {
         return {name, {{"piece", piece}, {"offset", pt(uniform(-50, 50), uniform(-50, 50))}}};
+    }
+    // A cloth point at an outline node: on the piece whatever its shape.
+    const auto cloth = [&](const Piece& q) {
+        const Vec2 at = q.outline[index(q.outline.size())].position;
+        return json{{"piece", q.id.to_string()}, {"point_mm", pt(at.x, at.y)}};
+    };
+    if (name.starts_with("pin.")) {
+        json args{{"at", cloth(p)}};
+        if (index(2) == 0) {
+            args["world_mm"] = point3(-500, 500);
+        }
+        return {"pin.add", args};
+    }
+    if (name.starts_with("tack.")) {
+        const json b = index(2) == 0 ? cloth(project.pieces[index(project.pieces.size())])
+                                     : json{{"body_mm", point3(-300, 300)}};
+        return {"tack.add", {{"a", cloth(p)}, {"b", b}}};
+    }
+    if (name == "piece.place") {
+        json args{{"piece", piece},
+                  {"position_mm", point3(-500, 500)},
+                  {"rotation_deg", point3(-180, 180)}};
+        if (index(2) == 0) {
+            args["wrap_radius_mm"] = uniform(100, 300);
+        }
+        return {name, args};
+    }
+    if (name == "piece.freeze") {
+        return {name, {{"piece", piece}, {"frozen", index(3) != 0}}};
     }
     if (name == "piece.rotate") {
         return {name,
@@ -940,4 +998,290 @@ TEST_CASE("FR-FAB-02: deleting a fabric returns its pieces to the default fabric
     CHECK(doc.project().assignments.begin()->first.to_string() == back);
     CHECK(doc.undo());
     CHECK(to_json(doc.project()) == before);
+}
+
+namespace {
+
+// Runs a command, then checks that undo returns the project's exact bytes from before and redo
+// those from after.
+void undoable(Document& doc, const std::string& name, const json& args) {
+    const std::string before = to_json(doc.project());
+    ok(doc, name, args);
+    const std::string after = to_json(doc.project());
+    CHECK(after != before);
+    REQUIRE(doc.undo());
+    CHECK(to_json(doc.project()) == before);
+    REQUIRE(doc.redo());
+    CHECK(to_json(doc.project()) == after);
+}
+
+json cloth(const std::string& piece, double u, double v) {
+    return {{"piece", piece}, {"point_mm", pt(u, v)}};
+}
+
+json xyz(double x, double y, double z) {
+    return json::array({x, y, z});
+}
+
+// Front (0,0)-(100,200) and Back (150,0)-(250,200), sewn side to side.
+Document two_pieces() {
+    Document doc = rectangle_document();
+    ok(doc, "piece.create_rectangle",
+       {{"name", "Back"}, {"origin", pt(150, 0)}, {"width", 100}, {"height", 200}});
+    const Piece& front = doc.project().pieces[0];
+    const Piece& back = doc.project().pieces[1];
+    const auto run = [](const Piece& p, std::size_t i) {
+        const std::string edge = p.outline[i].id.to_string();
+        return json::array({{{"piece", p.id.to_string()},
+                             {"from", {{"edge", edge}, {"fraction", 0.0}}},
+                             {"to", {{"edge", edge}, {"fraction", 1.0}}}}});
+    };
+    ok(doc, "seam.create", {{"a", run(front, 1)}, {"b", run(back, 3)}});
+    return doc;
+}
+
+} // namespace
+
+TEST_CASE("ADR 0005, FR-SEW-05, FR-SEW-09, FR-SIM-06: each drape command undoes and redoes "
+          "byte-identically") {
+    Document doc = two_pieces();
+    const std::string front = id_of(doc.project().pieces[0]);
+    const std::string back = id_of(doc.project().pieces[1]);
+    const std::string seam = doc.project().seams[0].id.to_string();
+
+    undoable(doc, "seam.set_welded", {{"seam", seam}, {"welded", true}});
+    CHECK(doc.project().seams[0].welded);
+
+    undoable(doc, "pin.add", {{"at", cloth(front, 0, 200)}, {"world_mm", xyz(0, 1500, 100)}});
+    undoable(doc, "pin.add", {{"at", cloth(back, 200, 100)}});
+    REQUIRE(doc.project().pins.size() == 2);
+    CHECK(doc.project().pins[0].world_mm == Point3{0, 1500, 100});
+    CHECK(doc.project().pins[0].at.point_mm == Vec2{0, 200});
+    CHECK_FALSE(doc.project().pins[1].world_mm.has_value());
+    undoable(doc, "pin.delete", {{"pin", doc.project().pins[1].id.to_string()}});
+
+    undoable(doc, "tack.add", {{"a", cloth(front, 50, 50)}, {"b", cloth(back, 200, 50)}});
+    undoable(doc, "tack.add",
+             {{"a", cloth(front, 50, 150)}, {"b", {{"body_mm", xyz(0, 1300, 90)}}}});
+    REQUIRE(doc.project().tacks.size() == 2);
+    CHECK(std::get<BodyPoint>(doc.project().tacks[1].b).body_mm == Point3{0, 1300, 90});
+    undoable(doc, "tack.delete", {{"tack", doc.project().tacks[0].id.to_string()}});
+
+    undoable(doc, "piece.place",
+             {{"piece", front},
+              {"position_mm", xyz(0, 1100, 150)},
+              {"rotation_deg", xyz(0, 0, 0)},
+              {"wrap_radius_mm", 160}});
+    // Placing a placed piece again replaces its placement.
+    undoable(
+        doc, "piece.place",
+        {{"piece", front}, {"position_mm", xyz(0, 1050, 140)}, {"rotation_deg", xyz(0, 180, 0)}});
+    REQUIRE(doc.project().scene.placements.size() == 1);
+    CHECK(doc.project().scene.placements[0].rotation_deg == Point3{0, 180, 0});
+    CHECK_FALSE(doc.project().scene.placements[0].wrap_radius_mm.has_value());
+
+    undoable(doc, "piece.freeze", {{"piece", back}, {"frozen", true}});
+    CHECK(doc.project().scene.frozen == std::vector<Uuid>{doc.project().pieces[1].id});
+    ok(doc, "piece.freeze", {{"piece", back}, {"frozen", true}}); // already frozen: no change
+    CHECK(doc.project().scene.frozen.size() == 1);
+    undoable(doc, "piece.freeze", {{"piece", back}, {"frozen", false}});
+    CHECK(doc.project().scene.frozen.empty());
+
+    undoable(doc, "scene.set_body", {{"source", "mesh"}, {"file", "bodies/form.obj"}});
+    CHECK(doc.project().scene.body.scale == 0.001);
+    undoable(doc, "scene.set_body",
+             {{"source", "mesh"}, {"file", "bodies/form.obj"}, {"scale", 0.01}});
+    undoable(doc, "scene.set_body", {{"source", "default"}});
+    CHECK(doc.project().scene.body == Body{});
+
+    undoable(doc, "scene.set_simulation",
+             {{"quality", "fine"}, {"solver", "cpu"}, {"substeps", 10}, {"iterations", 20}});
+    const Simulation& sim = doc.project().scene.simulation;
+    CHECK(sim.quality == Quality::fine);
+    CHECK(sim.solver == SolverChoice::cpu);
+    CHECK(sim.overrides.substeps == 10);
+    CHECK_FALSE(sim.overrides.particle_distance_mm.has_value());
+    // Settings are replaced as a whole: overrides left out go back to the preset's values.
+    undoable(doc, "scene.set_simulation",
+             {{"quality", "draft"}, {"solver", "auto"}, {"particle_distance_mm", 20}});
+    CHECK(doc.project().scene.simulation.overrides ==
+          SimulationOverrides{.particle_distance_mm = 20.0,
+                              .substeps = std::nullopt,
+                              .iterations = std::nullopt,
+                              .gravity_m_s2 = std::nullopt,
+                              .air_damping = std::nullopt,
+                              .global_damping = std::nullopt});
+
+    // The saved file reads back to the same project.
+    Message error;
+    const std::optional<Project> read = from_json(to_json(doc.project()), error);
+    REQUIRE_MESSAGE(read.has_value(), error.key);
+    CHECK(*read == doc.project());
+}
+
+TEST_CASE("ADR 0005: drape commands refuse bad arguments and changes nothing") {
+    Document doc = two_pieces();
+    const std::string front = id_of(doc.project().pieces[0]);
+    const std::string before = to_json(doc.project());
+    const std::string nobody = "0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b4a3f2e";
+    const auto key = [&doc](const std::string& name, const json& args) {
+        return key_of(doc, name, args.dump());
+    };
+
+    CHECK(key("pin.add", {{"at", cloth(nobody, 0, 0)}}) == "command.error.not_found");
+    CHECK(key("pin.add", {{"at", cloth(front, 120, 0)}}) == "project.error.outside_piece");
+    CHECK(key("pin.add", {{"at", {{"piece", front}}}}) == "command.error.bad_value");
+    CHECK(key("pin.add", {{"at", cloth(front, 0, 0)}, {"world_mm", pt(0, 0)}}) ==
+          "command.error.bad_value");
+    CHECK(key("pin.add", {{"at", 3}}) == "command.error.wrong_type");
+    CHECK(key("pin.delete", {{"pin", nobody}}) == "command.error.not_found");
+    CHECK(key("tack.add", {{"a", cloth(front, 0, 0)}, {"b", cloth(nobody, 0, 0)}}) ==
+          "command.error.not_found");
+    CHECK(key("tack.add",
+              {{"a", cloth(front, 0, 0)}, {"b", {{"body_mm", xyz(0, 0, 0)}, {"piece", front}}}}) ==
+          "command.error.bad_value");
+    CHECK(key("tack.add", {{"a", cloth(front, 0, 0)}, {"b", cloth(front, -5, 0)}}) ==
+          "project.error.outside_piece");
+    CHECK(key("tack.delete", {{"tack", nobody}}) == "command.error.not_found");
+    CHECK(key("piece.place", {{"piece", front},
+                              {"position_mm", xyz(0, 0, 0)},
+                              {"rotation_deg", xyz(0, 400, 0)}}) == "command.error.bad_value");
+    CHECK(key("piece.place", {{"piece", front},
+                              {"position_mm", xyz(0, 0, 0)},
+                              {"rotation_deg", xyz(0, 0, 0)},
+                              {"wrap_radius_mm", 0}}) == "command.error.bad_value");
+    CHECK(key("piece.place",
+              {{"piece", nobody}, {"position_mm", xyz(0, 0, 0)}, {"rotation_deg", xyz(0, 0, 0)}}) ==
+          "command.error.not_found");
+    CHECK(key("piece.freeze", {{"piece", nobody}, {"frozen", true}}) == "command.error.not_found");
+    CHECK(key("scene.set_body", {{"source", "mesh"}}) == "command.error.missing");
+    CHECK(key("scene.set_body", {{"source", "default"}, {"file", "a.obj"}}) ==
+          "command.error.bad_value");
+    CHECK(key("scene.set_body", {{"source", "default"}, {"scale", 1}}) ==
+          "command.error.bad_value");
+    CHECK(key("scene.set_body", {{"source", "mesh"}, {"file", "../a.obj"}}) ==
+          "project.error.bad_value");
+    CHECK(key("scene.set_body", {{"source", "mesh"}, {"file", "a.obj"}, {"scale", 0}}) ==
+          "command.error.bad_value");
+    CHECK(key("scene.set_body", {{"source", "photo"}}) == "command.error.bad_value");
+    CHECK(key("scene.set_simulation", {{"quality", "ultra"}, {"solver", "auto"}}) ==
+          "command.error.bad_value");
+    CHECK(key("scene.set_simulation", {{"quality", "fine"}, {"solver", "gpu"}}) ==
+          "command.error.bad_value");
+    CHECK(key("scene.set_simulation", {{"quality", "fine"}}) == "command.error.missing");
+    for (const auto& [field, value] :
+         std::vector<std::pair<std::string, json>>{{"particle_distance_mm", 2},
+                                                   {"particle_distance_mm", 31},
+                                                   {"substeps", 0},
+                                                   {"substeps", 101},
+                                                   {"iterations", 0},
+                                                   {"gravity_m_s2", -1},
+                                                   {"air_damping", 2},
+                                                   {"global_damping", -0.5}}) {
+        CAPTURE(field);
+        CHECK(key("scene.set_simulation",
+                  {{"quality", "fine"}, {"solver", "auto"}, {field, value}}) ==
+              "command.error.bad_value");
+    }
+    CHECK(
+        key("scene.set_simulation", {{"quality", "fine"}, {"solver", "auto"}, {"substeps", 2.5}}) ==
+        "command.error.wrong_type");
+    CHECK(key("seam.set_welded", {{"seam", nobody}, {"welded", true}}) ==
+          "command.error.not_found");
+    CHECK(to_json(doc.project()) == before);
+}
+
+TEST_CASE("ADR 0005: deleting a piece removes its pins, tacks, placement and frozen entry in one "
+          "undoable step") {
+    Document doc = two_pieces();
+    const std::string front = id_of(doc.project().pieces[0]);
+    const std::string back = id_of(doc.project().pieces[1]);
+    ok(doc, "pin.add", {{"at", cloth(front, 10, 10)}});
+    ok(doc, "pin.add", {{"at", cloth(back, 160, 10)}});
+    ok(doc, "tack.add", {{"a", cloth(front, 20, 20)}, {"b", cloth(back, 170, 20)}}); // across
+    ok(doc, "tack.add", {{"a", cloth(back, 180, 30)}, {"b", cloth(front, 30, 30)}}); // across
+    ok(doc, "tack.add", {{"a", cloth(front, 40, 40)}, {"b", {{"body_mm", xyz(0, 1, 2)}}}});
+    ok(doc, "tack.add", {{"a", cloth(back, 190, 40)}, {"b", {{"body_mm", xyz(0, 1, 2)}}}});
+    for (const std::string& piece : {front, back}) {
+        ok(doc, "piece.place",
+           {{"piece", piece}, {"position_mm", xyz(0, 1000, 100)}, {"rotation_deg", xyz(0, 0, 0)}});
+        ok(doc, "piece.freeze", {{"piece", piece}, {"frozen", true}});
+    }
+    const std::string before = to_json(doc.project());
+    const std::size_t steps = doc.undo_count();
+
+    ok(doc, "piece.delete", {{"piece", back}});
+    const Project& after = doc.project();
+    const Uuid kept = after.pieces[0].id;
+    REQUIRE(after.pins.size() == 1);
+    CHECK(after.pins[0].at.piece == kept);
+    REQUIRE(after.tacks.size() == 1); // only the front-to-body tack is left
+    CHECK(std::holds_alternative<BodyPoint>(after.tacks[0].b));
+    REQUIRE(after.scene.placements.size() == 1);
+    CHECK(after.scene.placements[0].piece == kept);
+    CHECK(after.scene.frozen == std::vector<Uuid>{kept});
+    CHECK(after.seams.empty());
+    CHECK(doc.undo_count() == steps + 1);
+
+    REQUIRE(doc.undo());
+    CHECK(to_json(doc.project()) == before);
+    ok(doc, "piece.delete", {{"piece", front}});
+    CHECK(doc.project().pins.size() == 1);
+    CHECK(doc.project().tacks.size() == 1);
+    CHECK(doc.project().scene.placements.size() == 1);
+    CHECK(doc.project().scene.frozen.size() == 1);
+}
+
+TEST_CASE("ADR 0005, D8: moving a piece carries its pins and tacks; an edit that would leave one "
+          "off its piece is refused") {
+    Document doc = two_pieces();
+    const std::string front = id_of(doc.project().pieces[0]);
+    ok(doc, "pin.add", {{"at", cloth(front, 100, 200)}}); // the top right corner
+    ok(doc, "tack.add",
+       {{"a", cloth(front, 50, 100)}, {"b", cloth(id_of(doc.project().pieces[1]), 200, 100)}});
+    ok(doc, "piece.move", {{"piece", front}, {"offset", pt(-30, 5)}});
+    CHECK(doc.project().pins[0].at.point_mm == Vec2{70, 205});
+    CHECK(doc.project().tacks[0].a.point_mm == Vec2{20, 105});
+    CHECK(std::get<ClothPoint>(doc.project().tacks[0].b).point_mm == Vec2{200, 100}); // other piece
+    ok(doc, "piece.rotate", {{"piece", front}, {"centre", pt(0, 0)}, {"degrees", 90}});
+    CHECK(distance(doc.project().pins[0].at.point_mm, Vec2{-205, 70}) < 1e-9);
+
+    // Moving the corner node inwards would leave the pin off the cloth: refused, nothing changes.
+    const std::string before = to_json(doc.project());
+    const Piece& p = doc.project().pieces[0];
+    const auto corner = std::find_if(p.outline.begin(), p.outline.end(), [&](const Node& n) {
+        return distance(n.position, doc.project().pins[0].at.point_mm) < 1e-9;
+    });
+    REQUIRE(corner != p.outline.end());
+    const std::optional<Message> refused = doc.run(
+        "node.move", json{{"piece", front},
+                          {"node", corner->id.to_string()},
+                          {"position", pt(corner->position.x + 10, corner->position.y - 10)}}
+                         .dump());
+    REQUIRE(refused.has_value());
+    CHECK(refused->key == "project.error.outside_piece");
+    CHECK(refused->args ==
+          std::vector<std::pair<std::string, std::string>>{{"path", "pins[0].at.point_mm"}});
+    CHECK(to_json(doc.project()) == before);
+    // Without the pin the same edit is fine.
+    ok(doc, "pin.delete", {{"pin", doc.project().pins[0].id.to_string()}});
+    ok(doc, "node.move",
+       {{"piece", front},
+        {"node", corner->id.to_string()},
+        {"position", pt(corner->position.x + 10, corner->position.y - 10)}});
+}
+
+TEST_CASE("ADR 0005, FR-PAT-05: a linked partner's pins follow it when its pair moves") {
+    Document doc = rectangle_document(); // (0,0)-(100,200)
+    const std::string front = id_of(last_piece(doc));
+    ok(doc, "piece.mirror",
+       {{"piece", front}, {"axis_start", pt(120, 0)}, {"axis_end", pt(120, 1)}, {"linked", true}});
+    const std::string partner = id_of(last_piece(doc)); // (140,0)-(240,200)
+    ok(doc, "pin.add", {{"at", cloth(partner, 200, 50)}});
+    ok(doc, "piece.move", {{"piece", front}, {"offset", pt(-10, 20)}});
+    // The partner, mirrored in x = 120, moves by (+10, 20).
+    CHECK(distance(doc.project().pins[0].at.point_mm, Vec2{210, 70}) < 1e-9);
+    ok(doc, "piece.rotate", {{"piece", front}, {"centre", pt(0, 0)}, {"degrees", 30}});
+    Message error;
+    CHECK(from_json(to_json(doc.project()), error).has_value());
 }

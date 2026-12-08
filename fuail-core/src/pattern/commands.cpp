@@ -4,6 +4,7 @@
 #include <fuail/core/construction.hpp>
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
+#include <fuail/core/mesh.hpp>
 #include <fuail/core/sewing.hpp>
 
 #include <nlohmann/json.hpp>
@@ -44,6 +45,9 @@ enum class Type : std::uint8_t {
     choice, // one of `choices`
     fabric, // a fabric object as in project.json, without its id; read by the command
     runs,   // a seam side: [{piece, from: {edge, fraction}, to: {edge, fraction}, reversed}, ...]
+    point3, // [x, y, z]; minimum and maximum apply to each value
+    cloth_point, // {piece, point_mm: [u, v]} (ADR 0005)
+    tack_end,    // a cloth point, or a body point {body_mm: [x, y, z]}
 };
 
 using Count = std::size_t (*)(const json& args);
@@ -104,6 +108,15 @@ struct Call {
         return {Uuid::parse(v.at("edge").get<std::string>()).value_or(Uuid{}),
                 v.at("fraction").get<double>()};
     }
+    [[nodiscard]] Point3 point3(const char* f) const {
+        const json& v = args.at(f);
+        return {v[0].get<double>(), v[1].get<double>(), v[2].get<double>()};
+    }
+    [[nodiscard]] static ClothPoint to_cloth_point(const json& v) {
+        return {Uuid::parse(v.at("piece").get<std::string>()).value_or(Uuid{}),
+                to_point(v.at("point_mm"))};
+    }
+    [[nodiscard]] ClothPoint cloth_point(const char* f) const { return to_cloth_point(args.at(f)); }
     [[nodiscard]] std::vector<SeamRun> runs(const char* f) const {
         std::vector<SeamRun> out;
         for (const json& v : args.at(f)) {
@@ -267,6 +280,39 @@ void map_piece(Piece& p, F f) {
     }
 }
 
+// Applies `f` to the cloth points of pins and tacks on `piece` (ADR 0005).
+template <typename F>
+void carry_cloth_points(Project& project, const Uuid& piece, F f) {
+    const auto carry = [&](ClothPoint& p) {
+        if (p.piece == piece) {
+            p.point_mm = f(p.point_mm);
+        }
+    };
+    for (Pin& pin : project.pins) {
+        carry(pin.at);
+    }
+    for (Tack& tack : project.tacks) {
+        carry(tack.a);
+        if (auto* b = std::get_if<ClothPoint>(&tack.b)) {
+            carry(*b);
+        }
+    }
+}
+
+// Moves a piece rigidly with the pins and tacks on it. A linked partner is rebuilt as the piece's
+// mirror image after the command (sync_symmetry), so its own cloth points take the mirrored motion.
+template <typename F>
+void move_rigidly(Project& project, Piece& p, F f) {
+    map_piece(p, f);
+    carry_cloth_points(project, p.id, f);
+    if (p.symmetry) {
+        const Symmetry s = *p.symmetry;
+        carry_cloth_points(project, s.partner, [&](Vec2 v) {
+            return reflect(f(reflect(v, s.axis_start, s.axis_end)), s.axis_start, s.axis_end);
+        });
+    }
+}
+
 double polygon_area(const std::vector<Vec2>& points) {
     double area = 0.0;
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -362,7 +408,7 @@ std::optional<Message> move_piece(const Call& c) {
         return c.fail("command.error.not_found", "piece");
     }
     const Vec2 d = c.point("offset");
-    map_piece(*p, [d](Vec2 v) { return v + d; });
+    move_rigidly(c.project, *p, [d](Vec2 v) { return v + d; });
     return std::nullopt;
 }
 
@@ -375,7 +421,7 @@ std::optional<Message> rotate_piece(const Call& c) {
     const double a = c.number("degrees") * std::numbers::pi / 180.0;
     const double cs = std::cos(a);
     const double sn = std::sin(a);
-    map_piece(*p, [o, cs, sn](Vec2 v) {
+    move_rigidly(c.project, *p, [o, cs, sn](Vec2 v) {
         const Vec2 r = v - o;
         return o + Vec2{cs * r.x - sn * r.y, sn * r.x + cs * r.y};
     });
@@ -1068,10 +1114,18 @@ void sync_symmetry(const Project& before, Project& next) {
     }
 }
 
-// Drops assignments of deleted pieces, and keeps seams on their stretch (ADR 0003).
+// Drops what belonged to deleted pieces: assignments, pins, tacks, placements and frozen entries
+// (ADR 0005), and keeps seams on their stretch (ADR 0003).
 void prune_references(const Project& before, Project& next) {
-    std::erase_if(next.assignments,
-                  [&next](const auto& entry) { return find_piece(next, entry.first) == nullptr; });
+    const auto gone = [&next](const Uuid& piece) { return find_piece(next, piece) == nullptr; };
+    std::erase_if(next.assignments, [&](const auto& entry) { return gone(entry.first); });
+    std::erase_if(next.pins, [&](const Pin& pin) { return gone(pin.at.piece); });
+    std::erase_if(next.tacks, [&](const Tack& tack) {
+        const auto* b = std::get_if<ClothPoint>(&tack.b);
+        return gone(tack.a.piece) || (b != nullptr && gone(b->piece));
+    });
+    std::erase_if(next.scene.placements, [&](const Placement& p) { return gone(p.piece); });
+    std::erase_if(next.scene.frozen, gone);
     reanchor_seams(before, next);
 }
 
@@ -1309,6 +1363,16 @@ std::optional<Message> reverse_seam(const Call& c) {
     return std::nullopt;
 }
 
+// FR-SEW-05.
+std::optional<Message> set_seam_welded(const Call& c) {
+    const auto it = find_by_id(c.project.seams, c.id("seam"));
+    if (it == c.project.seams.end()) {
+        return c.fail("command.error.not_found", "seam");
+    }
+    it->welded = c.boolean("welded");
+    return std::nullopt;
+}
+
 std::optional<Message> delete_seam(const Call& c) {
     const auto it = find_by_id(c.project.seams, c.id("seam"));
     if (it == c.project.seams.end()) {
@@ -1331,6 +1395,204 @@ std::vector<Command> seam_commands() {
         {"seam.delete", {seam}, delete_seam},
         {"seam.reverse", {seam}, reverse_seam},
         {"seam.set_runs", {seam, runs_arg("a"), runs_arg("b")}, set_seam_runs},
+        {"seam.set_welded", {seam, {.name = "welded", .type = Type::boolean}}, set_seam_welded},
+    };
+}
+
+// --- pins, tacks and the scene (ADR 0005) ----------------------------------------------------
+// Whether a cloth point lies on its piece is validate()'s to judge, as for seam runs.
+
+std::optional<Message> add_pin(const Call& c) {
+    Pin pin;
+    pin.id = c.id("id");
+    pin.at = c.cloth_point("at");
+    if (find_piece(c.project, pin.at.piece) == nullptr) {
+        return c.fail("command.error.not_found", "at");
+    }
+    if (c.has("world_mm")) {
+        pin.world_mm = c.point3("world_mm");
+    }
+    c.project.pins.push_back(pin);
+    return std::nullopt;
+}
+
+std::optional<Message> delete_pin(const Call& c) {
+    const auto it = find_by_id(c.project.pins, c.id("pin"));
+    if (it == c.project.pins.end()) {
+        return c.fail("command.error.not_found", "pin");
+    }
+    c.project.pins.erase(it);
+    return std::nullopt;
+}
+
+std::optional<Message> add_tack(const Call& c) {
+    Tack tack;
+    tack.id = c.id("id");
+    tack.a = c.cloth_point("a");
+    if (find_piece(c.project, tack.a.piece) == nullptr) {
+        return c.fail("command.error.not_found", "a");
+    }
+    const json& b = c.raw("b");
+    if (b.contains("body_mm")) {
+        const json& v = b.at("body_mm");
+        tack.b = BodyPoint{{v[0].get<double>(), v[1].get<double>(), v[2].get<double>()}};
+    } else {
+        const ClothPoint other = Call::to_cloth_point(b);
+        if (find_piece(c.project, other.piece) == nullptr) {
+            return c.fail("command.error.not_found", "b");
+        }
+        tack.b = other;
+    }
+    c.project.tacks.push_back(tack);
+    return std::nullopt;
+}
+
+std::optional<Message> delete_tack(const Call& c) {
+    const auto it = find_by_id(c.project.tacks, c.id("tack"));
+    if (it == c.project.tacks.end()) {
+        return c.fail("command.error.not_found", "tack");
+    }
+    c.project.tacks.erase(it);
+    return std::nullopt;
+}
+
+// Sets where a piece starts in 3D, replacing its placement if it has one.
+std::optional<Message> place_piece(const Call& c) {
+    const Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    Placement placement{p->id, c.point3("position_mm"), c.point3("rotation_deg"), std::nullopt};
+    if (c.has("wrap_radius_mm")) {
+        placement.wrap_radius_mm = c.number("wrap_radius_mm");
+    }
+    std::vector<Placement>& list = c.project.scene.placements;
+    const auto it = std::find_if(list.begin(), list.end(),
+                                 [&p](const Placement& q) { return q.piece == p->id; });
+    if (it == list.end()) {
+        list.push_back(placement);
+    } else {
+        *it = placement;
+    }
+    return std::nullopt;
+}
+
+// Holds a piece still while draping, or lets it go (FR-SIM-06).
+std::optional<Message> freeze_piece(const Call& c) {
+    const Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    std::vector<Uuid>& frozen = c.project.scene.frozen;
+    const auto it = std::find(frozen.begin(), frozen.end(), p->id);
+    if (c.boolean("frozen") && it == frozen.end()) {
+        frozen.push_back(p->id);
+    } else if (!c.boolean("frozen") && it != frozen.end()) {
+        frozen.erase(it);
+    }
+    return std::nullopt;
+}
+
+// The built-in body, or a mesh in the project container (FR-SIM-03).
+std::optional<Message> set_body(const Call& c) {
+    Body body;
+    if (c.text("source") == "mesh") {
+        if (!c.has("file")) {
+            return c.fail("command.error.missing", "file");
+        }
+        body.source = BodySource::mesh;
+        body.file = c.text("file");
+        if (c.has("scale")) {
+            body.scale = c.number("scale");
+        }
+    } else if (c.has("file") || c.has("scale")) {
+        return c.fail("command.error.bad_value", c.has("file") ? "file" : "scale");
+    }
+    c.project.scene.body = std::move(body);
+    return std::nullopt;
+}
+
+constexpr Choice<Quality> qualities[] = {
+    {Quality::draft, "draft"}, {Quality::normal, "normal"}, {Quality::fine, "fine"}};
+constexpr Choice<SolverChoice> solvers[] = {{SolverChoice::automatic, "auto"},
+                                            {SolverChoice::cpu, "cpu"}};
+
+// Replaces the simulation settings: the quality preset, the solver, and any overrides given
+// (FR-SIM-02, 08, 11). An override left out takes the preset's value.
+std::optional<Message> set_simulation(const Call& c) {
+    Simulation sim;
+    sim.quality = pick(qualities, c.text("quality"));
+    sim.solver = pick(solvers, c.text("solver"));
+    const auto number = [&c](const char* f) {
+        return c.has(f) ? std::optional<double>(c.number(f)) : std::nullopt;
+    };
+    const auto integer = [&c](const char* f) {
+        return c.has(f) ? std::optional<int>(c.integer(f)) : std::nullopt;
+    };
+    sim.overrides = {.particle_distance_mm = number("particle_distance_mm"),
+                     .substeps = integer("substeps"),
+                     .iterations = integer("iterations"),
+                     .gravity_m_s2 = number("gravity_m_s2"),
+                     .air_damping = number("air_damping"),
+                     .global_damping = number("global_damping")};
+    c.project.scene.simulation = sim;
+    return std::nullopt;
+}
+
+Arg bounded(const char* name, Type type, double minimum, double maximum) {
+    return {.name = name, .type = type, .required = false, .minimum = minimum, .maximum = maximum};
+}
+
+std::vector<Command> scene_commands() {
+    const Arg piece{.name = "piece", .type = Type::uuid};
+    const Arg id{.name = "id", .type = Type::new_uuid, .required = false};
+    return {
+        {"pin.add",
+         {id,
+          {.name = "at", .type = Type::cloth_point},
+          {.name = "world_mm", .type = Type::point3, .required = false}},
+         add_pin},
+        {"pin.delete", {{.name = "pin", .type = Type::uuid}}, delete_pin},
+        {"tack.add",
+         {id, {.name = "a", .type = Type::cloth_point}, {.name = "b", .type = Type::tack_end}},
+         add_tack},
+        {"tack.delete", {{.name = "tack", .type = Type::uuid}}, delete_tack},
+        {"piece.place",
+         {piece,
+          {.name = "position_mm", .type = Type::point3},
+          {.name = "rotation_deg",
+           .type = Type::point3,
+           .minimum = -max_rotation_deg,
+           .maximum = max_rotation_deg},
+          {.name = "wrap_radius_mm",
+           .type = Type::number,
+           .required = false,
+           .minimum = 0.0,
+           .maximum = max_wrap_radius_mm,
+           .exclusive = true}},
+         place_piece},
+        {"piece.freeze", {piece, {.name = "frozen", .type = Type::boolean}}, freeze_piece},
+        {"scene.set_body",
+         {{.name = "source", .type = Type::choice, .choices = {"default", "mesh"}},
+          {.name = "file", .type = Type::text, .required = false},
+          {.name = "scale",
+           .type = Type::number,
+           .required = false,
+           .minimum = 0.0,
+           .maximum = max_body_scale,
+           .exclusive = true}},
+         set_body},
+        {"scene.set_simulation",
+         {{.name = "quality", .type = Type::choice, .choices = names(qualities)},
+          {.name = "solver", .type = Type::choice, .choices = names(solvers)},
+          bounded("particle_distance_mm", Type::number, mesh::min_particle_distance_mm,
+                  mesh::max_particle_distance_mm),
+          bounded("substeps", Type::integer, 1.0, max_substeps),
+          bounded("iterations", Type::integer, 1.0, max_iterations),
+          bounded("gravity_m_s2", Type::number, 0.0, max_gravity_m_s2),
+          bounded("air_damping", Type::number, 0.0, 1.0),
+          bounded("global_damping", Type::number, 0.0, 1.0)},
+         set_simulation},
     };
 }
 
@@ -1565,6 +1827,9 @@ const std::vector<Command>& registry() {
         for (Command& c : seam_commands()) {
             list.push_back(std::move(c));
         }
+        for (Command& c : scene_commands()) {
+            list.push_back(std::move(c));
+        }
         std::sort(list.begin(), list.end(), [](const Command& a, const Command& b) {
             return std::string_view(a.name) < std::string_view(b.name);
         });
@@ -1623,6 +1888,16 @@ bool is_run(const json& v) {
         }
     }
     return is_uuid(v["piece"]) && is_edge_point(v["from"], true) && is_edge_point(v["to"], false);
+}
+
+bool is_point3(const json& v) {
+    return v.is_array() && v.size() == 3 && finite_coordinate(v[0]) && finite_coordinate(v[1]) &&
+           finite_coordinate(v[2]);
+}
+
+bool is_cloth_point(const json& v) {
+    return v.is_object() && v.size() == 2 && v.contains("piece") && v.contains("point_mm") &&
+           is_uuid(v["piece"]) && is_point(v["point_mm"]);
 }
 
 bool in_range(const Arg& a, double v) {
@@ -1705,6 +1980,28 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
                    : "command.error.bad_value";
     case Type::fabric:
         return v.is_object() ? "" : "command.error.wrong_type";
+    case Type::point3:
+        if (!v.is_array()) {
+            return "command.error.wrong_type";
+        }
+        return is_point3(v) &&
+                       std::all_of(v.begin(), v.end(),
+                                   [&a](const json& x) { return in_range(a, x.get<double>()); })
+                   ? ""
+                   : "command.error.bad_value";
+    case Type::cloth_point:
+        if (!v.is_object()) {
+            return "command.error.wrong_type";
+        }
+        return is_cloth_point(v) ? "" : "command.error.bad_value";
+    case Type::tack_end:
+        if (!v.is_object()) {
+            return "command.error.wrong_type";
+        }
+        return is_cloth_point(v) ||
+                       (v.size() == 1 && v.contains("body_mm") && is_point3(v["body_mm"]))
+                   ? ""
+                   : "command.error.bad_value";
     }
     return "command.error.wrong_type";
 }
@@ -1817,6 +2114,17 @@ json run_schema() {
             {"additionalProperties", false}};
 }
 
+json point3_schema() {
+    return {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 3}, {"maxItems", 3}};
+}
+
+json cloth_point_schema() {
+    return {{"type", "object"},
+            {"properties", {{"piece", uuid_schema()}, {"point_mm", point_schema()}}},
+            {"required", {"piece", "point_mm"}},
+            {"additionalProperties", false}};
+}
+
 json arg_schema(const Arg& a) {
     json s;
     switch (a.type) {
@@ -1868,6 +2176,26 @@ json arg_schema(const Arg& a) {
     case Type::fabric:
         s = fabric_schema();
         break;
+    case Type::point3:
+        s = point3_schema();
+        if (a.minimum) {
+            s["items"]["minimum"] = *a.minimum;
+        }
+        if (a.maximum) {
+            s["items"]["maximum"] = *a.maximum;
+        }
+        break;
+    case Type::cloth_point:
+        s = cloth_point_schema();
+        break;
+    case Type::tack_end:
+        s = {{"oneOf",
+              {cloth_point_schema(),
+               {{"type", "object"},
+                {"properties", {{"body_mm", point3_schema()}}},
+                {"required", {"body_mm"}},
+                {"additionalProperties", false}}}}};
+        break;
     }
     return s;
 }
@@ -1906,6 +2234,9 @@ std::size_t footprint_rest(const Project& p) {
     for (const Seam& seam : p.seams) {
         bytes += sizeof(Seam) + (seam.a.size() + seam.b.size()) * sizeof(SeamRun);
     }
+    bytes += p.pins.size() * sizeof(Pin) + p.tacks.size() * sizeof(Tack) + sizeof(Scene) +
+             p.scene.placements.size() * sizeof(Placement) + p.scene.body.file.size() +
+             p.scene.frozen.size() * sizeof(Uuid);
     return bytes;
 }
 
@@ -1936,6 +2267,9 @@ Document::Snapshot Document::share(const Project& project, const Snapshot& previ
     out.seams = project.seams;
     out.fabrics = project.fabrics;
     out.assignments = project.assignments;
+    out.pins = project.pins;
+    out.tacks = project.tacks;
+    out.scene = project.scene;
     added += footprint_rest(project);
     out.pieces.reserve(project.pieces.size());
     for (const Piece& piece : project.pieces) {
@@ -1960,6 +2294,9 @@ Project Document::restore(const Snapshot& snapshot) {
     p.seams = snapshot.seams;
     p.fabrics = snapshot.fabrics;
     p.assignments = snapshot.assignments;
+    p.pins = snapshot.pins;
+    p.tacks = snapshot.tacks;
+    p.scene = snapshot.scene;
     return p;
 }
 
