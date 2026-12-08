@@ -56,4 +56,8 @@ void reverse_loop(std::vector<Node>& nodes);
 // The same for an open path (the last node is included).
 [[nodiscard]] std::vector<Vec2> flatten_path(std::span<const Node> nodes, double tolerance);
 
+// Whether p lies on the cloth of a piece (ADR 0005): inside its outline and outside its holes, or
+// within `tolerance` mm (above 0) of the outline or a hole.
+[[nodiscard]] bool piece_contains(const Piece& piece, Vec2 p, double tolerance);
+
 } // namespace fuail::pattern

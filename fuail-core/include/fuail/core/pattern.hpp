@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace fuail::pattern {
@@ -194,6 +195,8 @@ struct Seam {
     Uuid id;
     std::vector<SeamRun> a;
     std::vector<SeamRun> b;
+    // Welded seams keep bending continuous across the seam while draping (FR-SEW-05).
+    bool welded = false;
 
     friend bool operator==(const Seam&, const Seam&) = default;
 };
@@ -207,6 +210,116 @@ struct ProjectFabric {
     friend bool operator==(const ProjectFabric&, const ProjectFabric&) = default;
 };
 
+// A point or angle triple in 3D (ADR 0005). World axes match the avatar runtime: +Y up, +Z the
+// body's front, +X the body's left. Millimetres or degrees, as the field says (D10).
+struct Point3 {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+
+    friend bool operator==(const Point3&, const Point3&) = default;
+};
+
+// A point of the cloth (ADR 0005, D8): a pattern-space point, mm, inside or on the boundary of
+// the piece. Never a mesh vertex.
+struct ClothPoint {
+    Uuid piece;
+    Vec2 point_mm;
+
+    friend bool operator==(const ClothPoint&, const ClothPoint&) = default;
+};
+
+// A pin (FR-SEW-09): holds a cloth point to the world, at `world_mm` when given, otherwise where
+// the point starts.
+struct Pin {
+    Uuid id;
+    ClothPoint at;
+    std::optional<Point3> world_mm;
+
+    friend bool operator==(const Pin&, const Pin&) = default;
+};
+
+// A point of the body, mm, in the body's own frame.
+struct BodyPoint {
+    Point3 body_mm;
+
+    friend bool operator==(const BodyPoint&, const BodyPoint&) = default;
+};
+
+// A tack (FR-SEW-09): joins cloth point `a` to another cloth point or to a body point.
+struct Tack {
+    Uuid id;
+    ClothPoint a;
+    std::variant<ClothPoint, BodyPoint> b;
+
+    friend bool operator==(const Tack&, const Tack&) = default;
+};
+
+// Where a piece starts in 3D (ADR 0005). The piece's pattern plane is bent round a vertical
+// cylinder of `wrap_radius_mm` when one is given, then rotated by XYZ Euler angles in degrees,
+// then translated.
+struct Placement {
+    Uuid piece;
+    Point3 position_mm;
+    Point3 rotation_deg;
+    std::optional<double> wrap_radius_mm;
+
+    friend bool operator==(const Placement&, const Placement&) = default;
+};
+
+enum class BodySource : std::uint8_t { builtin, mesh };
+
+// The body the garment drapes on (FR-SIM-03): the built-in body in its rest pose, or a static
+// OBJ mesh held in the project container under `file`, its units scaled to metres by `scale`.
+struct Body {
+    BodySource source = BodySource::builtin;
+    std::string file;     // mesh only: a container member name
+    double scale = 0.001; // mesh only: to metres; 0.001 for a file in millimetres
+
+    friend bool operator==(const Body&, const Body&) = default;
+};
+
+enum class Quality : std::uint8_t { draft, normal, fine };
+enum class SolverChoice : std::uint8_t { automatic, cpu };
+
+// Advanced simulation settings (FR-SIM-02): each one given overrides the quality preset's value.
+struct SimulationOverrides {
+    std::optional<double> particle_distance_mm; // 3 to 30 (FR-SIM-01)
+    std::optional<int> substeps;                // 1 to max_substeps
+    std::optional<int> iterations;              // 1 to max_iterations
+    std::optional<double> gravity_m_s2;         // 0 to max_gravity_m_s2
+    std::optional<double> air_damping;          // 0 to 1
+    std::optional<double> global_damping;       // 0 to 1
+
+    friend bool operator==(const SimulationOverrides&, const SimulationOverrides&) = default;
+};
+
+inline constexpr int max_substeps = 100;
+inline constexpr int max_iterations = 1000;
+inline constexpr double max_gravity_m_s2 = 100.0;
+inline constexpr double max_wrap_radius_mm = 10'000.0;
+inline constexpr double max_rotation_deg = 360.0;
+inline constexpr double max_body_scale = 1000.0;
+
+// FR-SIM-08, FR-SIM-11.
+struct Simulation {
+    Quality quality = Quality::normal;
+    SolverChoice solver = SolverChoice::automatic;
+    SimulationOverrides overrides;
+
+    friend bool operator==(const Simulation&, const Simulation&) = default;
+};
+
+// How the garment is set up for draping (ADR 0005).
+struct Scene {
+    std::vector<Placement> placements; // at most one per piece
+    Body body;
+    Simulation simulation;
+    std::vector<Uuid> frozen; // pieces held still (FR-SIM-06)
+
+    friend bool operator==(const Scene&, const Scene&) = default;
+};
+
 struct Project {
     std::vector<Piece> pieces;
     std::vector<Background> backgrounds;
@@ -215,6 +328,9 @@ struct Project {
     // Piece UUID to fabric UUID (FR-FAB-02). A piece without an entry is cut from the default
     // fabric, the calico preset (ADR 0003).
     std::map<Uuid, Uuid> assignments;
+    std::vector<Pin> pins;
+    std::vector<Tack> tacks;
+    Scene scene;
 
     friend bool operator==(const Project&, const Project&) = default;
 };
@@ -224,9 +340,10 @@ struct Project {
 [[nodiscard]] Piece* find_piece(Project& project, const Uuid& id);
 [[nodiscard]] const Piece* find_piece(const Project& project, const Uuid& id);
 
-// Checks every rule of ADRs 0002 and 0003 and docs/formats/project.md: finite numbers, unique
-// UUIDs, valid references, winding, non-degenerate outlines, names and image paths in valid UTF-8,
-// seam runs, fabric values and assignments. Returns the first problem found.
+// Checks every rule of ADRs 0002, 0003 and 0005 and docs/formats/project.md: finite numbers,
+// unique UUIDs, valid references, winding, non-degenerate outlines, names and image paths in valid
+// UTF-8, seam runs, fabric values, assignments, cloth points inside their pieces, and the scene.
+// Returns the first problem found.
 [[nodiscard]] std::optional<Message> validate(const Project& project);
 
 // True when 	ext is well-formed UTF-8 (no overlong forms, surrogates or code points past

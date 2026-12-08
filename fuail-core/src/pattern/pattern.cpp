@@ -1,5 +1,7 @@
+#include <fuail/core/container.hpp>
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
+#include <fuail/core/mesh.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sewing.hpp>
 
@@ -12,6 +14,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace fuail::pattern {
@@ -23,6 +26,7 @@ constexpr int max_quantity = 1000;
 constexpr double min_area = 1e-6;          // mm²
 constexpr double min_run_length = 0.01;    // mm
 constexpr double overlap_tolerance = 1e-9; // in segments
+constexpr double cloth_tolerance = 0.01;   // mm: a cloth point this near its piece is on it
 
 Message problem(const char* key, std::string path) {
     return Message{key, {{"path", std::move(path)}}};
@@ -285,6 +289,126 @@ void check_seams(Checker& check, const Project& project) {
     }
 }
 
+bool finite(Point3 v) {
+    return std::abs(v.x) <= max_coordinate && std::abs(v.y) <= max_coordinate &&
+           std::abs(v.z) <= max_coordinate;
+}
+
+// A cloth point names a piece and lies on it (ADR 0005, D8).
+void check_cloth_point(Checker& check, const Project& project, const ClothPoint& point,
+                       const std::string& at) {
+    const Piece* piece = find_piece(project, point.piece);
+    if (piece == nullptr) {
+        check.fail(problem("project.error.bad_reference", at + ".piece"));
+    } else if (!finite(point.point_mm)) {
+        check.fail(problem("project.error.bad_value", at + ".point_mm"));
+    } else if (!piece_contains(*piece, point.point_mm, cloth_tolerance)) {
+        check.fail(problem("project.error.outside_piece", at + ".point_mm"));
+    }
+}
+
+void check_pins_and_tacks(Checker& check, const Project& project) {
+    for (std::size_t i = 0; i < project.pins.size() && !check.found; ++i) {
+        const Pin& pin = project.pins[i];
+        const std::string at = "pins[" + std::to_string(i) + "]";
+        check.id(pin.id, at);
+        check_cloth_point(check, project, pin.at, at + ".at");
+        if (pin.world_mm && !finite(*pin.world_mm)) {
+            check.fail(problem("project.error.bad_value", at + ".world_mm"));
+        }
+    }
+    for (std::size_t i = 0; i < project.tacks.size() && !check.found; ++i) {
+        const Tack& tack = project.tacks[i];
+        const std::string at = "tacks[" + std::to_string(i) + "]";
+        check.id(tack.id, at);
+        check_cloth_point(check, project, tack.a, at + ".a");
+        if (const auto* cloth = std::get_if<ClothPoint>(&tack.b)) {
+            check_cloth_point(check, project, *cloth, at + ".b");
+        } else if (!finite(std::get<BodyPoint>(tack.b).body_mm)) {
+            check.fail(problem("project.error.bad_value", at + ".b.body_mm"));
+        }
+    }
+}
+
+// Pieces named by the scene exist, each at most once in a list.
+void check_scene_piece(Checker& check, const Project& project, const Uuid& piece,
+                       std::set<Uuid>& seen, const std::string& at) {
+    if (find_piece(project, piece) == nullptr) {
+        check.fail(problem("project.error.bad_reference", at));
+    } else if (!seen.insert(piece).second) {
+        check.fail(problem("project.error.duplicate_entry", at));
+    }
+}
+
+bool in_range(double value, double low, double high) {
+    return value >= low && value <= high; // false for NaN
+}
+
+void check_overrides(Checker& check, const SimulationOverrides& o) {
+    const std::string at = "scene.simulation.overrides.";
+    const auto number = [&](const std::optional<double>& value, const char* key, double low,
+                            double high) {
+        if (value && !in_range(*value, low, high)) {
+            check.fail(problem("project.error.bad_value", at + key));
+        }
+    };
+    number(o.particle_distance_mm, "particle_distance_mm", mesh::min_particle_distance_mm,
+           mesh::max_particle_distance_mm);
+    number(o.gravity_m_s2, "gravity_m_s2", 0.0, max_gravity_m_s2);
+    number(o.air_damping, "air_damping", 0.0, 1.0);
+    number(o.global_damping, "global_damping", 0.0, 1.0);
+    if (o.substeps && (*o.substeps < 1 || *o.substeps > max_substeps)) {
+        check.fail(problem("project.error.bad_value", at + "substeps"));
+    }
+    if (o.iterations && (*o.iterations < 1 || *o.iterations > max_iterations)) {
+        check.fail(problem("project.error.bad_value", at + "iterations"));
+    }
+}
+
+void check_scene(Checker& check, const Project& project) {
+    const Scene& scene = project.scene;
+    std::set<Uuid> placed;
+    for (std::size_t i = 0; i < scene.placements.size() && !check.found; ++i) {
+        const Placement& p = scene.placements[i];
+        const std::string at = "scene.placements[" + std::to_string(i) + "]";
+        check_scene_piece(check, project, p.piece, placed, at + ".piece");
+        if (!finite(p.position_mm)) {
+            check.fail(problem("project.error.bad_value", at + ".position_mm"));
+        }
+        const Point3 r = p.rotation_deg;
+        if (!in_range(r.x, -max_rotation_deg, max_rotation_deg) ||
+            !in_range(r.y, -max_rotation_deg, max_rotation_deg) ||
+            !in_range(r.z, -max_rotation_deg, max_rotation_deg)) {
+            check.fail(problem("project.error.bad_value", at + ".rotation_deg"));
+        }
+        if (p.wrap_radius_mm &&
+            (!(*p.wrap_radius_mm > 0.0) || !(*p.wrap_radius_mm <= max_wrap_radius_mm))) {
+            check.fail(problem("project.error.bad_value", at + ".wrap_radius_mm"));
+        }
+    }
+    const Body& body = scene.body;
+    const Body builtin;
+    if (body.source == BodySource::builtin) {
+        if (body.file != builtin.file || body.scale != builtin.scale) {
+            check.fail(problem("project.error.bad_value", "scene.body"));
+        }
+    } else {
+        // A member of the .fuail container, not project.json itself.
+        if (!is_utf8(body.file) || !valid_entry_name(body.file) || body.file == "project.json") {
+            check.fail(problem("project.error.bad_value", "scene.body.file"));
+        }
+        if (!(body.scale > 0.0) || !(body.scale <= max_body_scale)) {
+            check.fail(problem("project.error.bad_value", "scene.body.scale"));
+        }
+    }
+    check_overrides(check, scene.simulation.overrides);
+    std::set<Uuid> frozen;
+    for (std::size_t i = 0; i < scene.frozen.size() && !check.found; ++i) {
+        check_scene_piece(check, project, scene.frozen[i], frozen,
+                          "scene.frozen[" + std::to_string(i) + "]");
+    }
+}
+
 template <typename ProjectT>
 auto* find_piece_in(ProjectT& project, const Uuid& id) {
     const auto it = std::find_if(project.pieces.begin(), project.pieces.end(),
@@ -401,6 +525,10 @@ std::optional<Message> validate(const Project& project) {
                          [&fabric](const ProjectFabric& f) { return f.id == fabric; })) {
             check.fail(problem("project.error.bad_reference", at));
         }
+    }
+    if (!check.found) {
+        check_pins_and_tacks(check, project);
+        check_scene(check, project);
     }
     return check.found;
 }

@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <span>
+#include <vector>
 
 namespace fuail::pattern {
 
@@ -244,6 +247,50 @@ std::vector<Vec2> flatten_path(std::span<const Node> nodes, double tolerance) {
         out.push_back(nodes.back().position);
     }
     return out;
+}
+
+namespace {
+
+// Even-odd test against a closed polyline.
+bool inside_polygon(const std::vector<Vec2>& polygon, Vec2 p) {
+    bool inside = false;
+    if (polygon.empty()) {
+        return inside;
+    }
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const Vec2 a = polygon[i];
+        const Vec2 b = polygon[j];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+bool near_loop(std::span<const Node> nodes, Vec2 p, double tolerance) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nearest_point(loop_segment(nodes, i), nodes[i].segment, p).distance <= tolerance) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+bool piece_contains(const Piece& piece, Vec2 p, double tolerance) {
+    // Flattened ten times finer than the tolerance, the polygons classify every point farther
+    // than the tolerance from the curves correctly; nearer points are inside anyway.
+    const double flatness = 0.1 * tolerance;
+    bool inside = inside_polygon(flatten_loop(piece.outline, flatness), p);
+    for (const Hole& h : piece.holes) {
+        if (inside && inside_polygon(flatten_loop(h.nodes, flatness), p)) {
+            inside = false;
+        }
+    }
+    return inside || near_loop(piece.outline, p, tolerance) ||
+           std::any_of(piece.holes.begin(), piece.holes.end(),
+                       [&](const Hole& h) { return near_loop(h.nodes, p, tolerance); });
 }
 
 } // namespace fuail::pattern

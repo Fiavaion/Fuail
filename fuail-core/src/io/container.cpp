@@ -75,12 +75,17 @@ private:
     bool ok_;
 };
 
-// The first background image that is not among `files`, if any.
-std::optional<std::string> missing_image(const ProjectFile& file) {
+// The first file the project refers to (a background image, the body mesh) that is not among
+// `files`, if any.
+std::optional<std::string> missing_file(const ProjectFile& file) {
     for (const Background& b : file.project.backgrounds) {
         if (!file.files.contains(b.image)) {
             return b.image;
         }
+    }
+    const Body& body = file.project.scene.body;
+    if (body.source == BodySource::mesh && !file.files.contains(body.file)) {
+        return body.file;
     }
     return std::nullopt;
 }
@@ -127,7 +132,7 @@ std::optional<std::vector<std::uint8_t>> write_container(const ProjectFile& file
             return std::nullopt;
         }
     }
-    if (const std::optional<std::string> missing = missing_image(file)) {
+    if (const std::optional<std::string> missing = missing_file(file)) {
         error = named("container.error.missing_file", *missing);
         return std::nullopt;
     }
@@ -224,7 +229,7 @@ std::optional<ProjectFile> read_container(std::span<const std::uint8_t> bytes, M
         return std::nullopt;
     }
     file.project = std::move(*project);
-    if (const std::optional<std::string> missing = missing_image(file)) {
+    if (const std::optional<std::string> missing = missing_file(file)) {
         error = named("container.error.missing_file", *missing);
         return std::nullopt;
     }
