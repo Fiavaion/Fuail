@@ -135,3 +135,10 @@ Entry format:
 **Fix:** Split the two implementations with `#ifdef _WIN32`, the helper inside the Windows block.
 **Prevention:** Platform-specific code goes in `#ifdef _WIN32` / `#else` blocks, with nothing shared that only one side uses. Treat macOS CI as the only check of the non-Windows side and wait for it before calling a slice done.
 **Location:** `fuail-core/src/io/paths.cpp` · **Impact:** low
+
+#### LESSON-BUILD-010: A new struct field broke positional initialisers that MSVC accepts
+**Problem:** Schema 3 added `pins`, `tacks` and `scene` to `pattern::Project`. Windows built and tested green; macOS and Linux lint failed on `Project{{piece}, {}, {}, {}, {}}` in the DXF and SVG importers.
+**Root cause:** Clang with `-Werror,-Wmissing-field-initializers` rejects a positional aggregate initialiser that leaves fields out; MSVC does not warn. The slice's lint run checked only the files it changed.
+**Fix:** Build the project with named statements (`Project alone; alone.pieces.push_back(piece);`).
+**Prevention:** When adding a field to a struct, grep for its positional initialisers (`TypeName{`) across the tree and change them in the same commit. Prefer default construction plus named assignment for structs that grow.
+**Location:** `fuail-core/src/io/dxf_import.cpp`, `svg_import.cpp` · **Impact:** low
