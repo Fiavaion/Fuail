@@ -25,6 +25,8 @@ struct Options {
     int frames = default_frames;
     // A project file to open at start (FR-APP-01).
     std::optional<std::string> open;
+    // A fabric library folder to read at start (FR-FAB-06).
+    std::optional<std::string> fabric_library;
 };
 
 enum class ExitCode : std::uint8_t {

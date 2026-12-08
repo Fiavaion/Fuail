@@ -1,5 +1,7 @@
 #include "shell.hpp"
 
+#include "widgets.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -22,15 +24,13 @@ constexpr const char* dockspace_id = "###dockspace";
 constexpr const char* pattern_id = "###pattern";
 constexpr const char* properties_id = "###properties";
 constexpr const char* garment_id = "###garment";
+constexpr const char* fabric_id = "###fabric";
 constexpr const char* open_dialog_id = "###open_dialog";
 constexpr const char* save_dialog_id = "###save_dialog";
 constexpr const char* unsaved_dialog_id = "###unsaved_dialog";
 
 // The empty 3D viewport's background: a neutral grey.
 constexpr render::Colour garment_background{0.32, 0.33, 0.35, 1.0};
-// Problems in the status line: a light red on the dark theme (contrast 7:1), always with a
-// text prefix too, so colour is not the only signal.
-constexpr ImVec4 problem_colour{1.0F, 0.62F, 0.58F, 1.0F};
 
 constexpr float pattern_share = 0.5F;     // of the window width
 constexpr float properties_share = 0.55F; // of the rest
@@ -51,6 +51,9 @@ void build_default_layout(ImGuiID dockspace) {
     ImGui::DockBuilderSplitNode(right, ImGuiDir_Left, properties_share, &middle, &far_right);
     ImGui::DockBuilderDockWindow(pattern_id, left);
     ImGui::DockBuilderDockWindow(properties_id, middle);
+    // The Fabric panel shares the right-hand column with the 3D view, which stays empty until
+    // the solver arrives (see Shell::draw for the tab order).
+    ImGui::DockBuilderDockWindow(fabric_id, far_right);
     ImGui::DockBuilderDockWindow(garment_id, far_right);
     ImGui::DockBuilderFinish(dockspace);
 }
@@ -82,14 +85,21 @@ void Shell::draw(const render::Gpu& gpu) {
     handle_shortcuts();
     draw_menu_bar();
     const ImGuiID dockspace = ImGui::GetID(dockspace_id);
-    if (!layout_built_) {
+    const bool first_frame = !layout_built_;
+    if (first_frame) {
         build_default_layout(dockspace);
         layout_built_ = true;
     }
     ImGui::DockSpaceOverViewport(dockspace, ImGui::GetMainViewport());
     draw_pattern_panel();
     draw_properties_panel();
+    // Submitted before the garment view so its tab comes first, and brought to the front once
+    // every panel exists (a new window takes the focus when it is created).
+    draw_fabric_panel();
     draw_garment_panel(gpu);
+    if (first_frame) {
+        ImGui::SetWindowFocus(fabric_id);
+    }
     draw_dialogs();
 }
 
@@ -235,7 +245,8 @@ void Shell::draw_menu_bar() {
         ImGui::Separator();
         const bool selected = editor_.selected_piece() != nullptr;
         if (ImGui::MenuItem(label(tr_.get("app.edit.delete"), "###delete").c_str(),
-                            std::string(tr_.get("app.key.delete")).c_str(), false, selected)) {
+                            std::string(tr_.get("app.key.delete")).c_str(), false,
+                            selected || editor_.selected_seam() != nullptr)) {
             editor_.delete_selection();
         }
         if (ImGui::MenuItem(label(tr_.get("app.edit.toggle_curve"), "###curve").c_str(),
@@ -360,6 +371,13 @@ void Shell::draw_pattern_panel() {
 void Shell::draw_properties_panel() {
     if (ImGui::Begin(label(tr_.get("app.panel.properties"), properties_id).c_str())) {
         properties_.draw(editor_, tr_);
+    }
+    ImGui::End();
+}
+
+void Shell::draw_fabric_panel() {
+    if (ImGui::Begin(label(tr_.get("app.panel.fabric"), fabric_id).c_str())) {
+        fabric_.draw(editor_, tr_);
     }
     ImGui::End();
 }

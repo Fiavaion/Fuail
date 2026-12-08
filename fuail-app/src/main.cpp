@@ -71,6 +71,8 @@ void print_help(const Translator& tr, std::string_view program) {
               << "  --ui-scale S          "
               << tr.format("app.option.ui_scale", {{"min", min_scale}, {"max", max_scale}}) << '\n'
               << "  --open <file>         " << tr.get("app.option.open") << '\n'
+              << "  --fabric-library <folder>\n"
+              << "                        " << tr.get("app.option.fabric_library") << '\n'
               << "  --smoke-test          " << tr.get("app.option.smoke_test") << '\n'
               << "  --screenshot <file>   " << tr.get("app.option.screenshot") << '\n'
               << "  --frames N            "
@@ -109,7 +111,7 @@ ExitCode run(std::span<char* const> argv) {
             continue;
         }
         if (arg != "--lang" && arg != "--ui-scale" && arg != "--screenshot" && arg != "--frames" &&
-            arg != "--open") {
+            arg != "--open" && arg != "--fabric-library") {
             fail({"cli.error.unknown_option", arg, {}});
             continue;
         }
@@ -138,6 +140,8 @@ ExitCode run(std::span<char* const> argv) {
             }
         } else if (arg == "--open") {
             options.open = std::string(value);
+        } else if (arg == "--fabric-library") {
+            options.fabric_library = std::string(value);
         } else {
             options.screenshot = std::string(value);
         }
