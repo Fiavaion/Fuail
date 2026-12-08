@@ -10,6 +10,7 @@
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/obj.hpp>
+#include <fuail/core/paths.hpp>
 #include <fuail/core/product.hpp>
 #include <fuail/core/sewing.hpp>
 #include <fuail/core/svg.hpp>
@@ -47,6 +48,8 @@
 namespace {
 
 using fuail::Message;
+using fuail::path_text;
+using fuail::to_path;
 using fuail::i18n::Translator;
 namespace pattern = fuail::pattern;
 
@@ -111,16 +114,6 @@ void print_help(const Translator& tr, std::string_view program) {
               << tr.format("cli.option.lang",
                            {{"english", tr.get("language.en")}, {"irish", tr.get("language.ga")}})
               << '\n';
-}
-
-// Paths arrive as UTF-8 on every platform (see main).
-std::filesystem::path to_path(const std::string& utf8) {
-    return {std::u8string(utf8.begin(), utf8.end())};
-}
-
-std::string from_path(const std::filesystem::path& path) {
-    const std::u8string text = path.u8string();
-    return {text.begin(), text.end()};
 }
 
 std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) {
@@ -581,7 +574,7 @@ public:
         }
         std::size_t bad = 0;
         for (const fuail::fabric::LibraryEntry& e : *entries) {
-            const std::string file = from_path(e.path);
+            const std::string file = path_text(e.path);
             if (e.fabric) {
                 std::cout << tr_.format("cli.fabric_check.ok",
                                         {{"path", file}, {"name", e.fabric->name}})

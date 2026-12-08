@@ -215,6 +215,26 @@ TEST_CASE("FR-PAT-02: inserting a node keeps the curve and the notches in place"
     CHECK(merged.notches[1].fraction < merged.notches[2].fraction);
 }
 
+TEST_CASE("FR-PAT-02: deleting a corner keeps the outer handles of segments that were never one") {
+    Document doc = rectangle_document(); // (0,0) (100,0) (100,200) (0,200)
+    const std::string piece = id_of(last_piece(doc));
+    const std::string corner = node_id(last_piece(doc), 1);
+    // A curve leaving the corner with its first handle almost on the corner: a naive inverse
+    // split would throw the merged handle metres away.
+    ok(doc, "segment.set_kind", {{"piece", piece}, {"node", corner}, {"kind", "cubic"}});
+    ok(doc, "segment.set_handles",
+       {{"piece", piece},
+        {"node", corner},
+        {"handle_out", pt(100, 1)},
+        {"handle_in", pt(100, 199)}});
+    ok(doc, "node.delete", {{"piece", piece}, {"node", corner}});
+    const Piece& merged = last_piece(doc);
+    REQUIRE(merged.outline.size() == 3);
+    CHECK(merged.outline[0].segment == SegmentKind::cubic);
+    CHECK(distance(merged.outline[0].handle_out, Vec2{100.0 / 3.0, 0}) < 1e-9);
+    CHECK(distance(merged.outline[0].handle_in, Vec2{100, 199}) < 1e-9);
+}
+
 TEST_CASE("FR-PAT-02: numeric edge length, node moves and seam allowance") {
     Document doc = rectangle_document();
     const std::string piece = id_of(last_piece(doc));

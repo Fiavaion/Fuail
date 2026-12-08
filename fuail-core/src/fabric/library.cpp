@@ -2,6 +2,7 @@
 // on a read-only network share works (NFR-PLAT-05).
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/message.hpp>
+#include <fuail/core/paths.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -19,17 +20,12 @@ namespace {
 
 namespace fs = std::filesystem;
 
-std::string utf8(const fs::path& path) {
-    const std::u8string text = path.u8string();
-    return {text.begin(), text.end()};
-}
-
 Message problem(const char* key, const fs::path& path) {
-    return Message{key, {{"path", utf8(path)}}};
+    return Message{key, {{"path", path_text(path)}}};
 }
 
 bool is_fufab(const fs::path& path) {
-    std::string extension = utf8(path.extension());
+    std::string extension = path_text(path.extension());
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension == ".fufab";
@@ -96,7 +92,7 @@ std::optional<std::vector<LibraryEntry>> read_library(const fs::path& folder, Me
     }
     // By the UTF-8 bytes of the name, so the order is the same on every platform.
     std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
-        return a.filename().u8string() < b.filename().u8string();
+        return path_text(a.filename()) < path_text(b.filename());
     });
     std::vector<LibraryEntry> entries;
     entries.reserve(files.size());
