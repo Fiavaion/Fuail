@@ -47,7 +47,9 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
 - [ ] Irish strings added in M2 prep (fabric panel, sew tool, CLI) need a fluent reviewer
 - [x] Slice 5, OBJ export (opened in Blender 5.1: 100 mm square in m measures 0.1 m, UVs match)
 - [x] Slice 6, review and gate on Windows and macOS (one review pass: 2 high, 3 medium, 1 low, all fixed)
-- [ ] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
+- [x] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
+      (2026-12-08: Browse buttons beside the path fields; own Windows and macOS dialogs, no
+      dependency)
 
 M2 (from the spikes):
 - [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
