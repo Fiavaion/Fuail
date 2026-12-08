@@ -1,6 +1,7 @@
 // Fabric parameters and the .fufab format (D7, FR-FAB-01, FR-FAB-06, ADR 0003).
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/paths.hpp>
 
 #include <doctest/doctest.h>
 
@@ -13,6 +14,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 using fuail::Message;
@@ -230,6 +232,12 @@ TEST_CASE("FR-FAB-01: every parameter has a label and a tip in en and ga") {
     }
 }
 
+TEST_CASE("FR-FAB-06: paths convert to and from UTF-8 text") {
+    const std::string irish = "Se\xC3\xA1n/S\xC3\xADoda.fufab"; // Seán/Síoda.fufab in UTF-8
+    CHECK(fuail::path_text(fuail::to_path(irish)) == irish);
+    CHECK(fuail::to_path(irish).filename().u8string() == u8"Síoda.fufab");
+}
+
 TEST_CASE("FR-FAB-06: a library folder lists its fabric files and reports bad ones") {
     const TempFolder folder("fuail-fabric-library-test");
     const std::filesystem::path& dir = folder.path();
@@ -267,6 +275,20 @@ TEST_CASE("FR-FAB-06: a library folder lists its fabric files and reports bad on
     CHECK(error.key == "fabric.library.error.missing");
     CHECK_FALSE(read_library(dir / "notes.txt", error).has_value());
     CHECK(error.key == "fabric.library.error.not_folder");
+
+    // A name that is not valid Unicode (a lone surrogate, possible only on Windows) is listed
+    // and read like any other file, with U+FFFD where the bad unit was.
+    if constexpr (std::is_same_v<std::filesystem::path::value_type, wchar_t>) {
+        const TempFolder odd("fuail-fabric-library-odd-name");
+        const std::filesystem::path name(
+            std::wstring{L'x', wchar_t{0xDC80}, L'.', L'f', L'u', L'f', L'a', L'b'});
+        write_text(odd.path() / name, to_fufab(denim()));
+        const auto listed = read_library(odd.path(), error);
+        REQUIRE_MESSAGE(listed.has_value(), error.key);
+        REQUIRE(listed->size() == 1);
+        CHECK((*listed)[0].fabric == denim());
+        CHECK(fuail::path_text((*listed)[0].path.filename()) == "x\xEF\xBF\xBD.fufab");
+    }
 
     // The shipped presets form a valid library too.
     const auto shipped = read_library(FUAIL_FABRIC_DIR, error);

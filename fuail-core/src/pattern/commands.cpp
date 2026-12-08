@@ -495,20 +495,29 @@ void remove_node(Piece& piece, const NodeRef& ref) {
         if (p.segment == SegmentKind::line && x.segment == SegmentKind::line) {
             set_line(p);
         } else {
-            // Undoes a de Casteljau split at t: the halves' inner handles and the node are
-            // in.p2, x, out.p1 at ratio t along the line, and each outer handle is the original
-            // one pulled in by t (or 1 - t). Two halves of one curve so merge back exactly, which
-            // keeps seams and notches on them in place (ADR 0003); other joins get the nearest t.
+            // Two halves of one curve, split by de Casteljau at t, merge back exactly, which keeps
+            // seams and notches on them in place (ADR 0003): in.p2, x and out.p1 lie at ratio t
+            // along a line, and each outer handle is the original one pulled in by t (or 1 - t).
+            // The candidate is used only if splitting it at t gives back both halves; any other
+            // join keeps its outer handles.
             const Vec2 across = out.p1 - in.p2;
             const double span = dot(across, across);
             const double t = span > 0.0 ? dot(x.position - in.p2, across) / span : 0.5;
             p.segment = SegmentKind::cubic;
+            p.handle_out = in.p1;
+            p.handle_in = out.p2;
             if (t > 0.0 && t < 1.0) {
-                p.handle_out = in.p0 + (1.0 / t) * (in.p1 - in.p0);
-                p.handle_in = out.p3 + (1.0 / (1.0 - t)) * (out.p2 - out.p3);
-            } else {
-                p.handle_out = in.p1;
-                p.handle_in = out.p2;
+                const Cubic whole{in.p0, in.p0 + (1.0 / t) * (in.p1 - in.p0),
+                                  out.p3 + (1.0 / (1.0 - t)) * (out.p2 - out.p3), out.p3};
+                const auto [left, right] = split(whole, t);
+                const auto near = [](Vec2 a, Vec2 b) {
+                    constexpr double tolerance_mm = 1e-6;
+                    return dot(a - b, a - b) <= tolerance_mm * tolerance_mm;
+                };
+                if (near(left.p2, in.p2) && near(left.p3, x.position) && near(right.p1, out.p1)) {
+                    p.handle_out = whole.p1;
+                    p.handle_in = whole.p2;
+                }
             }
         }
     } else if (prev) {
