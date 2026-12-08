@@ -19,9 +19,9 @@ M0 (foundations and risk spikes):
 - [ ] Update PRD §5.1 with measured, agreed numbers (needs sign-off; depends on the D5 decision)
 
 M1 (pattern workspace; PR #12):
-- [ ] **A1 needs a third DXF exporter.** The real DXF corpus comes from Seamly2D and Valentina
-      only; the PRD suggests CLO trial exports, which need a CLO account (owner). The
-      Illustrator and Affinity SVGs are hand-written stand-ins until real exports exist
+- [ ] Add real DXF files from a third exporter and real Illustrator and Affinity SVGs when they
+      become available (the owner accepted A1 with two DXF exporters on 2026-12-08; the
+      department's own files come with PRD Q3)
 - [ ] M1 gate on macOS: the full suite in CI from the merged commit (D19)
 - [ ] macOS fuzz: once in CI (run 47944271665) an accepted mutated SVG gave a different piece
       count after export and re-import. Not reproduced in 300,000 Windows cases; the test now
@@ -31,6 +31,13 @@ M1 (pattern workspace; PR #12):
 - [ ] Edge-length labels can sit across nearby lines at 200% and small zoom
 - [ ] DXF in code pages other than ANSI_1252 (non-UTF-8 text is read as Windows-1252)
 - [ ] Optional: fit cubics to dense DXF polylines on import
+M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
+- [ ] Slice 2, sewing core: seam commands, re-anchoring, measurement, twisted seams, mesh spans
+- [ ] Slice 3, fabric core: six presets, library folder, fabric commands, CLI
+- [ ] Slice 4, app: sewing tool and fabric editor
+- [ ] Slice 5, OBJ export
+- [ ] Slice 6, review and gate on Windows and macOS
+
 M2 (from the spikes):
 - [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
       Newton for contact only, or a later Newton/XPBD (`docs/spikes/spike-b-oracle.md`)
@@ -61,6 +68,8 @@ Later:
 ## Ready for Review
 
 ## Done (recent, rolling)
+- [x] 2026-12-08: M1 closed by the owner with two DXF exporters (A1); M2 prep foundation: seams,
+      fabrics and assignments in `project.json` schema 2, `.fufab`, ADR 0003
 - [x] 2026-12-07: M1 slices 2–9 built and merged into `m1/integration` (PR #12): pattern model and
       commands with undo, construction, SVG and DXF-AAMA import, corpus, mesher, container and
       CLI (import, export-svg, mesh), pattern window. Verify pass findings fixed

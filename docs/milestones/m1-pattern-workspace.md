@@ -66,3 +66,7 @@ parallel.
     and layers and parses in single precision;
   - miniz (MIT) for the zip container.
   DXF is a plain text format and gets its own reader.
+
+**A1, closed 2026-12-08:** the product owner accepted the DXF corpus with two real exporters
+(Seamly2D and Valentina) instead of three. Real files from a third exporter, Illustrator and
+Affinity are added when they become available.
