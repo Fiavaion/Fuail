@@ -1,0 +1,23 @@
+{
+  "name": "Cotton single jersey",
+  "parameters": {
+    "air_drag": 0.02,
+    "bend_stiffening": 0.0,
+    "bending_warp_un_m": 2.0,
+    "bending_weft_un_m": 3.0,
+    "compression_ratio": 0.1,
+    "damping": 0.1,
+    "density_g_m2": 160.0,
+    "friction_body": 0.4,
+    "friction_cloth": 0.3,
+    "shear_n_m": 20.0,
+    "strain_limit_percent": 60.0,
+    "stretch_warp_n_m": 600.0,
+    "stretch_weft_n_m": 150.0,
+    "thickness_mm": 0.5
+  },
+  "provenance": {
+    "status": "provisional"
+  },
+  "schema": 1
+}

@@ -1,10 +1,11 @@
 add_executable(fuail-unit-tests avatar_test.cpp commands_test.cpp construction_test.cpp
-    container_test.cpp dxf_test.cpp
-    i18n_test.cpp mesh_test.cpp pattern_test.cpp svg_test.cpp)
+    container_test.cpp dxf_test.cpp obj_test.cpp
+    fabric_test.cpp i18n_test.cpp mesh_test.cpp pattern_test.cpp sewing_test.cpp svg_test.cpp)
 target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json miniz)
 target_compile_definitions(fuail-unit-tests PRIVATE
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
+    FUAIL_FABRIC_DIR="${PROJECT_SOURCE_DIR}/fuail-core/fabrics"
     FUAIL_DXF_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/dxf"
     FUAIL_SVG_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/svg")
 fuail_first_party_options(fuail-unit-tests)

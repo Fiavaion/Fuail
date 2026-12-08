@@ -1,7 +1,10 @@
 #include "pattern_canvas.hpp"
 
+#include "editor/seams.hpp"
+
 #include <fuail/core/construction.hpp>
 #include <fuail/core/geometry.hpp>
+#include <fuail/core/sewing.hpp>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +26,8 @@ using pattern::Piece;
 using pattern::Vec2;
 
 // Pattern paper and what is drawn on it. Contrast against the paper (WCAG 2.2): ink 13:1, cut
-// line 6.1:1, selection 5.9:1, snap and cursor marks 4.8:1. The grid is decoration only.
+// line 6.1:1, selection 5.9:1, seams 5.5:1, snap and cursor marks 4.8:1. The grid is decoration
+// only.
 constexpr ImU32 paper_colour = IM_COL32(0xF4, 0xF1, 0xEA, 0xFF);
 constexpr ImU32 label_background = IM_COL32(0xF4, 0xF1, 0xEA, 0xE6);
 constexpr ImU32 ink_colour = IM_COL32(0x2B, 0x2B, 0x2B, 0xFF);
@@ -31,6 +35,15 @@ constexpr ImU32 cut_colour = IM_COL32(0x5A, 0x5A, 0x5A, 0xFF);
 constexpr ImU32 grid_colour = IM_COL32(0xDD, 0xD8, 0xCC, 0xFF);
 constexpr ImU32 select_colour = IM_COL32(0x0B, 0x5C, 0xAD, 0xFF);
 constexpr ImU32 snap_colour = IM_COL32(0xB5, 0x47, 0x08, 0xFF);
+constexpr ImU32 seam_colour = IM_COL32(0x00, 0x6E, 0x5F, 0xFF);
+
+// Where the two sides of a seam are tied together on screen, as fractions of each side's length.
+constexpr std::array<double, 5> seam_ticks{0.0, 0.25, 0.5, 0.75, 1.0};
+// Where a run's sewing-direction arrow sits, as fractions of its length.
+constexpr double arrow_tail = 0.12;
+constexpr double arrow_head = 0.2;
+// Points per segment stretch when drawing a seam line.
+constexpr int seam_samples = 16;
 
 // Every size is a multiple of this, from the font size (which carries the UI scale).
 float unit_px() {
@@ -91,6 +104,19 @@ void stroke(ImDrawList* dl, const std::vector<ImVec2>& pts, bool closed, ImU32 c
             }
         }
     }
+}
+
+// A screen rectangle.
+struct Box {
+    ImVec2 min{};
+    ImVec2 max{};
+};
+
+// The room text centred on `centre` takes, with `gap` all round.
+Box text_box(ImVec2 centre, const std::string& text, float gap) {
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+    return {.min = {centre.x - 0.5F * size.x - gap, centre.y - 0.5F * size.y - gap},
+            .max = {centre.x + 0.5F * size.x + gap, centre.y + 0.5F * size.y + gap}};
 }
 
 // Text centred on `centre`, on a paper-coloured panel so it reads over lines.
@@ -448,6 +474,74 @@ public:
         }
     }
 
+    // Every seam (FR-SEW-04): its stretches as thick lines with an arrow for the sewing
+    // direction, a tag "1A" / "1B" where each side starts, dashed ties between the points the two
+    // sides pair, and a label with the difference in length and "twisted" as text, so neither
+    // depends on colour (NFR-UX-03).
+    void seams() const {
+        const pattern::Project& project = e_.display();
+        std::vector<Box> placed; // tags and labels drawn so far, which labels move clear of
+        const float gap =
+            0.25F * ImGui::GetFontSize(); // the panel behind the text, and a little more
+        for (const pattern::Seam& seam : project.seams) {
+            const bool chosen =
+                e_.selection().kind == SelectionKind::seam && e_.selection().item == seam.id;
+            const ImU32 colour = chosen ? select_colour : seam_colour;
+            const std::string number = std::to_string(editor::seam_number(project, seam.id));
+            for (const bool b : {false, true}) {
+                const std::vector<pattern::SeamRun>& side = b ? seam.b : seam.a;
+                runs(side, colour, (chosen ? 4.0F : 3.0F) * k_);
+                if (const std::optional<Vec2> start = editor::side_point(project, side, 0.0)) {
+                    const ImVec2 at = im(view_.to_screen(*start));
+                    const std::string tag =
+                        tr_.format("app.seam.tag", {{"number", number}, {"side", letter(b)}});
+                    label(dl_, at, tag, colour);
+                    placed.push_back(text_box(at, tag, gap));
+                }
+            }
+            for (const double t : seam_ticks) {
+                const std::optional<Vec2> a = editor::side_point(project, seam.a, t);
+                const std::optional<Vec2> b = editor::side_point(project, seam.b, t);
+                if (a && b) {
+                    stroke(dl_, {im(view_.to_screen(*a)), im(view_.to_screen(*b))}, false, colour,
+                           k_, dash_short);
+                }
+            }
+        }
+        // Labels last, so they keep clear of every seam's tags.
+        for (const pattern::Seam& seam : project.seams) {
+            seam_label(seam, placed, gap);
+        }
+    }
+
+    // The Sew tool's stretches so far, tagged "A1", "B1"... and the edge picked with Tab.
+    void sew_draft() const {
+        const editor::SewDraft& draft = e_.sew_draft();
+        for (const bool b : {false, true}) {
+            const std::vector<pattern::SeamRun>& side = b ? draft.b : draft.a;
+            runs(side, snap_colour, 3.0F * k_);
+            for (std::size_t i = 0; i < side.size(); ++i) {
+                const Piece* p = pattern::find_piece(e_.display(), side[i].piece);
+                if (const std::optional<Vec2> mid =
+                        p != nullptr ? editor::run_point(*p, side[i], 0.5) : std::nullopt) {
+                    label(dl_, im(view_.to_screen(*mid)),
+                          tr_.format("app.seam.draft_tag",
+                                     {{"side", letter(b)}, {"index", std::to_string(i + 1)}}),
+                          snap_colour);
+                }
+            }
+        }
+        if (const std::optional<editor::EdgeHit>& cursor = e_.sew_cursor()) {
+            if (const Piece* p = pattern::find_piece(e_.display(), cursor->piece)) {
+                stroke(dl_,
+                       to_screen(view_,
+                                 editor::run_points(*p, editor::whole_segment(p->id, cursor->edge),
+                                                    seam_samples)),
+                       false, snap_colour, 5.0F * k_, dash_short);
+            }
+        }
+    }
+
     void tool_feedback(bool hovered) const {
         const float r = 0.4F * ImGui::GetFontSize();
         const std::vector<Vec2>& pending = e_.pending_points();
@@ -499,6 +593,107 @@ public:
     }
 
 private:
+    [[nodiscard]] std::string letter(bool side_b) const {
+        return std::string(tr_.get(side_b ? "app.seam.letter_b" : "app.seam.letter_a"));
+    }
+
+    // Runs as lines, each with an arrowhead showing which way it is sewn.
+    void runs(const std::vector<pattern::SeamRun>& side, ImU32 colour, float width) const {
+        for (const pattern::SeamRun& run : side) {
+            const Piece* p = pattern::find_piece(e_.display(), run.piece);
+            if (p == nullptr) {
+                continue;
+            }
+            stroke(dl_, to_screen(view_, editor::run_points(*p, run, seam_samples)), false, colour,
+                   width);
+            const std::optional<Vec2> tail = editor::run_point(*p, run, arrow_tail);
+            const std::optional<Vec2> head = editor::run_point(*p, run, arrow_head);
+            if (!tail || !head) {
+                continue;
+            }
+            const ImVec2 t = im(view_.to_screen(*tail));
+            const ImVec2 h = im(view_.to_screen(*head));
+            const float length = std::hypot(h.x - t.x, h.y - t.y);
+            if (length <= 0.0F) {
+                continue;
+            }
+            const ImVec2 d((h.x - t.x) / length, (h.y - t.y) / length);
+            const float size = 0.5F * ImGui::GetFontSize();
+            const ImVec2 back = offset(h, d, -size);
+            dl_->AddTriangleFilled(h, offset(back, {-d.y, d.x}, 0.5F * size),
+                                   offset(back, {d.y, -d.x}, 0.5F * size), colour);
+        }
+    }
+
+    // The seam's name, how much longer one side is, and whether it is twisted, between the
+    // middles of its two sides; moved down below any label in `placed` it would cover.
+    void seam_label(const pattern::Seam& seam, std::vector<Box>& placed, float gap) const {
+        const pattern::Project& project = e_.display();
+        const bool chosen =
+            e_.selection().kind == SelectionKind::seam && e_.selection().item == seam.id;
+        const ImU32 colour = chosen ? select_colour : seam_colour;
+        const std::string number = std::to_string(editor::seam_number(project, seam.id));
+        const std::optional<Vec2> a = editor::side_point(project, seam.a, 0.5);
+        const std::optional<Vec2> b = editor::side_point(project, seam.b, 0.5);
+        const std::optional<pattern::SeamMeasure> m = pattern::measure_seam(project, seam);
+        if (!a || !b || !m) {
+            return;
+        }
+        std::string text = tr_.format("app.seam.name", {{"number", number}});
+        if (editor::shows_mismatch(m->mismatch)) {
+            text += '\n';
+            text += tr_.format(m->mismatch > 0.0 ? "app.seam.canvas_a_longer"
+                                                 : "app.seam.canvas_b_longer",
+                               {{"length", length_text(tr_, std::abs(m->mismatch), e_.unit)}});
+        }
+        if (m->twisted) {
+            text += '\n';
+            text += tr_.get("app.seam.canvas_twisted");
+        }
+        // Between the sides if there is room there; otherwise, of the places just above or just
+        // below another tag or label and inside the canvas, the one that covers least of the
+        // others, nearest first.
+        const ImVec2 middle = im(view_.to_screen(0.5 * (*a + *b)));
+        const auto lo = static_cast<float>(view_.canvas_min().y);
+        const auto hi = static_cast<float>(view_.canvas_min().y + view_.canvas_size().y);
+        const Box first = text_box(middle, text, gap);
+        const float half = 0.5F * (first.max.y - first.min.y);
+        const auto covered = [&placed](const Box& box) {
+            float area = 0.0F;
+            for (const Box& other : placed) {
+                const float w = std::min(box.max.x, other.max.x) - std::max(box.min.x, other.min.x);
+                const float h = std::min(box.max.y, other.max.y) - std::max(box.min.y, other.min.y);
+                area += std::max(w, 0.0F) * std::max(h, 0.0F);
+            }
+            return area;
+        };
+        std::vector<float> heights{middle.y};
+        for (const Box& other : placed) {
+            heights.push_back(other.max.y + half);
+            heights.push_back(other.min.y - half);
+        }
+        std::stable_sort(heights.begin(), heights.end(), [&middle](float p, float q) {
+            return std::abs(p - middle.y) < std::abs(q - middle.y);
+        });
+        ImVec2 centre = middle;
+        float least = covered(first);
+        for (const float y : heights) {
+            const Box box = text_box({middle.x, y}, text, gap);
+            if (box.min.y < lo || box.max.y > hi) {
+                continue;
+            }
+            if (const float area = covered(box); area < least) {
+                centre = {middle.x, y};
+                least = area;
+                if (area <= 0.0F) {
+                    break;
+                }
+            }
+        }
+        placed.push_back(text_box(centre, text, gap));
+        label(dl_, centre, text, colour);
+    }
+
     ImDrawList* dl_;
     const Editor& e_;
     const i18n::Translator& tr_;
@@ -615,7 +810,9 @@ void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState
     for (const Piece& p : editor.display().pieces) {
         painter.piece(p);
     }
+    painter.seams();
     painter.selection();
+    painter.sew_draft();
     painter.tool_feedback(hovered);
     if (editor.display().pieces.empty()) {
         const std::string hint(tr.get("app.pattern.empty"));

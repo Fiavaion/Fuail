@@ -9,6 +9,7 @@
 #include <fuail/core/uuid.hpp>
 
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -70,13 +71,16 @@ private:
     struct Snapshot {
         std::vector<std::shared_ptr<const Piece>> pieces;
         std::vector<Background> backgrounds;
+        std::vector<Seam> seams;
+        std::vector<ProjectFabric> fabrics;
+        std::map<Uuid, Uuid> assignments;
     };
     // The project after each command; the project before command k is entry k - 1's, or base_
     // (ADR 0002: undo restores a snapshot).
     struct Entry {
         CommandRecord record;
         Snapshot after;
-        std::size_t bytes = 0; // the pieces this snapshot holds that the one before did not
+        std::size_t bytes = 0; // the pieces it holds that the one before did not, and the rest
     };
 
     // `project` as a snapshot sharing each piece unchanged since `previous`; adds the size of

@@ -4,6 +4,7 @@
 
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/project_json.hpp>
+#include <fuail/core/sewing.hpp>
 
 #include <doctest/doctest.h>
 
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <string>
 #include <vector>
@@ -81,6 +83,41 @@ Project sample_project(std::uint64_t seed = 7) {
     project.pieces.push_back(p);
     project.backgrounds.push_back(
         {ids.next(), "backgrounds/photo.png", {-10, -20}, 0.25, 1.5, 0.6, true, true});
+
+    // A waistband sewn to the bodice's lower edge across the dart (ADR 0003), its top edge in two
+    // runs that touch.
+    Piece band;
+    band.id = ids.next();
+    band.name = "Waistband";
+    band.outline = {line_node(ids, 0, -100, 10), line_node(ids, 200, -100, 10),
+                    line_node(ids, 200, -60, 10), line_node(ids, 0, -60, 10)};
+    project.pieces.push_back(band);
+    const Uuid top = band.outline[2].id;
+    project.seams.push_back(
+        {ids.next(),
+         {{p.id, {p.outline[0].id, 0.0}, {p.outline[3].id, 1.0}, false}},
+         {{band.id, {top, 0.0}, {top, 0.5}, false}, {band.id, {top, 0.5}, {top, 1.0}, false}}});
+
+    ProjectFabric calico;
+    calico.id = ids.next();
+    calico.fabric.name = "Calico";
+    calico.fabric.parameters = {.density_g_m2 = 150,
+                                .thickness_mm = 0.35,
+                                .stretch_warp_n_m = 5000,
+                                .stretch_weft_n_m = 4000,
+                                .shear_n_m = 60,
+                                .compression_ratio = 0.1,
+                                .bending_warp_un_m = 15,
+                                .bending_weft_un_m = 12,
+                                .bending_bias_un_m = std::nullopt,
+                                .bend_stiffening = 0,
+                                .strain_limit_percent = 10,
+                                .damping = 0.1,
+                                .friction_body = 0.4,
+                                .friction_cloth = 0.3,
+                                .air_drag = 0.02};
+    project.fabrics.push_back(calico);
+    project.assignments[p.id] = calico.id;
     return project;
 }
 
@@ -175,7 +212,7 @@ TEST_CASE("NFR-ENG-03: project.json round-trips to the same bytes") {
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == project);
     CHECK(to_json(*read) == text);
-    CHECK(text.find("\"schema\": 1") != std::string::npos);
+    CHECK(text.find("\"schema\": 2") != std::string::npos);
     CHECK(text.back() == '\n');
 }
 
@@ -213,7 +250,8 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
     rejects("", "project.error.not_json");
     rejects("{", "project.error.not_json");
     rejects("[]", "project.error.wrong_type");
-    rejects(replaced("\"schema\": 1", "\"schema\": 2"), "project.error.schema");
+    rejects(replaced("\"schema\": 2", "\"schema\": 3"), "project.error.schema");
+    rejects(replaced("\"schema\": 2", "\"schema\": 3, \"later\": 1"), "project.error.schema");
     rejects(replaced("\"units\": \"mm\"", "\"units\": \"in\""), "project.error.bad_value");
     rejects(replaced("\"quantity\": 2", "\"quantity\": 2, \"colour\": 3"),
             "project.error.unknown_field");
@@ -279,6 +317,7 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
     p.darts = {{p.darts[0].id, p.outline[0].id, p.outline[1].id, p.outline[0].id}};
     CHECK(validate(lens).has_value());
     p.darts.clear();
+    lens.seams.clear();
     const std::optional<Message> lens_problem = validate(lens);
     INFO((lens_problem ? lens_problem->key : std::string("valid")));
     CHECK_FALSE(lens_problem.has_value()); // the lens itself is fine
@@ -304,4 +343,152 @@ TEST_CASE("NFR-QUAL-05: 10,000 mutated project files never crash the reader") {
         }
     }
     MESSAGE("accepted " << accepted << " of 10000 mutated files");
+}
+
+TEST_CASE("ADR 0003: a schema 1 project reads as one with no seams, fabrics or assignments") {
+    Project project = sample_project();
+    project.seams.clear();
+    project.fabrics.clear();
+    project.assignments.clear();
+    std::string text = to_json(project);
+    for (const std::string key : {"seams", "fabrics", "assignments"}) {
+        const std::size_t at = text.find("  \"" + key + "\"");
+        REQUIRE(at != std::string::npos);
+        text.erase(at, text.find('\n', at) + 1 - at);
+    }
+    const std::size_t schema = text.find("\"schema\": 2");
+    REQUIRE(schema != std::string::npos);
+    text.replace(schema, 11, "\"schema\": 1");
+    Message error;
+    const std::optional<Project> read = from_json(text, error);
+    REQUIRE_MESSAGE(read.has_value(), error.key);
+    CHECK(*read == project);
+    CHECK(to_json(*read).find("\"schema\": 2") != std::string::npos);
+    // Schema 1 never had these keys, and schema 2 needs all three.
+    const std::string v2 = to_json(project);
+    text.replace(text.find("\"backgrounds\""), 13, "\"seams\": [], \"backgrounds\"");
+    CHECK_FALSE(from_json(text, error).has_value());
+    CHECK(error.key == "project.error.unknown_field");
+    std::string missing = v2;
+    missing.erase(missing.find("  \"seams\""), missing.find('\n', missing.find("  \"seams\"")) + 1 -
+                                                   missing.find("  \"seams\""));
+    CHECK_FALSE(from_json(missing, error).has_value());
+    CHECK(error.key == "project.error.missing");
+}
+
+TEST_CASE("FR-SEW-02, ADR 0003: runs cover stretches in the loop's direction, skipping darts") {
+    const Project project = sample_project();
+    const Piece& bodice = project.pieces[0];
+    const Piece& band = project.pieces[1];
+    // Bodice lower edge: segments 0 and 3; the dart legs (1 and 2) are closed, not sewn.
+    const std::optional<std::vector<SegmentSpan>> lower =
+        covered_spans(bodice, project.seams[0].a[0]);
+    REQUIRE(lower.has_value());
+    REQUIRE(lower->size() == 2);
+    CHECK(((*lower)[0].segment == 0 && (*lower)[1].segment == 3));
+    const std::optional<TrackSegment> outline = find_segment(bodice, bodice.outline[0].id);
+    REQUIRE(outline.has_value());
+    CHECK(outline->track.outline);
+    CHECK(spans_length(outline->track, *lower) == doctest::Approx(200.0));
+
+    // Past node 0 on a closed loop: from the band's top edge round to its bottom edge.
+    const Uuid top = band.outline[2].id;
+    const Uuid bottom = band.outline[0].id;
+    const auto band_spans = [&band](EdgePoint from, EdgePoint to) {
+        return covered_spans(band, SeamRun{band.id, from, to, false});
+    };
+    const auto wrap = band_spans({top, 0.5}, {bottom, 0.5});
+    REQUIRE(wrap.has_value());
+    REQUIRE(wrap->size() == 3); // half the top, the left side, half the bottom
+    const std::optional<TrackSegment> band_outline = find_segment(band, top);
+    REQUIRE(band_outline.has_value());
+    CHECK(spans_length(band_outline->track, *wrap) == doctest::Approx(100 + 40 + 100));
+    // `to` at the same place as `from` is the whole loop, however the place is named.
+    const auto whole = band_spans({top, 0.25}, {top, 0.25});
+    REQUIRE(whole.has_value());
+    CHECK(spans_length(band_outline->track, *whole) == doctest::Approx(480.0));
+    const auto whole_again = band_spans({top, 0.0}, {band.outline[1].id, 1.0});
+    REQUIRE(whole_again.has_value());
+    CHECK(spans_length(band_outline->track, *whole_again) == doctest::Approx(480.0));
+    // Fractions out of range, and ends on different tracks.
+    CHECK_FALSE(band_spans({top, 1.0}, {bottom, 0.5}).has_value());
+    CHECK_FALSE(band_spans({top, 0.5}, {bottom, 0.0}).has_value());
+    CHECK_FALSE(covered_spans(bodice, SeamRun{bodice.id,
+                                              {bodice.outline[0].id, 0.0},
+                                              {bodice.internals[0].nodes[0].id, 1.0},
+                                              false})
+                    .has_value());
+
+    // An open internal line: `to` must come after `from`.
+    const Uuid line = bodice.internals[0].nodes[0].id;
+    CHECK(covered_spans(bodice, SeamRun{bodice.id, {line, 0.2}, {line, 0.7}, false}).has_value());
+    CHECK_FALSE(
+        covered_spans(bodice, SeamRun{bodice.id, {line, 0.7}, {line, 0.2}, false}).has_value());
+    // Its last node starts no segment.
+    CHECK_FALSE(find_segment(bodice, bodice.internals[0].nodes[1].id).has_value());
+}
+
+TEST_CASE("FR-SEW-01, FR-FAB-02, ADR 0003: seams, fabrics and assignments are validated") {
+    const auto key = [](const Project& p) {
+        const std::optional<Message> m = validate(p);
+        return m ? m->key : std::string("valid");
+    };
+    REQUIRE(key(sample_project()) == "valid");
+    const Uuid nobody = UuidSource(99).next();
+
+    Project piece_ref = sample_project();
+    piece_ref.seams[0].a[0].piece = nobody;
+    CHECK(key(piece_ref) == "project.error.bad_reference");
+
+    Project other_track = sample_project();
+    other_track.seams[0].a[0].to.edge = other_track.pieces[0].internals[0].nodes[0].id;
+    CHECK(key(other_track) == "project.error.bad_reference");
+
+    Project fraction = sample_project();
+    fraction.seams[0].a[0].from.fraction = 1.0; // `from` is in [0, 1)
+    CHECK(key(fraction) == "project.error.bad_value");
+
+    Project dart_end = sample_project(); // ending on a dart leg
+    dart_end.seams[0].a[0].to = {dart_end.pieces[0].outline[1].id, 0.5};
+    CHECK(key(dart_end) == "project.error.bad_value");
+
+    Project fold = sample_project(); // the fold edge is not a cut edge
+    fold.seams[0].a[0].to = {fold.pieces[0].outline[0].id, 0.5};
+    fold.seams[0].a[0].from = {fold.pieces[0].outline[5].id, 0.5};
+    CHECK(key(fold) == "project.error.bad_value");
+
+    Project overlap = sample_project(); // the band's runs may touch but not overlap
+    overlap.seams[0].b[1].from.fraction = 0.4;
+    CHECK(key(overlap) == "project.error.bad_value");
+
+    Project crossing = sample_project(); // a stretch sewn to itself
+    crossing.seams[0].b = crossing.seams[0].a;
+    CHECK(key(crossing) == "project.error.bad_value");
+
+    Project empty_side = sample_project();
+    empty_side.seams[0].b.clear();
+    CHECK(key(empty_side) == "project.error.seam");
+
+    Project tiny = sample_project();
+    tiny.seams[0].a[0].to = {tiny.pieces[0].outline[0].id, 0.00001}; // 1 µm
+    CHECK(key(tiny) == "project.error.seam");
+
+    Project duplicate = sample_project();
+    duplicate.seams[0].id = duplicate.pieces[0].id;
+    CHECK(key(duplicate) == "project.error.duplicate_id");
+
+    Project density = sample_project();
+    density.fabrics[0].fabric.parameters.density_g_m2 = 0.0;
+    CHECK(key(density) == "project.error.bad_value");
+
+    Project unnamed = sample_project();
+    unnamed.fabrics[0].fabric.name.clear();
+    CHECK(key(unnamed) == "project.error.bad_value");
+
+    Project dangling = sample_project();
+    dangling.assignments[nobody] = dangling.fabrics[0].id;
+    CHECK(key(dangling) == "project.error.bad_reference");
+    Project no_fabric = sample_project();
+    no_fabric.assignments.begin()->second = nobody;
+    CHECK(key(no_fabric) == "project.error.bad_reference");
 }

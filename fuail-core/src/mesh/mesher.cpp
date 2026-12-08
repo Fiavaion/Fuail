@@ -1,5 +1,6 @@
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/sewing.hpp>
 
 #include <CDT.h>
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <map>
 #include <new>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -23,11 +25,13 @@ namespace {
 using pattern::Vec2;
 
 // Fractions of the particle distance h.
-constexpr double lattice_clearance = 0.5;  // lattice points keep this far from constraints
-constexpr double boundary_snap = 0.3;      // internal samples this close to the outline lie on it
-constexpr double anchor_merge = 0.2;       // points on an edge closer than this merge
-constexpr double interior_merge = 0.1;     // interior samples closer than this merge
-constexpr double min_forced_spacing = 0.1; // forced counts may not crowd an edge more than this
+constexpr double lattice_clearance = 0.5; // lattice points keep this far from constraints
+constexpr double boundary_snap = 0.3;     // internal samples this close to the outline lie on it
+constexpr double anchor_merge = 0.2;      // points on an edge closer than this merge
+constexpr double interior_merge = 0.1;    // interior samples closer than this merge
+constexpr double min_thin_spacing = 0.1;  // thin parts are divided no finer than this
+// Seam vertices and run ends this close along a track are one place, mm.
+constexpr double same_place_mm = 1e-6;
 constexpr int smoothing_passes = 4;
 
 // An outline or hole node where the direction turns by more than this is a corner, and stays a
@@ -142,60 +146,100 @@ Vec2 point_at_fraction(const pattern::Cubic& c, pattern::SegmentKind kind, doubl
     if (fraction == 0.0) {
         return c.p0;
     }
+    if (fraction == 1.0) {
+        return c.p3;
+    }
     return kind == pattern::SegmentKind::line
                ? c.p0 + fraction * (c.p3 - c.p0)
                : pattern::point_at(c, pattern::parameter_at_fraction(c, fraction));
 }
 
-// Points at equal arc length along a segment: the start node, then segments - 1 interior points.
-void resample_segment(const pattern::Cubic& c, pattern::SegmentKind kind, std::uint32_t segments,
-                      std::vector<Vec2>& out) {
-    for (std::uint32_t k = 0; k < segments; ++k) {
-        out.push_back(point_at_fraction(c, kind, static_cast<double>(k) / segments));
+// Splits `total` segments over stretches in proportion to their lengths (largest remainder, at
+// least one each). `total` is at least the number of stretches.
+std::vector<std::uint32_t> share_out(std::span<const double> lengths, std::uint32_t total) {
+    const std::size_t count = lengths.size();
+    double sum = 0.0;
+    for (const double l : lengths) {
+        sum += l;
     }
+    const auto ideal = [&](std::size_t s) {
+        return sum > 0.0 ? total * lengths[s] / sum
+                         : static_cast<double>(total) / static_cast<double>(count);
+    };
+    std::vector<std::uint32_t> share(count);
+    std::uint32_t assigned = 0;
+    for (std::size_t s = 0; s < count; ++s) {
+        share[s] = std::max(1U, static_cast<std::uint32_t>(std::floor(ideal(s))));
+        assigned += share[s];
+    }
+    while (assigned != total) {
+        std::size_t pick = 0;
+        double best = 0.0;
+        for (std::size_t s = 0; s < count; ++s) {
+            // Growing: the stretch most under its ideal; shrinking: the most over it.
+            const double score = assigned < total ? ideal(s) / share[s] : share[s] / ideal(s);
+            if ((assigned > total && share[s] == 1) || score <= best) {
+                continue;
+            }
+            best = score;
+            pick = s;
+        }
+        if (assigned < total) {
+            ++share[pick];
+            ++assigned;
+        } else {
+            --share[pick];
+            --assigned;
+        }
+    }
+    return share;
 }
 
-// The nearest point of a segment to p: Bézier parameter and distance.
-struct EdgePoint {
-    double t = 0.0;
-    double distance = 0.0;
+// Which seam vertex a fixed place is: vertex `index` of stretch `stretch` of side `side` of seam
+// `seam` (project seams first, then darts). The primary tag of a vertex is the one its pair names.
+struct Tag {
+    std::uint32_t seam = 0;
+    std::uint32_t side = 0;
+    std::uint32_t stretch = 0;
+    std::uint32_t index = 0;
+    bool primary = false;
 };
 
-EdgePoint nearest_on(const pattern::Cubic& c, pattern::SegmentKind kind, Vec2 p) {
-    if (kind == pattern::SegmentKind::line) {
-        const Vec2 ab = c.p3 - c.p0;
-        const double len2 = dot(ab, ab);
-        const double t = len2 > 0.0 ? std::clamp(dot(p - c.p0, ab) / len2, 0.0, 1.0) : 0.0;
-        return {t, norm(p - (c.p0 + t * ab))};
+// A place on an outline, hole or internal path where a seam or dart puts a vertex: its arc
+// position along the track, the segment and fraction it lies on, and the seam vertices it is.
+struct Fixed {
+    double arc = 0.0;
+    std::uint32_t segment = 0;
+    double fraction = 0.0;
+    std::vector<Tag> tags;
+};
+
+// True when p and q are neighbouring vertices of one stretch of one seam side, so nothing may be
+// sampled between them.
+bool consecutive(const Fixed* p, const Fixed* q) {
+    if (p == nullptr || q == nullptr) {
+        return false;
     }
-    // A coarse scan, then golden-section search in the best bracket.
-    constexpr int coarse = 32;
-    const auto distance = [&](double t) { return norm(pattern::point_at(c, t) - p); };
-    double best_t = 0.0;
-    double best = distance(0.0);
-    for (int i = 1; i <= coarse; ++i) {
-        const double t = static_cast<double>(i) / coarse;
-        if (const double d = distance(t); d < best) {
-            best = d;
-            best_t = t;
+    for (const Tag& t : p->tags) {
+        for (const Tag& u : q->tags) {
+            if (t.seam == u.seam && t.side == u.side && t.stretch == u.stretch &&
+                (t.index + 1 == u.index || u.index + 1 == t.index)) {
+                return true;
+            }
         }
     }
-    double lo = std::max(0.0, best_t - 1.0 / coarse);
-    double hi = std::min(1.0, best_t + 1.0 / coarse);
-    const double ratio = (std::sqrt(5.0) - 1.0) / 2.0;
-    for (int i = 0; i < 48; ++i) {
-        const double a = hi - ratio * (hi - lo);
-        const double b = lo + ratio * (hi - lo);
-        if (distance(a) < distance(b)) {
-            hi = b;
-        } else {
-            lo = a;
-        }
-    }
-    const double t = 0.5 * (lo + hi);
-    const double d = distance(t);
-    return d < best ? EdgePoint{t, d} : EdgePoint{best_t, best};
+    return false;
 }
+
+// An outline, hole or internal path as the seam planner sees it: where each segment starts along
+// it and how long it is. Loops are measured from their first feature node.
+struct TrackGeometry {
+    const std::vector<pattern::Node>* nodes = nullptr;
+    bool closed = true;
+    std::vector<double> offset;
+    std::vector<double> length;
+    double total = 0.0;
+};
 
 // A run of consecutive outline or hole edges from one feature node up to the next. A run is
 // sampled as one curve at equal arc length, so the nodes inside it (dense polyline vertices from
@@ -204,11 +248,11 @@ struct Run {
     std::uint32_t first_edge = 0; // its feature node starts edge first_edge
     std::uint32_t edges = 0;      // number of edges in the run
     double length = 0.0;
-    std::uint32_t segments = 1;
-    bool forced = false;
+    double spacing = 0.0;        // for its free vertices: h, or less where the piece is thin
     std::vector<double> anchors; // arc positions in (0, length) where internal lines meet it
-    std::uint32_t first_vertex = 0;
-    std::vector<std::uint32_t> anchor_vertices;
+    // Its vertices that internal lines may join: the start, fixed places, anchors, and the end.
+    std::vector<double> stop_arcs;
+    std::vector<std::uint32_t> stop_vertices;
 };
 
 // How one closed loop (the outline or a hole) is divided into runs.
@@ -231,6 +275,16 @@ struct Sample {
     double arc = 0.0;
 };
 
+// A vertex of an internal path: where it is on the path, what it lies on, and the seam vertices
+// it is.
+struct PathSample {
+    Sample sample;
+    std::uint32_t segment = 0;
+    double fraction = 0.0;
+    double arc = 0.0;
+    std::vector<Tag> tags;
+};
+
 // The first non-zero of b - a, c - a, d - a: a segment's direction at a.
 Vec2 leaving_direction(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
     for (const Vec2 v : {b - a, c - a, d - a}) {
@@ -241,18 +295,131 @@ Vec2 leaving_direction(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
     return {};
 }
 
+// Meshes one piece in two steps, with the seams placed in between: plan() divides the outline
+// and holes into runs and samples the internal lines; the seam planner then adds the places
+// where seams and darts put vertices (add_fixed); finish() samples, triangulates and smooths.
 class PieceMesher {
 public:
     PieceMesher(const pattern::Piece& piece, const MeshSettings& settings,
-                const std::map<Uuid, std::uint32_t>& forced)
+                const std::vector<pattern::Seam>& seams)
         : piece_(piece), h_(settings.particle_distance_mm), flatness_(settings.flatness_mm),
-          forced_(forced) {}
+          seams_(seams) {}
 
-    // Meshes the piece. CDT and allocation failures become string-table keys; their own text,
-    // which is English and may name build paths, never reaches the user.
-    std::optional<PieceMesh> run(Message& error) {
+    // CDT and allocation failures become string-table keys; their own text, which is English
+    // and may name build paths, never reaches the user.
+    bool plan(Message& error) {
+        return guarded(error, [&] { return plan_unchecked(error); });
+    }
+    std::optional<PieceMesh> finish(Message& error) {
+        if (!guarded(error, [&] { return finish_unchecked(error); })) {
+            return std::nullopt;
+        }
+        return std::move(mesh_);
+    }
+
+    [[nodiscard]] const pattern::Piece& piece() const { return piece_; }
+
+    // The track with this UUID (the piece's own for its outline), as an index: loops first.
+    [[nodiscard]] std::optional<std::uint32_t> track_of(const Uuid& id) const {
+        if (id == piece_.id) {
+            return 0;
+        }
+        for (std::size_t i = 0; i < piece_.holes.size(); ++i) {
+            if (piece_.holes[i].id == id) {
+                return static_cast<std::uint32_t>(1 + i);
+            }
+        }
+        for (std::size_t i = 0; i < piece_.internals.size(); ++i) {
+            if (piece_.internals[i].id == id) {
+                return static_cast<std::uint32_t>(loop_nodes_.size() + i);
+            }
+        }
+        return std::nullopt;
+    }
+    [[nodiscard]] const TrackGeometry& track(std::uint32_t t) const { return tracks_[t]; }
+
+    // Arc positions where a seam along track t must put a vertex of its own: on a loop the
+    // feature nodes and where internal lines meet it, on an internal path its nodes.
+    [[nodiscard]] std::vector<double> breaks(std::uint32_t t) const {
+        std::vector<double> out;
+        if (t < loop_plans_.size()) {
+            const LoopPlan& plan = loop_plans_[t];
+            for (std::size_t r = 0; r < plan.runs.size(); ++r) {
+                out.push_back(plan.run_start[r]);
+                for (const double a : plan.runs[r].anchors) {
+                    out.push_back(plan.run_start[r] + a);
+                }
+            }
+        } else {
+            out = tracks_[t].offset;
+        }
+        return out;
+    }
+
+    // The finest spacing wanted along track t between arc positions `arc` and `arc + length`.
+    [[nodiscard]] double spacing(std::uint32_t t, double arc, double length) const {
+        if (t >= loop_plans_.size()) {
+            return h_;
+        }
+        const LoopPlan& plan = loop_plans_[t];
+        double finest = h_;
+        for (std::size_t r = 0; r < plan.runs.size(); ++r) {
+            const double start = plan.run_start[r];
+            const double end = start + plan.runs[r].length;
+            for (const double shift : {-plan.perimeter, 0.0, plan.perimeter}) {
+                if (std::min(end, arc + length + shift) > std::max(start, arc + shift)) {
+                    finest = std::min(finest, plan.runs[r].spacing);
+                }
+            }
+        }
+        return finest;
+    }
+
+    // The segment and fraction at an arc position of track t.
+    [[nodiscard]] Fixed fixed_at(std::uint32_t t, double arc) const {
+        const TrackGeometry& g = tracks_[t];
+        if (g.closed) {
+            arc = std::fmod(std::fmod(arc, g.total) + g.total, g.total);
+        }
+        for (std::size_t k = 0; k < g.length.size(); ++k) {
+            if (g.length[k] > 0.0 && arc >= g.offset[k] && arc < g.offset[k] + g.length[k]) {
+                return {arc, static_cast<std::uint32_t>(k), (arc - g.offset[k]) / g.length[k], {}};
+            }
+        }
+        // The end of an open path (or a rounding step past the last segment).
+        const auto last = static_cast<std::uint32_t>(g.length.size() - 1);
+        return {g.offset[last] + g.length[last], last, 1.0, {}};
+    }
+
+    // Adds a place where a seam or dart puts a vertex on track t. Fractions of 1 move to the
+    // start of the next segment, except at the end of an open path.
+    void add_fixed(std::uint32_t t, Fixed f) {
+        const TrackGeometry& g = tracks_[t];
+        const std::size_t segments = g.length.size();
+        if (f.fraction >= 1.0 && (g.closed || f.segment + 1 < segments)) {
+            f.segment = static_cast<std::uint32_t>((f.segment + 1) % segments);
+            f.fraction = 0.0;
+            f.arc = g.offset[f.segment];
+        }
+        if (g.closed) {
+            f.arc = std::fmod(std::fmod(f.arc, g.total) + g.total, g.total);
+            if (f.arc >= g.total - same_place_mm) {
+                f.arc = 0.0;
+            }
+        }
+        fixed_points_[t].push_back(std::move(f));
+    }
+
+    // The seam vertices placed, with the mesh vertex each became.
+    [[nodiscard]] const std::vector<std::pair<Tag, std::uint32_t>>& placed() const {
+        return placed_;
+    }
+
+private:
+    template <typename F>
+    bool guarded(Message& error, F step) {
         try {
-            return run_unchecked(error);
+            return step();
         } catch (const CDT::DuplicateVertexError&) {
             error = piece_message("mesh.error.crossing", piece_);
         } catch (const CDT::IntersectingConstraintsError&) {
@@ -262,11 +429,10 @@ public:
         } catch (const std::exception&) {
             error = piece_message("mesh.error.failed", piece_);
         }
-        return std::nullopt;
+        return false;
     }
 
-private:
-    std::optional<PieceMesh> run_unchecked(Message& error) {
+    bool plan_unchecked(Message& error) {
         mesh_.piece = piece_.id;
         loop_nodes_.push_back(&piece_.outline);
         for (const auto& hole : piece_.holes) {
@@ -289,38 +455,93 @@ private:
             if (!in_outline || in_other) {
                 error = piece_message("mesh.error.hole_outside", piece_);
                 error.args.emplace_back("id", piece_.holes[i - 1].id.to_string());
-                return std::nullopt;
+                return false;
             }
         }
-        if (!sample_internals(error) || !settle_runs(error)) {
-            return std::nullopt;
+        for (std::size_t l = 0; l < loop_nodes_.size(); ++l) {
+            const LoopPlan& plan = loop_plans_[l];
+            TrackGeometry& g = tracks_.emplace_back();
+            g.nodes = loop_nodes_[l];
+            g.length = plan.edge_length;
+            for (std::size_t e = 0; e < plan.edge_length.size(); ++e) {
+                g.offset.push_back(plan.run_start[plan.run_of[e]] + plan.offset[e]);
+            }
+            g.total = plan.perimeter;
+        }
+        for (const auto& path : piece_.internals) {
+            TrackGeometry& g = tracks_.emplace_back();
+            g.nodes = &path.nodes;
+            g.closed = path.closed;
+            const std::size_t count = path.closed ? path.nodes.size() : path.nodes.size() - 1;
+            for (std::size_t i = 0; i < count; ++i) {
+                g.offset.push_back(g.total);
+                g.length.push_back(pattern::length(pattern::loop_segment(path.nodes, i)));
+                g.total += g.length.back();
+            }
+        }
+        fixed_points_.resize(tracks_.size());
+        if (!sample_internals(error)) {
+            return false;
+        }
+        // Anchors closer than the merge distance join.
+        for (LoopPlan& plan : loop_plans_) {
+            for (Run& run : plan.runs) {
+                std::sort(run.anchors.begin(), run.anchors.end());
+                std::vector<double> kept;
+                for (const double a : run.anchors) {
+                    if (kept.empty() || a - kept.back() >= anchor_merge * h_) {
+                        kept.push_back(a);
+                    }
+                }
+                run.anchors = std::move(kept);
+            }
+        }
+        return true;
+    }
+
+    bool finish_unchecked(Message& error) {
+        for (auto& list : fixed_points_) {
+            std::sort(list.begin(), list.end(),
+                      [](const Fixed& a, const Fixed& b) { return a.arc < b.arc; });
+            std::vector<Fixed> merged;
+            for (Fixed& f : list) {
+                if (!merged.empty() && f.arc - merged.back().arc <= same_place_mm) {
+                    merged.back().tags.insert(merged.back().tags.end(), f.tags.begin(),
+                                              f.tags.end());
+                } else {
+                    merged.push_back(std::move(f));
+                }
+            }
+            list = std::move(merged);
         }
         for (std::size_t l = 0; l < loop_nodes_.size(); ++l) {
-            add_loop(l);
+            if (!add_loop(l, error)) {
+                return false;
+            }
         }
         boundary_count_ = static_cast<std::uint32_t>(positions_.size());
-        if (!add_internals(error)) {
-            return std::nullopt;
+        if (!add_path_seams(error) || !add_internals(error)) {
+            return false;
         }
         // Boundary and internal vertices are fixed; the lattice added next is free to move.
         fixed_.assign(positions_.size(), true);
         add_lattice();
         fixed_.resize(positions_.size(), false);
         if (!triangulate(error)) {
-            return std::nullopt;
+            return false;
         }
         smooth();
         if (!triangulate(error)) {
-            return std::nullopt;
+            return false;
         }
         mesh_.positions = std::move(positions_);
-        return std::move(mesh_);
+        return true;
     }
 
     // Marks the feature nodes of loop l and splits it into runs between them. Feature nodes:
-    // a turn sharper than feature_turn, the ends of a forced edge, and on the outline the dart
-    // nodes, the ends of the fold edge, and nodes where the seam allowance changes. A loop with
-    // none (a circle) is one run from node 0.
+    // a turn sharper than feature_turn, and on the outline the dart nodes, the ends of the fold
+    // edge, and nodes where the seam allowance changes. A loop with none (a circle) is one run
+    // from node 0.
     void plan_runs(std::size_t l) {
         const auto& nodes = *loop_nodes_[l];
         const std::size_t n = nodes.size();
@@ -341,10 +562,6 @@ private:
             const double lengths = norm(in) * norm(out);
             if (lengths > 0.0 && dot(in, out) < threshold * lengths) {
                 feature[i] = true;
-            }
-            if (forced_.contains(nodes[i].id)) {
-                feature[i] = true;
-                feature[(i + 1) % n] = true;
             }
         }
         if (l == 0) {
@@ -389,9 +606,7 @@ private:
             ++run.edges;
         }
         for (Run& run : plan.runs) {
-            const auto it = forced_.find(nodes[run.first_edge].id);
-            run.forced = it != forced_.end(); // a forced edge is a run on its own
-            run.segments = run.forced ? it->second : default_segments(run.length, h_);
+            run.spacing = h_;
         }
     }
 
@@ -422,9 +637,9 @@ private:
 
     // Where the piece is narrower than h (a strip, a hole near the edge), triangles spanning the
     // gap would be slivers. So a run that comes within w < h of another part of the boundary
-    // along at least half its length is divided at spacing w instead (not below the forced-count
-    // minimum). "Another part" is anything more than 2 h away along the loop, so a run's own
-    // curve and its neighbours round a corner do not count. Forced runs keep their count.
+    // along at least half its length is divided at spacing w instead (not below 0.1 h), and so
+    // are the seams along it. "Another part" is anything more than 2 h away along the loop, so a
+    // run's own curve and its neighbours round a corner do not count.
     void refine_thin_runs() {
         struct Chord {
             Vec2 a, b;
@@ -443,7 +658,7 @@ private:
                 const Run& run = plan.runs[r];
                 // The default samples, with the midpoints between them.
                 auto& points = probes[l].emplace_back();
-                const std::uint32_t n = 2 * run.segments;
+                const std::uint32_t n = 2 * default_segments(run.length, h_);
                 for (std::uint32_t k = 0; k <= n; ++k) {
                     const double s = run.length * static_cast<double>(k) / n;
                     points.push_back({point_on_run(l, run, s).position, plan.run_start[r] + s});
@@ -459,9 +674,6 @@ private:
             LoopPlan& plan = loop_plans_[l];
             for (std::size_t r = 0; r < plan.runs.size(); ++r) {
                 Run& run = plan.runs[r];
-                if (run.forced) {
-                    continue;
-                }
                 std::size_t thin = 0;
                 double width = 0.0;
                 for (const Probe& p : probes[l][r]) {
@@ -487,9 +699,7 @@ private:
                     }
                 }
                 if (2 * thin >= probes[l][r].size()) {
-                    run.segments = std::max(
-                        run.segments,
-                        default_segments(run.length, std::max(width, min_forced_spacing * h_)));
+                    run.spacing = std::max(width, min_thin_spacing * h_);
                 }
             }
         }
@@ -513,7 +723,7 @@ private:
                 if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) {
                     continue;
                 }
-                const EdgePoint q = nearest_on(c, nodes[e].segment, p);
+                const pattern::Nearest q = pattern::nearest_point(c, nodes[e].segment, p);
                 if (q.distance < best_distance) {
                     best_distance = q.distance;
                     const double length = plan.edge_length[e];
@@ -542,34 +752,65 @@ private:
         return Sample{p, false, 0, 0, 0.0};
     }
 
-    // Samples every internal line at the particle distance and classifies each sample; samples
-    // on the outline become anchors of the run they lie on.
+    // Samples every internal line and classifies each sample; samples on the outline become
+    // anchors of the run they lie on. Each segment is sampled at the particle distance, except
+    // stretches a seam sews, which get vertices only at their ends here and the seam's own
+    // vertices later (add_path_seams).
     bool sample_internals(Message& error) {
         const auto outside = [&](const Uuid& id) {
             error = piece_message("mesh.error.outside_piece", piece_);
             error.args.emplace_back("id", id.to_string());
             return false;
         };
-        for (const auto& path : piece_.internals) {
-            std::vector<Vec2> points;
-            const std::size_t count = path.closed ? path.nodes.size() : path.nodes.size() - 1;
-            for (std::size_t i = 0; i < count; ++i) {
-                const pattern::Cubic c =
-                    path.closed ? pattern::loop_segment(path.nodes, i)
-                                : pattern::segment_curve(path.nodes[i], path.nodes[i + 1]);
-                resample_segment(c, path.nodes[i].segment, default_segments(pattern::length(c), h_),
-                                 points);
+        const std::vector<std::vector<std::pair<double, double>>> sewn = sewn_path_stretches();
+        for (std::size_t i = 0; i < piece_.internals.size(); ++i) {
+            const auto& path = piece_.internals[i];
+            const TrackGeometry& g = tracks_[loop_nodes_.size() + i];
+            auto& samples = path_samples_.emplace_back();
+            const auto add = [&](std::size_t k, double fraction) {
+                const pattern::Cubic c = pattern::loop_segment(path.nodes, k);
+                PathSample s;
+                s.sample.position = point_at_fraction(c, path.nodes[k].segment, fraction);
+                s.segment = static_cast<std::uint32_t>(k);
+                s.fraction = fraction;
+                s.arc = g.offset[k] + fraction * g.length[k];
+                samples.push_back(std::move(s));
+            };
+            for (std::size_t k = 0; k < g.length.size(); ++k) {
+                const double len = g.length[k];
+                std::vector<double> cuts{0.0, 1.0};
+                for (const auto& [a0, a1] : sewn[i]) {
+                    for (const double a : {a0, a1}) {
+                        const double f = len > 0.0 ? (a - g.offset[k]) / len : 0.0;
+                        if (f > 0.0 && f < 1.0) {
+                            cuts.push_back(f);
+                        }
+                    }
+                }
+                std::sort(cuts.begin(), cuts.end());
+                cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+                for (std::size_t c = 0; c + 1 < cuts.size(); ++c) {
+                    const double mid = g.offset[k] + 0.5 * (cuts[c] + cuts[c + 1]) * len;
+                    const bool is_sewn =
+                        std::any_of(sewn[i].begin(), sewn[i].end(), [mid](const auto& x) {
+                            return x.first < mid && mid < x.second;
+                        });
+                    const std::uint32_t m =
+                        is_sewn ? 1U : default_segments((cuts[c + 1] - cuts[c]) * len, h_);
+                    for (std::uint32_t j = 0; j < m; ++j) {
+                        add(k, cuts[c] + (cuts[c + 1] - cuts[c]) * static_cast<double>(j) / m);
+                    }
+                }
             }
             if (!path.closed) {
-                points.push_back(path.nodes.back().position);
+                add(g.length.size() - 1, 1.0);
             }
-            auto& samples = path_samples_.emplace_back();
-            for (const Vec2 p : points) {
-                const auto s = classify(p);
-                if (!s) {
+            for (PathSample& s : samples) {
+                const auto at = classify(s.sample.position);
+                if (!at) {
                     return outside(path.id);
                 }
-                samples.push_back(*s);
+                s.sample = *at;
             }
         }
         for (const auto& point : piece_.points) {
@@ -581,7 +822,7 @@ private:
         }
         for (const auto& samples : path_samples_) {
             for (const auto& s : samples) {
-                add_anchor(s);
+                add_anchor(s.sample);
             }
         }
         for (const auto& s : point_samples_) {
@@ -590,121 +831,182 @@ private:
         return true;
     }
 
+    // Per internal path, the arc intervals seams sew on it.
+    [[nodiscard]] std::vector<std::vector<std::pair<double, double>>> sewn_path_stretches() const {
+        std::vector<std::vector<std::pair<double, double>>> out(piece_.internals.size());
+        for (const pattern::Seam& seam : seams_) {
+            for (const auto* side : {&seam.a, &seam.b}) {
+                for (const pattern::SeamRun& run : *side) {
+                    if (run.piece != piece_.id) {
+                        continue;
+                    }
+                    const auto start = pattern::find_segment(piece_, run.from.edge);
+                    const auto t = start ? track_of(start->track.id) : std::nullopt;
+                    const auto spans = pattern::covered_spans(piece_, run);
+                    if (!t || *t < loop_nodes_.size() || !spans) {
+                        continue;
+                    }
+                    const TrackGeometry& g = tracks_[*t];
+                    for (const pattern::SegmentSpan& span : *spans) {
+                        out[*t - loop_nodes_.size()].emplace_back(
+                            g.offset[span.segment] + span.from * g.length[span.segment],
+                            g.offset[span.segment] + span.to * g.length[span.segment]);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     void add_anchor(const Sample& s) {
         if (s.on_boundary && s.arc > 0.0) {
             loop_plans_[s.loop].runs[s.run].anchors.push_back(s.arc);
         }
     }
 
-    // Settles each run's anchors and segment count. Anchors closer than the merge distance
-    // join; each stretch between anchors gets at least one segment; a forced count that cannot
-    // hold its anchors is refused. Every loop gets at least three vertices, so none collapses to
-    // a slit.
-    bool settle_runs(Message& error) {
-        for (std::size_t l = 0; l < loop_plans_.size(); ++l) {
-            auto& runs = loop_plans_[l].runs;
-            const auto& nodes = *loop_nodes_[l];
-            const auto refuse = [&](const Run& run) {
-                error = piece_message("mesh.error.segment_count", piece_);
-                error.args.emplace_back("edge", nodes[run.first_edge].id.to_string());
-                error.args.emplace_back("count", std::to_string(run.segments));
-                return false;
-            };
-            std::uint32_t total = 0;
-            for (Run& run : runs) {
-                std::sort(run.anchors.begin(), run.anchors.end());
-                std::vector<double> kept;
-                for (const double s : run.anchors) {
-                    if (kept.empty() || s - kept.back() >= anchor_merge * h_) {
-                        kept.push_back(s);
-                    }
-                }
-                run.anchors = std::move(kept);
-                const auto needed = static_cast<std::uint32_t>(run.anchors.size() + 1);
-                if (run.segments < needed) {
-                    if (run.forced) {
-                        return refuse(run);
-                    }
-                    run.segments = needed;
-                }
-                total += run.segments;
-            }
-            while (total < 3) {
-                Run* longest = nullptr;
-                for (Run& run : runs) {
-                    if (!run.forced && (longest == nullptr || run.length > longest->length)) {
-                        longest = &run;
-                    }
-                }
-                if (longest == nullptr) {
-                    return refuse(runs.front());
-                }
-                ++longest->segments;
-                ++total;
+    // The fixed place at loop arc position a, if any.
+    [[nodiscard]] const Fixed* fixed_at_arc(std::size_t l, double a) const {
+        const double perimeter = loop_plans_[l].perimeter;
+        for (const Fixed& f : fixed_points_[l]) {
+            const double d = std::abs(f.arc - a);
+            if (d <= same_place_mm || d >= perimeter - same_place_mm) {
+                return &f;
             }
         }
-        return true;
+        return nullptr;
     }
 
-    // Resamples one closed loop into boundary vertices and boundary edges, run by run. Each
-    // vertex records the edge it lies on and its arc-length fraction there (D8).
-    void add_loop(std::size_t l) {
+    // Resamples one closed loop into boundary vertices and boundary edges, run by run. A run is
+    // cut at its fixed places and anchors. A stretch between two neighbouring vertices of one
+    // seam stretch stays one segment; the other stretches share the run's free segments in
+    // proportion to their length (largest remainder, at least one each). Every loop gets at least
+    // three vertices, so none collapses to a slit. Each vertex records the edge it lies on and
+    // its arc-length fraction there (D8).
+    bool add_loop(std::size_t l, Message& error) {
         const auto& nodes = *loop_nodes_[l];
+        LoopPlan& plan = loop_plans_[l];
+        struct Stop {
+            double arc = 0.0; // within the run
+            const Fixed* fixed = nullptr;
+        };
+        struct Layout {
+            std::vector<Stop> stops; // the run's start, its inner stops, its end
+            std::vector<bool> controlled;
+            std::uint32_t free = 0;
+            std::uint32_t free_segments = 0;
+        };
+        std::vector<Layout> layouts(plan.runs.size());
+        std::uint32_t total = 0;
+        for (std::size_t r = 0; r < plan.runs.size(); ++r) {
+            const Run& run = plan.runs[r];
+            const double start = plan.run_start[r];
+            Layout& out = layouts[r];
+            out.stops.push_back({0.0, fixed_at_arc(l, start)});
+            std::vector<Stop> inner;
+            for (const Fixed& f : fixed_points_[l]) {
+                if (f.arc > start + same_place_mm && f.arc < start + run.length - same_place_mm) {
+                    inner.push_back({f.arc - start, &f});
+                }
+            }
+            for (const double a : run.anchors) {
+                if (std::none_of(inner.begin(), inner.end(), [&](const Stop& s) {
+                        return s.fixed != nullptr && std::abs(s.arc - a) < anchor_merge * h_;
+                    })) {
+                    inner.push_back({a, nullptr});
+                }
+            }
+            std::sort(inner.begin(), inner.end(),
+                      [](const Stop& a, const Stop& b) { return a.arc < b.arc; });
+            out.stops.insert(out.stops.end(), inner.begin(), inner.end());
+            out.stops.push_back({run.length, fixed_at_arc(l, start + run.length)});
+            double free_length = 0.0;
+            for (std::size_t s = 0; s + 1 < out.stops.size(); ++s) {
+                const bool c = consecutive(out.stops[s].fixed, out.stops[s + 1].fixed);
+                out.controlled.push_back(c);
+                if (c) {
+                    ++total;
+                } else {
+                    ++out.free;
+                    free_length += out.stops[s + 1].arc - out.stops[s].arc;
+                }
+            }
+            if (out.free > 0) {
+                out.free_segments = std::max(out.free, default_segments(free_length, run.spacing));
+                total += out.free_segments;
+            }
+        }
+        while (total < 3) {
+            std::size_t longest = layouts.size();
+            for (std::size_t r = 0; r < layouts.size(); ++r) {
+                if (layouts[r].free > 0 && (longest == layouts.size() ||
+                                            plan.runs[r].length > plan.runs[longest].length)) {
+                    longest = r;
+                }
+            }
+            if (longest == layouts.size()) {
+                error = piece_message("mesh.error.too_few_vertices", piece_);
+                error.args.emplace_back("edge", nodes[plan.runs.front().first_edge].id.to_string());
+                return false;
+            }
+            ++layouts[longest].free_segments;
+            ++total;
+        }
+
         const auto begin = static_cast<std::uint32_t>(positions_.size());
         std::vector<Vec2> loop;
-        for (Run& run : loop_plans_[l].runs) {
-            run.first_vertex = static_cast<std::uint32_t>(begin + loop.size());
-            // Stretches between anchors share the segments in proportion to their length
-            // (largest remainder, at least one each).
-            std::vector<double> stops{0.0};
-            stops.insert(stops.end(), run.anchors.begin(), run.anchors.end());
-            stops.push_back(run.length);
-            const std::size_t stretches = stops.size() - 1;
-            const auto ideal = [&](std::size_t s) {
-                return run.length > 0.0 ? run.segments * (stops[s + 1] - stops[s]) / run.length
-                                        : 1.0;
-            };
-            std::vector<std::uint32_t> share(stretches);
-            std::uint32_t assigned = 0;
-            for (std::size_t s = 0; s < stretches; ++s) {
-                share[s] = std::max(1U, static_cast<std::uint32_t>(std::floor(ideal(s))));
-                assigned += share[s];
-            }
-            while (assigned != run.segments) {
-                std::size_t pick = 0;
-                double best = 0.0;
-                for (std::size_t s = 0; s < stretches; ++s) {
-                    // Growing: the stretch most under its ideal; shrinking: the most over it.
-                    const double score =
-                        assigned < run.segments ? ideal(s) / share[s] : share[s] / ideal(s);
-                    if ((assigned > run.segments && share[s] == 1) || score <= best) {
-                        continue;
-                    }
-                    best = score;
-                    pick = s;
+        const auto place = [&](Vec2 p, const Uuid& edge, double fraction) {
+            const auto v = static_cast<std::uint32_t>(begin + loop.size());
+            mesh_.boundary.push_back({v, edge, fraction});
+            loop.push_back(p);
+            return v;
+        };
+        for (std::size_t r = 0; r < plan.runs.size(); ++r) {
+            Run& run = plan.runs[r];
+            const Layout& out = layouts[r];
+            std::vector<double> free_lengths;
+            for (std::size_t s = 0; s + 1 < out.stops.size(); ++s) {
+                if (!out.controlled[s]) {
+                    free_lengths.push_back(out.stops[s + 1].arc - out.stops[s].arc);
                 }
-                if (assigned < run.segments) {
-                    ++share[pick];
-                    ++assigned;
+            }
+            const std::vector<std::uint32_t> shares = share_out(free_lengths, out.free_segments);
+            std::size_t next_free = 0;
+            run.stop_arcs.clear();
+            run.stop_vertices.clear();
+            for (std::size_t s = 0; s + 1 < out.stops.size(); ++s) {
+                const Stop& stop = out.stops[s];
+                std::uint32_t v = 0;
+                if (stop.fixed != nullptr && s > 0) {
+                    const Fixed& f = *stop.fixed;
+                    const pattern::Cubic c = pattern::loop_segment(nodes, f.segment);
+                    v = place(point_at_fraction(c, nodes[f.segment].segment, f.fraction),
+                              nodes[f.segment].id, f.fraction);
                 } else {
-                    --share[pick];
-                    --assigned;
+                    const RunPoint p = point_on_run(l, run, stop.arc);
+                    v = place(p.position, nodes[p.edge].id, p.fraction);
+                }
+                if (stop.fixed != nullptr) {
+                    for (const Tag& t : stop.fixed->tags) {
+                        placed_.emplace_back(t, v);
+                    }
+                }
+                run.stop_arcs.push_back(stop.arc);
+                run.stop_vertices.push_back(v);
+                const std::uint32_t m = out.controlled[s] ? 1U : shares[next_free++];
+                const double to = out.stops[s + 1].arc;
+                for (std::uint32_t k = 1; k < m; ++k) {
+                    const RunPoint p = point_on_run(
+                        l, run, stop.arc + (to - stop.arc) * static_cast<double>(k) / m);
+                    place(p.position, nodes[p.edge].id, p.fraction);
                 }
             }
-            run.anchor_vertices.clear();
-            for (std::size_t s = 0; s < stretches; ++s) {
-                if (s > 0) {
-                    run.anchor_vertices.push_back(static_cast<std::uint32_t>(begin + loop.size()));
-                }
-                for (std::uint32_t k = 0; k < share[s]; ++k) {
-                    const double arc =
-                        stops[s] + (stops[s + 1] - stops[s]) * static_cast<double>(k) / share[s];
-                    const RunPoint p = point_on_run(l, run, arc);
-                    mesh_.boundary.push_back({static_cast<std::uint32_t>(begin + loop.size()),
-                                              nodes[p.edge].id, p.fraction});
-                    loop.push_back(p.position);
-                }
-            }
+        }
+        // Each run ends where the next begins.
+        for (std::size_t r = 0; r < plan.runs.size(); ++r) {
+            Run& run = plan.runs[r];
+            run.stop_arcs.push_back(run.length);
+            run.stop_vertices.push_back(
+                plan.runs[(r + 1) % plan.runs.size()].stop_vertices.front());
         }
         const auto count = static_cast<std::uint32_t>(loop.size());
         for (std::uint32_t k = 0; k < count; ++k) {
@@ -713,23 +1015,61 @@ private:
         positions_.insert(positions_.end(), loop.begin(), loop.end());
         loops_.push_back(std::move(loop));
         loop_begins_.push_back(begin);
+        return true;
     }
 
-    // The vertex a sample becomes: its boundary vertex, or an interior vertex (shared with any
-    // other interior sample within the merge distance).
+    // Puts the seams' vertices on internal paths: onto the sample already there, or as a new
+    // sample in path order.
+    bool add_path_seams(Message& error) {
+        for (std::size_t i = 0; i < path_samples_.size(); ++i) {
+            const auto& path = piece_.internals[i];
+            const TrackGeometry& g = tracks_[loop_nodes_.size() + i];
+            auto& samples = path_samples_[i];
+            for (const Fixed& f : fixed_points_[loop_nodes_.size() + i]) {
+                const auto same = std::find_if(samples.begin(), samples.end(), [&](const auto& s) {
+                    const double d = std::abs(s.arc - f.arc);
+                    return d <= same_place_mm || (g.closed && d >= g.total - same_place_mm);
+                });
+                if (same != samples.end()) {
+                    same->tags.insert(same->tags.end(), f.tags.begin(), f.tags.end());
+                    continue;
+                }
+                PathSample s;
+                const pattern::Cubic c = pattern::loop_segment(path.nodes, f.segment);
+                const auto at =
+                    classify(point_at_fraction(c, path.nodes[f.segment].segment, f.fraction));
+                if (!at) {
+                    error = piece_message("mesh.error.outside_piece", piece_);
+                    error.args.emplace_back("id", path.id.to_string());
+                    return false;
+                }
+                s.sample = *at;
+                s.segment = f.segment;
+                s.fraction = f.fraction;
+                s.arc = f.arc;
+                s.tags = f.tags;
+                const auto after =
+                    std::upper_bound(samples.begin(), samples.end(), s.arc,
+                                     [](double arc, const PathSample& x) { return arc < x.arc; });
+                samples.insert(after, std::move(s));
+            }
+        }
+        return true;
+    }
+
+    // The vertex a sample becomes: the nearest boundary vertex of its run where internal lines
+    // may join, or an interior vertex (shared with any other interior sample within the merge
+    // distance).
     std::uint32_t vertex_of(const Sample& s) {
         if (s.on_boundary) {
             const Run& run = loop_plans_[s.loop].runs[s.run];
-            if (s.arc == 0.0) {
-                return run.first_vertex;
-            }
             std::size_t best = 0;
-            for (std::size_t k = 1; k < run.anchors.size(); ++k) {
-                if (std::abs(run.anchors[k] - s.arc) < std::abs(run.anchors[best] - s.arc)) {
+            for (std::size_t k = 1; k < run.stop_arcs.size(); ++k) {
+                if (std::abs(run.stop_arcs[k] - s.arc) < std::abs(run.stop_arcs[best] - s.arc)) {
                     best = k;
                 }
             }
-            return run.anchor_vertices[best];
+            return run.stop_vertices[best];
         }
         for (auto v = boundary_count_; v < positions_.size(); ++v) {
             if (norm(s.position - positions_[v]) <= interior_merge * h_) {
@@ -750,7 +1090,12 @@ private:
             std::vector<std::uint32_t> vertices;
             vertices.reserve(samples.size());
             for (const auto& s : samples) {
-                vertices.push_back(vertex_of(s));
+                const std::uint32_t v = vertex_of(s.sample);
+                vertices.push_back(v);
+                mesh_.lines.push_back({v, path.nodes[s.segment].id, s.fraction});
+                for (const Tag& t : s.tags) {
+                    placed_.emplace_back(t, v);
+                }
             }
             const std::size_t links = path.closed ? samples.size() : samples.size() - 1;
             std::size_t added = 0;
@@ -761,8 +1106,9 @@ private:
                 if (a == b || is_boundary_edge(a, b)) {
                     continue;
                 }
-                if (samples[k].on_boundary && samples[n].on_boundary) {
-                    const Vec2 mid = 0.5 * (samples[k].position + samples[n].position);
+                if (samples[k].sample.on_boundary && samples[n].sample.on_boundary) {
+                    const Vec2 mid =
+                        0.5 * (samples[k].sample.position + samples[n].sample.position);
                     const auto m = classify(mid);
                     if (!m) {
                         error = piece_message("mesh.error.outside_piece", piece_);
@@ -1043,7 +1389,7 @@ private:
     const pattern::Piece& piece_;
     double h_;
     double flatness_;
-    const std::map<Uuid, std::uint32_t>& forced_;
+    const std::vector<pattern::Seam>& seams_;
 
     PieceMesh mesh_;
     std::vector<Vec2> positions_;
@@ -1055,8 +1401,11 @@ private:
     std::vector<std::vector<Vec2>> true_loops_; // the same, flattened to the flatness tolerance
     std::vector<const std::vector<pattern::Node>*> loop_nodes_; // outline, then each hole
     std::vector<LoopPlan> loop_plans_;                          // per loop
-    std::vector<std::vector<Sample>> path_samples_;             // per internal line
+    std::vector<TrackGeometry> tracks_;                         // loops, then internal paths
+    std::vector<std::vector<Fixed>> fixed_points_;              // per track
+    std::vector<std::vector<PathSample>> path_samples_;         // per internal line
     std::vector<Sample> point_samples_;                         // per internal point
+    std::vector<std::pair<Tag, std::uint32_t>> placed_; // seam vertices and their mesh vertex
 };
 
 // Shortest text that reads back as the same double ("2.9", not "2.900000").
@@ -1083,44 +1432,307 @@ bool settings_valid(const MeshSettings& settings, Message& error) {
     return true;
 }
 
-// The forced counts of one piece, by edge UUID; nullopt (with `error`) if any is unusable.
-std::optional<std::map<Uuid, std::uint32_t>> forced_for(const pattern::Piece& piece, double h,
-                                                        std::span<const EdgeCount> counts,
-                                                        Message& error) {
-    std::map<Uuid, std::uint32_t> forced;
-    for (const auto& count : counts) {
-        if (count.piece != piece.id) {
-            continue;
-        }
-        const auto bad = [&] {
-            error = piece_message("mesh.error.segment_count", piece);
-            error.args.emplace_back("edge", count.edge.to_string());
-            error.args.emplace_back("count", std::to_string(count.segments));
-            return std::nullopt;
-        };
-        std::optional<double> length;
-        const auto find_in = [&](const std::vector<pattern::Node>& nodes) {
-            for (std::size_t i = 0; i < nodes.size(); ++i) {
-                if (nodes[i].id == count.edge) {
-                    length = pattern::length(pattern::loop_segment(nodes, i));
-                }
-            }
-        };
-        find_in(piece.outline);
-        for (const auto& hole : piece.holes) {
-            find_in(hole.nodes);
-        }
-        if (!length) {
-            error = piece_message("mesh.error.unknown_edge", piece);
-            error.args.emplace_back("edge", count.edge.to_string());
-            return std::nullopt;
-        }
-        if (count.segments == 0 || *length / count.segments < min_forced_spacing * h ||
-            !forced.emplace(count.edge, count.segments).second) {
-            return bad();
+// --- seams -------------------------------------------------------------------------------------
+
+// A stretch of one track sewn as part of a seam side: from arc position `arc` for `length` along
+// the track's direction, sewn backward when `backward`. Dart legs split a run into stretches.
+struct Stretch {
+    std::size_t piece = 0; // index of its mesher
+    std::uint32_t track = 0;
+    double arc = 0.0;
+    double length = 0.0;
+    bool backward = false;
+    Fixed first; // its ends in the track's direction, exactly as the run names them
+    Fixed last;
+    double spacing = 0.0;
+    std::vector<double> breaks; // inner breakpoints, as distances from its start in sewing order
+};
+
+struct Side {
+    std::vector<Stretch> stretches;
+    double length = 0.0;
+};
+
+// Tolerance for "at the same distance along a seam side", mm.
+double along_tolerance(double length) {
+    return 1e-9 * (1.0 + length);
+}
+
+// Finishes a stretch: its spacing and its inner breakpoints in sewing order.
+void complete(Stretch& st, const PieceMesher& m) {
+    const TrackGeometry& g = m.track(st.track);
+    st.spacing = m.spacing(st.track, st.arc, st.length);
+    const double tol = along_tolerance(st.length);
+    std::vector<double> inner;
+    for (const double b : m.breaks(st.track)) {
+        const double d =
+            g.closed ? std::fmod(std::fmod(b - st.arc, g.total) + g.total, g.total) : b - st.arc;
+        if (d > tol && d < st.length - tol) {
+            inner.push_back(d);
         }
     }
-    return forced;
+    if (g.closed && st.length >= g.total - tol) {
+        // A whole loop gets at least three vertices.
+        inner.push_back(st.length / 3.0);
+        inner.push_back(2.0 * st.length / 3.0);
+    }
+    for (double& d : inner) {
+        d = st.backward ? st.length - d : d;
+    }
+    std::sort(inner.begin(), inner.end());
+    st.breaks = std::move(inner);
+}
+
+// A seam side's stretches in sewing order; nullopt only for a run that validate() refuses.
+std::optional<Side> side_of(const pattern::Project& project,
+                            const std::vector<PieceMesher>& meshers,
+                            const std::vector<pattern::SeamRun>& runs) {
+    Side side;
+    for (const pattern::SeamRun& run : runs) {
+        std::size_t index = 0;
+        while (project.pieces[index].id != run.piece) {
+            ++index;
+        }
+        const PieceMesher& m = meshers[index];
+        const pattern::Piece& piece = m.piece();
+        const std::optional<pattern::TrackSegment> at = pattern::find_segment(piece, run.from.edge);
+        const std::optional<std::uint32_t> track = at ? m.track_of(at->track.id) : std::nullopt;
+        const std::optional<std::vector<pattern::SegmentSpan>> covered =
+            pattern::covered_spans(piece, run);
+        if (!track || !covered) {
+            return std::nullopt;
+        }
+        const std::uint32_t t = *track;
+        const TrackGeometry& g = m.track(t);
+        const std::size_t segments = g.length.size();
+        const std::vector<pattern::SegmentSpan>& spans = *covered;
+        std::vector<Stretch> own;
+        for (std::size_t k = 0; k < spans.size(); ++k) {
+            const pattern::SegmentSpan& s = spans[k];
+            const bool joins = k > 0 && spans[k - 1].to == 1.0 && s.from == 0.0 &&
+                               (spans[k - 1].segment + 1) % segments == s.segment;
+            if (!joins) {
+                Stretch& st = own.emplace_back();
+                st.piece = index;
+                st.track = t;
+                st.arc = g.offset[s.segment] + s.from * g.length[s.segment];
+                st.first = {st.arc, static_cast<std::uint32_t>(s.segment), s.from, {}};
+            }
+            Stretch& st = own.back();
+            st.length += (s.to - s.from) * g.length[s.segment];
+            st.last = {st.arc + st.length, static_cast<std::uint32_t>(s.segment), s.to, {}};
+        }
+        if (run.reversed) {
+            std::reverse(own.begin(), own.end());
+        }
+        for (Stretch& st : own) {
+            st.backward = run.reversed;
+            complete(st, m);
+            side.length += st.length;
+            side.stretches.push_back(std::move(st));
+        }
+    }
+    return side;
+}
+
+// The distances along a side where it must have a vertex: the ends of its stretches and their
+// inner breakpoints, ascending.
+std::vector<double> marks_of(const Side& side) {
+    std::vector<double> marks{0.0};
+    double at = 0.0;
+    for (const Stretch& st : side.stretches) {
+        for (const double b : st.breaks) {
+            marks.push_back(at + b);
+        }
+        at += st.length;
+        marks.push_back(at);
+    }
+    const double tol = along_tolerance(side.length);
+    std::vector<double> out;
+    for (const double m : marks) {
+        if (out.empty() || m - out.back() > tol) {
+            out.push_back(m);
+        }
+    }
+    out.back() = side.length;
+    return out;
+}
+
+// The distances along each side of its N + 1 vertices (see mesh_project).
+std::array<std::vector<double>, 2> plan_vertices(const std::array<Side, 2>& sides, double h) {
+    struct Cluster {
+        std::array<std::optional<double>, 2> own; // each side's own breakpoint, as a distance
+        double u_sum = 0.0;
+        int members = 0;
+        double first_u = 0.0;
+    };
+    struct Entry {
+        double u = 0.0;
+        std::size_t side = 0;
+        double s = 0.0;
+    };
+    const double la = sides[0].length;
+    const double lb = sides[1].length;
+    std::vector<Entry> inner;
+    for (std::size_t x = 0; x < 2; ++x) {
+        const std::vector<double> marks = marks_of(sides[x]);
+        for (std::size_t k = 1; k + 1 < marks.size(); ++k) {
+            inner.push_back({marks[k] / sides[x].length, x, marks[k]});
+        }
+    }
+    std::stable_sort(inner.begin(), inner.end(),
+                     [](const Entry& a, const Entry& b) { return a.u < b.u; });
+    // Breakpoints of the two sides closer than 0.2 h join; each side keeps its own.
+    const double tol_u = anchor_merge * h / std::max(la, lb);
+    std::vector<Cluster> clusters{{{0.0, 0.0}, 0.0, 2, 0.0}};
+    for (const Entry& e : inner) {
+        Cluster& c = clusters.back();
+        if (clusters.size() == 1 || e.u - c.first_u > tol_u || c.own[e.side]) {
+            clusters.push_back({{std::nullopt, std::nullopt}, 0.0, 0, e.u});
+        }
+        Cluster& joined = clusters.back();
+        joined.own[e.side] = e.s;
+        joined.u_sum += e.u;
+        ++joined.members;
+    }
+    clusters.push_back({{la, lb}, 2.0, 2, 1.0});
+    const auto rep = [](const Cluster& c) { return c.u_sum / c.members; };
+    std::vector<double> du;
+    for (std::size_t k = 0; k + 1 < clusters.size(); ++k) {
+        du.push_back(rep(clusters[k + 1]) - rep(clusters[k]));
+    }
+    double spacing_a = h;
+    double spacing_b = h;
+    for (const Stretch& st : sides[0].stretches) {
+        spacing_a = std::min(spacing_a, st.spacing);
+    }
+    for (const Stretch& st : sides[1].stretches) {
+        spacing_b = std::min(spacing_b, st.spacing);
+    }
+    // A side along a thin part of the piece needs its finer spacing (refine_thin_runs).
+    const auto thin = [h](double length, double spacing) {
+        return spacing < h ? default_segments(length, spacing) : 0U;
+    };
+    const std::uint32_t n = std::max({match_counts(la, lb, h), thin(la, spacing_a),
+                                      thin(lb, spacing_b), static_cast<std::uint32_t>(du.size())});
+    const std::vector<std::uint32_t> shares = share_out(du, n);
+    std::array<std::vector<double>, 2> out;
+    for (std::size_t x = 0; x < 2; ++x) {
+        // Where a cluster has no breakpoint of this side, the side's vertex goes between its own
+        // neighbouring breakpoints, in proportion to the clusters' mean positions. The means rise
+        // strictly, so the side's positions do too (the first and last clusters are both sides').
+        std::vector<double> at(clusters.size());
+        std::size_t before = 0;
+        for (std::size_t k = 0; k < clusters.size(); ++k) {
+            if (const std::optional<double> own = clusters[k].own[x]) {
+                at[k] = *own;
+                before = k;
+                continue;
+            }
+            std::size_t after = k + 1;
+            std::optional<double> next = clusters[after].own[x];
+            while (!next) {
+                next = clusters[++after].own[x];
+            }
+            const double t = (rep(clusters[k]) - rep(clusters[before])) /
+                             (rep(clusters[after]) - rep(clusters[before]));
+            at[k] = at[before] + t * (*next - at[before]);
+        }
+        const double length = sides[x].length;
+        for (std::size_t k = 0; k + 1 < clusters.size(); ++k) {
+            const double from = at[k];
+            const double to = at[k + 1];
+            for (std::uint32_t j = 0; j < shares[k]; ++j) {
+                out[x].push_back(from + (to - from) * static_cast<double>(j) / shares[k]);
+            }
+        }
+        out[x].push_back(length);
+    }
+    return out;
+}
+
+// Hands each vertex of a side to the mesher of its piece, tagged as vertex k of seam `seam`.
+void emit(std::uint32_t seam, std::uint32_t side_index, const Side& side,
+          const std::vector<double>& at, std::vector<PieceMesher>& meshers) {
+    const double tol = along_tolerance(side.length);
+    for (std::size_t k = 0; k < at.size(); ++k) {
+        bool primary = true;
+        double start = 0.0;
+        for (std::size_t j = 0; j < side.stretches.size(); ++j) {
+            const Stretch& st = side.stretches[j];
+            if (at[k] >= start - tol && at[k] <= start + st.length + tol) {
+                PieceMesher& m = meshers[st.piece];
+                const double d = std::clamp(at[k] - start, 0.0, st.length);
+                const double along = st.backward ? st.length - d : d;
+                Fixed f = along <= tol               ? st.first
+                          : along >= st.length - tol ? st.last
+                                                     : m.fixed_at(st.track, st.arc + along);
+                f.tags = {Tag{seam, side_index, static_cast<std::uint32_t>(j),
+                              static_cast<std::uint32_t>(k), primary}};
+                primary = false;
+                m.add_fixed(st.track, std::move(f));
+            }
+            start += st.length;
+        }
+    }
+}
+
+// How long two stretches of one track overlap, mm.
+double overlap(const Stretch& x, const Stretch& y, const TrackGeometry& g) {
+    double total = 0.0;
+    for (const double shift : {-g.total, 0.0, g.total}) {
+        if (shift != 0.0 && !g.closed) {
+            continue;
+        }
+        total += std::max(0.0, std::min(x.arc + x.length, y.arc + shift + y.length) -
+                                   std::max(x.arc, y.arc + shift));
+    }
+    return total;
+}
+
+// The first pair of seams that sew one stretch, as indices; nullopt when none do.
+std::optional<std::array<std::size_t, 3>> layered(const std::vector<std::array<Side, 2>>& sewn,
+                                                  const std::vector<PieceMesher>& meshers) {
+    for (std::size_t q = 0; q < sewn.size(); ++q) {
+        for (std::size_t r = q + 1; r < sewn.size(); ++r) {
+            for (const Side& x : sewn[q]) {
+                for (const Side& y : sewn[r]) {
+                    for (const Stretch& p : x.stretches) {
+                        for (const Stretch& o : y.stretches) {
+                            if (p.piece == o.piece && p.track == o.track &&
+                                overlap(p, o, meshers[p.piece].track(p.track)) > same_place_mm) {
+                                return std::array<std::size_t, 3>{q, r, p.piece};
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+// A dart's legs as two sides: leg_a -> apex, and leg_b -> apex (the second leg sewn backward).
+std::array<Side, 2> dart_sides(const pattern::Piece& piece, const pattern::Dart& dart,
+                               std::size_t index, const PieceMesher& m) {
+    const TrackGeometry& g = m.track(0);
+    const auto leg = [&](const Uuid& start, bool backward) {
+        std::uint32_t e = 0;
+        while (piece.outline[e].id != start) {
+            ++e;
+        }
+        Stretch st;
+        st.piece = index;
+        st.arc = g.offset[e];
+        st.length = g.length[e];
+        st.backward = backward;
+        st.first = {st.arc, e, 0.0, {}};
+        st.last = {st.arc + st.length, e, 1.0, {}};
+        complete(st, m);
+        const double length = st.length;
+        return Side{{std::move(st)}, length};
+    };
+    return {leg(dart.leg_a, false), leg(dart.apex, true)};
 }
 
 } // namespace
@@ -1134,23 +1746,14 @@ std::uint32_t match_counts(double length_a_mm, double length_b_mm, double partic
     return default_segments(0.5 * (length_a_mm + length_b_mm), particle_distance_mm);
 }
 
-std::optional<std::vector<PieceMesh>> mesh_project(const pattern::Project& project,
-                                                   const MeshSettings& settings,
-                                                   std::span<const EdgeCount> forced_counts,
-                                                   Message& error) {
+std::optional<ProjectMesh> mesh_project(const pattern::Project& project,
+                                        const MeshSettings& settings, Message& error) {
     if (!settings_valid(settings, error)) {
         return std::nullopt;
     }
     if (auto problem = pattern::validate(project)) {
         error = std::move(*problem);
         return std::nullopt;
-    }
-    for (const auto& count : forced_counts) {
-        if (pattern::find_piece(project, count.piece) == nullptr) {
-            error = {"mesh.error.unknown_edge",
-                     {{"piece", count.piece.to_string()}, {"edge", count.edge.to_string()}}};
-            return std::nullopt;
-        }
     }
     // Refuse before allocating: lattice vertices by area, boundary and line vertices by length.
     const double h = settings.particle_distance_mm;
@@ -1169,27 +1772,88 @@ std::optional<std::vector<PieceMesh>> mesh_project(const pattern::Project& proje
         }
         estimate += static_cast<double>(piece.points.size());
     }
-    for (const auto& count : forced_counts) {
-        estimate += count.segments;
-    }
     if (!(estimate <= static_cast<double>(max_vertices))) {
         error = {"mesh.error.too_large", {{"max", std::to_string(max_vertices)}}};
         return std::nullopt;
     }
-    std::vector<PieceMesh> meshes;
-    meshes.reserve(project.pieces.size());
+    std::vector<PieceMesher> meshers;
+    meshers.reserve(project.pieces.size());
     for (const auto& piece : project.pieces) {
-        auto forced = forced_for(piece, settings.particle_distance_mm, forced_counts, error);
-        if (!forced) {
+        meshers.emplace_back(piece, settings, project.seams);
+        if (!meshers.back().plan(error)) {
             return std::nullopt;
         }
-        auto mesh = PieceMesher(piece, settings, *forced).run(error);
+    }
+
+    // Seams, then darts, each as two sides.
+    std::vector<std::array<Side, 2>> sewn;
+    std::vector<Uuid> ids;
+    for (const pattern::Seam& seam : project.seams) {
+        std::optional<Side> a = side_of(project, meshers, seam.a);
+        std::optional<Side> b = side_of(project, meshers, seam.b);
+        if (!a || !b) {
+            error = {"mesh.error.failed", {{"piece", seam.id.to_string()}}};
+            return std::nullopt;
+        }
+        sewn.push_back({std::move(*a), std::move(*b)});
+        ids.push_back(seam.id);
+    }
+    if (const auto both = layered(sewn, meshers)) {
+        error = piece_message("mesh.error.layered_seams", project.pieces[(*both)[2]]);
+        error.args.emplace_back("seam", ids[(*both)[0]].to_string());
+        error.args.emplace_back("other", ids[(*both)[1]].to_string());
+        return std::nullopt;
+    }
+    const std::size_t seam_count = sewn.size();
+    for (std::size_t p = 0; p < project.pieces.size(); ++p) {
+        for (const pattern::Dart& dart : project.pieces[p].darts) {
+            sewn.push_back(dart_sides(project.pieces[p], dart, p, meshers[p]));
+            ids.push_back(dart.id);
+        }
+    }
+    std::vector<std::size_t> counts;
+    for (std::size_t q = 0; q < sewn.size(); ++q) {
+        const std::array<std::vector<double>, 2> at = plan_vertices(sewn[q], h);
+        counts.push_back(at[0].size());
+        for (std::uint32_t x = 0; x < 2; ++x) {
+            emit(static_cast<std::uint32_t>(q), x, sewn[q][x], at[x], meshers);
+        }
+    }
+
+    ProjectMesh out;
+    out.pieces.reserve(meshers.size());
+    std::vector<std::array<std::vector<std::optional<VertexRef>>, 2>> slots(sewn.size());
+    for (std::size_t q = 0; q < sewn.size(); ++q) {
+        slots[q][0].resize(counts[q]);
+        slots[q][1].resize(counts[q]);
+    }
+    for (PieceMesher& m : meshers) {
+        auto mesh = m.finish(error);
         if (!mesh) {
             return std::nullopt;
         }
-        meshes.push_back(std::move(*mesh));
+        for (const auto& [tag, vertex] : m.placed()) {
+            if (tag.primary) {
+                slots[tag.seam][tag.side][tag.index] = VertexRef{mesh->piece, vertex};
+            }
+        }
+        out.pieces.push_back(std::move(*mesh));
     }
-    return meshes;
+    for (std::size_t q = 0; q < sewn.size(); ++q) {
+        SewnPairs pairs{ids[q], {}};
+        for (std::size_t k = 0; k < counts[q]; ++k) {
+            // Every seam vertex lands on a mesh vertex; a gap would be a mesher fault.
+            const std::optional<VertexRef>& a = slots[q][0][k];
+            const std::optional<VertexRef>& b = slots[q][1][k];
+            if (!a || !b) {
+                error = {"mesh.error.failed", {{"piece", ids[q].to_string()}}};
+                return std::nullopt;
+            }
+            pairs.pairs.push_back({*a, *b});
+        }
+        (q < seam_count ? out.seams : out.darts).push_back(std::move(pairs));
+    }
+    return out;
 }
 
 } // namespace fuail::mesh

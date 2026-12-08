@@ -114,3 +114,24 @@ Entry format:
 **Fix:** Sample the boundary between feature nodes only (corners turning 30° or more, dart, fold, forced-edge and seam-allowance-change nodes).
 **Prevention:** Run each geometric gate on the real corpus as well as on synthetic input, at both ends of the parameter range, from the slice's first test.
 **Location:** `fuail-core/src/mesh/mesher.cpp` · **Impact:** medium
+
+#### LESSON-BUILD-007: A new field in a shared aggregate breaks macOS far from the change
+**Problem:** Adding `seams`, `fabrics` and `assignments` to `pattern::Project` passed every local check but failed macOS CI and Linux lint in the importers and tests.
+**Root cause:** Brace initialisers such as `Project{pieces, {}}` elsewhere in the tree now omit fields, which Apple and Linux clang reject with `-Werror,-Wmissing-field-initializers`. The local warning scan covered only the files edited.
+**Fix:** Listed every field in those initialisers.
+**Prevention:** When a public struct in `fuail-core/include/` gains a field, run the extra-warning scan over every first-party translation unit (`git ls-files 'fuail-*/*.cpp' 'tests/*.cpp'`), not only the changed files.
+**Location:** `fuail-core/src/io/`, `tests/unit/` · **Impact:** low
+
+#### LESSON-BUILD-008: Local clang-tidy on Windows never checks our headers
+**Problem:** Lint passed locally on 31 translation units, then failed in CI on 22 of them with `cppcoreguidelines-pro-type-member-init` in `fabric.hpp` (`Preset::id` had no default).
+**Root cause:** `.clang-tidy` has `HeaderFilterRegex: '.*/fuail-[a-z]+/.*'`. Windows paths use backslashes, so no first-party header matches and headers are never diagnosed locally. Matching both separators locally surfaces `bugprone-exception-escape` errors that come from the MSVC standard library and that CI on Linux does not report, so the filter stays as it is.
+**Fix:** Gave `Preset::id` a default member initialiser.
+**Prevention:** Local Windows lint covers `.cpp` files only. Give every member of a new or changed struct in `fuail-*/include/` a default initialiser, and treat the CI lint job as the header check.
+**Location:** `.clang-tidy`, `fuail-core/include/` · **Impact:** low
+
+#### LESSON-BUILD-009: Platform branches written on Windows broke clang twice
+**Problem:** `path_text` (UTF-16 decoding on Windows only) failed macOS and Linux lint two commits in a row, while every local check passed.
+**Root cause:** First `if constexpr` in a function that is not a template, so clang still checked the wide branch on POSIX; then a helper used only in a discarded branch, which clang reports as an unneeded internal declaration (`-Werror`). Local builds compile only the Windows branch, so neither error can show locally.
+**Fix:** Split the two implementations with `#ifdef _WIN32`, the helper inside the Windows block.
+**Prevention:** Platform-specific code goes in `#ifdef _WIN32` / `#else` blocks, with nothing shared that only one side uses. Treat macOS CI as the only check of the non-Windows side and wait for it before calling a slice done.
+**Location:** `fuail-core/src/io/paths.cpp` · **Impact:** low

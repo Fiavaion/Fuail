@@ -1,13 +1,18 @@
 // fuail-cli: headless command-line runner (FR-APP-09). It opens and saves project files, lists
-// the edit commands with their schemas and runs scripts of them (FR-APP-10). Every message comes
-// from the string tables (D17); --lang switches them (FR-APP-03).
+// the edit commands with their schemas and runs scripts of them (FR-APP-10), and lists and checks
+// fabrics (FR-FAB-03, FR-FAB-06), and exports the garment mesh as OBJ (FR-EXP-01). Every message
+// comes from the string tables (D17); --lang switches them (FR-APP-03).
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
 #include <fuail/core/dxf.hpp>
+#include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/obj.hpp>
+#include <fuail/core/paths.hpp>
 #include <fuail/core/product.hpp>
+#include <fuail/core/sewing.hpp>
 #include <fuail/core/svg.hpp>
 #include <fuail/core/uuid.hpp>
 
@@ -43,6 +48,8 @@
 namespace {
 
 using fuail::Message;
+using fuail::path_text;
+using fuail::to_path;
 using fuail::i18n::Translator;
 namespace pattern = fuail::pattern;
 
@@ -57,11 +64,14 @@ struct Options {
     bool help = false;
     bool version = false;
     bool force = false;
+    bool weld = false;
+    bool thick = false;
     std::vector<std::string_view> words; // the command and its positional arguments
     std::optional<std::string_view> in;
     std::optional<std::string_view> out;
     std::optional<std::string_view> distance;
     std::optional<std::string_view> scale;
+    std::optional<std::string_view> units;
 };
 
 void print_help(const Translator& tr, std::string_view program) {
@@ -76,6 +86,8 @@ void print_help(const Translator& tr, std::string_view program) {
     const std::string script(tr.get("cli.arg.script"));
     const std::string source(tr.get("cli.arg.pattern"));
     const std::string svg(tr.get("cli.arg.svg"));
+    const std::string fabric(tr.get("cli.arg.fabric"));
+    const std::string obj(tr.get("cli.arg.obj"));
     row("commands", "cli.command.commands");
     row("new " + project, "cli.command.new");
     row("info " + project, "cli.command.info");
@@ -84,21 +96,24 @@ void print_help(const Translator& tr, std::string_view program) {
     row("import " + source + " --out " + project + " [--in " + project + "] [--scale <factor>]",
         "cli.command.import");
     row("export-svg " + project + " --out " + svg, "cli.command.export_svg");
+    row("export-obj " + project + " --out " + obj +
+            " [--distance <mm>] [--units mm|cm|m] [--weld] [--thick]",
+        "cli.command.export_obj");
+    row("fabrics", "cli.command.fabrics");
+    row("fabric-check " + fabric, "cli.command.fabric_check");
     std::cout << '\n' << tr.get("cli.options") << '\n';
     row("--distance <mm>", "cli.option.distance");
     row("--force", "cli.option.force");
     row("--scale <factor>", "cli.option.scale");
+    row("--units mm|cm|m", "cli.option.units");
+    row("--weld", "cli.option.weld");
+    row("--thick", "cli.option.thick");
     row("--help", "cli.option.help");
     row("--version", "cli.option.version");
     std::cout << "  --lang en|ga" << std::string(22, ' ')
               << tr.format("cli.option.lang",
                            {{"english", tr.get("language.en")}, {"irish", tr.get("language.ga")}})
               << '\n';
-}
-
-// Paths arrive as UTF-8 on every platform (see main).
-std::filesystem::path to_path(const std::string& utf8) {
-    return {std::u8string(utf8.begin(), utf8.end())};
 }
 
 std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) {
@@ -260,10 +275,24 @@ public:
                                      {"length", fixed(pattern::loop_length(piece.outline))}})
                       << '\n';
         }
+        // Each seam's sewn lengths, their difference and whether it is twisted (FR-SEW-04).
+        for (const pattern::Seam& seam : p.seams) {
+            const std::optional<pattern::SeamMeasure> m = pattern::measure_seam(p, seam);
+            if (!m) {
+                continue; // open() validated the project, so every seam measures
+            }
+            std::cout << tr_.format(m->twisted ? "cli.info.seam_twisted" : "cli.info.seam",
+                                    {{"id", seam.id.to_string()},
+                                     {"a", fixed(m->length_a)},
+                                     {"b", fixed(m->length_b)},
+                                     {"mismatch", fixed(m->mismatch)}})
+                      << '\n';
+        }
         return 0;
     }
 
-    // Meshes every piece (FR-SIM-01) and reports each mesh's size and triangle quality.
+    // Meshes every piece along its seams and darts (FR-SIM-01) and reports each mesh's size and
+    // triangle quality, and how many vertex pairs the seams and darts got.
     int mesh(const std::string& path, double distance) const {
         int status = 0;
         const std::optional<pattern::ProjectFile> file = open(path, status);
@@ -273,14 +302,26 @@ public:
         fuail::mesh::MeshSettings settings;
         settings.particle_distance_mm = distance;
         Message error;
-        const auto meshes = fuail::mesh::mesh_project(file->project, settings, {}, error);
-        if (!meshes) {
+        const auto meshed = fuail::mesh::mesh_project(file->project, settings, error);
+        if (!meshed) {
             return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
         }
         std::cout << tr_.format("cli.mesh.project", {{"path", path}, {"distance", fixed(distance)}})
                   << '\n';
-        for (std::size_t i = 0; i < meshes->size(); ++i) {
-            const fuail::mesh::PieceMesh& m = (*meshes)[i];
+        const auto pairs = [](const std::vector<fuail::mesh::SewnPairs>& list) {
+            std::size_t n = 0;
+            for (const fuail::mesh::SewnPairs& sewn : list) {
+                n += sewn.pairs.size();
+            }
+            return std::to_string(n);
+        };
+        std::cout << tr_.format("cli.mesh.pairs", {{"seams", std::to_string(meshed->seams.size())},
+                                                   {"pairs", pairs(meshed->seams)},
+                                                   {"darts", std::to_string(meshed->darts.size())},
+                                                   {"dart_pairs", pairs(meshed->darts)}})
+                  << '\n';
+        for (std::size_t i = 0; i < meshed->pieces.size(); ++i) {
+            const fuail::mesh::PieceMesh& m = meshed->pieces[i];
             const std::string& name = file->project.pieces[i].name;
             double smallest = 180.0;
             std::size_t good = 0;
@@ -455,6 +496,101 @@ public:
         return 0;
     }
 
+    // Meshes the project and writes it, laid flat as arranged, as an OBJ file (FR-EXP-01).
+    int export_mesh(const std::string& path, const std::string& out, double distance,
+                    const fuail::io::ObjOptions& options, bool force) const {
+        if (!may_write(out, std::nullopt, force)) {
+            return 1;
+        }
+        int status = 0;
+        const std::optional<pattern::ProjectFile> file = open(path, status);
+        if (!file) {
+            return status;
+        }
+        fuail::mesh::MeshSettings settings;
+        settings.particle_distance_mm = distance;
+        Message error;
+        const auto meshed = fuail::mesh::mesh_project(file->project, settings, error);
+        if (!meshed) {
+            return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+        }
+        const std::optional<std::string> obj = fuail::io::export_obj(
+            file->project, *meshed, fuail::io::flat_positions(*meshed), options, error);
+        if (!obj) {
+            return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+        }
+        if (!write_file(out, std::vector<std::uint8_t>(obj->begin(), obj->end()))) {
+            return fail("cli.error.write", {{"path", out}});
+        }
+        const auto lines = [&obj](std::string_view tag) {
+            std::size_t n = 0;
+            for (std::size_t at = obj->find(tag); at != std::string::npos;
+                 at = obj->find(tag, at + 1)) {
+                ++n;
+            }
+            return std::to_string(n);
+        };
+        std::cout << tr_.format("cli.exported_obj",
+                                {{"path", out},
+                                 {"pieces", std::to_string(meshed->pieces.size())},
+                                 {"vertices", lines("\nv ")},
+                                 {"faces", lines("\nf ")}})
+                  << '\n';
+        return 0;
+    }
+
+    // The built-in fabrics (FR-FAB-03).
+    int list_fabrics() const {
+        for (const fuail::fabric::Preset& p : fuail::fabric::presets()) {
+            std::cout << tr_.format("cli.fabrics.preset",
+                                    {{"id", p.id},
+                                     {"name", tr_.get(std::string("fabric.preset.").append(p.id))},
+                                     {"weight", precise(p.fabric.parameters.density_g_m2)},
+                                     {"thickness", precise(p.fabric.parameters.thickness_mm)}})
+                      << '\n';
+        }
+        return 0;
+    }
+
+    // Checks one .fufab file, or every one in a library folder (FR-FAB-06). Fails if any has a
+    // problem.
+    int check_fabrics(const std::string& path) const {
+        const std::filesystem::path target = to_path(path);
+        std::error_code ec;
+        if (!std::filesystem::is_directory(target, ec)) {
+            Message error;
+            const std::optional<fuail::fabric::Fabric> f = fuail::fabric::read_fufab(target, error);
+            if (!f) {
+                return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+            }
+            std::cout << tr_.format("cli.fabric_check.ok", {{"path", path}, {"name", f->name}})
+                      << '\n';
+            return 0;
+        }
+        Message error;
+        const auto entries = fuail::fabric::read_library(target, error);
+        if (!entries) {
+            return fail(error);
+        }
+        std::size_t bad = 0;
+        for (const fuail::fabric::LibraryEntry& e : *entries) {
+            const std::string file = path_text(e.path);
+            if (e.fabric) {
+                std::cout << tr_.format("cli.fabric_check.ok",
+                                        {{"path", file}, {"name", e.fabric->name}})
+                          << '\n';
+            } else {
+                ++bad;
+                fail("cli.error.file", {{"path", file}, {"reason", tr_.format(e.error)}});
+            }
+        }
+        std::cout << tr_.format("cli.fabric_check.summary",
+                                {{"good", std::to_string(entries->size() - bad)},
+                                 {"bad", std::to_string(bad)}})
+                  << '\n';
+        return bad == 0 ? 0 : 1;
+    }
+
 private:
     const Translator& tr_;
 
@@ -507,6 +643,20 @@ std::optional<double> parse_distance(std::optional<std::string_view> text) {
     return value;
 }
 
+// The --units value as an OBJ unit; nullopt when it is not mm, cm or m.
+std::optional<fuail::io::ObjUnits> parse_units(std::optional<std::string_view> text) {
+    if (!text || *text == "mm") {
+        return fuail::io::ObjUnits::mm;
+    }
+    if (*text == "cm") {
+        return fuail::io::ObjUnits::cm;
+    }
+    if (*text == "m") {
+        return fuail::io::ObjUnits::m;
+    }
+    return std::nullopt;
+}
+
 // The --scale factor: a positive finite number; nullopt otherwise.
 std::optional<double> parse_scale(std::string_view text) {
     const std::string s(text);
@@ -531,7 +681,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
         const bool takes_value = arg == "--lang" || arg == "--in" || arg == "--out" ||
-                                 arg == "--distance" || arg == "--scale";
+                                 arg == "--distance" || arg == "--scale" || arg == "--units";
         if (takes_value && i + 1 == args.size()) {
             fail({"cli.error.missing_value", "option", arg});
         } else if (arg == "--help") {
@@ -540,6 +690,10 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.version = true;
         } else if (arg == "--force") {
             options.force = true;
+        } else if (arg == "--weld") {
+            options.weld = true;
+        } else if (arg == "--thick") {
+            options.thick = true;
         } else if (arg == "--lang") {
             const std::string_view code = args[++i];
             if (const auto language = fuail::i18n::parse_language(code)) {
@@ -555,6 +709,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.distance = args[++i];
         } else if (arg == "--scale") {
             options.scale = args[++i];
+        } else if (arg == "--units") {
+            options.units = args[++i];
         } else if (arg.starts_with("--")) {
             fail({"cli.error.unknown_option", "option", arg});
         } else {
@@ -565,20 +721,23 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     // Each command and the number of positional arguments it takes.
     const std::string_view command = options.words.empty() ? "" : options.words[0];
     const std::size_t positional = options.words.empty() ? 0 : options.words.size() - 1;
-    const bool writes = command == "run" || command == "import" || command == "export-svg";
-    const bool known = writes || command == "commands" || command == "new" || command == "info" ||
-                       command == "mesh";
+    const bool writes = command == "run" || command == "import" || command == "export-svg" ||
+                        command == "export-obj";
+    const bool listing = command == "commands" || command == "fabrics";
+    const bool known = writes || listing || command == "new" || command == "info" ||
+                       command == "mesh" || command == "fabric-check";
     if (!error && !options.help && !options.version) {
         if (command.empty()) {
             options.help = true;
         } else if (!known) {
             fail({"cli.error.unknown_command", "command", command});
-        } else if (positional != (command == "commands" ? 0U : 1U) ||
-                   writes != options.out.has_value() ||
+        } else if (positional != (listing ? 0U : 1U) || writes != options.out.has_value() ||
                    (command != "run" && command != "import" && options.in.has_value()) ||
                    (!writes && command != "new" && options.force) ||
-                   (command != "mesh" && options.distance.has_value()) ||
-                   (command != "import" && options.scale.has_value())) {
+                   (command != "mesh" && command != "export-obj" && options.distance.has_value()) ||
+                   (command != "import" && options.scale.has_value()) ||
+                   (command != "export-obj" &&
+                    (options.units.has_value() || options.weld || options.thick))) {
             fail({"cli.error.arguments", "command", command});
         }
     }
@@ -600,6 +759,9 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     if (command == "commands") {
         return Cli::list_commands();
     }
+    if (command == "fabrics") {
+        return cli.list_fabrics();
+    }
     const std::string target(options.words[1]);
     if (command == "new") {
         return cli.create(target, options.force);
@@ -607,20 +769,34 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     if (command == "info") {
         return cli.info(target);
     }
+    if (command == "fabric-check") {
+        return cli.check_fabrics(target);
+    }
+    const std::optional<double> distance = parse_distance(options.distance);
+    if (!distance) {
+        return cli.fail(
+            "cli.error.distance",
+            {{"min", std::to_string(static_cast<int>(fuail::mesh::min_particle_distance_mm))},
+             {"max", std::to_string(static_cast<int>(fuail::mesh::max_particle_distance_mm))}});
+    }
     if (command == "mesh") {
-        const std::optional<double> distance = parse_distance(options.distance);
-        if (!distance) {
-            return cli.fail(
-                "cli.error.distance",
-                {{"min", std::to_string(static_cast<int>(fuail::mesh::min_particle_distance_mm))},
-                 {"max", std::to_string(static_cast<int>(fuail::mesh::max_particle_distance_mm))}});
-        }
         return cli.mesh(target, *distance);
     }
-    // run, import and export-svg always have --out: checked with the other arguments above.
+    // run, import and the exports always have --out: checked with the other arguments above.
     const std::string out(options.out.value_or(""));
     if (command == "export-svg") {
         return cli.export_pattern(target, out, options.force);
+    }
+    if (command == "export-obj") {
+        const std::optional<fuail::io::ObjUnits> units = parse_units(options.units);
+        if (!units) {
+            return cli.fail("cli.error.units", {{"value", *options.units}});
+        }
+        fuail::io::ObjOptions obj;
+        obj.units = *units;
+        obj.welded = options.weld;
+        obj.thick = options.thick;
+        return cli.export_mesh(target, out, *distance, obj, options.force);
     }
     std::optional<std::string> in;
     if (options.in) {

@@ -1,6 +1,8 @@
 # Drives fuail-cli through a project's life (FR-APP-09, FR-APP-10, FR-APP-01): run a script into a
-# new project, add to it, describe it, and check that a failing script saves nothing.
-# Usage: cmake -DCLI=<fuail-cli> -DWORK=<scratch dir> -P cli_project_test.cmake
+# new project, add to it, describe it, and check that a failing script saves nothing; list and
+# check fabrics (FR-FAB-03, FR-FAB-06); export the mesh as OBJ (FR-EXP-01).
+# Usage: cmake -DCLI=<fuail-cli> -DWORK=<scratch dir> -DPRESETS=<fuail-core/fabrics>
+#        -P cli_project_test.cmake
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 
@@ -65,6 +67,49 @@ endif()
 cli(1 mesh "${WORK}/two.fuail" --distance 2)
 cli(2 info "${WORK}/two.fuail" --distance 5)
 
+# Sewing from the command line (FR-SEW-01, FR-SEW-03, FR-SEW-04): a skirt's 300 mm top edge
+# gathered onto a band's 150 mm lower edge. At 10 mm the seam gets match_counts(300, 150) = 23
+# segments, so 24 vertex pairs. Reversing the band's side twists the seam.
+file(WRITE "${WORK}/gather.json" [=[
+[{"command": "piece.create_rectangle",
+  "args": {"id": "a0000000-0000-4000-8000-000000000001", "name": "Skirt", "origin": [0, 0],
+           "width": 300, "height": 200,
+           "node_ids": ["a0000000-0000-4000-8000-000000000010", "a0000000-0000-4000-8000-000000000011",
+                        "a0000000-0000-4000-8000-000000000012", "a0000000-0000-4000-8000-000000000013"]}},
+ {"command": "piece.create_rectangle",
+  "args": {"id": "b0000000-0000-4000-8000-000000000001", "name": "Band", "origin": [400, 0],
+           "width": 150, "height": 60,
+           "node_ids": ["b0000000-0000-4000-8000-000000000010", "b0000000-0000-4000-8000-000000000011",
+                        "b0000000-0000-4000-8000-000000000012", "b0000000-0000-4000-8000-000000000013"]}},
+ {"command": "seam.create",
+  "args": {"id": "c0000000-0000-4000-8000-000000000001",
+           "a": [{"piece": "a0000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "a0000000-0000-4000-8000-000000000012", "fraction": 0},
+                  "to": {"edge": "a0000000-0000-4000-8000-000000000012", "fraction": 1}}],
+           "b": [{"piece": "b0000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "b0000000-0000-4000-8000-000000000010", "fraction": 0},
+                  "to": {"edge": "b0000000-0000-4000-8000-000000000010", "fraction": 1},
+                  "reversed": true}]}}]
+]=])
+cli(0 run "${WORK}/gather.json" --out "${WORK}/gather.fuail")
+cli(0 info "${WORK}/gather.fuail")
+if(NOT out MATCHES "seam c0000000-0000-4000-8000-000000000001: side A 300.0 mm, side B 150.0 mm, mismatch 150.0 mm\n"
+   OR out MATCHES "twisted")
+    message(FATAL_ERROR "unexpected seam info:\n${out}")
+endif()
+cli(0 mesh "${WORK}/gather.fuail")
+if(NOT out MATCHES "1 seams sewn with 24 vertex pairs; 0 darts closed with 0 vertex pairs")
+    message(FATAL_ERROR "unexpected sewn mesh output:\n${out}")
+endif()
+file(WRITE "${WORK}/twist.json" [=[
+[{"command": "seam.reverse", "args": {"seam": "c0000000-0000-4000-8000-000000000001"}}]
+]=])
+cli(0 run "${WORK}/twist.json" --in "${WORK}/gather.fuail" --out "${WORK}/twisted.fuail")
+cli(0 info "${WORK}/twisted.fuail")
+if(NOT out MATCHES "mismatch 150.0 mm, twisted")
+    message(FATAL_ERROR "a reversed seam must show as twisted:\n${out}")
+endif()
+
 # An existing project is never replaced by accident: `new` and `run --out` refuse it unless
 # --force is given, except when the output is the input being edited.
 cli(1 new "${WORK}/two.fuail")
@@ -118,3 +163,89 @@ cli(1 export-svg "${WORK}/imported.fuail" --out "${WORK}/exported.svg")
 cli(1 import "${WORK}/sleeve.json" --out "${WORK}/wrong.fuail")
 cli(1 import "${WORK}/front.svg" --out "${WORK}/scaled.fuail" --scale -1)
 cli(2 info "${WORK}/two.fuail" --scale 2)
+
+# OBJ export (FR-EXP-01): the gathered skirt and band, flat, welded and thick, in metres. The
+# layout runs from x = 0 (the skirt) to 550 mm (the band's right edge), so 550 mm of pattern is one
+# UV unit.
+cli(0 export-obj "${WORK}/gather.fuail" --out "${WORK}/flat.obj")
+if(NOT out MATCHES "Wrote .*flat.obj [(]2 pieces, [0-9]+ vertices, [0-9]+ faces[)]")
+    message(FATAL_ERROR "unexpected export-obj output:\n${out}")
+endif()
+string(REGEX MATCH "[(]2 pieces, ([0-9]+) vertices" unused "${out}")
+set(unwelded ${CMAKE_MATCH_1})
+cli(0 export-obj "${WORK}/gather.fuail" --out "${WORK}/welded.obj" --weld)
+string(REGEX MATCH "[(]2 pieces, ([0-9]+) vertices" unused "${out}")
+math(EXPR merged "${unwelded} - ${CMAKE_MATCH_1}")
+if(NOT merged EQUAL 24)
+    message(FATAL_ERROR "welding the 24 seam pairs merged ${merged} vertices")
+endif()
+cli(0 export-obj "${WORK}/gather.fuail" --out "${WORK}/thick.obj" --units m --weld --thick
+    --distance 20)
+file(READ "${WORK}/thick.obj" obj)
+if(NOT obj MATCHES "# units: m [(]1 unit = 1000 mm[)]\n" OR NOT obj MATCHES "# seams: welded\n"
+   OR NOT obj MATCHES "# shell: thick\n" OR NOT obj MATCHES "# uv_scale_mm: 550 "
+   OR NOT obj MATCHES "\no garment\ng Skirt\n" OR NOT obj MATCHES "\ng Band\n")
+    message(FATAL_ERROR "unexpected OBJ header or groups:\n${obj}")
+endif()
+cli(1 export-obj "${WORK}/gather.fuail" --out "${WORK}/flat.obj")
+cli(1 export-obj "${WORK}/gather.fuail" --out "${WORK}/inches.obj" --units in)
+if(NOT out MATCHES "mm, cm or m, not in")
+    message(FATAL_ERROR "a bad unit must be refused:\n${out}")
+endif()
+cli(1 export-obj "${WORK}/gather.fuail" --out "${WORK}/fine.obj" --distance 1)
+cli(2 export-svg "${WORK}/gather.fuail" --out "${WORK}/weld.svg" --weld)
+cli(2 mesh "${WORK}/gather.fuail" --units m)
+
+# Fabrics (FR-FAB-03, FR-FAB-06, FR-FAB-02): the presets are listed in the current language; a
+# fabric file or a library folder is checked; fabric commands run from a script.
+cli(0 fabrics)
+if(NOT out MATCHES "calico: Calico, 150 g/m[^,]*, 0\\.35 mm" OR NOT out MATCHES "cotton_jersey: ")
+    message(FATAL_ERROR "unexpected fabrics output:\n${out}")
+endif()
+cli(0 --lang ga fabrics)
+if(NOT out MATCHES "calico: Calac")
+    message(FATAL_ERROR "fabrics must be named in the chosen language:\n${out}")
+endif()
+file(MAKE_DIRECTORY "${WORK}/library")
+file(READ "${PRESETS}/denim.fufab" denim)
+file(WRITE "${WORK}/library/denim.fufab" "${denim}")
+cli(0 fabric-check "${WORK}/library/denim.fufab")
+if(NOT out MATCHES "Denim \\(12 oz twill\\)")
+    message(FATAL_ERROR "unexpected fabric-check output:\n${out}")
+endif()
+cli(0 fabric-check "${WORK}/library")
+string(REPLACE "\"damping\": 0.1" "\"damping\": 7" broken_denim "${denim}")
+file(WRITE "${WORK}/library/broken.fufab" "${broken_denim}")
+file(WRITE "${WORK}/library/readme.txt" "not a fabric")
+cli(1 fabric-check "${WORK}/library")
+if(NOT out MATCHES "broken.fufab: .*fabric.parameters.damping"
+   OR NOT out MATCHES "1 fabric files are valid, 1 have problems")
+    message(FATAL_ERROR "fabric-check must report the bad file and fail:\n${out}")
+endif()
+cli(1 fabric-check "${WORK}/library/broken.fufab")
+cli(1 fabric-check "${WORK}/absent")
+cli(0 fabric-check "${PRESETS}")
+if(NOT out MATCHES "6 fabric files are valid, 0 have problems")
+    message(FATAL_ERROR "the shipped presets must all be valid:\n${out}")
+endif()
+
+file(WRITE "${WORK}/fabrics.json" [=[
+[{"command": "fabric.add_preset",
+  "args": {"id": "5d0c6a1e-2b3f-4a5d-8e7f-9a0b1c2d3e4f", "preset": "denim"}},
+ {"command": "fabric.set",
+  "args": {"fabric": "5d0c6a1e-2b3f-4a5d-8e7f-9a0b1c2d3e4f", "parameter": "bending_warp_un_m", "value": 110}},
+ {"command": "fabric.rename",
+  "args": {"fabric": "5d0c6a1e-2b3f-4a5d-8e7f-9a0b1c2d3e4f", "name": "Raw denim"}},
+ {"command": "fabric.assign",
+  "args": {"pieces": ["0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b4a3f2e"], "fabric": "5d0c6a1e-2b3f-4a5d-8e7f-9a0b1c2d3e4f"}}]
+]=])
+cli(0 run "${WORK}/fabrics.json" --in "${WORK}/two.fuail" --out "${WORK}/dressed.fuail")
+file(ARCHIVE_EXTRACT INPUT "${WORK}/dressed.fuail" DESTINATION "${WORK}/dressed" PATTERNS project.json)
+file(READ "${WORK}/dressed/project.json" project)
+string(JSON fabric_name GET "${project}" fabrics 0 name)
+string(JSON bending GET "${project}" fabrics 0 parameters bending_warp_un_m)
+string(JSON assigned GET "${project}" assignments 0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b4a3f2e)
+if(NOT fabric_name STREQUAL "Raw denim" OR NOT bending EQUAL 110
+   OR NOT assigned STREQUAL "5d0c6a1e-2b3f-4a5d-8e7f-9a0b1c2d3e4f")
+    message(FATAL_ERROR "the fabric script did not reach the project:\n${project}")
+endif()

@@ -30,6 +30,14 @@ struct Cubic {
 // The Bézier parameter at an arc-length fraction in [0, 1].
 [[nodiscard]] double parameter_at_fraction(const Cubic& c, double fraction);
 
+// The point of a segment nearest to p: its Bézier parameter and its distance from p. A line is
+// solved exactly; a curve by a coarse scan and a golden-section search, to about 1e-11 in t.
+struct Nearest {
+    double t = 0.0;
+    double distance = 0.0;
+};
+[[nodiscard]] Nearest nearest_point(const Cubic& c, SegmentKind kind, Vec2 p);
+
 // Segment i of a closed loop runs from nodes[i] to nodes[(i + 1) % size]; of an open path,
 // from nodes[i] to nodes[i + 1].
 [[nodiscard]] Cubic loop_segment(std::span<const Node> nodes, std::size_t i);

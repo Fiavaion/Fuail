@@ -1,6 +1,6 @@
-# Project file (`project.json`), schema 1
+# Project file (`project.json`), schema 2
 
-The pattern part of a Fuáil project (PRD D13, §6.4; ADR 0002). In a saved project it sits
+A Fuáil project's pattern, seams and fabrics (PRD D13, §6.4; ADRs 0002 and 0003). In a saved project it sits
 inside the `.fuail` zip container beside the images it refers to. Read and written by
 `fuail::pattern::to_json` and `from_json` (`fuail-core/include/fuail/core/project_json.hpp`).
 
@@ -24,13 +24,19 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 
 | Key | Type | Notes |
 |---|---|---|
-| `schema` | integer | `1` |
+| `schema` | integer | `2` |
 | `units` | string | always `"mm"` |
 | `pieces` | array of piece | |
 | `backgrounds` | array of background | raster layers for tracing (FR-IMP-07) |
+| `seams` | array of seam | FR-SEW-01 to 03 |
+| `fabrics` | array of fabric | the project's own copies of its fabrics (FR-FAB-02) |
+| `assignments` | object | piece UUID → fabric UUID. A piece with no entry is cut from the default fabric, the calico preset |
 
-PRD §6.4 lists further top-level keys (seams, fabrics, avatar and others). The milestones that
-need them add them, with a schema bump and a migration in the reader.
+PRD §6.4 lists further top-level keys (avatar, motion and others). The milestones that need
+them add them, with a schema bump and a migration in the reader.
+
+**Schema 1** (M1) had only `schema`, `units`, `pieces` and `backgrounds`. Readers accept it as a
+project with no seams, fabrics or assignments; writers always write schema 2.
 
 ## Node
 
@@ -78,6 +84,46 @@ are arc-length fractions in [0, 1], not Bézier parameters.
 | `locked` | boolean | locked layers cannot be selected or moved |
 | `visible` | boolean | |
 
+## Seam
+
+Two sides sewn together (ADR 0003). Each side is a list of runs, sewn one after the other; the
+two sides are matched by arc length, so unequal lengths gather or ease (FR-SEW-03).
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | UUID | |
+| `a`, `b` | array of run | at least one run each |
+
+A **run** is a stretch of one track of one piece: its outline, a hole or an internal path.
+
+| Key | Type | Notes |
+|---|---|---|
+| `piece` | UUID | |
+| `from` | edge point | where the stretch starts; `fraction` in [0, 1) |
+| `to` | edge point | where it ends; `fraction` in (0, 1] |
+| `reversed` | boolean | sew the stretch from `to` back to `from` |
+
+An **edge point** is `{edge, fraction}`: the UUID of the node that starts a segment, and an
+arc-length fraction along that segment. Both ends of a run lie on the same track.
+
+- The run covers the track from `from` to `to` in the track's direction (outlines
+  anticlockwise, holes clockwise, internal paths from first node to last). On a closed track it
+  may pass node 0, and a `to` at the same place as `from` covers the whole loop. On an open path
+  `to` comes after `from`.
+- Dart legs inside a run are not sewn: the dart is closed first, and the run's length excludes
+  them. A run does not end on a dart leg and does not cover any part of the piece's
+  `fold_edge`.
+- Each run sews at least 0.01 mm. No two runs of one seam overlap (they may touch); runs of
+  different seams may.
+
+## Fabric
+
+The keys of a `.fufab` file except `schema` (see [fabric.md](fabric.md)), plus:
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | UUID | the UUID `assignments` refers to |
+
 ## Errors
 
 Every rejection names a string-table key from `fuail-core/i18n/*.json`. Placeholders are filled
@@ -95,6 +141,7 @@ by the reader, usually `{path}`, a location such as `pieces[0].outline[3].p`:
 | `project.error.bad_reference` | a UUID that names nothing, or the wrong kind of thing |
 | `project.error.winding` | an outline running clockwise, or a hole anticlockwise |
 | `project.error.degenerate` | too few nodes, or no area |
+| `project.error.seam` | a seam side with no runs, or a run sewing less than 0.01 mm |
 
 ## The `.fuail` container
 

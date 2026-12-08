@@ -45,7 +45,7 @@ SvgImport must_import(const std::string& text) {
     std::optional<SvgImport> result = import_svg(text, ids, error);
     REQUIRE_MESSAGE(result.has_value(), error.key);
     for (const Piece& p : result->pieces) {
-        REQUIRE_FALSE(validate(Project{{p}, {}}).has_value());
+        REQUIRE_FALSE(validate(Project{{p}, {}, {}, {}, {}}).has_value());
     }
     return *result;
 }
@@ -385,7 +385,8 @@ TEST_CASE("FR-IMP-01: names, unique ids and the Irish piece name") {
     CHECK(r->pieces[0].name == "Back");
     CHECK(r->pieces[1].name == "r2");
     CHECK(r->pieces[2].name == "Píosa 3");
-    CHECK_FALSE(validate(Project{r->pieces, {}}).has_value()); // ids unique across pieces
+    CHECK_FALSE(
+        validate(Project{r->pieces, {}, {}, {}, {}}).has_value()); // ids unique across pieces
 }
 
 TEST_CASE("FR-IMP-01: two-point scale confirmation") {
@@ -415,7 +416,7 @@ TEST_CASE("FR-IMP-01: two-point scale confirmation") {
     CHECK(after.min_x == doctest::Approx(before.min_x * *k)); // about the origin
     CHECK(signed_area(r.pieces[0].holes[0].nodes) == doctest::Approx(-400.0));
     CHECK(r.pieces[0].internals[0].nodes[1].position.y == doctest::Approx(-160.0));
-    CHECK_FALSE(validate(Project{r.pieces, {}}).has_value());
+    CHECK_FALSE(validate(Project{r.pieces, {}, {}, {}, {}}).has_value());
 }
 
 TEST_CASE("FR-EXP-05: export then import gives back every part of the pieces") {
@@ -425,7 +426,7 @@ TEST_CASE("FR-EXP-05: export then import gives back every part of the pieces") {
                "Q 150 350 0 300 Z M 100 100 a 20 20 0 1 0 40 0 a 20 20 0 1 0 -40 0 Z\"/>"
                "<line x1=\"150\" y1=\"50\" x2=\"150\" y2=\"250\"/>"
                "<circle id=\"pocket\" cx=\"500\" cy=\"100\" r=\"60\"/>"));
-    Project project{first.pieces, {}};
+    Project project{first.pieces, {}, {}, {}, {}};
     Piece& skirt = project.pieces[0];
     skirt.grainline = Grainline{{200, -60}, {200, -240}};
     skirt.notches.push_back({ids.next(), skirt.outline[1].id, 0.5, NotchKind::slit});
@@ -537,7 +538,7 @@ TEST_CASE("NFR-QUAL-05: 10,000 mutated SVG files never crash the importer") {
         Message error;
         const std::optional<SvgImport> r = import_svg(seeds[0], ids, error);
         REQUIRE(r.has_value());
-        seeds.push_back(export_svg(Project{r->pieces, {}}));
+        seeds.push_back(export_svg(Project{r->pieces, {}, {}, {}, {}}));
     }
     fuail::fuzz::Mutator mutator(20261207);
     int accepted = 0;
@@ -549,13 +550,13 @@ TEST_CASE("NFR-QUAL-05: 10,000 mutated SVG files never crash the importer") {
         if (read) {
             ++accepted;
             CHECK_FALSE(read->pieces.empty());
-            CHECK_FALSE(validate(Project{read->pieces, {}}).has_value());
+            CHECK_FALSE(validate(Project{read->pieces, {}, {}, {}, {}}).has_value());
             CHECK(std::isfinite(read->mm_per_user_unit));
             // And the export of whatever was accepted reads back with the same pieces.
             UuidSource again_ids(1);
             Message again_error;
-            const std::optional<SvgImport> again =
-                import_svg(export_svg(Project{read->pieces, {}}), again_ids, again_error);
+            const std::optional<SvgImport> again = import_svg(
+                export_svg(Project{read->pieces, {}, {}, {}, {}}), again_ids, again_error);
             CHECK_MESSAGE(again.has_value(), "case ", i, ": ", again_error.key);
             if (again) {
                 CHECK_MESSAGE(again->pieces.size() == read->pieces.size(), "case ", i, ": ",
