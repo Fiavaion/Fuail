@@ -1,0 +1,23 @@
+{
+  "name": "Satin",
+  "parameters": {
+    "air_drag": 0.02,
+    "bend_stiffening": 0.0,
+    "bending_warp_un_m": 2.0,
+    "bending_weft_un_m": 1.5,
+    "compression_ratio": 0.1,
+    "damping": 0.1,
+    "density_g_m2": 90.0,
+    "friction_body": 0.2,
+    "friction_cloth": 0.15,
+    "shear_n_m": 15.0,
+    "strain_limit_percent": 10.0,
+    "stretch_warp_n_m": 4000.0,
+    "stretch_weft_n_m": 3500.0,
+    "thickness_mm": 0.15
+  },
+  "provenance": {
+    "status": "provisional"
+  },
+  "schema": 1
+}

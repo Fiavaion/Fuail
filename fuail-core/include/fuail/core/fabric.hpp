@@ -6,10 +6,12 @@
 #include <fuail/core/message.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace fuail::fabric {
 
@@ -81,5 +83,43 @@ inline constexpr double max_bending_un_m = 1e5;
 // Reads a .fufab file. On any problem returns nullopt and sets `error` to a "fabric.error.*"
 // key; never throws. The result passes validate().
 [[nodiscard]] std::optional<Fabric> from_fufab(std::string_view text, Message& error);
+
+// A built-in fabric (FR-FAB-03), compiled in so it loads from a read-only install. `id` is a
+// stable key; the display name is the string "fabric.preset.<id>".
+struct Preset {
+    const char* id;
+    Fabric fabric;
+};
+
+// The presets in the order of PRD §4.5.1, every one provisional.
+[[nodiscard]] std::span<const Preset> presets();
+// The preset with this id; nullptr if there is none.
+[[nodiscard]] const Preset* find_preset(std::string_view id);
+
+// What a piece with no fabric assigned is cut from: the calico preset (ADR 0003).
+inline constexpr const char* default_preset_id = "calico";
+[[nodiscard]] const Fabric& default_fabric();
+
+// A .fufab file larger than this is refused unread; a real one is about 1 KiB.
+inline constexpr std::uintmax_t max_fufab_bytes = std::uintmax_t{1} << 20U; // 1 MiB
+
+// Reads one .fufab file. On a problem returns nullopt and sets `error`: a "fabric.library.error.*"
+// key with the file's {path} when it cannot be read or is too large, else the "fabric.error.*"
+// key from from_fufab(). Only reads, so it works on a read-only share (NFR-PLAT-05).
+[[nodiscard]] std::optional<Fabric> read_fufab(const std::filesystem::path& file, Message& error);
+
+// One .fufab file of a library folder: its fabric, or why it could not be used.
+struct LibraryEntry {
+    std::filesystem::path path;
+    std::optional<Fabric> fabric;
+    Message error; // set when fabric is absent
+};
+
+// The .fufab files directly inside `folder` (FR-FAB-06): not recursive, other files ignored,
+// sorted by file name. A file that cannot be used is listed with its error, never fatal. When the
+// folder itself cannot be listed returns nullopt and sets `error` to a "fabric.library.error.*"
+// key with its {path}. Only reads (NFR-PLAT-05).
+[[nodiscard]] std::optional<std::vector<LibraryEntry>>
+read_library(const std::filesystem::path& folder, Message& error);
 
 } // namespace fuail::fabric

@@ -16,6 +16,7 @@ set_tests_properties(FR-APP-09.cli_unknown_option_fails PROPERTIES WILL_FAIL TRU
 
 add_test(NAME FR-APP-10.cli_project_script
     COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:fuail-cli> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_project
+            -DPRESETS=${PROJECT_SOURCE_DIR}/fuail-core/fabrics
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_project_test.cmake)
 
 # fuail-app (FR-APP-02, FR-APP-03). Both open a window on the GPU; exit code 77 or "SKIP:" means

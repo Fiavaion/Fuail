@@ -1,5 +1,8 @@
+#include "../fabric/fabric_json.hpp"
+
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
+#include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/sewing.hpp>
 
@@ -29,6 +32,7 @@ using nlohmann::json;
 
 enum class Type : std::uint8_t {
     uuid,      // an existing object
+    uuids,     // existing objects, at least one
     new_uuid,  // a new object; filled in when absent
     new_uuids, // new objects, as many as `count` says; filled in when absent
     number,
@@ -38,6 +42,7 @@ enum class Type : std::uint8_t {
     points, // [[x, y], ...]
     boolean,
     choice, // one of `choices`
+    fabric, // a fabric object as in project.json, without its id; read by the command
 };
 
 using Count = std::size_t (*)(const json& args);
@@ -81,6 +86,7 @@ struct Call {
     [[nodiscard]] int integer(const char* f) const { return args.at(f).get<int>(); }
     [[nodiscard]] bool boolean(const char* f) const { return args.at(f).get<bool>(); }
     [[nodiscard]] std::string text(const char* f) const { return args.at(f).get<std::string>(); }
+    [[nodiscard]] const json& raw(const char* f) const { return args.at(f); }
     [[nodiscard]] static Vec2 to_point(const json& v) {
         return {v[0].get<double>(), v[1].get<double>()};
     }
@@ -1095,6 +1101,155 @@ std::optional<Message> delete_background(const Call& c) {
     return std::nullopt;
 }
 
+// --- fabrics (FR-FAB-02, FR-FAB-03; docs/formats/fabric.md) ---------------------------------
+
+std::vector<ProjectFabric>::iterator find_fabric(const Call& c) {
+    return find_by_id(c.project.fabrics, c.id("fabric"));
+}
+
+// A measured fabric changed by hand no longer holds the measured values, so it becomes
+// provisional again.
+void edited_by_hand(fabric::Fabric& f) {
+    f.provenance = fabric::Provenance::provisional;
+    f.measured_on.clear();
+    f.swatch.clear();
+}
+
+std::optional<Message> add_fabric(const Call& c) {
+    Message error;
+    std::optional<fabric::Fabric> f =
+        fabric::detail::from_json(c.raw("fabric"), "command", "fabric", {}, error);
+    if (!f) {
+        // The reader names the place as {path}; command messages call it {field}.
+        return c.fail(error.key.c_str(), error.args.empty() ? "fabric" : error.args[0].second);
+    }
+    c.project.fabrics.push_back({c.id("id"), std::move(*f)});
+    return std::nullopt;
+}
+
+std::optional<Message> add_preset_fabric(const Call& c) {
+    const fabric::Preset* preset = fabric::find_preset(c.text("preset"));
+    if (preset == nullptr) {
+        return c.fail("command.error.not_found", "preset");
+    }
+    fabric::Fabric f = preset->fabric;
+    if (c.has("name")) {
+        f.name = c.text("name");
+    }
+    c.project.fabrics.push_back({c.id("id"), std::move(f)});
+    return std::nullopt;
+}
+
+std::vector<const char*> fabric_parameter_names() {
+    std::vector<const char*> out;
+    for (const fabric::ParameterInfo& p : fabric::parameter_table()) {
+        out.push_back(p.key);
+    }
+    out.push_back(fabric::bias_key);
+    return out;
+}
+
+std::optional<Message> set_fabric_parameter(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    fabric::Parameters& p = it->fabric.parameters;
+    const std::string key = c.text("parameter");
+    const double value = c.number("value");
+    bool changed = false;
+    if (key == fabric::bias_key) {
+        changed = p.bending_bias_un_m != value;
+        p.bending_bias_un_m = value;
+    }
+    for (const fabric::ParameterInfo& info : fabric::parameter_table()) {
+        if (key == info.key) {
+            changed = p.*info.value != value;
+            p.*info.value = value;
+        }
+    }
+    if (changed) {
+        edited_by_hand(it->fabric);
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> clear_fabric_bias(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    if (it->fabric.parameters.bending_bias_un_m) {
+        it->fabric.parameters.bending_bias_un_m.reset();
+        edited_by_hand(it->fabric);
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> rename_fabric(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    it->fabric.name = c.text("name");
+    return std::nullopt;
+}
+
+// Pieces cut from the deleted fabric fall back to the default fabric.
+std::optional<Message> delete_fabric(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    const Uuid id = it->id;
+    c.project.fabrics.erase(it);
+    std::erase_if(c.project.assignments, [&id](const auto& entry) { return entry.second == id; });
+    return std::nullopt;
+}
+
+// The pieces named by the "pieces" argument, which must all exist.
+std::optional<std::vector<Uuid>> existing_pieces(const Call& c) {
+    std::vector<Uuid> pieces = c.ids("pieces");
+    if (!std::all_of(pieces.begin(), pieces.end(),
+                     [&c](const Uuid& id) { return find_piece(c.project, id) != nullptr; })) {
+        return std::nullopt;
+    }
+    return pieces;
+}
+
+std::optional<Message> assign_fabric(const Call& c) {
+    const std::optional<std::vector<Uuid>> pieces = existing_pieces(c);
+    if (!pieces) {
+        return c.fail("command.error.not_found", "pieces");
+    }
+    if (find_fabric(c) == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    for (const Uuid& piece : *pieces) {
+        c.project.assignments[piece] = c.id("fabric");
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> unassign_fabric(const Call& c) {
+    const std::optional<std::vector<Uuid>> pieces = existing_pieces(c);
+    if (!pieces) {
+        return c.fail("command.error.not_found", "pieces");
+    }
+    for (const Uuid& piece : *pieces) {
+        c.project.assignments.erase(piece);
+    }
+    return std::nullopt;
+}
+
+std::vector<const char*> preset_ids() {
+    std::vector<const char*> out;
+    for (const fabric::Preset& p : fabric::presets()) {
+        out.push_back(p.id);
+    }
+    return out;
+}
+
 // --- the registry ----------------------------------------------------------------------------
 
 std::size_t three(const json& /*args*/) {
@@ -1180,6 +1335,27 @@ const std::vector<Command>& registry() {
             {"edge.set_seam_allowance",
              {piece_arg(), {.name = "edge", .type = Type::uuid}, seam_allowance()},
              set_edge_seam_allowance},
+            // Fabrics (FR-FAB-02, FR-FAB-03).
+            {"fabric.add", {new_id(), {.name = "fabric", .type = Type::fabric}}, add_fabric},
+            {"fabric.add_preset",
+             {new_id(),
+              {.name = "preset", .type = Type::choice, .choices = preset_ids()},
+              {.name = "name", .type = Type::text, .required = false}},
+             add_preset_fabric},
+            {"fabric.assign",
+             {{.name = "pieces", .type = Type::uuids}, {.name = "fabric", .type = Type::uuid}},
+             assign_fabric},
+            {"fabric.clear_bias", {{.name = "fabric", .type = Type::uuid}}, clear_fabric_bias},
+            {"fabric.delete", {{.name = "fabric", .type = Type::uuid}}, delete_fabric},
+            {"fabric.rename",
+             {{.name = "fabric", .type = Type::uuid}, {.name = "name", .type = Type::text}},
+             rename_fabric},
+            {"fabric.set",
+             {{.name = "fabric", .type = Type::uuid},
+              {.name = "parameter", .type = Type::choice, .choices = fabric_parameter_names()},
+              {.name = "value", .type = Type::number}},
+             set_fabric_parameter},
+            {"fabric.unassign", {{.name = "pieces", .type = Type::uuids}}, unassign_fabric},
             {"fold.clear", {piece_arg()}, clear_fold},
             {"fold.set", {piece_arg(), {.name = "edge", .type = Type::uuid}}, set_fold},
             {"grainline.clear", {piece_arg()}, clear_grainline},
@@ -1353,6 +1529,13 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
         return is_uuid(v)
                    ? ""
                    : (v.is_string() ? "command.error.bad_value" : "command.error.wrong_type");
+    case Type::uuids:
+        if (!v.is_array()) {
+            return "command.error.wrong_type";
+        }
+        return !v.empty() && v.size() <= max_points && std::all_of(v.begin(), v.end(), is_uuid)
+                   ? ""
+                   : "command.error.bad_value";
     case Type::new_uuids: {
         if (!v.is_array()) {
             return "command.error.wrong_type";
@@ -1400,6 +1583,8 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
                            [&v](const char* c) { return v.get<std::string>() == c; })
                    ? ""
                    : "command.error.bad_value";
+    case Type::fabric:
+        return v.is_object() ? "" : "command.error.wrong_type";
     }
     return "command.error.wrong_type";
 }
@@ -1454,12 +1639,48 @@ json point_schema() {
     return {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}};
 }
 
+// A fabric as in project.json without its id (docs/formats/fabric.md).
+json fabric_schema() {
+    const auto number = [](double minimum, double maximum) {
+        return json{{"type", "number"}, {"minimum", minimum}, {"maximum", maximum}};
+    };
+    json parameters = json::object();
+    json required = json::array();
+    for (const fabric::ParameterInfo& p : fabric::parameter_table()) {
+        parameters[p.key] = number(p.minimum, p.maximum);
+        required.push_back(p.key);
+    }
+    parameters[fabric::bias_key] = number(fabric::min_bending_un_m, fabric::max_bending_un_m);
+    const json provenance{{"type", "object"},
+                          {"properties",
+                           {{"status", {{"type", "string"}, {"enum", {"provisional", "measured"}}}},
+                            {"date", {{"type", "string"}, {"format", "date"}}},
+                            {"swatch", {{"type", "string"}, {"minLength", 1}}}}},
+                          {"required", {"status"}},
+                          {"additionalProperties", false}};
+    return {{"type", "object"},
+            {"properties",
+             {{"name", {{"type", "string"}, {"minLength", 1}}},
+              {"provenance", provenance},
+              {"parameters",
+               {{"type", "object"},
+                {"properties", std::move(parameters)},
+                {"required", std::move(required)},
+                {"additionalProperties", false}}}}},
+            {"required", {"name", "provenance", "parameters"}},
+            {"additionalProperties", false}};
+}
+
 json arg_schema(const Arg& a) {
     json s;
     switch (a.type) {
     case Type::uuid:
     case Type::new_uuid:
         s = uuid_schema();
+        break;
+    case Type::uuids:
+        s = {
+            {"type", "array"}, {"items", uuid_schema()}, {"minItems", 1}, {"maxItems", max_points}};
         break;
     case Type::new_uuids:
         s = {{"type", "array"}, {"items", uuid_schema()}};
@@ -1491,6 +1712,9 @@ json arg_schema(const Arg& a) {
         break;
     case Type::choice:
         s = {{"type", "string"}, {"enum", a.choices}};
+        break;
+    case Type::fabric:
+        s = fabric_schema();
         break;
     }
     return s;
