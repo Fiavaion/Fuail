@@ -112,9 +112,13 @@ Seam edge_seam(UuidSource& ids, const Piece& a, std::size_t i, const Piece& b, s
     return Seam{ids.next(), {whole_edge(a, i)}, {whole_edge(b, k, true)}};
 }
 
-// A synthetic 20-piece garment: bodice fronts and backs with darts and curved armholes and
+// A synthetic 20-piece garment, sewn: bodice fronts and backs with darts and curved armholes and
 // necklines, sleeves with curved caps, collars, cuffs, six skirt panels, pockets, a waistband,
-// and a facing with a hole, internal lines, a region and drill points.
+// and a facing with a hole, internal lines, a region and drill points. Each half has its side
+// seam and its shoulder (across the back's shoulder dart), the sleeve cap eased into the front
+// and back armholes (1:N), the underarm, the cuff eased onto the sleeve hem and the collar onto
+// the two necklines; the skirt panels are sewn into a tube and gathered onto the waistband
+// (1:6). The four darts are closed. Pockets, collar fall edges, hems and the facing stay free.
 Project garment() {
     UuidSource ids(20);
     std::vector<Piece> pieces;
@@ -133,6 +137,7 @@ Project garment() {
         curve(front, 7, {70, 440}, {30, 420});   // neckline
         Piece p = make_piece(ids, "Bodice front", std::move(front));
         p.grainline = Grainline{{40, 50}, {40, 350}};
+        p.darts.push_back({ids.next(), p.outline[1].id, p.outline[2].id, p.outline[3].id});
         pieces.push_back(std::move(p));
 
         // Bodice back with a shoulder dart.
@@ -149,6 +154,7 @@ Project garment() {
         curve(back, 7, {50, 490}, {20, 480});   // back neck
         p = make_piece(ids, "Bodice back", std::move(back));
         p.grainline = Grainline{{60, 50}, {60, 400}};
+        p.darts.push_back({ids.next(), p.outline[4].id, p.outline[5].id, p.outline[6].id});
         pieces.push_back(std::move(p));
 
         auto sleeve = polygon(ids, {{40, 0}, {260, 0}, {300, 420}, {150, 560}, {0, 420}});
@@ -198,7 +204,39 @@ Project garment() {
     facing.points.push_back({ids.next(), {220, 120}, PointKind::drill});
     facing.points.push_back({ids.next(), {60, 50}, PointKind::mark});
     pieces.push_back(std::move(facing));
-    return project_of(std::move(pieces));
+
+    Project project = project_of(std::move(pieces));
+    const auto& all = project.pieces;
+    std::vector<Seam>& seams = project.seams;
+    for (std::size_t half = 0; half < 2; ++half) {
+        const Piece& front = all[6 * half];
+        const Piece& back = all[6 * half + 1];
+        const Piece& sleeve = all[6 * half + 2];
+        const Piece& collar = all[6 * half + 3];
+        const Piece& cuff = all[6 * half + 4];
+        seams.push_back(edge_seam(ids, front, 4, back, 1)); // side seam
+        seams.push_back(
+            Seam{ids.next(), // shoulder, across the back's dart
+                 {whole_edge(front, 6)},
+                 {SeamRun{back.id, {back.outline[3].id, 0.0}, {back.outline[6].id, 1.0}, true}}});
+        seams.push_back(Seam{
+            ids.next(), // sleeve cap into the armholes
+            {SeamRun{sleeve.id, {sleeve.outline[2].id, 0.0}, {sleeve.outline[3].id, 1.0}, false}},
+            {whole_edge(front, 5, true), whole_edge(back, 2, true)}});
+        seams.push_back(edge_seam(ids, sleeve, 1, sleeve, 4)); // underarm
+        seams.push_back(edge_seam(ids, cuff, 0, sleeve, 0));
+        seams.push_back(Seam{ids.next(), // collar onto the front and back necklines
+                             {whole_edge(collar, 0)},
+                             {whole_edge(back, 7, true), whole_edge(front, 7, true)}});
+    }
+    Seam waist{ids.next(), {whole_edge(all[18], 0)}, {}};
+    for (std::size_t i = 0; i < 6; ++i) {
+        const Piece& panel = all[12 + i];
+        seams.push_back(edge_seam(ids, panel, 1, all[12 + (i + 1) % 6], 3));
+        waist.b.push_back(whole_edge(panel, 2, true));
+    }
+    seams.push_back(std::move(waist));
+    return project;
 }
 
 ProjectMesh sewn_or_fail(const Project& project, double h) {
@@ -757,9 +795,10 @@ TEST_CASE("FR-SIM-01 (M1 A4): hard cases mesh validly; their angle share is repo
     }
 }
 
-TEST_CASE("NFR-PERF-04: a 20-piece garment meshes at 10 mm in under one second") {
+TEST_CASE("NFR-PERF-04: a sewn 20-piece garment meshes at 10 mm in under one second") {
     const Project project = garment();
     REQUIRE(project.pieces.size() == 20);
+    REQUIRE(project.seams.size() == 19);
     const auto start = std::chrono::steady_clock::now();
     const auto meshes = mesh_or_fail(project, 10.0);
     const double seconds =
@@ -768,7 +807,8 @@ TEST_CASE("NFR-PERF-04: a 20-piece garment meshes at 10 mm in under one second")
     for (const auto& m : meshes) {
         vertices += m.positions.size();
     }
-    std::printf("NFR-PERF-04: 20 pieces, %zu vertices at 10 mm in %.3f s\n", vertices, seconds);
+    std::printf("NFR-PERF-04: 20 pieces, 19 seams, 4 darts, %zu vertices at 10 mm in %.3f s\n",
+                vertices, seconds);
 #ifdef NDEBUG
     CHECK(seconds < 1.0);
 #endif
@@ -1161,17 +1201,11 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("FR-PAT-04, FR-SIM-01 (P5): each dart's legs get the same vertices, paired") {
-    Project project = garment();
-    UuidSource ids(80);
-    // The bodice fronts' waist darts and the backs' shoulder darts.
-    for (const auto& [piece, leg] : {std::pair{0, 1}, {1, 4}, {6, 1}, {7, 4}}) {
-        auto& o = project.pieces[piece].outline;
-        project.pieces[piece].darts.push_back(
-            {ids.next(), o[leg].id, o[leg + 1].id, o[leg + 2].id});
-    }
+TEST_CASE("FR-PAT-04, FR-SIM-01 (P5): the sewn garment pairs its seams, and each dart's legs") {
+    const Project project = garment();
     REQUIRE_FALSE(validate(project).has_value());
     const ProjectMesh mesh = sewn_or_fail(project, 10.0);
+    check_sewn(project, mesh, 10.0);
     std::size_t darts = 0;
     for (std::size_t i = 0; i < project.pieces.size(); ++i) {
         const Piece& piece = project.pieces[i];
