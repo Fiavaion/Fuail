@@ -114,3 +114,17 @@ Entry format:
 **Fix:** Sample the boundary between feature nodes only (corners turning 30° or more, dart, fold, forced-edge and seam-allowance-change nodes).
 **Prevention:** Run each geometric gate on the real corpus as well as on synthetic input, at both ends of the parameter range, from the slice's first test.
 **Location:** `fuail-core/src/mesh/mesher.cpp` · **Impact:** medium
+
+#### LESSON-BUILD-007: A new field in a shared aggregate breaks macOS far from the change
+**Problem:** Adding `seams`, `fabrics` and `assignments` to `pattern::Project` passed every local check but failed macOS CI and Linux lint in the importers and tests.
+**Root cause:** Brace initialisers such as `Project{pieces, {}}` elsewhere in the tree now omit fields, which Apple and Linux clang reject with `-Werror,-Wmissing-field-initializers`. The local warning scan covered only the files edited.
+**Fix:** Listed every field in those initialisers.
+**Prevention:** When a public struct in `fuail-core/include/` gains a field, run the extra-warning scan over every first-party translation unit (`git ls-files 'fuail-*/*.cpp' 'tests/*.cpp'`), not only the changed files.
+**Location:** `fuail-core/src/io/`, `tests/unit/` · **Impact:** low
+
+#### LESSON-BUILD-008: Local clang-tidy on Windows never checks our headers
+**Problem:** Lint passed locally on 31 translation units, then failed in CI on 22 of them with `cppcoreguidelines-pro-type-member-init` in `fabric.hpp` (`Preset::id` had no default).
+**Root cause:** `.clang-tidy` has `HeaderFilterRegex: '.*/fuail-[a-z]+/.*'`. Windows paths use backslashes, so no first-party header matches and headers are never diagnosed locally. Matching both separators locally surfaces `bugprone-exception-escape` errors that come from the MSVC standard library and that CI on Linux does not report, so the filter stays as it is.
+**Fix:** Gave `Preset::id` a default member initialiser.
+**Prevention:** Local Windows lint covers `.cpp` files only. Give every member of a new or changed struct in `fuail-*/include/` a default initialiser, and treat the CI lint job as the header check.
+**Location:** `.clang-tidy`, `fuail-core/include/` · **Impact:** low

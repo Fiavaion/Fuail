@@ -16,6 +16,7 @@ set_tests_properties(FR-APP-09.cli_unknown_option_fails PROPERTIES WILL_FAIL TRU
 
 add_test(NAME FR-APP-10.cli_project_script
     COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:fuail-cli> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_project
+            -DPRESETS=${PROJECT_SOURCE_DIR}/fuail-core/fabrics
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_project_test.cmake)
 
 # fuail-app (FR-APP-02, FR-APP-03). Both open a window on the GPU; exit code 77 or "SKIP:" means
@@ -36,7 +37,21 @@ add_test(NAME NFR-UX-04.app_screenshot_irish_200
     COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:fuail-app>
             -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/app_screenshot_ga_200.png -DLANG=ga -DSCALE=2.0
             -P ${CMAKE_CURRENT_SOURCE_DIR}/app_screenshot_test.cmake)
-set_tests_properties(FR-APP-02.app_screenshot NFR-UX-04.app_screenshot_irish_200 PROPERTIES
+# The Fabric panel with a project's fabrics and a library folder, in Irish at 200% (P7).
+add_test(NAME FR-FAB-01.app_screenshot_fabrics_irish_200
+    COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:fuail-app> -DCLI=$<TARGET_FILE:fuail-cli>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/app_fabrics
+            -DPRESETS=${PROJECT_SOURCE_DIR}/fuail-core/fabrics
+            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/app_screenshot_fabrics_ga_200.png -DLANG=ga
+            -DSCALE=2.0 -P ${CMAKE_CURRENT_SOURCE_DIR}/app_screenshot_test.cmake)
+add_test(NAME FR-SEW-04.app_screenshot_seams_irish_200
+    COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:fuail-app> -DCLI=$<TARGET_FILE:fuail-cli>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/app_seams -DSCENE=seams
+            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/app_screenshot_seams_ga_200.png -DLANG=ga
+            -DSCALE=2.0 -P ${CMAKE_CURRENT_SOURCE_DIR}/app_screenshot_test.cmake)
+set_tests_properties(FR-APP-02.app_screenshot NFR-UX-04.app_screenshot_irish_200
+                     FR-FAB-01.app_screenshot_fabrics_irish_200
+                     FR-SEW-04.app_screenshot_seams_irish_200 PROPERTIES
     SKIP_REGULAR_EXPRESSION "SKIP:"
     TIMEOUT 60
     LABELS "gui;gpu")

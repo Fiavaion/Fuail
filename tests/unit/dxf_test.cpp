@@ -102,7 +102,7 @@ DxfImport must_import(const std::string& text) {
     Message error;
     std::optional<DxfImport> result = import_dxf(text, ids, error);
     REQUIRE_MESSAGE(result.has_value(), error.key);
-    CHECK_FALSE(validate(Project{result->pieces, {}}).has_value());
+    CHECK_FALSE(validate(Project{result->pieces, {}, {}, {}, {}}).has_value());
     return std::move(*result);
 }
 
@@ -441,7 +441,7 @@ TEST_CASE("NFR-QUAL-05: 10,000 mutated DXF files never crash the importer") {
         if (read) {
             ++accepted;
             CHECK_FALSE(read->pieces.empty());
-            CHECK_FALSE(validate(Project{read->pieces, {}}).has_value());
+            CHECK_FALSE(validate(Project{read->pieces, {}, {}, {}, {}}).has_value());
         } else {
             CHECK_FALSE(error.key.empty());
         }

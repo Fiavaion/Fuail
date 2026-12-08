@@ -1,6 +1,7 @@
 // Edit commands, the registry and undo (ADR 0002, FR-PAT-02, FR-PAT-11, FR-APP-10; M1 criteria
 // A2 and A3).
 #include <fuail/core/commands.hpp>
+#include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/project_json.hpp>
 
@@ -13,9 +14,11 @@
 #include <iterator>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace fuail;
@@ -210,6 +213,26 @@ TEST_CASE("FR-PAT-02: inserting a node keeps the curve and the notches in place"
     }
     CHECK(merged.notches[0].fraction < merged.notches[1].fraction);
     CHECK(merged.notches[1].fraction < merged.notches[2].fraction);
+}
+
+TEST_CASE("FR-PAT-02: deleting a corner keeps the outer handles of segments that were never one") {
+    Document doc = rectangle_document(); // (0,0) (100,0) (100,200) (0,200)
+    const std::string piece = id_of(last_piece(doc));
+    const std::string corner = node_id(last_piece(doc), 1);
+    // A curve leaving the corner with its first handle almost on the corner: a naive inverse
+    // split would throw the merged handle metres away.
+    ok(doc, "segment.set_kind", {{"piece", piece}, {"node", corner}, {"kind", "cubic"}});
+    ok(doc, "segment.set_handles",
+       {{"piece", piece},
+        {"node", corner},
+        {"handle_out", pt(100, 1)},
+        {"handle_in", pt(100, 199)}});
+    ok(doc, "node.delete", {{"piece", piece}, {"node", corner}});
+    const Piece& merged = last_piece(doc);
+    REQUIRE(merged.outline.size() == 3);
+    CHECK(merged.outline[0].segment == SegmentKind::cubic);
+    CHECK(distance(merged.outline[0].handle_out, Vec2{100.0 / 3.0, 0}) < 1e-9);
+    CHECK(distance(merged.outline[0].handle_in, Vec2{100, 199}) < 1e-9);
 }
 
 TEST_CASE("FR-PAT-02: numeric edge length, node moves and seam allowance") {
@@ -457,6 +480,43 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
             points.push_back(pt(r * std::cos(a), r * std::sin(a)));
         }
         return {name, {{"name", "P"}, {"points", points}}};
+    }
+    if (name.starts_with("fabric.")) {
+        // Fabric commands need a fabric, and assignments need one assigned.
+        if (name == "fabric.add_preset" || project.fabrics.empty()) {
+            const auto ps = fabric::presets();
+            return {"fabric.add_preset", {{"preset", ps[index(ps.size())].id}}};
+        }
+        const std::string fab = pick(project.fabrics);
+        const std::string piece = pick(project.pieces);
+        if (name == "fabric.add") {
+            json f = json::parse(fabric::to_fufab(project.fabrics[0].fabric));
+            f.erase("schema");
+            return {name, {{"fabric", f}}};
+        }
+        if (name == "fabric.set") {
+            const auto table = fabric::parameter_table();
+            const fabric::ParameterInfo& info = table[index(table.size())];
+            return {name,
+                    {{"fabric", fab},
+                     {"parameter", info.key},
+                     {"value", uniform(info.minimum, info.maximum)}}};
+        }
+        if (name == "fabric.clear_bias" && index(2) == 0) {
+            return {"fabric.set",
+                    {{"fabric", fab}, {"parameter", fabric::bias_key}, {"value", 20}}};
+        }
+        if (name == "fabric.rename") {
+            return {name, {{"fabric", fab}, {"name", "Fabraic áéíóú"}}};
+        }
+        if (name == "fabric.assign" || project.assignments.empty()) {
+            return {"fabric.assign", {{"pieces", json::array({piece})}, {"fabric", fab}}};
+        }
+        if (name == "fabric.unassign") {
+            return {name,
+                    {{"pieces", json::array({project.assignments.begin()->first.to_string()})}}};
+        }
+        return {name, {{"fabric", fab}}}; // fabric.delete, fabric.clear_bias
     }
     const auto near_origin = [&](double r) { return pt(uniform(-r, r), uniform(-r, r)); };
     if (name.starts_with("background.")) {
@@ -743,4 +803,141 @@ TEST_CASE("ADR 0003: deleting a piece drops its seams and fabric assignment; und
     CHECK(sewn.undo());
     CHECK(sewn.undo());
     CHECK(to_json(sewn.project()) == before);
+}
+
+namespace {
+
+std::string fabric_id(const Document& doc, std::size_t i) {
+    return doc.project().fabrics.at(i).id.to_string();
+}
+
+} // namespace
+
+TEST_CASE("FR-FAB-02, FR-FAB-03: add a preset, assign it, unassign it; each undoes") {
+    Document doc = rectangle_document();
+    const std::string piece = id_of(last_piece(doc));
+    ok(doc, "fabric.add_preset", {{"preset", "denim"}});
+    REQUIRE(doc.project().fabrics.size() == 1);
+    CHECK(doc.project().fabrics[0].fabric == fabric::find_preset("denim")->fabric);
+    ok(doc, "fabric.add_preset", {{"preset", "satin"}, {"name", "Sról"}});
+    CHECK(doc.project().fabrics[1].fabric.name == "Sról");
+    CHECK(key_of(doc, "fabric.add_preset", R"({"preset": "tweed"})") == "command.error.bad_value");
+
+    const std::string denim = fabric_id(doc, 0);
+    ok(doc, "fabric.assign", {{"pieces", json::array({piece})}, {"fabric", denim}});
+    CHECK(doc.project().assignments.at(last_piece(doc).id).to_string() == denim);
+    CHECK(key_of(doc, "fabric.assign",
+                 json{{"pieces", json::array({denim})}, {"fabric", denim}}.dump()) ==
+          "command.error.not_found");
+    CHECK(key_of(doc, "fabric.assign",
+                 json{{"pieces", json::array({piece})}, {"fabric", piece}}.dump()) ==
+          "command.error.not_found");
+    CHECK(key_of(doc, "fabric.assign", json{{"pieces", json::array()}, {"fabric", denim}}.dump()) ==
+          "command.error.bad_value");
+    ok(doc, "fabric.unassign", {{"pieces", json::array({piece})}});
+    CHECK(doc.project().assignments.empty());
+
+    CHECK(doc.undo());
+    CHECK(doc.project().assignments.size() == 1);
+    CHECK(doc.undo());
+    CHECK(doc.project().assignments.empty());
+    CHECK(doc.undo());
+    CHECK(doc.project().fabrics.size() == 1);
+    CHECK(doc.undo());
+    CHECK(doc.project().fabrics.empty());
+}
+
+TEST_CASE("FR-FAB-02: add a fabric from its JSON; bad fabrics are refused") {
+    Document doc = rectangle_document();
+    json f = json::parse(fabric::to_fufab(fabric::default_fabric()));
+    f.erase("schema");
+    f["name"] = "Lab calico";
+    f["provenance"] = {{"status", "measured"}, {"date", "2026-12-08"}, {"swatch", "Shelf 3"}};
+    ok(doc, "fabric.add", {{"fabric", f}});
+    REQUIRE(doc.project().fabrics.size() == 1);
+    CHECK(doc.project().fabrics[0].fabric.provenance == fabric::Provenance::measured);
+
+    json missing = f;
+    missing["parameters"].erase("damping");
+    const std::optional<Message> m = doc.run("fabric.add", json{{"fabric", missing}}.dump());
+    REQUIRE(m.has_value());
+    CHECK(m->key == "command.error.missing");
+    CHECK(m->args == std::vector<std::pair<std::string, std::string>>{
+                         {"command", "fabric.add"}, {"field", "fabric.parameters.damping"}});
+    json out_of_range = f;
+    out_of_range["parameters"]["damping"] = 5;
+    CHECK(key_of(doc, "fabric.add", json{{"fabric", out_of_range}}.dump()) ==
+          "project.error.bad_value");
+    CHECK(key_of(doc, "fabric.add", R"({"fabric": 3})") == "command.error.wrong_type");
+    CHECK(doc.project().fabrics.size() == 1);
+}
+
+TEST_CASE("FR-FAB-02: set, clear the bias and rename; a measured fabric edited by hand is "
+          "provisional again") {
+    Document doc = rectangle_document();
+    json f = json::parse(fabric::to_fufab(fabric::default_fabric()));
+    f.erase("schema");
+    f["provenance"] = {{"status", "measured"}, {"date", "2026-12-08"}, {"swatch", "Shelf 3"}};
+    f["parameters"]["bending_bias_un_m"] = 14;
+    ok(doc, "fabric.add", {{"fabric", f}});
+    const std::string id = fabric_id(doc, 0);
+    const auto current = [&doc]() -> const fabric::Fabric& {
+        return doc.project().fabrics[0].fabric;
+    };
+
+    // The same value again is no change, so the fabric stays measured.
+    ok(doc, "fabric.set", {{"fabric", id}, {"parameter", "density_g_m2"}, {"value", 150}});
+    CHECK(current().provenance == fabric::Provenance::measured);
+    ok(doc, "fabric.rename", {{"fabric", id}, {"name", "Calico, lab stock"}});
+    CHECK(current().name == "Calico, lab stock");
+    CHECK(current().provenance == fabric::Provenance::measured);
+
+    ok(doc, "fabric.set", {{"fabric", id}, {"parameter", "density_g_m2"}, {"value", 160}});
+    CHECK(current().parameters.density_g_m2 == 160);
+    CHECK(current().provenance == fabric::Provenance::provisional);
+    CHECK(current().measured_on.empty());
+    CHECK(current().swatch.empty());
+    CHECK(doc.undo());
+    CHECK(current().provenance == fabric::Provenance::measured);
+    CHECK(current().swatch == "Shelf 3");
+
+    ok(doc, "fabric.clear_bias", {{"fabric", id}});
+    CHECK_FALSE(current().parameters.bending_bias_un_m.has_value());
+    CHECK(current().provenance == fabric::Provenance::provisional);
+    ok(doc, "fabric.set", {{"fabric", id}, {"parameter", "bending_bias_un_m"}, {"value", 9.5}});
+    CHECK(current().parameters.bending_bias_un_m == 9.5);
+
+    // Ranges are those of docs/formats/fabric.md; a refused edit changes nothing.
+    const std::string before = to_json(doc.project());
+    CHECK(key_of(doc, "fabric.set",
+                 json{{"fabric", id}, {"parameter", "damping"}, {"value", 1.5}}.dump()) ==
+          "project.error.bad_value");
+    CHECK(key_of(doc, "fabric.set",
+                 json{{"fabric", id}, {"parameter", "colour"}, {"value", 1}}.dump()) ==
+          "command.error.bad_value");
+    CHECK(key_of(doc, "fabric.rename", json{{"fabric", id}, {"name", ""}}.dump()) ==
+          "project.error.bad_value");
+    CHECK(key_of(doc, "fabric.set",
+                 json{{"fabric", id_of(last_piece(doc))}, {"parameter", "damping"}, {"value", 0.2}}
+                     .dump()) == "command.error.not_found");
+    CHECK(to_json(doc.project()) == before);
+}
+
+TEST_CASE("FR-FAB-02: deleting a fabric returns its pieces to the default fabric") {
+    Document doc = rectangle_document();
+    ok(doc, "piece.create_rectangle",
+       {{"name", "Back"}, {"origin", pt(150, 0)}, {"width", 100}, {"height", 200}});
+    const std::string front = id_of(doc.project().pieces[0]);
+    const std::string back = id_of(doc.project().pieces[1]);
+    ok(doc, "fabric.add_preset", {{"preset", "denim"}});
+    ok(doc, "fabric.add_preset", {{"preset", "satin"}});
+    ok(doc, "fabric.assign", {{"pieces", json::array({front})}, {"fabric", fabric_id(doc, 0)}});
+    ok(doc, "fabric.assign", {{"pieces", json::array({back})}, {"fabric", fabric_id(doc, 1)}});
+    const std::string before = to_json(doc.project());
+    ok(doc, "fabric.delete", {{"fabric", fabric_id(doc, 0)}});
+    REQUIRE(doc.project().fabrics.size() == 1);
+    REQUIRE(doc.project().assignments.size() == 1);
+    CHECK(doc.project().assignments.begin()->first.to_string() == back);
+    CHECK(doc.undo());
+    CHECK(to_json(doc.project()) == before);
 }

@@ -69,3 +69,53 @@ Every rejection names a string-table key; `{path}` is a location such as
 | `fabric.error.bad_value` | a value outside its range, an empty name, or a bad provenance |
 
 Fabrics inside `project.json` report the same problems with the `project.error.*` keys.
+
+## Presets
+
+The built-in fabrics (FR-FAB-03) are the files in `fuail-core/fabrics/`, compiled into the
+program so they load from a read-only install: `fuail::fabric::presets()`. Each has a stable id,
+which is also its file name; its display name is the string `fabric.preset.<id>`. They are, in
+PRD §4.5.1 order: `calico`, `poplin`, `denim`, `wool_suiting`, `satin`, `cotton_jersey`. Weight,
+thickness and bending come from PRD §4.5.1, the rest from the class defaults in
+`docs/milestones/m2-prep.md`; all are `provisional`. A piece with no fabric assigned is cut from
+`calico` (`fuail::fabric::default_fabric()`, ADR 0003). Ids use underscores because string-table
+keys allow no hyphens.
+
+## Library folders
+
+A library folder (FR-FAB-06) is any folder of `.fufab` files, for example a shared folder on a
+lab's network. `fuail::fabric::read_library` lists the files directly inside it (not in
+subfolders) whose name ends in `.fufab` in any letter case, sorted by the UTF-8 bytes of the file
+name. A file that cannot be used is listed with its problem and never stops the others loading.
+Files larger than 1 MiB are refused unread. Nothing is ever written, so a read-only share works
+(NFR-PLAT-05). `fuail-cli fabric-check <file | folder>` reports the same problems.
+
+| Key | Meaning |
+|---|---|
+| `fabric.library.error.missing` | the folder does not exist |
+| `fabric.library.error.not_folder` | the path is not a folder |
+| `fabric.library.error.unreadable` | the folder cannot be listed |
+| `fabric.library.error.read` | a file cannot be read |
+| `fabric.library.error.too_large` | a file is larger than 1 MiB |
+
+## Commands
+
+A project's fabrics are edited with these commands (FR-FAB-02, FR-APP-10); `fuail-cli commands`
+lists their schemas. Each is one undo step. A command that would leave a value out of range, or a
+fabric without a name, is refused and changes nothing.
+
+| Command | Arguments | Effect |
+|---|---|---|
+| `fabric.add` | `id` (new), `fabric` | adds a copy of a fabric given as its JSON object (this file's keys without `schema`), for example one read from a library |
+| `fabric.add_preset` | `id` (new), `preset`, optional `name` | adds a copy of a preset; `name` replaces the English name, so a shell can pass the name in the user's language |
+| `fabric.set` | `fabric`, `parameter`, `value` | sets one parameter, named by its key in the table above (including `bending_bias_un_m`) |
+| `fabric.clear_bias` | `fabric` | removes the explicit bias bending stiffness, so the bias is interpolated again |
+| `fabric.rename` | `fabric`, `name` | renames the fabric |
+| `fabric.delete` | `fabric` | removes the fabric and its assignments; those pieces are cut from the default fabric again |
+| `fabric.assign` | `pieces`, `fabric` | cuts the pieces from the fabric |
+| `fabric.unassign` | `pieces` | returns the pieces to the default fabric |
+
+**Editing a measured fabric by hand makes it provisional again.** When `fabric.set` changes a
+value, or `fabric.clear_bias` removes one, of a fabric tagged `measured`, its provenance becomes
+`provisional` and its date and swatch are cleared, because the values are no longer the ones
+measured. Setting a parameter to the value it already has, and renaming, keep the tag.

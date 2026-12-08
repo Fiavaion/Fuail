@@ -32,11 +32,19 @@ M1 (pattern workspace; PR #12):
 - [ ] DXF in code pages other than ANSI_1252 (non-UTF-8 text is read as Windows-1252)
 - [ ] Optional: fit cubics to dense DXF polylines on import
 M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
-- [ ] Slice 2, sewing core: seam commands, re-anchoring, measurement, twisted seams, mesh spans
-- [ ] Slice 3, fabric core: six presets, library folder, fabric commands, CLI
-- [ ] Slice 4, app: sewing tool and fabric editor
-- [ ] Slice 5, OBJ export
+- [x] Slice 2, sewing core: seam commands, re-anchoring, measurement, twisted seams, mesh spans
+- [x] Slice 3, fabric core: six presets, library folder, fabric commands, CLI
+- [ ] NFR-QUAL-05 hostile-DXF timing test (2 s per file) failed once under heavy machine load
+      (`ctest -j 8` while another build ran) and passed alone in 3.5 s total; watch for a repeat
+- [ ] Mesher: a vertex where another internal line crosses a sewn internal line is not paired
+      (documented limit in `mesh.hpp`)
+- [x] Slice 4, app: sewing tool and fabric editor
+- [ ] Sew tool: select a seam by clicking its line on the canvas (now only from Properties)
+- [ ] Seam labels can still sit over a piece name or seam lines in crowded layouts
+- [ ] Irish strings added in M2 prep (fabric panel, sew tool, CLI) need a fluent reviewer
+- [x] Slice 5, OBJ export (opened in Blender 5.1: 100 mm square in m measures 0.1 m, UVs match)
 - [ ] Slice 6, review and gate on Windows and macOS
+- [ ] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
 
 M2 (from the spikes):
 - [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
