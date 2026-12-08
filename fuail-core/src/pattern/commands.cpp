@@ -38,6 +38,7 @@ enum class Type : std::uint8_t {
     points, // [[x, y], ...]
     boolean,
     choice, // one of `choices`
+    runs,   // a seam side: [{piece, from: {edge, fraction}, to: {edge, fraction}, reversed}, ...]
 };
 
 using Count = std::size_t (*)(const json& args);
@@ -55,6 +56,7 @@ struct Arg {
 };
 
 constexpr std::size_t max_points = 100'000;
+constexpr std::size_t max_runs = 1'000; // per seam side
 
 // The arguments of one call, already checked against the command's specification, so reads
 // cannot fail.
@@ -89,6 +91,19 @@ struct Call {
         std::vector<Vec2> out;
         for (const json& v : args.at(f)) {
             out.push_back(to_point(v));
+        }
+        return out;
+    }
+    [[nodiscard]] static EdgePoint to_edge_point(const json& v) {
+        return {Uuid::parse(v.at("edge").get<std::string>()).value_or(Uuid{}),
+                v.at("fraction").get<double>()};
+    }
+    [[nodiscard]] std::vector<SeamRun> runs(const char* f) const {
+        std::vector<SeamRun> out;
+        for (const json& v : args.at(f)) {
+            out.push_back({Uuid::parse(v.at("piece").get<std::string>()).value_or(Uuid{}),
+                           to_edge_point(v.at("from")), to_edge_point(v.at("to")),
+                           v.contains("reversed") && v.at("reversed").get<bool>()});
         }
         return out;
     }
@@ -446,7 +461,7 @@ void split_segment(Piece& piece, const NodeRef& ref, double f, const Uuid& added
 }
 
 // Removes the node at `ref`, merging the segments either side into one from the previous node to
-// the next (two lines give a line; otherwise a cubic keeping the outer handles). On an outline,
+// the next (two lines give a line; otherwise one cubic, see below). On an outline,
 // notches on either segment move onto the merged one at the same arc-length position.
 void remove_node(Piece& piece, const NodeRef& ref) {
     std::vector<Node>& nodes = *ref.nodes;
@@ -474,9 +489,21 @@ void remove_node(Piece& piece, const NodeRef& ref) {
         if (p.segment == SegmentKind::line && x.segment == SegmentKind::line) {
             set_line(p);
         } else {
+            // Undoes a de Casteljau split at t: the halves' inner handles and the node are
+            // in.p2, x, out.p1 at ratio t along the line, and each outer handle is the original
+            // one pulled in by t (or 1 - t). Two halves of one curve so merge back exactly, which
+            // keeps seams and notches on them in place (ADR 0003); other joins get the nearest t.
+            const Vec2 across = out.p1 - in.p2;
+            const double span = dot(across, across);
+            const double t = span > 0.0 ? dot(x.position - in.p2, across) / span : 0.5;
             p.segment = SegmentKind::cubic;
-            p.handle_out = in.p1;
-            p.handle_in = out.p2;
+            if (t > 0.0 && t < 1.0) {
+                p.handle_out = in.p0 + (1.0 / t) * (in.p1 - in.p0);
+                p.handle_in = out.p3 + (1.0 / (1.0 - t)) * (out.p2 - out.p3);
+            } else {
+                p.handle_out = in.p1;
+                p.handle_in = out.p2;
+            }
         }
     } else if (prev) {
         set_line(nodes[*prev]); // the last node of an open path: its predecessor becomes last
@@ -1026,21 +1053,11 @@ void sync_symmetry(const Project& before, Project& next) {
     }
 }
 
-// Drops what an edit left pointing at nothing: assignments of deleted pieces, and seam runs on
-// deleted pieces or on segments that no longer exist; a seam left with an empty side goes too.
-void prune_references(Project& next) {
+// Drops assignments of deleted pieces, and keeps seams on their stretch (ADR 0003).
+void prune_references(const Project& before, Project& next) {
     std::erase_if(next.assignments,
                   [&next](const auto& entry) { return find_piece(next, entry.first) == nullptr; });
-    const auto gone = [&next](const SeamRun& run) {
-        const Piece* piece = find_piece(next, run.piece);
-        return piece == nullptr || !find_segment(*piece, run.from.edge) ||
-               !find_segment(*piece, run.to.edge);
-    };
-    for (Seam& seam : next.seams) {
-        std::erase_if(seam.a, gone);
-        std::erase_if(seam.b, gone);
-    }
-    std::erase_if(next.seams, [](const Seam& s) { return s.a.empty() || s.b.empty(); });
+    reanchor_seams(before, next);
 }
 
 // --- background layers -----------------------------------------------------------------------
@@ -1093,6 +1110,64 @@ std::optional<Message> delete_background(const Call& c) {
     }
     c.project.backgrounds.erase(it);
     return std::nullopt;
+}
+
+// --- seams (FR-SEW-01 to 04, ADR 0003) --------------------------------------------------------
+// The commands check the shape of their runs; whether the runs lie on the pattern is validate()'s
+// to judge, so a seam that does not fit is refused like any other invalid result.
+
+std::optional<Message> create_seam(const Call& c) {
+    c.project.seams.push_back(Seam{c.id("id"), c.runs("a"), c.runs("b")});
+    return std::nullopt;
+}
+
+// Replaces both sides of a seam: how a seam is edited.
+std::optional<Message> set_seam_runs(const Call& c) {
+    const auto it = find_by_id(c.project.seams, c.id("seam"));
+    if (it == c.project.seams.end()) {
+        return c.fail("command.error.not_found", "seam");
+    }
+    it->a = c.runs("a");
+    it->b = c.runs("b");
+    return std::nullopt;
+}
+
+// Sews side b the other way round (FR-SEW-04): its runs in reverse order, each reversed.
+std::optional<Message> reverse_seam(const Call& c) {
+    const auto it = find_by_id(c.project.seams, c.id("seam"));
+    if (it == c.project.seams.end()) {
+        return c.fail("command.error.not_found", "seam");
+    }
+    std::reverse(it->b.begin(), it->b.end());
+    for (SeamRun& run : it->b) {
+        run.reversed = !run.reversed;
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> delete_seam(const Call& c) {
+    const auto it = find_by_id(c.project.seams, c.id("seam"));
+    if (it == c.project.seams.end()) {
+        return c.fail("command.error.not_found", "seam");
+    }
+    c.project.seams.erase(it);
+    return std::nullopt;
+}
+
+Arg runs_arg(const char* name) {
+    return {.name = name, .type = Type::runs, .min_items = 1};
+}
+
+std::vector<Command> seam_commands() {
+    const Arg seam{.name = "seam", .type = Type::uuid};
+    return {
+        {"seam.create",
+         {{.name = "id", .type = Type::new_uuid, .required = false}, runs_arg("a"), runs_arg("b")},
+         create_seam},
+        {"seam.delete", {seam}, delete_seam},
+        {"seam.reverse", {seam}, reverse_seam},
+        {"seam.set_runs", {seam, runs_arg("a"), runs_arg("b")}, set_seam_runs},
+    };
 }
 
 // --- the registry ----------------------------------------------------------------------------
@@ -1302,6 +1377,9 @@ const std::vector<Command>& registry() {
               {.name = "kind", .type = Type::choice, .choices = names(segment_kinds)}},
              set_segment_kind},
         };
+        for (Command& c : seam_commands()) {
+            list.push_back(std::move(c));
+        }
         std::sort(list.begin(), list.end(), [](const Command& a, const Command& b) {
             return std::string_view(a.name) < std::string_view(b.name);
         });
@@ -1336,6 +1414,30 @@ bool is_uuid(const json& v) {
     }
     const std::optional<Uuid> id = Uuid::parse(v.get<std::string>());
     return id && !id->is_nil();
+}
+
+// An edge point: {edge, fraction}, the fraction in [0, 1) for a run's start (`from`) and in
+// (0, 1] for its end.
+bool is_edge_point(const json& v, bool from) {
+    if (!v.is_object() || v.size() != 2 || !v.contains("edge") || !v.contains("fraction") ||
+        !is_uuid(v["edge"]) || !v["fraction"].is_number()) {
+        return false;
+    }
+    const double f = v["fraction"].get<double>();
+    return from ? (f >= 0.0 && f < 1.0) : (f > 0.0 && f <= 1.0);
+}
+
+bool is_run(const json& v) {
+    if (!v.is_object() || !v.contains("piece") || !v.contains("from") || !v.contains("to")) {
+        return false;
+    }
+    for (const auto& [key, value] : v.items()) {
+        if (key != "piece" && key != "from" && key != "to" &&
+            !(key == "reversed" && value.is_boolean())) {
+            return false;
+        }
+    }
+    return is_uuid(v["piece"]) && is_edge_point(v["from"], true) && is_edge_point(v["to"], false);
 }
 
 bool in_range(const Arg& a, double v) {
@@ -1392,6 +1494,15 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
         return "";
     case Type::boolean:
         return v.is_boolean() ? "" : "command.error.wrong_type";
+    case Type::runs:
+        if (!v.is_array()) {
+            return "command.error.wrong_type";
+        }
+        if (v.size() < a.min_items || v.size() > max_runs ||
+            !std::all_of(v.begin(), v.end(), is_run)) {
+            return "command.error.bad_value";
+        }
+        return "";
     case Type::choice:
         if (!v.is_string()) {
             return "command.error.wrong_type";
@@ -1454,6 +1565,32 @@ json point_schema() {
     return {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}};
 }
 
+json edge_point_schema(bool from) {
+    json fraction{{"type", "number"}};
+    if (from) {
+        fraction["minimum"] = 0.0;
+        fraction["exclusiveMaximum"] = 1.0;
+    } else {
+        fraction["exclusiveMinimum"] = 0.0;
+        fraction["maximum"] = 1.0;
+    }
+    return {{"type", "object"},
+            {"properties", {{"edge", uuid_schema()}, {"fraction", std::move(fraction)}}},
+            {"required", {"edge", "fraction"}},
+            {"additionalProperties", false}};
+}
+
+json run_schema() {
+    return {{"type", "object"},
+            {"properties",
+             {{"piece", uuid_schema()},
+              {"from", edge_point_schema(true)},
+              {"to", edge_point_schema(false)},
+              {"reversed", {{"type", "boolean"}}}}},
+            {"required", {"piece", "from", "to"}},
+            {"additionalProperties", false}};
+}
+
 json arg_schema(const Arg& a) {
     json s;
     switch (a.type) {
@@ -1488,6 +1625,12 @@ json arg_schema(const Arg& a) {
         break;
     case Type::boolean:
         s = {{"type", "boolean"}};
+        break;
+    case Type::runs:
+        s = {{"type", "array"},
+             {"items", run_schema()},
+             {"minItems", a.min_items},
+             {"maxItems", max_runs}};
         break;
     case Type::choice:
         s = {{"type", "string"}, {"enum", a.choices}};
@@ -1612,7 +1755,7 @@ std::optional<Message> Document::run(std::string_view name, std::string_view arg
         return failed;
     }
     sync_symmetry(project_, next);
-    prune_references(next);
+    prune_references(project_, next);
     if (std::optional<Message> invalid = validate(next)) {
         return invalid;
     }

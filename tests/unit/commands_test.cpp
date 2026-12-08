@@ -200,7 +200,8 @@ TEST_CASE("FR-PAT-02: inserting a node keeps the curve and the notches in place"
     ok(doc, "node.delete", {{"piece", piece}, {"node", after.outline[2].id.to_string()}});
     const Piece& merged = last_piece(doc);
     REQUIRE(merged.outline.size() == 4);
-    CHECK(distance(merged.outline[1].handle_out, before.outline[1].handle_out) > 0.0);
+    CHECK(distance(merged.outline[1].handle_out, before.outline[1].handle_out) < 1e-9);
+    CHECK(distance(merged.outline[1].handle_in, before.outline[1].handle_in) < 1e-9);
     CHECK(merged.outline[1].segment == SegmentKind::cubic);
     for (const Notch& n : merged.notches) {
         CHECK(n.edge == merged.outline[1].id);
@@ -388,6 +389,50 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
     if (project.pieces.empty() && !name.starts_with("piece.create") &&
         !name.starts_with("background.")) {
         name = "piece.create_rectangle";
+    }
+    if (name.starts_with("seam.")) {
+        // Whole outline segments that may be sewn: not dart legs, not the fold.
+        std::vector<json> runs;
+        for (const Piece& p : project.pieces) {
+            for (const Node& n : p.outline) {
+                const bool leg = std::any_of(p.darts.begin(), p.darts.end(), [&](const Dart& d) {
+                    return d.leg_a == n.id || d.apex == n.id;
+                });
+                if (!leg && !(p.fold_edge && *p.fold_edge == n.id)) {
+                    runs.push_back({{"piece", p.id.to_string()},
+                                    {"from", {{"edge", n.id.to_string()}, {"fraction", 0.0}}},
+                                    {"to", {{"edge", n.id.to_string()}, {"fraction", 1.0}}},
+                                    {"reversed", index(2) == 0}});
+                }
+            }
+        }
+        if (runs.size() < 2) {
+            name = "piece.create_rectangle";
+        } else if (name == "seam.create" || project.seams.empty()) {
+            const std::size_t i = index(runs.size());
+            const std::size_t k = (i + 1 + index(runs.size() - 1)) % runs.size();
+            return {"seam.create", {{"a", json::array({runs[i]})}, {"b", json::array({runs[k]})}}};
+        } else {
+            const Seam& seam = project.seams[index(project.seams.size())];
+            const std::string id = seam.id.to_string();
+            if (name == "seam.set_runs") {
+                // The same stretches, sides swapped.
+                const auto side = [](const std::vector<SeamRun>& list) {
+                    json out = json::array();
+                    for (const SeamRun& r : list) {
+                        out.push_back(
+                            {{"piece", r.piece.to_string()},
+                             {"from",
+                              {{"edge", r.from.edge.to_string()}, {"fraction", r.from.fraction}}},
+                             {"to", {{"edge", r.to.edge.to_string()}, {"fraction", r.to.fraction}}},
+                             {"reversed", r.reversed}});
+                    }
+                    return out;
+                };
+                return {name, {{"seam", id}, {"a", side(seam.b)}, {"b", side(seam.a)}}};
+            }
+            return {name, {{"seam", id}}};
+        }
     }
     if (name == "piece.create_rectangle") {
         return {name,
