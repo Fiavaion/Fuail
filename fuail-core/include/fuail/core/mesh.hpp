@@ -67,6 +67,16 @@ struct SewnPairs {
     std::vector<VertexPair> pairs;
 };
 
+// A mesh vertex placed in 3D, mm: where the garment is, as opposed to where the vertex lies in the
+// pattern.
+struct Vec3 {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+
+    friend bool operator==(const Vec3&, const Vec3&) = default;
+};
+
 struct ProjectMesh {
     std::vector<PieceMesh> pieces; // in project order
     std::vector<SewnPairs> seams;  // in project order
