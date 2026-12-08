@@ -238,6 +238,27 @@ TEST_CASE("FR-FAB-06: paths convert to and from UTF-8 text") {
     CHECK(fuail::to_path(irish).filename().u8string() == u8"Síoda.fufab");
 }
 
+TEST_CASE("FR-FAB-06: command-line arguments arrive as UTF-8, non-ASCII paths included") {
+#ifdef _WIN32
+    // Split as Windows splits a command line; the program's own name is left out.
+    const std::vector<std::string> args =
+        fuail::utf8_arguments(L"fuail-app.exe --open \"C:\\Se\u00E1n\\S\u00EDoda 1.fuail\" "
+                              L"--fabric-library \u00C9ire");
+    REQUIRE(args.size() == 4);
+    CHECK(args[0] == "--open");
+    CHECK(args[1] == "C:\\Se\xC3\xA1n\\S\xC3\xADoda 1.fuail");
+    CHECK(args[3] == "\xC3\x89ire"); // Éire
+    CHECK(fuail::to_path(args[1]).filename().u8string() == u8"Síoda 1.fuail");
+#else
+    // Elsewhere argv is already UTF-8 and passes through unchanged.
+    const std::array<const char*, 3> argv{"fuail-app", "--open", "Se\xC3\xA1n/S\xC3\xADoda.fuail"};
+    const std::vector<std::string> args = fuail::utf8_arguments(3, argv.data());
+    REQUIRE(args.size() == 2);
+    CHECK(args[0] == "--open");
+    CHECK(args[1] == "Se\xC3\xA1n/S\xC3\xADoda.fuail");
+#endif
+}
+
 TEST_CASE("FR-FAB-06: a library folder lists its fabric files and reports bad ones") {
     const TempFolder folder("fuail-fabric-library-test");
     const std::filesystem::path& dir = folder.path();

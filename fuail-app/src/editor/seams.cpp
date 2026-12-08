@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -22,6 +23,16 @@ namespace {
 constexpr double mismatch_shown_mm = 0.05;
 // Two picked places closer than this (in segment-plus-fraction units) are the same place.
 constexpr double same_place = 1e-9;
+// Where a seam's label may go when the middle between its sides is taken, tried in this order:
+// for each ring, each side, then these fractions along the side (nearest the middle first), the
+// label just clear of the line plus the ring's distance (in font sizes), on one side of the line
+// and then the other. The farther rings get a leader line back to the seam.
+constexpr std::array<double, 5> label_fractions{0.5, 0.35, 0.65, 0.2, 0.8};
+constexpr std::array<double, 3> label_rings{0.0, 1.5, 4.0};
+// Half the distance along a side used to find the line's direction at a label's place.
+constexpr double label_step = 0.02;
+// The gap between a label and the line it sits beside, in font sizes.
+constexpr double label_clearance = 0.125;
 
 // One stretch of a segment, in sewing order: the curve, the arc-length fractions it runs from
 // and to (from > to when sewn backwards), and its length in mm.
@@ -75,6 +86,28 @@ std::optional<Vec2> point_at_length(const std::vector<Stretch>& list, double tar
         target -= s.length;
     }
     return std::nullopt;
+}
+
+// The distance from `p` to the line segment a-b.
+double segment_distance(Vec2 p, Vec2 a, Vec2 b) {
+    const Vec2 d = b - a;
+    const double length2 = d.x * d.x + d.y * d.y;
+    const double t = length2 > 0.0
+                         ? std::clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / length2, 0.0, 1.0)
+                         : 0.0;
+    const Vec2 q = a + t * d;
+    return std::hypot(p.x - q.x, p.y - q.y);
+}
+
+// The area of `box` that the boxes in `taken` cover (overlaps counted once per box).
+double covered(const ScreenBox& box, std::span<const ScreenBox> taken) {
+    double area = 0.0;
+    for (const ScreenBox& other : taken) {
+        const double w = std::min(box.max.x, other.max.x) - std::max(box.min.x, other.min.x);
+        const double h = std::min(box.max.y, other.max.y) - std::max(box.min.y, other.min.y);
+        area += std::max(w, 0.0) * std::max(h, 0.0);
+    }
+    return area;
 }
 
 json edge_point(const pattern::EdgePoint& p) {
@@ -225,9 +258,78 @@ bool shows_mismatch(double mismatch_mm) {
     return std::abs(mismatch_mm) >= mismatch_shown_mm;
 }
 
+std::optional<LabelPlace> place_seam_label(const pattern::Project& project,
+                                           const pattern::Seam& seam, const View& view, Vec2 half,
+                                           double font_px, std::span<const ScreenBox> taken,
+                                           bool always) {
+    const std::optional<Vec2> a = side_point(project, seam.a, 0.5);
+    const std::optional<Vec2> b = side_point(project, seam.b, 0.5);
+    if (!a || !b) {
+        return std::nullopt;
+    }
+    const auto box_at = [&half](Vec2 c) { return ScreenBox{c - half, c + half}; };
+    std::vector<LabelPlace> places{{box_at(view.to_screen(0.5 * (*a + *b))), {}, false}};
+    for (const double ring : label_rings) {
+        for (const std::vector<SeamRun>* side : {&seam.a, &seam.b}) {
+            for (const double f : label_fractions) {
+                const std::optional<Vec2> p = side_point(project, *side, f);
+                const std::optional<Vec2> p0 = side_point(project, *side, f - label_step);
+                const std::optional<Vec2> p1 = side_point(project, *side, f + label_step);
+                if (!p || !p0 || !p1) {
+                    continue;
+                }
+                const Vec2 at = view.to_screen(*p);
+                const Vec2 d = view.to_screen(*p1) - view.to_screen(*p0);
+                const double length = std::hypot(d.x, d.y);
+                if (length <= 0.0) {
+                    continue;
+                }
+                const Vec2 n{-d.y / length, d.x / length};
+                // Far enough along the normal that the box just clears the line, plus the ring.
+                const double clear = std::abs(n.x) * half.x + std::abs(n.y) * half.y +
+                                     (label_clearance + ring) * font_px;
+                for (const double sign : {1.0, -1.0}) {
+                    places.push_back({box_at(at + (sign * clear) * n), at, ring > 0.0});
+                }
+            }
+        }
+    }
+    const Vec2 lo = view.canvas_min();
+    const Vec2 hi = lo + view.canvas_size();
+    const auto inside = [&lo, &hi](const ScreenBox& box) {
+        return box.min.x >= lo.x && box.max.x <= hi.x && box.min.y >= lo.y && box.max.y <= hi.y;
+    };
+    for (const LabelPlace& place : places) {
+        if (inside(place.box) && covered(place.box, taken) <= 0.0) {
+            return place;
+        }
+    }
+    if (!always) {
+        return std::nullopt;
+    }
+    const LabelPlace* best = nullptr;
+    double least = 0.0;
+    for (const LabelPlace& place : places) {
+        const double area = covered(place.box, taken);
+        if (inside(place.box) && (best == nullptr || area < least)) {
+            best = &place;
+            least = area;
+        }
+    }
+    return best != nullptr ? *best : places.front();
+}
+
 // --- the Sew tool ----------------------------------------------------------------------------
 
 void Editor::sew_click(Vec2 press, Vec2 release, bool dragged) {
+    // With no seam being made, a click on a seam selects it.
+    if (sew_.empty() && !dragged) {
+        if (const std::optional<Uuid> seam = seam_at(press, true)) {
+            selection_ = {.kind = SelectionKind::seam, .piece = {}, .item = *seam};
+            status_.reset();
+            return;
+        }
+    }
     const std::optional<EdgeHit> start = edge_at(press, false);
     if (!start) {
         status_ = Message{"app.error.no_edge", {}};
@@ -342,6 +444,41 @@ const pattern::Seam* Editor::selected_seam() const {
         return s.id == selection_.item;
     });
     return it == seams.end() ? nullptr : &*it;
+}
+
+std::optional<Uuid> Editor::seam_at(Vec2 at, bool stretches) const {
+    const pattern::Project& project = doc_.project();
+    std::optional<Uuid> best;
+    double best_distance = hit_radius_mm();
+    const auto consider = [&](const pattern::Seam& seam, Vec2 a, Vec2 b) {
+        if (const double d = segment_distance(at, a, b); d <= best_distance) {
+            best_distance = d;
+            best = seam.id;
+        }
+    };
+    for (const pattern::Seam& seam : project.seams) {
+        for (const double t : seam_ticks) {
+            const std::optional<Vec2> a = side_point(project, seam.a, t);
+            const std::optional<Vec2> b = side_point(project, seam.b, t);
+            if (a && b) {
+                consider(seam, *a, *b);
+            }
+        }
+        if (!stretches) {
+            continue;
+        }
+        for (const std::vector<SeamRun>* side : {&seam.a, &seam.b}) {
+            for (const SeamRun& run : *side) {
+                const Piece* piece = pattern::find_piece(project, run.piece);
+                const std::vector<Vec2> line =
+                    piece != nullptr ? run_points(*piece, run, seam_samples) : std::vector<Vec2>{};
+                for (std::size_t i = 1; i < line.size(); ++i) {
+                    consider(seam, line[i - 1], line[i]);
+                }
+            }
+        }
+    }
+    return best;
 }
 
 bool Editor::reverse_seam() {

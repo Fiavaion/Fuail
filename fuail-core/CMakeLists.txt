@@ -72,4 +72,9 @@ target_include_directories(fuail-core
     PRIVATE src/i18n src/fabric)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
     FastFloat::fast_float CDT::CDT)
+if(WIN32)
+    # The UTF-16 command line (paths.cpp, utf8_arguments) needs CommandLineToArgvW.
+    target_compile_definitions(fuail-core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(fuail-core PRIVATE shell32)
+endif()
 fuail_first_party_options(fuail-core)

@@ -2,6 +2,8 @@
 
 #include "widgets.hpp"
 
+#include <fuail/core/product.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -454,13 +456,16 @@ void Shell::path_dialog(const char* id, const char* title_key, const char* actio
         return;
     }
     ImGui::TextUnformatted(std::string(tr_.get("app.file.path")).c_str());
-    ImGui::SetNextItemWidth(-FLT_MIN);
     if (focus_path_) {
         ImGui::SetKeyboardFocusHere();
         focus_path_ = false;
     }
-    const bool entered = ImGui::InputText("###path", path_.data(), path_.size(),
-                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    const FileDialog dialog{.kind = saving ? Browse::save_file : Browse::open_file,
+                            .title = std::string(tr_.get(title_key)),
+                            .type_name = std::string(tr_.get("app.file.file_type")),
+                            .extension = std::string(product::identifier)};
+    const bool entered = path_input("###path", path_, std::string(tr_.get("app.file.browse")),
+                                    dialog, ImGuiInputTextFlags_EnterReturnsTrue);
     if (!dialog_error_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, problem_colour);
         ImGui::TextWrapped("%s",

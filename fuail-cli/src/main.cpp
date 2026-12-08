@@ -41,8 +41,6 @@
 
 #ifdef _WIN32
 #include <windows.h>
-// After windows.h, which it needs.
-#include <shellapi.h>
 #endif
 
 namespace {
@@ -815,33 +813,6 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     return cli.run_script(target, in, out, options.force);
 }
 
-// The arguments after the program name, as UTF-8. Windows passes argv in the ANSI code page, so
-// there they come from the UTF-16 command line instead; elsewhere argv is already UTF-8.
-std::vector<std::string> utf8_arguments(int argc, const char* const* argv) {
-    std::vector<std::string> out;
-#ifdef _WIN32
-    (void)argc;
-    (void)argv;
-    int count = 0;
-    LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &count);
-    for (int i = 1; wide != nullptr && i < count; ++i) {
-        const int bytes =
-            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, nullptr, 0, nullptr, nullptr);
-        std::string arg(bytes > 0 ? static_cast<std::size_t>(bytes - 1) : 0, '\0');
-        if (bytes > 1) {
-            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, arg.data(), bytes, nullptr, nullptr);
-        }
-        out.push_back(std::move(arg));
-    }
-    LocalFree(static_cast<HLOCAL>(wide));
-#else
-    for (int i = 1; i < argc; ++i) {
-        out.emplace_back(argv[i]);
-    }
-#endif
-    return out;
-}
-
 } // namespace
 
 // NOLINTNEXTLINE(misc-const-correctness): the standard fixes main's signature.
@@ -856,7 +827,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         try {
-            return run(tr, utf8_arguments(argc, argv));
+            return run(tr, fuail::utf8_arguments(argc, argv));
         } catch (const std::bad_alloc&) {
             std::cerr << tr.get("cli.error.memory") << '\n';
         } catch (const std::exception&) {

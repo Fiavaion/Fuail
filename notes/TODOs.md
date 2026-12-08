@@ -39,14 +39,19 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
 - [ ] Mesher: a vertex where another internal line crosses a sewn internal line is not paired
       (documented limit in `mesh.hpp`)
 - [x] Slice 4, app: sewing tool and fabric editor
-- [ ] App command line: read arguments as UTF-16 on Windows (CommandLineToArgvW, as fuail-cli
-      does), so --open, --fabric-library and --screenshot accept non-ASCII paths
-- [ ] Sew tool: select a seam by clicking its line on the canvas (now only from Properties)
-- [ ] Seam labels can still sit over a piece name or seam lines in crowded layouts
+- [x] App command line: read arguments as UTF-16 on Windows (CommandLineToArgvW, as fuail-cli
+      does), so --open, --fabric-library and --screenshot accept non-ASCII paths (2026-12-08:
+      one core helper, `utf8_arguments`, used by both binaries)
+- [x] Sew tool: select a seam by clicking its line on the canvas (now only from Properties)
+      (2026-12-08: Sew tool, stretches and ties; select tool, ties)
+- [x] Seam labels can still sit over a piece name or seam lines in crowded layouts (2026-12-08:
+      labels keep clear of piece names, tags and each other, with a leader line when moved far)
 - [ ] Irish strings added in M2 prep (fabric panel, sew tool, CLI) need a fluent reviewer
 - [x] Slice 5, OBJ export (opened in Blender 5.1: 100 mm square in m measures 0.1 m, UVs match)
 - [x] Slice 6, review and gate on Windows and macOS (one review pass: 2 high, 3 medium, 1 low, all fixed)
-- [ ] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
+- [x] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
+      (2026-12-08: Browse buttons beside the path fields; own Windows and macOS dialogs, no
+      dependency)
 
 M2 (from the spikes):
 - [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
@@ -60,6 +65,10 @@ M2 (from the spikes):
       origin moves the 2.5 mm cantilever from -1.8% to -7.8% (Spike A2)
 - [ ] Stretch defaults per fabric class from the hang test (5000 N/m is provisional)
 - [ ] Delete `tools/spike_a/` when `ISolver` lands (TECHNICAL_DEBT TD-001)
+- [ ] Seam tags ("1A", "1B") sit at fixed side starts and overlap each other in crowded layouts
+      (seen on the 20-piece garment at 100% and 200%)
+- [ ] The selected piece's edge-length labels are drawn after the seam labels and do not keep
+      clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
 - [ ] Measurement-to-parameter solve (the height parameter is not in mm)
