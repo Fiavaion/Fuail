@@ -69,3 +69,32 @@ Every rejection names a string-table key; `{path}` is a location such as
 | `fabric.error.bad_value` | a value outside its range, an empty name, or a bad provenance |
 
 Fabrics inside `project.json` report the same problems with the `project.error.*` keys.
+
+## Presets
+
+The built-in fabrics (FR-FAB-03) are the files in `fuail-core/fabrics/`, compiled into the
+program so they load from a read-only install: `fuail::fabric::presets()`. Each has a stable id,
+which is also its file name; its display name is the string `fabric.preset.<id>`. They are, in
+PRD §4.5.1 order: `calico`, `poplin`, `denim`, `wool_suiting`, `satin`, `cotton_jersey`. Weight,
+thickness and bending come from PRD §4.5.1, the rest from the class defaults in
+`docs/milestones/m2-prep.md`; all are `provisional`. A piece with no fabric assigned is cut from
+`calico` (`fuail::fabric::default_fabric()`, ADR 0003). Ids use underscores because string-table
+keys allow no hyphens.
+
+## Library folders
+
+A library folder (FR-FAB-06) is any folder of `.fufab` files, for example a shared folder on a
+lab's network. `fuail::fabric::read_library` lists the files directly inside it (not in
+subfolders) whose name ends in `.fufab` in any letter case, sorted by the UTF-8 bytes of the file
+name. A file that cannot be used is listed with its problem and never stops the others loading.
+Files larger than 1 MiB are refused unread. Nothing is ever written, so a read-only share works
+(NFR-PLAT-05).
+
+| Key | Meaning |
+|---|---|
+| `fabric.library.error.missing` | the folder does not exist |
+| `fabric.library.error.not_folder` | the path is not a folder |
+| `fabric.library.error.unreadable` | the folder cannot be listed |
+| `fabric.library.error.read` | a file cannot be read |
+| `fabric.library.error.too_large` | a file is larger than 1 MiB |
+

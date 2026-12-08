@@ -20,6 +20,22 @@ foreach(lang IN ITEMS en ga)
     list(APPEND table_sources ${table_cpp})
 endforeach()
 
+# The fabric presets, compiled in for the same reason (FR-FAB-03).
+set(preset_sources "")
+foreach(preset IN ITEMS calico poplin denim wool_suiting satin cotton_jersey)
+    set(preset_file ${CMAKE_CURRENT_SOURCE_DIR}/fabrics/${preset}.fufab)
+    set(preset_cpp ${generated_dir}/preset_${preset}.cpp)
+    add_custom_command(
+        OUTPUT ${preset_cpp}
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${preset_file} -DOUTPUT=${preset_cpp}
+                -DHEADER=embedded_fabrics.hpp -DNAMESPACE=fuail::fabric::detail
+                -DFUNCTION=preset_${preset} -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        DEPENDS ${preset_file} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        COMMENT "Embedding fabric preset ${preset}.fufab"
+        VERBATIM)
+    list(APPEND preset_sources ${preset_cpp})
+endforeach()
+
 # miniz, built from its unmodified amalgamated source. Memory only: no stdio, and no clock, so
 # zip entries carry a zero timestamp and saving the same project gives the same bytes.
 add_library(miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
@@ -29,6 +45,8 @@ target_compile_definitions(miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME)
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/fabric/fabric.cpp
+    src/fabric/library.cpp
+    src/fabric/presets.cpp
     src/i18n/i18n.cpp
     src/io/container.cpp
     src/io/dxf_import.cpp
@@ -43,12 +61,13 @@ add_library(fuail-core STATIC
     src/pattern/project_json.cpp
     src/pattern/sewing.cpp
     src/pattern/uuid.cpp
-    ${table_sources})
+    ${table_sources}
+    ${preset_sources})
 add_library(fuail::core ALIAS fuail-core)
 
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
-    PRIVATE src/i18n)
+    PRIVATE src/i18n src/fabric)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
     FastFloat::fast_float CDT::CDT)
 fuail_first_party_options(fuail-core)
