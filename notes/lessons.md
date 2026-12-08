@@ -114,3 +114,10 @@ Entry format:
 **Fix:** Sample the boundary between feature nodes only (corners turning 30° or more, dart, fold, forced-edge and seam-allowance-change nodes).
 **Prevention:** Run each geometric gate on the real corpus as well as on synthetic input, at both ends of the parameter range, from the slice's first test.
 **Location:** `fuail-core/src/mesh/mesher.cpp` · **Impact:** medium
+
+#### LESSON-BUILD-007: A new field in a shared aggregate breaks macOS far from the change
+**Problem:** Adding `seams`, `fabrics` and `assignments` to `pattern::Project` passed every local check but failed macOS CI and Linux lint in the importers and tests.
+**Root cause:** Brace initialisers such as `Project{pieces, {}}` elsewhere in the tree now omit fields, which Apple and Linux clang reject with `-Werror,-Wmissing-field-initializers`. The local warning scan covered only the files edited.
+**Fix:** Listed every field in those initialisers.
+**Prevention:** When a public struct in `fuail-core/include/` gains a field, run the extra-warning scan over every first-party translation unit (`git ls-files 'fuail-*/*.cpp' 'tests/*.cpp'`), not only the changed files.
+**Location:** `fuail-core/src/io/`, `tests/unit/` · **Impact:** low

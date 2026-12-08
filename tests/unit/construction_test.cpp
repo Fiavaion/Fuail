@@ -140,7 +140,7 @@ TEST_CASE("FR-PAT-05: mirroring twice with the same mask gives back the piece") 
     const Uuid mask = uuid_mask(UuidSource(77).next());
 
     const Piece once = mirrored(original, {200, 0}, {200, 1}, mask);
-    Project with_both{{original, once}, {}};
+    Project with_both{{original, once}, {}, {}, {}, {}};
     CHECK_FALSE(validate(with_both).has_value());
     CHECK(signed_area(once.outline) == doctest::Approx(signed_area(original.outline)));
     // The notch is still on the mirrored curve at the mirrored place.

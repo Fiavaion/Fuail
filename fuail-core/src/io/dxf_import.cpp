@@ -1144,7 +1144,7 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
             Notch{ids.next(), piece.outline[at.edge].id, at.fraction, NotchKind::slit});
     }
 
-    if (validate(Project{{piece}, {}})) {
+    if (validate(Project{{piece}, {}, {}, {}, {}})) {
         ctx.warn("dxf.warning.invalid_piece", "piece", name);
         return std::nullopt;
     }

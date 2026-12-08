@@ -1683,7 +1683,7 @@ std::optional<SvgImport> import_svg(std::string_view text, UuidSource& ids, Mess
             const std::string number = std::to_string(valid.size() + 1);
             piece.name = translator.format("svg.piece_name", {{"number", number}});
         }
-        if (pattern::validate(pattern::Project{{piece}, {}})) {
+        if (pattern::validate(pattern::Project{{piece}, {}, {}, {}, {}})) {
             result.warnings.push_back({"svg.warning.invalid_piece", {{"element", piece.name}}});
             continue;
         }
