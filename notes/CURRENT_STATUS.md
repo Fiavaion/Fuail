@@ -1,10 +1,11 @@
 # Current Status
 
 **Last updated:** 2026-12-08
-**Phase / focus:** M2 prep, the parts of M2 that do not depend on the solver (D5), is built,
-reviewed and fixed on `m2/foundation` (PR #14). M1 is closed: the owner accepted two DXF
-exporters for A1 on 2026-12-08. M0 is open only for owner and hardware items (D5 after T1
-timings).
+**Phase / focus:** M2 drape core, round 1 of 4 (`docs/milestones/m2-drape-core.md`), on
+`m2/drape-core`. M2 prep is merged (PR #14). The owner asked on 2026-12-08 for M2 to M6 to be
+built in one run without stopping at each gate (`docs/milestones/roadmap.md`). D5 decided the
+same day: VBD with quality presets (ADR 0004); static oracle from a SciPy minimiser; Spike E
+(NeDO, a learned solver) as a development-only spike for the owner.
 
 **Build:** CTest 199/199 on Windows at `c2b7d5c`; clang-tidy passes on 36 translation units.
 CI on PR #14: see the latest run (Windows, macOS, Linux lint, policy, DCO).
@@ -34,12 +35,13 @@ sewn garment.
   placement, NFR-QUAL-05 timing under heavy load).
 
 ## Next 3 tasks (in order)
-1. **Merge PR #14** into `main` once CI is green on Windows and macOS.
-2. **T1 and Mac timings** of the VBD gate settings, then the owner's D5 decision.
-3. **M2 proper** after D5: `ISolver`, the D6 material model on CPU and GPU, analytic scenes.
+1. **Round 1** (running): CPU solver core (`m2/sim`), project data schema 3 (`m2/data`),
+   M2 prep app fixes (`m2/appfix`); merge into `m2/drape-core`.
+2. **Round 2:** body contact (SDF, friction), static oracle, `fuail-cli simulate`, Spike E.
+3. **Rounds 3 and 4:** GPU solver and the app's 3D viewport; samples, gathered seam, gate.
 
 ## Blockers
-- **D5 decision** (product owner, after T1 timings). **T1 access** (lab PC, RTX 3070 Ti).
+- **T1 access** (lab desktop, 12 GB) for every timing criterion; this laptop's numbers are indicative.
 - **Spike B ground truth** (decide by M2) and the dev-only licence notes in `THIRD_PARTY.md` §3.
 - **Branch protection on `main`** is not set.
 - Open PRD §10 questions: Q3, Q4a, Q6 to Q8, Q10. None block M2 prep.
