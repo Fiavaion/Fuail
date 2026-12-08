@@ -139,6 +139,6 @@ Entry format:
 #### LESSON-BUILD-010: A new struct field broke positional initialisers that MSVC accepts
 **Problem:** Schema 3 added `pins`, `tacks` and `scene` to `pattern::Project`. Windows built and tested green; macOS and Linux lint failed on `Project{{piece}, {}, {}, {}, {}}` in the DXF and SVG importers.
 **Root cause:** Clang with `-Werror,-Wmissing-field-initializers` rejects a positional aggregate initialiser that leaves fields out; MSVC does not warn. The slice's lint run checked only the files it changed.
-**Fix:** Build the project with named statements (`Project alone; alone.pieces.push_back(piece);`).
-**Prevention:** When adding a field to a struct, grep for its positional initialisers (`TypeName{`) across the tree and change them in the same commit. Prefer default construction plus named assignment for structs that grow.
+**Fix:** Gave the new `Project` members default initialisers (`{}`); clang does not warn about an omitted field that has one (as `Seam::welded = false` already showed). The importers now build their one-piece project by name.
+**Prevention:** Every field added to an existing struct gets a default member initialiser, even `{}` on a vector, so older positional initialisers stay valid on clang.
 **Location:** `fuail-core/src/io/dxf_import.cpp`, `svg_import.cpp` · **Impact:** low

@@ -332,9 +332,9 @@ struct Project {
     // Piece UUID to fabric UUID (FR-FAB-02). A piece without an entry is cut from the default
     // fabric, the calico preset (ADR 0003).
     std::map<Uuid, Uuid> assignments;
-    std::vector<Pin> pins;
-    std::vector<Tack> tacks;
-    Scene scene;
+    std::vector<Pin> pins{};
+    std::vector<Tack> tacks{};
+    Scene scene{};
 
     friend bool operator==(const Project&, const Project&) = default;
 };
