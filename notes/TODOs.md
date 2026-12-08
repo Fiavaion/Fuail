@@ -45,7 +45,7 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
 - [ ] Seam labels can still sit over a piece name or seam lines in crowded layouts
 - [ ] Irish strings added in M2 prep (fabric panel, sew tool, CLI) need a fluent reviewer
 - [x] Slice 5, OBJ export (opened in Blender 5.1: 100 mm square in m measures 0.1 m, UVs match)
-- [ ] Slice 6, review and gate on Windows and macOS
+- [x] Slice 6, review and gate on Windows and macOS (one review pass: 2 high, 3 medium, 1 low, all fixed)
 - [ ] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
 
 M2 (from the spikes):
@@ -78,6 +78,8 @@ Later:
 ## Ready for Review
 
 ## Done (recent, rolling)
+- [x] 2026-12-08: M2 prep built (sewing core, fabrics, OBJ export, Fabric panel, Sew tool), reviewed
+      and fixed on PR #14
 - [x] 2026-12-08: M1 closed by the owner with two DXF exporters (A1); M2 prep foundation: seams,
       fabrics and assignments in `project.json` schema 2, `.fufab`, ADR 0003
 - [x] 2026-12-07: M1 slices 2–9 built and merged into `m1/integration` (PR #12): pattern model and
