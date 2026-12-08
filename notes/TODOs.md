@@ -44,7 +44,8 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
       one core helper, `utf8_arguments`, used by both binaries)
 - [x] Sew tool: select a seam by clicking its line on the canvas (now only from Properties)
       (2026-12-08: Sew tool, stretches and ties; select tool, ties)
-- [ ] Seam labels can still sit over a piece name or seam lines in crowded layouts
+- [x] Seam labels can still sit over a piece name or seam lines in crowded layouts (2026-12-08:
+      labels keep clear of piece names, tags and each other, with a leader line when moved far)
 - [ ] Irish strings added in M2 prep (fabric panel, sew tool, CLI) need a fluent reviewer
 - [x] Slice 5, OBJ export (opened in Blender 5.1: 100 mm square in m measures 0.1 m, UVs match)
 - [x] Slice 6, review and gate on Windows and macOS (one review pass: 2 high, 3 medium, 1 low, all fixed)
