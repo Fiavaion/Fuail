@@ -1,6 +1,8 @@
 #include <fuail/core/paths.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <type_traits>
 
 namespace fuail {
@@ -29,13 +31,12 @@ void append_utf8(std::string& out, std::uint32_t c) {
     }
 }
 
-} // namespace
-
-std::string path_text(const std::filesystem::path& path) {
-    if constexpr (std::is_same_v<std::filesystem::path::value_type, wchar_t>) {
+// A template on the native string type, so only the branch for this platform is compiled.
+template <typename Native>
+std::string native_text(const Native& units) {
+    if constexpr (std::is_same_v<Native, std::wstring>) {
         // UTF-16: decode by hand so a lone surrogate becomes U+FFFD instead of an exception.
         constexpr std::uint32_t replacement = 0xFFFDU;
-        const std::wstring& units = path.native();
         std::string out;
         out.reserve(units.size());
         for (std::size_t i = 0; i < units.size(); ++i) {
@@ -53,8 +54,14 @@ std::string path_text(const std::filesystem::path& path) {
         return out;
     } else {
         // Bytes, shown as they are.
-        return path.native();
+        return units;
     }
+}
+
+} // namespace
+
+std::string path_text(const std::filesystem::path& path) {
+    return native_text(path.native());
 }
 
 } // namespace fuail
