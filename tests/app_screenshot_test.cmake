@@ -5,7 +5,9 @@
 # With -DCLI=<fuail-cli> -DWORK=<scratch dir> -DPRESETS=<fuail-core/fabrics> it first makes a
 # project with a piece and two fabrics, one assigned, and a fabric library folder holding a good
 # and a broken .fufab file, and opens both, so the Fabric panel is drawn with content (FR-FAB-01,
-# FR-FAB-02, FR-FAB-06).
+# FR-FAB-02, FR-FAB-06). With -DCLI=<fuail-cli> -DWORK=<scratch dir> -DSCENE=seams it instead
+# makes three pieces joined by a straight seam, a 1:N seam with a mismatch and a twisted seam, and
+# opens that, so the Pattern panel draws seams (FR-SEW-04).
 foreach(var APP OUTPUT LANG SCALE)
     if(NOT DEFINED ${var})
         message(FATAL_ERROR "app_screenshot_test.cmake: ${var} is not set")
@@ -13,7 +15,71 @@ foreach(var APP OUTPUT LANG SCALE)
 endforeach()
 
 set(extra)
-if(DEFINED CLI)
+if(DEFINED CLI AND SCENE STREQUAL "seams")
+    file(REMOVE_RECURSE "${WORK}")
+    file(MAKE_DIRECTORY "${WORK}")
+    # Rectangle nodes run (x, y), (x + w, y), (x + w, y + h), (x, y + h); each edge is named by
+    # the node it starts at. seam.reverse turns the first two the right way round; the third
+    # stays twisted.
+    file(WRITE "${WORK}/script.json" [=[
+[{"command": "piece.create_rectangle",
+  "args": {"id": "10000000-0000-4000-8000-000000000001", "name": "Front", "origin": [0, 0],
+           "width": 250, "height": 420,
+           "node_ids": ["10000000-0000-4000-8000-000000000010",
+                        "10000000-0000-4000-8000-000000000011",
+                        "10000000-0000-4000-8000-000000000012",
+                        "10000000-0000-4000-8000-000000000013"]}},
+ {"command": "piece.create_rectangle",
+  "args": {"id": "20000000-0000-4000-8000-000000000001", "name": "Back", "origin": [350, 0],
+           "width": 250, "height": 420,
+           "node_ids": ["20000000-0000-4000-8000-000000000010",
+                        "20000000-0000-4000-8000-000000000011",
+                        "20000000-0000-4000-8000-000000000012",
+                        "20000000-0000-4000-8000-000000000013"]}},
+ {"command": "piece.create_rectangle",
+  "args": {"id": "30000000-0000-4000-8000-000000000001", "name": "Sleeve", "origin": [700, 0],
+           "width": 200, "height": 300,
+           "node_ids": ["30000000-0000-4000-8000-000000000010",
+                        "30000000-0000-4000-8000-000000000011",
+                        "30000000-0000-4000-8000-000000000012",
+                        "30000000-0000-4000-8000-000000000013"]}},
+ {"command": "seam.create",
+  "args": {"id": "40000000-0000-4000-8000-000000000001",
+           "a": [{"piece": "10000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "10000000-0000-4000-8000-000000000011", "fraction": 0},
+                  "to": {"edge": "10000000-0000-4000-8000-000000000011", "fraction": 1}}],
+           "b": [{"piece": "20000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "20000000-0000-4000-8000-000000000013", "fraction": 0},
+                  "to": {"edge": "20000000-0000-4000-8000-000000000013", "fraction": 1}}]}},
+ {"command": "seam.create",
+  "args": {"id": "40000000-0000-4000-8000-000000000002",
+           "a": [{"piece": "30000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "30000000-0000-4000-8000-000000000012", "fraction": 0},
+                  "to": {"edge": "30000000-0000-4000-8000-000000000012", "fraction": 1}}],
+           "b": [{"piece": "20000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "20000000-0000-4000-8000-000000000012", "fraction": 0},
+                  "to": {"edge": "20000000-0000-4000-8000-000000000012", "fraction": 0.6}},
+                 {"piece": "10000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "10000000-0000-4000-8000-000000000012", "fraction": 0.4},
+                  "to": {"edge": "10000000-0000-4000-8000-000000000012", "fraction": 1}}]}},
+ {"command": "seam.create",
+  "args": {"id": "40000000-0000-4000-8000-000000000003",
+           "a": [{"piece": "20000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "20000000-0000-4000-8000-000000000011", "fraction": 0},
+                  "to": {"edge": "20000000-0000-4000-8000-000000000011", "fraction": 1}}],
+           "b": [{"piece": "30000000-0000-4000-8000-000000000001",
+                  "from": {"edge": "30000000-0000-4000-8000-000000000013", "fraction": 0},
+                  "to": {"edge": "30000000-0000-4000-8000-000000000013", "fraction": 1}}]}},
+ {"command": "seam.reverse", "args": {"seam": "40000000-0000-4000-8000-000000000001"}},
+ {"command": "seam.reverse", "args": {"seam": "40000000-0000-4000-8000-000000000002"}}]
+]=])
+    execute_process(COMMAND "${CLI}" run "${WORK}/script.json" --out "${WORK}/seams.fuail"
+                    RESULT_VARIABLE made OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT made EQUAL 0)
+        message(FATAL_ERROR "fuail-cli could not make the project:\n${out}${err}")
+    endif()
+    set(extra --open "${WORK}/seams.fuail")
+elseif(DEFINED CLI)
     file(REMOVE_RECURSE "${WORK}")
     file(MAKE_DIRECTORY "${WORK}/library")
     file(COPY "${PRESETS}/satin.fufab" DESTINATION "${WORK}/library")

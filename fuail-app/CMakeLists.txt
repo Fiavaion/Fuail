@@ -39,6 +39,7 @@ add_library(fuail-editor STATIC
     src/editor/editor.cpp
     src/editor/fabrics.cpp
     src/editor/project_file.cpp
+    src/editor/seams.cpp
     src/editor/view.cpp)
 target_include_directories(fuail-editor PUBLIC src)
 target_link_libraries(fuail-editor PUBLIC fuail::core PRIVATE nlohmann_json::nlohmann_json)

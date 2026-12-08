@@ -245,7 +245,8 @@ void Shell::draw_menu_bar() {
         ImGui::Separator();
         const bool selected = editor_.selected_piece() != nullptr;
         if (ImGui::MenuItem(label(tr_.get("app.edit.delete"), "###delete").c_str(),
-                            std::string(tr_.get("app.key.delete")).c_str(), false, selected)) {
+                            std::string(tr_.get("app.key.delete")).c_str(), false,
+                            selected || editor_.selected_seam() != nullptr)) {
             editor_.delete_selection();
         }
         if (ImGui::MenuItem(label(tr_.get("app.edit.toggle_curve"), "###curve").c_str(),

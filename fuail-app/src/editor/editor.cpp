@@ -1,9 +1,11 @@
 #include "editor.hpp"
 
 #include "project_file.hpp"
+#include "seams.hpp"
 
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/sewing.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -41,7 +43,7 @@ constexpr double edge_end_margin = 0.001;
 // edge-length labels.
 constexpr double fit_margin_radii = 4.0;
 
-constexpr std::array<ToolInfo, 14> tool_list{{
+constexpr std::array<ToolInfo, 15> tool_list{{
     {Tool::select, "app.tool.select", 'V'},
     {Tool::rectangle, "app.tool.rectangle", 'R'},
     {Tool::circle, "app.tool.circle", 'C'},
@@ -56,6 +58,7 @@ constexpr std::array<ToolInfo, 14> tool_list{{
     {Tool::fold, "app.tool.fold", 'F'},
     {Tool::mirror, "app.tool.mirror", 'M'},
     {Tool::tape, "app.tool.tape", 'T'},
+    {Tool::sew, "app.tool.sew", 'S'},
 }};
 
 constexpr std::array<const char*, 5> path_kind_names{"mark", "fold", "pleat", "placement",
@@ -168,6 +171,12 @@ namespace {
 // A refused command's reason in garment-making words (NFR-UX-01): the core's messages name
 // commands and project paths, which suit the command line, not the pattern window.
 Message refusal(const Message& error) {
+    // Anything wrong with a seam's stretches (ADR 0003) gets one plain explanation.
+    for (const auto& [name, value] : error.args) {
+        if (name == "path" && value.starts_with("seams[")) {
+            return Message{"app.refusal.seam", {}};
+        }
+    }
     static constexpr std::array<std::pair<std::string_view, const char*>, 8> plain{{
         {"command.error.dart", "app.refusal.dart"},
         {"command.error.fold", "app.refusal.fold"},
@@ -201,6 +210,18 @@ bool Editor::run(std::string_view name, const std::string& args_json) {
 void Editor::after_change() {
     preview_.reset();
     const Project& p = doc_.project();
+    if (sew_cursor_) {
+        const Piece* piece = pattern::find_piece(p, sew_cursor_->piece);
+        if (piece == nullptr || !pattern::find_segment(*piece, sew_cursor_->edge)) {
+            sew_cursor_.reset();
+        }
+    }
+    if (selection_.kind == SelectionKind::seam) {
+        if (selected_seam() == nullptr) {
+            selection_ = {};
+        }
+        return;
+    }
     const Piece* piece = piece_of(p, selection_);
     if (piece == nullptr) {
         selection_ = {};
@@ -210,6 +231,7 @@ void Editor::after_change() {
     switch (selection_.kind) {
     case SelectionKind::none:
     case SelectionKind::piece:
+    case SelectionKind::seam: // kept or cleared above
         break;
     case SelectionKind::node:
         exists = find_any_node(*piece, selection_.item) != nullptr;
@@ -315,6 +337,8 @@ void Editor::cancel_tool() {
     points_.clear();
     target_piece_ = {};
     pending_edge_.reset();
+    sew_ = {};
+    sew_cursor_.reset();
 }
 
 void Editor::fit_all() {
@@ -543,9 +567,11 @@ void Editor::pointer_move(Vec2 at, Modifiers mods) {
     }
     snap_.reset();
     const bool edge_tool = tool_ == Tool::add_point || tool_ == Tool::notch ||
-                           tool_ == Tool::fold || (tool_ == Tool::dart && !pending_edge_);
+                           tool_ == Tool::fold || tool_ == Tool::sew ||
+                           (tool_ == Tool::dart && !pending_edge_);
     if (edge_tool && !mods.shift) {
-        if (const std::optional<EdgeHit> e = edge_at(at, tool_ != Tool::add_point)) {
+        const bool outline_only = tool_ != Tool::add_point && tool_ != Tool::sew;
+        if (const std::optional<EdgeHit> e = edge_at(at, outline_only)) {
             snap_ =
                 pattern::Snap{e->position, pattern::SnapKind::edge, e->piece, e->edge, e->fraction};
         }
@@ -671,6 +697,9 @@ void Editor::tool_click(Vec2 raw, Vec2 press, Modifiers mods) {
 
     switch (tool_) {
     case Tool::select:
+        return;
+    case Tool::sew:
+        sew_click(press, q, dragged);
         return;
     case Tool::rectangle: {
         Vec2 origin = press;
@@ -985,11 +1014,12 @@ bool Editor::key_press(Key key, Modifiers mods, char letter) {
         if (drag_.kind != DragKind::none) {
             drag_ = {};
             preview_.reset();
-        } else if (!points_.empty() || pending_edge_ || press_) {
+        } else if (!points_.empty() || pending_edge_ || press_ || !sew_.empty()) {
             cancel_tool();
         } else if (tool_ != Tool::select) {
             set_tool(Tool::select);
-        } else if (selection_.kind == SelectionKind::piece) {
+        } else if (selection_.kind == SelectionKind::piece ||
+                   selection_.kind == SelectionKind::seam) {
             selection_ = {};
         } else if (selection_.kind != SelectionKind::none) {
             selection_ = {SelectionKind::piece, selection_.piece, {}};
@@ -998,6 +1028,9 @@ bool Editor::key_press(Key key, Modifiers mods, char letter) {
         }
         return true;
     case Key::enter:
+        if (tool_ == Tool::sew) {
+            return sew_enter();
+        }
         if (!points_.empty() &&
             (tool_ == Tool::polygon || tool_ == Tool::hole || tool_ == Tool::internal_line)) {
             finish_path();
@@ -1011,6 +1044,12 @@ bool Editor::key_press(Key key, Modifiers mods, char letter) {
         }
         return false;
     case Key::space:
+        if (tool_ == Tool::sew && sew_cursor_) {
+            (sew_.on_b ? sew_.b : sew_.a)
+                .push_back(whole_segment(sew_cursor_->piece, sew_cursor_->edge));
+            status_.reset();
+            return true;
+        }
         // A click at the keyboard cursor, once the arrow keys have placed it. Otherwise Space is
         // left for panning with the mouse.
         if (!keyboard_cursor_) {
@@ -1024,10 +1063,26 @@ bool Editor::key_press(Key key, Modifiers mods, char letter) {
             points_.pop_back();
             return true;
         }
+        if (tool_ == Tool::sew && !sew_.empty()) {
+            std::vector<pattern::SeamRun>& side = sew_.on_b ? sew_.b : sew_.a;
+            if (side.empty()) {
+                sew_.on_b = false; // back to side A
+            } else {
+                side.pop_back();
+            }
+            if (sew_.empty()) {
+                sew_ = {}; // a fresh start: nothing dragged any more
+            }
+            return true;
+        }
         return false;
     case Key::del:
         return delete_selection();
     case Key::tab:
+        if (tool_ == Tool::sew) {
+            sew_cycle(mods.shift);
+            return true;
+        }
         if (tool_ != Tool::select) {
             return false;
         }
@@ -1126,6 +1181,7 @@ void Editor::nudge(Vec2 d) {
     switch (selection_.kind) {
     case SelectionKind::none:
     case SelectionKind::notch:
+    case SelectionKind::seam:
         return;
     case SelectionKind::node:
         if (const Node* n = find_any_node(*p, selection_.item)) {
@@ -1263,6 +1319,9 @@ bool Editor::set_notch_fraction(double fraction) {
 }
 
 bool Editor::delete_selection() {
+    if (const pattern::Seam* seam = selected_seam()) {
+        return run("seam.delete", json{{"seam", seam->id.to_string()}}.dump());
+    }
     const Piece* p = selected_piece();
     if (p == nullptr) {
         return false;
@@ -1272,6 +1331,7 @@ bool Editor::delete_selection() {
     switch (selection_.kind) {
     case SelectionKind::none:
     case SelectionKind::edge:
+    case SelectionKind::seam:
         return false;
     case SelectionKind::piece:
         return run("piece.delete", args.dump());
@@ -1370,6 +1430,8 @@ const char* Editor::hint() const {
         return started ? "app.hint.mirror_end" : "app.hint.mirror";
     case Tool::tape:
         return started ? "app.hint.tape_end" : "app.hint.tape";
+    case Tool::sew:
+        return sew_.on_b ? "app.hint.sew_b" : "app.hint.sew";
     }
     return "app.hint.select";
 }

@@ -39,6 +39,7 @@ enum class Tool : std::uint8_t {
     fold,
     mirror,
     tape,
+    sew,
 };
 
 struct ToolInfo {
@@ -76,10 +77,20 @@ enum class Key : std::uint8_t {
     fit_all,
 };
 
-enum class SelectionKind : std::uint8_t { none, piece, node, edge, notch, point, internal, hole };
+enum class SelectionKind : std::uint8_t {
+    none,
+    piece,
+    node,
+    edge,
+    notch,
+    point,
+    internal,
+    hole,
+    seam, // `item` is the seam; `piece` is unused
+};
 
-// What is selected. `item` is the node, the edge's start node, the notch, point, internal line or
-// hole; for a piece it is unused.
+// What is selected. `item` is the node, the edge's start node, the notch, point, internal line,
+// hole or seam; for a piece it is unused.
 struct Selection {
     SelectionKind kind = SelectionKind::none;
     Uuid piece;
@@ -140,6 +151,16 @@ struct Handle {
 [[nodiscard]] Vec2 notch_position(const pattern::Piece& piece, const pattern::Notch& notch);
 // Whether `p` is inside the piece and not in one of its holes.
 [[nodiscard]] bool inside_piece(const pattern::Piece& piece, Vec2 p);
+
+// A seam being made with the Sew tool (FR-SEW-01 to 03): the stretches of each side so far.
+struct SewDraft {
+    std::vector<pattern::SeamRun> a{};
+    std::vector<pattern::SeamRun> b{};
+    bool on_b = false;     // stretches go to side B
+    bool directed = false; // a stretch was dragged, so its sewing direction was chosen
+
+    [[nodiscard]] bool empty() const { return a.empty() && b.empty() && !on_b; }
+};
 
 // What is being dragged with the select tool.
 enum class DragKind : std::uint8_t { none, piece, node, handle_out, handle_in, notch, point };
@@ -216,6 +237,20 @@ public:
     bool clear_grainline();
     bool unlink();
 
+    // --- seams (FR-SEW-01 to 04; logic in seams.cpp) --------------------------------------------
+    // With the Sew tool: a click on an edge adds all of its segment to the current side, a drag
+    // along one outline, hole or line adds that stretch (dragged backwards, it is sewn backwards).
+    // Keys: Tab picks an edge, Space adds it, Enter goes on to side B and then makes the seam,
+    // Backspace removes the last stretch, Escape cancels.
+    [[nodiscard]] const SewDraft& sew_draft() const { return sew_; }
+    // The edge picked with Tab, if any.
+    [[nodiscard]] const std::optional<EdgeHit>& sew_cursor() const { return sew_cursor_; }
+    // Moves an end of a stretch of the draft along its edge (a typed value): `fraction` of the
+    // edge's length, in [0, 1) for the start and (0, 1] for the end.
+    bool set_draft_fraction(bool side_b, std::size_t index, bool end, double fraction);
+    [[nodiscard]] const pattern::Seam* selected_seam() const;
+    bool reverse_seam();
+
     // --- fabrics (FR-FAB-01, FR-FAB-02; docs/formats/fabric.md; logic in fabrics.cpp) ---------
     // Each adds a copy and returns its UUID, or nullopt with status() set.
     std::optional<Uuid> add_preset_fabric(std::string_view preset, const std::string& name);
@@ -264,6 +299,9 @@ private:
     };
 
     bool run(std::string_view name, const std::string& args_json);
+    void sew_click(Vec2 press, Vec2 release, bool dragged);
+    bool sew_enter();
+    void sew_cycle(bool backwards);
     FabricEdit edit_fabric(const Uuid& fabric, std::string_view name, const std::string& args_json);
     void after_change();
     void cancel_tool();
@@ -303,6 +341,8 @@ private:
     std::optional<TapeReading> tape_;
     std::optional<Message> status_;
     std::optional<pattern::Snap> snap_;
+    SewDraft sew_;
+    std::optional<EdgeHit> sew_cursor_;
     Vec2 cursor_;
     bool keyboard_cursor_ = false;
 };

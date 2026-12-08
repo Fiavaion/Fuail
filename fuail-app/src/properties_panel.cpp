@@ -1,10 +1,12 @@
 #include "properties_panel.hpp"
 
 #include "editor/fabrics.hpp"
+#include "editor/seams.hpp"
 #include "fabric_panel.hpp"
 #include "widgets.hpp"
 
 #include <fuail/core/geometry.hpp>
+#include <fuail/core/sewing.hpp>
 
 #include <algorithm>
 #include <array>
@@ -114,7 +116,9 @@ void choice(const std::array<std::pair<E, const char*>, N>& items, E& value,
 } // namespace
 
 void PropertiesPanel::draw(Editor& editor, const i18n::Translator& tr) {
-    if (editor.selected_piece() == nullptr) {
+    if (const pattern::Seam* s = editor.selected_seam()) {
+        seam(editor, tr, *s);
+    } else if (editor.selected_piece() == nullptr) {
         ImGui::TextWrapped("%s", text(tr, "app.prop.nothing").c_str());
     } else {
         piece(editor, tr);
@@ -153,6 +157,20 @@ void PropertiesPanel::piece(Editor& editor, const i18n::Translator& tr) {
         wrapped(tr.format("app.prop.fabric", {{"name", f->fabric.name}}));
     } else {
         wrapped(tr.format("app.prop.fabric", {{"name", default_fabric_name(tr)}}));
+    }
+
+    if (const std::vector<const pattern::Seam*> seams =
+            editor::seams_on_piece(editor.project(), p.id);
+        !seams.empty()) {
+        wrapped(text(tr, "app.prop.seams"));
+        for (const pattern::Seam* s : seams) {
+            const std::string name = tr.format(
+                "app.seam.name",
+                {{"number", std::to_string(editor::seam_number(editor.project(), s->id))}});
+            if (ImGui::Button((name + "###seam" + s->id.to_string()).c_str())) {
+                editor.select({.kind = SelectionKind::seam, .piece = {}, .item = s->id});
+            }
+        }
     }
 
     double mm = 0.0;
@@ -229,6 +247,7 @@ void PropertiesPanel::item(Editor& editor, const i18n::Translator& tr) {
     case SelectionKind::none:
     case SelectionKind::piece:
     case SelectionKind::edge:
+    case SelectionKind::seam: // has its own section
         break;
     case SelectionKind::node:
         if (const pattern::Node* n = editor::find_any_node(p, s.item)) {
@@ -299,6 +318,78 @@ void PropertiesPanel::item(Editor& editor, const i18n::Translator& tr) {
     ImGui::PopID();
 }
 
+void PropertiesPanel::seam(Editor& editor, const i18n::Translator& tr, const pattern::Seam& s) {
+    const pattern::Project& project = editor.project();
+    heading(tr.format("app.seam.name",
+                      {{"number", std::to_string(editor::seam_number(project, s.id))}}));
+    ImGui::PushID("seam");
+    const auto length = [&](double mm) { return editor::format_length(mm, editor.unit); };
+    const std::string unit(tr.get(editor::unit_symbol_key(editor.unit)));
+    if (const std::optional<pattern::SeamMeasure> m = pattern::measure_seam(project, s)) {
+        for (const bool b : {false, true}) {
+            wrapped(tr.format("app.seam.side",
+                              {{"side", tr.get(b ? "app.seam.letter_b" : "app.seam.letter_a")},
+                               {"length", length(b ? m->length_b : m->length_a)},
+                               {"unit", unit},
+                               {"count", std::to_string((b ? s.b : s.a).size())}}));
+        }
+        if (!editor::shows_mismatch(m->mismatch)) {
+            wrapped(text(tr, "app.seam.equal"));
+        } else {
+            wrapped(tr.format(m->mismatch > 0.0 ? "app.seam.a_longer" : "app.seam.b_longer",
+                              {{"length", length(std::abs(m->mismatch))}, {"unit", unit}}));
+        }
+        if (m->twisted) {
+            problem(text(tr, "app.seam.twisted"));
+        }
+    }
+    if (button(tr, "app.seam.reverse", "###reverse")) {
+        editor.reverse_seam();
+    }
+    if (button(tr, "app.seam.delete", "###delete")) {
+        editor.delete_selection();
+    }
+    ImGui::PopID();
+}
+
+// The Sew tool's stretches so far, each with a typed start and end along its edge, so a free
+// stretch can be made without a mouse (NFR-UX-03).
+void PropertiesPanel::sew_draft(Editor& editor, const i18n::Translator& tr) {
+    const editor::SewDraft& draft = editor.sew_draft();
+    for (const bool b : {false, true}) {
+        const std::vector<pattern::SeamRun>& side = b ? draft.b : draft.a;
+        const std::string letter(tr.get(b ? "app.seam.letter_b" : "app.seam.letter_a"));
+        wrapped(tr.format(draft.on_b == b ? "app.seam.draft_side_current" : "app.seam.draft_side",
+                          {{"side", letter}}));
+        for (std::size_t i = 0; i < side.size(); ++i) {
+            const pattern::Piece* piece = pattern::find_piece(editor.project(), side[i].piece);
+            ImGui::PushID(static_cast<int>(b ? draft.a.size() + i : i));
+            wrapped(
+                tr.format("app.seam.draft_run",
+                          {{"tag", tr.format("app.seam.draft_tag",
+                                             {{"side", letter}, {"index", std::to_string(i + 1)}})},
+                           {"piece", piece != nullptr ? piece->name : std::string()}}));
+            double value = 0.0;
+            if (number_field("###from", text(tr, "app.seam.start"), side[i].from.fraction * percent,
+                             1, value)) {
+                editor.set_draft_fraction(b, i, false, value / percent);
+            }
+            if (number_field("###to", text(tr, "app.seam.end"), side[i].to.fraction * percent, 1,
+                             value)) {
+                editor.set_draft_fraction(b, i, true, value / percent);
+            }
+            ImGui::PopID();
+        }
+    }
+    const bool ready = !(draft.on_b ? draft.b : draft.a).empty();
+    if (ready && button(tr, draft.on_b ? "app.seam.make" : "app.seam.next_side", "###next")) {
+        editor.key_press(editor::Key::enter);
+    }
+    if (!draft.empty() && button(tr, "app.file.cancel", "###cancel")) {
+        editor.key_press(editor::Key::escape);
+    }
+}
+
 void PropertiesPanel::tool(Editor& editor, const i18n::Translator& tr) {
     ImGui::PushID("tool");
     for (const editor::ToolInfo& t : editor::tools()) {
@@ -355,6 +446,9 @@ void PropertiesPanel::tool(Editor& editor, const i18n::Translator& tr) {
         break;
     case Tool::mirror:
         check(text(tr, "app.prop.mirror_linked"), "###linked", o.mirror_linked);
+        break;
+    case Tool::sew:
+        sew_draft(editor, tr);
         break;
     case Tool::select:
     case Tool::polygon:
