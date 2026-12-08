@@ -1,6 +1,6 @@
 # Drives fuail-cli through a project's life (FR-APP-09, FR-APP-10, FR-APP-01): run a script into a
 # new project, add to it, describe it, and check that a failing script saves nothing; list and
-# check fabrics (FR-FAB-03, FR-FAB-06).
+# check fabrics (FR-FAB-03, FR-FAB-06); export the mesh as OBJ (FR-EXP-01).
 # Usage: cmake -DCLI=<fuail-cli> -DWORK=<scratch dir> -DPRESETS=<fuail-core/fabrics>
 #        -P cli_project_test.cmake
 file(REMOVE_RECURSE "${WORK}")
@@ -163,6 +163,38 @@ cli(1 export-svg "${WORK}/imported.fuail" --out "${WORK}/exported.svg")
 cli(1 import "${WORK}/sleeve.json" --out "${WORK}/wrong.fuail")
 cli(1 import "${WORK}/front.svg" --out "${WORK}/scaled.fuail" --scale -1)
 cli(2 info "${WORK}/two.fuail" --scale 2)
+
+# OBJ export (FR-EXP-01): the gathered skirt and band, flat, welded and thick, in metres. The
+# layout runs from x = 0 (the skirt) to 550 mm (the band's right edge), so 550 mm of pattern is one
+# UV unit.
+cli(0 export-obj "${WORK}/gather.fuail" --out "${WORK}/flat.obj")
+if(NOT out MATCHES "Wrote .*flat.obj [(]2 pieces, [0-9]+ vertices, [0-9]+ faces[)]")
+    message(FATAL_ERROR "unexpected export-obj output:\n${out}")
+endif()
+string(REGEX MATCH "[(]2 pieces, ([0-9]+) vertices" unused "${out}")
+set(unwelded ${CMAKE_MATCH_1})
+cli(0 export-obj "${WORK}/gather.fuail" --out "${WORK}/welded.obj" --weld)
+string(REGEX MATCH "[(]2 pieces, ([0-9]+) vertices" unused "${out}")
+math(EXPR merged "${unwelded} - ${CMAKE_MATCH_1}")
+if(NOT merged EQUAL 24)
+    message(FATAL_ERROR "welding the 24 seam pairs merged ${merged} vertices")
+endif()
+cli(0 export-obj "${WORK}/gather.fuail" --out "${WORK}/thick.obj" --units m --weld --thick
+    --distance 20)
+file(READ "${WORK}/thick.obj" obj)
+if(NOT obj MATCHES "# units: m [(]1 unit = 1000 mm[)]\n" OR NOT obj MATCHES "# seams: welded\n"
+   OR NOT obj MATCHES "# shell: thick\n" OR NOT obj MATCHES "# uv_scale_mm: 550 "
+   OR NOT obj MATCHES "\no garment\ng Skirt\n" OR NOT obj MATCHES "\ng Band\n")
+    message(FATAL_ERROR "unexpected OBJ header or groups:\n${obj}")
+endif()
+cli(1 export-obj "${WORK}/gather.fuail" --out "${WORK}/flat.obj")
+cli(1 export-obj "${WORK}/gather.fuail" --out "${WORK}/inches.obj" --units in)
+if(NOT out MATCHES "mm, cm or m, not in")
+    message(FATAL_ERROR "a bad unit must be refused:\n${out}")
+endif()
+cli(1 export-obj "${WORK}/gather.fuail" --out "${WORK}/fine.obj" --distance 1)
+cli(2 export-svg "${WORK}/gather.fuail" --out "${WORK}/weld.svg" --weld)
+cli(2 mesh "${WORK}/gather.fuail" --units m)
 
 # Fabrics (FR-FAB-03, FR-FAB-06, FR-FAB-02): the presets are listed in the current language; a
 # fabric file or a library folder is checked; fabric commands run from a script.
