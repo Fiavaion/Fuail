@@ -151,21 +151,22 @@ TEST_CASE("FR-FAB-06: the .fufab reader rejects bad files with a string-table ke
 
 namespace {
 
-// PRD §4.5.1 (weight, thickness, bending) and the class defaults of docs/milestones/m2-prep.md.
+// PRD §4.5.1 (weight, thickness, bending), the class defaults of docs/milestones/m2-prep.md and
+// the per-class compression ratios of docs/formats/fabric.md.
 struct Expected {
     const char* id;
     Parameters parameters;
 };
 
 Parameters preset_values(double weight, double thickness, double warp, double weft,
-                         std::array<double, 4> stretch_shear_limit, double friction_body,
+                         std::array<double, 5> stretch_shear_limit, double friction_body,
                          double friction_cloth) {
     return {.density_g_m2 = weight,
             .thickness_mm = thickness,
             .stretch_warp_n_m = stretch_shear_limit[0],
             .stretch_weft_n_m = stretch_shear_limit[1],
             .shear_n_m = stretch_shear_limit[2],
-            .compression_ratio = 0.1,
+            .compression_ratio = stretch_shear_limit[4],
             .bending_warp_un_m = warp,
             .bending_weft_un_m = weft,
             .bending_bias_un_m = std::nullopt,
@@ -180,10 +181,11 @@ Parameters preset_values(double weight, double thickness, double warp, double we
 } // namespace
 
 TEST_CASE("FR-FAB-03: the six presets carry the PRD values, provisional, in PRD order") {
-    constexpr std::array<double, 4> firm{5000, 4000, 60, 10};
-    constexpr std::array<double, 4> slight_give{2500, 2000, 40, 15};
-    constexpr std::array<double, 4> mobile_bias{4000, 3500, 15, 10};
-    constexpr std::array<double, 4> knit{600, 150, 20, 60};
+    // Stretch warp and weft, shear, strain limit, compression ratio.
+    constexpr std::array<double, 5> firm{5000, 4000, 60, 10, 0.01};
+    constexpr std::array<double, 5> slight_give{2500, 2000, 40, 15, 0.015};
+    constexpr std::array<double, 5> mobile_bias{4000, 3500, 15, 10, 0.01};
+    constexpr std::array<double, 5> knit{600, 150, 20, 60, 0.03};
     const std::array<Expected, 6> expected{{
         {"calico", preset_values(150, 0.35, 15, 12, firm, 0.4, 0.3)},
         {"poplin", preset_values(115, 0.20, 6, 4, firm, 0.4, 0.3)},
