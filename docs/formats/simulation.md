@@ -38,7 +38,11 @@ without a grainline the warp is pattern +x):
 
 - **Membrane**: area × (½ k_warp (|f_u| - 1)² + ½ k_weft (|f_v| - 1)² + ½ k_shear (f_u · f_v)²),
   with f_u and f_v the deformed warp and weft directions. A yarn shorter than at rest keeps the
-  fabric's compression ratio of its stiffness.
+  fabric's compression ratio of its stiffness, small for every preset (`fabric.md`), so cloth in
+  compression buckles into folds rather than shortening in its plane. Buckling needs a force out
+  of the plane: a flat sheet that starts in the plane gravity acts in (hanging straight down)
+  gets none and stays flat however compressed, as real cloth, which is never quite flat, does not.
+  Scenes that test folding start tilted, so gravity has a component across the cloth.
 - **Strain limit** (FR-SIM-09): area × ½ k_limit (σ - (1 + limit))² while the largest principal
   stretch σ is past the limit; k_limit is 100 times the stiffer yarn.
 - **Bending** per interior edge: ½ k (d² + ½ s d⁴), d the dihedral angle less its rest angle, s

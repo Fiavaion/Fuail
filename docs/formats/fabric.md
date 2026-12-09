@@ -77,7 +77,27 @@ program so they load from a read-only install: `fuail::fabric::presets()`. Each 
 which is also its file name; its display name is the string `fabric.preset.<id>`. They are, in
 PRD §4.5.1 order: `calico`, `poplin`, `denim`, `wool_suiting`, `satin`, `cotton_jersey`. Weight,
 thickness and bending come from PRD §4.5.1, the rest from the class defaults in
-`docs/milestones/m2-prep.md`; all are `provisional`. A piece with no fabric assigned is cut from
+`docs/milestones/m2-prep.md`; all are `provisional`.
+
+**Compression ratio, per class** (provisional, M2 round 4). Real woven and knit cloth gives
+almost nothing in compression: the yarns crimp and the sheet buckles. The rule is that a yarn in
+compression is no stiffer than the fabric is in shear, the other mode in which cloth gives
+easily: the ratio is the shear stiffness over the stiffer yarn's stretch stiffness, rounded down,
+but never below 0.01. Below that the jump in stiffness at the rest length (100 to 1 at 0.01)
+stalls Newton-type solvers: at satin's 0.004 the static minimiser of `tools/oracle/` could not
+converge the hanging sheet in 500 iterations, so satin, whose shear rule gives 0.004, takes 0.01.
+
+| Class | Fabrics | Compression ratio | Compressed warp / weft N/m |
+|---|---|---|---|
+| Firm woven | calico, poplin, denim | 0.01 | 50 / 40 |
+| Slight-give woven | wool suiting | 0.015 | 37.5 / 30 |
+| Firm on grain, mobile on the bias | satin | 0.01 (floor) | 40 / 35 |
+| Knit | cotton jersey | 0.03 | 18 / 4.5 |
+
+The earlier shared value, 0.1 (400 to 500 N/m for the firm wovens), held cloth up in its own
+plane: a calico sheet pinned 15 mm inward at its two top corners sagged 14.6 mm instead of
+32.9 mm, and a 300 mm edge gathered onto 150 mm kept moving at up to 135 mm/s after 5 s where at
+0.01 it settles under 7 mm/s (`tests/scenes/analytic/buckle_test.cpp`, `gather_test.cpp`). A piece with no fabric assigned is cut from
 `calico` (`fuail::fabric::default_fabric()`, ADR 0003). Ids use underscores because string-table
 keys allow no hyphens.
 
