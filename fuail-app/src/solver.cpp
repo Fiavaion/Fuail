@@ -1,14 +1,23 @@
 #include "solver.hpp"
 
-#include <fuail/core/sim.hpp>
+#include <fuail/sim/gpu_solver.hpp>
 
 #include <optional>
+#include <utility>
 
 namespace fuail::app {
 
-editor::ActiveSolver make_solver_for(const pattern::Project& /*project*/,
-                                     const wgpu::Device& /*device*/) {
-    return {sim::make_cpu_solver(), "app.drape.solver_cpu", std::nullopt};
+editor::ActiveSolver make_solver_for(const pattern::Project& project, const sim::Model& model,
+                                     const wgpu::Device& device) {
+    sim::SolverSelection selection =
+        sim::select_solver(project.scene.simulation.solver, device, model);
+    editor::ActiveSolver out;
+    out.solver = std::move(selection.solver);
+    out.name_key = selection.gpu ? "app.drape.solver_gpu" : "app.drape.solver_cpu";
+    if (!selection.notice.empty()) {
+        out.note = std::move(selection.notice);
+    }
+    return out;
 }
 
 } // namespace fuail::app

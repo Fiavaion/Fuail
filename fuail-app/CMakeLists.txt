@@ -61,7 +61,8 @@ add_executable(fuail-app
     ${font_cpp})
 target_include_directories(fuail-app PRIVATE src)
 target_include_directories(fuail-app SYSTEM PRIVATE ${stb_SOURCE_DIR})
-target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::render imgui glfw)
+target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::sim_gpu fuail::render imgui
+                                        glfw)
 # Native file dialogs (src/file_dialog.hpp): Windows and macOS only; Linux is built for CI lint
 # alone (D19) and has none.
 if(WIN32)

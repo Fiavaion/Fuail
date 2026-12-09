@@ -34,7 +34,8 @@ struct ActiveSolver {
     std::optional<Message> note{};                 // why it is not the one asked for
 };
 
-using SolverFactory = std::function<ActiveSolver(const pattern::Project&)>;
+// Makes the solver for a project and builds it from the project's model.
+using SolverFactory = std::function<ActiveSolver(const pattern::Project&, const sim::Model&)>;
 
 // A point of the cloth under a ray.
 struct ClothHit {

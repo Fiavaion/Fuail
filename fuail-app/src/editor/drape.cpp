@@ -124,11 +124,10 @@ bool Drape::play(const SolverFactory& make) {
             return false;
         }
     }
-    ActiveSolver active = make(built_);
+    ActiveSolver active = make(built_, model_);
     solver_ = std::move(active.solver);
     solver_name_key_ = active.name_key;
     solver_note_ = std::move(active.note);
-    solver_->build(model_.mesh, model_.params, model_.constraints);
     solver_->setColliders(*colliders_);
     error_.reset();
     state_ = DrapeState::playing;

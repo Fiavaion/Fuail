@@ -36,6 +36,7 @@
   "app.drape.solver_choice": "Rith an crochadh ar",
   "app.drape.solver_cpu": "próiseálaí (LAP)",
   "app.drape.solver_cpu_only": "Próiseálaí (LAP) amháin",
+  "app.drape.solver_gpu": "cárta grafaice (GPU)",
   "app.drape.stale": "Athraithe ó thosaigh an crochadh seo: brúigh Athshocraigh chun an leagan nua a chrochadh.",
   "app.drape.state_paused": "Stoptha",
   "app.drape.state_playing": "Á chrochadh",

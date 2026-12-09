@@ -74,8 +74,10 @@ pattern::Document garment() {
     return doc;
 }
 
-ActiveSolver cpu_solver(const pattern::Project& /*project*/) {
-    return {sim::make_cpu_solver(), "app.drape.solver_cpu", std::nullopt};
+ActiveSolver cpu_solver(const pattern::Project& /*project*/, const sim::Model& model) {
+    ActiveSolver active{sim::make_cpu_solver(), "app.drape.solver_cpu", std::nullopt};
+    active.solver->build(model.mesh, model.params, model.constraints);
+    return active;
 }
 
 double distance(Vec3d a, Vec3d b) {

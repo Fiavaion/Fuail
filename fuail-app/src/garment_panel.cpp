@@ -126,8 +126,9 @@ void GarmentPanel::toggle_play(const editor::Editor& editor, const render::Gpu& 
         return;
     }
     drape_.sync(editor.project(), editor.files());
-    drape_.play(
-        [&gpu](const pattern::Project& project) { return make_solver_for(project, gpu.device()); });
+    drape_.play([&gpu](const pattern::Project& project, const sim::Model& model) {
+        return make_solver_for(project, model, gpu.device());
+    });
 }
 
 void GarmentPanel::global_shortcuts(const editor::Editor& editor, const render::Gpu& gpu) {
