@@ -206,9 +206,18 @@ RTX 3080 Laptop GPU (D3D12):
 
 | Scene | Vertices | GPU − CPU mean / max | Nudged CPU − CPU mean / max | Mean height GPU − CPU | Tolerance mean / max / height |
 |---|---|---|---|---|---|
-| Sheet on a sphere | 509 | 6.5 / 26.0 mm | 10.2 / 61.1 mm | +0.1 mm | 20 / 100 / 2 mm |
-| Calico cantilever, Fine | 48 | 0.004 / 0.017 mm | 0.000 / 0.002 mm | +0.003 mm | 0.1 / 0.5 / 0.1 mm |
-| Poncho on the body | 931 | 13.5 / 81.3 mm | 11.2 / 85.0 mm | +1.7 mm | 30 / 150 / 4 mm |
+| Sheet on a sphere | 509 | 14.3 / 104.1 mm | 15.8 / 62.8 mm | −2.6 mm | 25 / 130 / 6 mm |
+| Calico cantilever, Fine | 48 | 0.000 / 0.001 mm | 0.002 / 0.008 mm | −0.000 mm | 0.1 / 0.5 / 0.1 mm |
+| Poncho on the body | 931 | 8.0 / 59.9 mm | 16.6 / 108.0 mm | +0.3 mm | 30 / 150 / 4 mm |
+
+The sheet on a sphere folded more once calico's compression ratio fell to 0.01 (fabric.md). Six
+one-ulp nudges of its CPU start (each of x, y and z, up and down) then moved the settled sheet by
+8.8 to 19.8 mm on average, 62 to 104 mm at most, and its mean height by −4.3 to +1.7 mm; its
+tolerances bound that spread with about a quarter to spare.
+
+The strain limit (FR-SIM-09) is compared directly too: a calico strip loaded to twice its limit,
+10 s at Fine, agrees to under 0.1 µm, and the GPU strip rests (0.002 mm/s). Before the GPU's
+strain-limit block took the curvature terms of `strain_limit_block` it fluttered at 6.4 mm/s.
 
 The friction slope (C7, `friction_test.cpp`) is compared directly, 2 s at Normal: 2° past the
 friction angle the strip slid 267.42 mm on the GPU and 267.31 mm on the CPU at µ = 0.2 (rigid

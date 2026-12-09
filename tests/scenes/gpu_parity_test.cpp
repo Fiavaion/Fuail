@@ -218,10 +218,11 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a sheet draped over a sphere") {
     sim::ColliderSet colliders;
     colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
     const Parity p = run_all(s, colliders, normal_step(), 0.005, 12.0);
-    // Chaotic: a one-ulp nudge alone moves folds by 10 mm on average and 60 mm at most
-    // (docs/formats/simulation.md), so the tolerances bound that spread, not float32 rounding.
+    // Chaotic: one-ulp nudges of the CPU start alone move folds by 9 to 20 mm on average, 62 to
+    // 104 mm at most and the mean height by up to 4.3 mm (six nudges, docs/formats/simulation.md),
+    // so the tolerances bound that spread, not float32 rounding.
     check("drape", p, s.sim.mesh.positions.size(),
-          {.mean_m = 0.02, .max_m = 0.1, .height_m = 0.002});
+          {.mean_m = 0.025, .max_m = 0.13, .height_m = 0.006});
 }
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a calico cantilever at the Fine setting") {
@@ -236,6 +237,35 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a calico cantilever at the Fine set
     // One stable shape: float32 rounding moves it by micrometres.
     check("cantilever", p, c.scene.sim.mesh.positions.size(),
           {.mean_m = 1e-4, .max_m = 5e-4, .height_m = 1e-4});
+}
+
+TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a calico strip held at its strain limit") {
+    if (device() == nullptr) {
+        return;
+    }
+    // FR-SIM-09's scene: a calico strip loaded to twice its strain limit, 10 s at Fine. Without
+    // the curvature terms of strain_limit_block the GPU strip fluttered at 6.4 mm/s.
+    const fabric::Preset* calico = fabric::find_preset("calico");
+    REQUIRE(calico != nullptr);
+    const fabric::Parameters& fabric = calico->fabric.parameters;
+    scene::Hang h = scene::make_hang(fabric, false, 5.0, 2.0 * fabric.strain_limit_percent / 100.0);
+    const std::size_t n = h.scene.sim.mesh.positions.size();
+    std::unique_ptr<sim::ISolver> gpu = sim::make_gpu_solver(*device());
+    gpu->build(h.scene.sim.mesh, h.scene.sim.params, h.scene.sim.constraints);
+    gpu->updateParams(h.load);
+    const sim::StepSettings step = sim::quality_preset(pattern::Quality::fine).step;
+    for (int f = 0; f < 300; ++f) {
+        h.scene.solver->step(1.0F / 30.0F, step);
+        gpu->step(1.0F / 30.0F, step);
+    }
+    const auto [mean, most] = distance(positions(*h.scene.solver, n), positions(*gpu, n));
+    const double speed = gpu->stats().max_speed_m_s;
+    std::printf("parity limit %5zu vertices; GPU-CPU mean %.4f mm max %.4f mm; GPU fastest %.3f "
+                "mm/s\n",
+                n, mean * 1e3, most * 1e3, speed * 1e3);
+    CHECK(mean < 1e-5);
+    CHECK(most < 5e-5);
+    CHECK(speed < 1e-4);
 }
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in body") {

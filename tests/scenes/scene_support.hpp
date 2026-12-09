@@ -158,6 +158,8 @@ struct Hang {
     double extension_m =
         0.0; // analytic, with the strip's own weight: (P L + rho g W L² / 2) / (k W)
     std::vector<std::uint32_t> bottom{};
+    // The load, as extra mass on the bottom vertices; make_hang applies it to scene.solver.
+    std::vector<fuail::sim::ElementParamPatch> load{};
 };
 
 Hang make_hang(const fuail::fabric::Parameters& fabric, bool weft, double h_mm, double strain);

@@ -1025,6 +1025,22 @@ fn add_triangle(e: u32, local: u32, i: u32) {
         let pb = bu * p.v.x + bv * p.v.y;
         eg += (k * over * pb) * p.u;
         eh += outer(k * pb * pb, p.u);
+        // The curvature of sigma past the limit, with sigma - sigma2 kept above 1% of sigma.
+        let w = vec2<f32>(-p.v.y, p.v.x);
+        let fw = w.x * f.fu + w.y * f.fv;
+        let sigma2 = length(fw);
+        let nn = cross(f.fu, f.fv);
+        let nl = length(nn);
+        if (nl > 0.0) {
+            let nu = (1.0 / nl) * nn;
+            let u2 = select(cross(nu, p.u), (1.0 / sigma2) * fw, sigma2 > 0.0);
+            let pb2 = bu * w.x + bv * w.y;
+            let gap = max(p.sigma - sigma2, 0.01 * p.sigma);
+            let c = k * over;
+            eh += outer(c / (2.0 * gap), pb2 * p.u + pb * u2);
+            eh += outer(c / (2.0 * (p.sigma + sigma2)), pb2 * p.u - pb * u2);
+            eh += outer(c * pb * pb / p.sigma, nu);
+        }
     }
     // Air drag on the normal velocity (elements.hpp, drag_coefficient).
     let p0 = prev(v0);

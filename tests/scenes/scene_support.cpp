@@ -257,7 +257,6 @@ Hang make_hang(const fabric::Parameters& fabric, bool weft, double h_mm, double 
         (hang.load_n * hang.length_m + 0.5 * rho * gravity * w * hang.length_m * hang.length_m) /
         (k * w);
     // The weight, as extra mass on the bottom vertices in proportion to their share of the edge.
-    std::vector<sim::ElementParamPatch> patches;
     for (std::size_t i = 0; i < hang.bottom.size(); ++i) {
         const auto x = [&](std::size_t j) {
             return hang.scene.sim.mesh.pattern_mm[hang.bottom[j]].x;
@@ -266,9 +265,9 @@ Hang make_hang(const fabric::Parameters& fabric, bool weft, double h_mm, double 
         const double hi = i + 1 == hang.bottom.size() ? x(i) : 0.5 * (x(i) + x(i + 1));
         sim::VertexParams v = hang.scene.sim.params.vertices[hang.bottom[i]];
         v.mass += static_cast<float>(hang.load_n / gravity * (hi - lo) / width);
-        patches.emplace_back(sim::VertexPatch{hang.bottom[i], v});
+        hang.load.emplace_back(sim::VertexPatch{hang.bottom[i], v});
     }
-    hang.scene.solver->updateParams(patches);
+    hang.scene.solver->updateParams(hang.load);
     return hang;
 }
 
