@@ -1,5 +1,5 @@
-# fuail-core: headless library. Links nothing but nlohmann_json, miniz, pugixml, fast_float and CDT (D2,
-# NFR-ENG-02).
+# fuail-core: headless library. Links nothing but nlohmann_json, miniz, pugixml, fast_float, CDT and the
+# platform's threads (D2, NFR-ENG-02).
 set(generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 configure_file(version.hpp.in ${generated_dir}/include/fuail/core/version.hpp @ONLY)
@@ -63,6 +63,9 @@ add_library(fuail-core STATIC
     src/pattern/project_json.cpp
     src/pattern/sewing.cpp
     src/pattern/uuid.cpp
+    src/sim/build.cpp
+    src/sim/cpu_vbd.cpp
+    src/sim/presets.cpp
     ${table_sources}
     ${preset_sources})
 add_library(fuail::core ALIAS fuail-core)
@@ -71,5 +74,5 @@ target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
     PRIVATE src/i18n src/fabric)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
-    FastFloat::fast_float CDT::CDT)
+    FastFloat::fast_float CDT::CDT Threads::Threads)
 fuail_first_party_options(fuail-core)

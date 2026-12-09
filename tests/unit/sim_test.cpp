@@ -1,0 +1,621 @@
+// The cloth model and the simulation build step (D6, D8, D10, ADR 0004): finite-difference checks
+// of every energy's gradient, convergence of the bending energy to the plate energy under mesh
+// refinement, SI conversion, placement, and barycentric binding of pins and tacks.
+#include "elements.hpp"
+
+#include <fuail/core/fabric.hpp>
+#include <fuail/core/geometry.hpp>
+#include <fuail/core/mesh.hpp>
+#include <fuail/core/sim.hpp>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <numbers>
+#include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <string>
+#include <vector>
+
+using fuail::Message;
+using fuail::Uuid;
+using fuail::UuidSource;
+using namespace fuail::pattern;
+using namespace fuail::sim;
+using D = detail::V3<double>;
+
+namespace {
+
+// ---- Finite differences ----------------------------------------------------------------------
+
+// Checks the gradient of vertex `local` against central differences of `energy`.
+template <std::size_t N>
+void check_gradient(std::array<D, N> x, std::size_t local,
+                    const std::function<double(const std::array<D, N>&)>& energy,
+                    const std::function<detail::Block<double>(const std::array<D, N>&)>& block) {
+    const detail::Block<double> b = block(x);
+    const double step = 1e-7;
+    for (int axis = 0; axis < 3; ++axis) {
+        std::array<D, N> plus = x;
+        std::array<D, N> minus = x;
+        double* p = axis == 0 ? &plus[local].x : (axis == 1 ? &plus[local].y : &plus[local].z);
+        double* m = axis == 0 ? &minus[local].x : (axis == 1 ? &minus[local].y : &minus[local].z);
+        *p += step;
+        *m -= step;
+        const double fd = (energy(plus) - energy(minus)) / (2.0 * step);
+        const double analytic =
+            axis == 0 ? b.gradient.x : (axis == 1 ? b.gradient.y : b.gradient.z);
+        const double scale = std::max({1e-9, std::abs(fd), std::abs(analytic)});
+        CHECK_MESSAGE(std::abs(fd - analytic) <= 1e-5 * scale + 1e-12,
+                      "vertex " << local << " axis " << axis << ": fd " << fd << " analytic "
+                                << analytic);
+    }
+}
+
+TriangleParams test_triangle() {
+    TriangleParams t;
+    // Rest triangle (0, 0), (0.01, 0), (0.004, 0.008) m in the grain frame.
+    const double d00 = 0.01;
+    const double d10 = 0.0;
+    const double d01 = 0.004;
+    const double d11 = 0.008;
+    const double det = d00 * d11 - d01 * d10;
+    t.rest = {static_cast<float>(d11 / det), static_cast<float>(-d01 / det),
+              static_cast<float>(-d10 / det), static_cast<float>(d00 / det)};
+    t.area = static_cast<float>(0.5 * det);
+    t.stretch_warp = 5000.0F;
+    t.stretch_weft = 4000.0F;
+    t.shear = 60.0F;
+    t.compression = 0.1F;
+    t.strain_limit = 1.05F;
+    t.limit_stiffness = 5e5F;
+    return t;
+}
+
+} // namespace
+
+TEST_CASE("D6: membrane gradient matches finite differences, in tension, compression and shear") {
+    const TriangleParams t = test_triangle();
+    // One yarn stretched, one compressed, and sheared, out of plane.
+    const std::array<D, 3> x{D{0.001, 0.0, 0.0002}, D{0.0115, 0.0012, -0.0004},
+                             D{0.0046, 0.0071, 0.0009}};
+    for (std::size_t l = 0; l < 3; ++l) {
+        check_gradient<3>(
+            x, l, [&](const std::array<D, 3>& p) { return detail::membrane_energy(t, p); },
+            [&](const std::array<D, 3>& p) {
+                detail::Block<double> b;
+                detail::membrane_block(t, p, static_cast<std::uint32_t>(l), b);
+                return b;
+            });
+    }
+}
+
+TEST_CASE("FR-SIM-09: strain-limit gradient matches finite differences beyond the limit") {
+    const TriangleParams t = test_triangle();
+    const std::array<D, 3> x{D{0.0, 0.0, 0.0}, D{0.0112, 0.0003, 0.0002},
+                             D{0.0047, 0.0086, -0.0003}};
+    CHECK(detail::strain_limit_energy(t, x) > 0.0);
+    for (std::size_t l = 0; l < 3; ++l) {
+        check_gradient<3>(
+            x, l, [&](const std::array<D, 3>& p) { return detail::strain_limit_energy(t, p); },
+            [&](const std::array<D, 3>& p) {
+                detail::Block<double> b;
+                detail::strain_limit_block(t, p, static_cast<std::uint32_t>(l), b);
+                return b;
+            });
+    }
+}
+
+TEST_CASE("D6: hinge gradient matches finite differences, with stiffening and a rest angle") {
+    HingeParams h;
+    h.stiffness = 2e-5F;
+    h.stiffening = 0.7F;
+    h.rest_angle = 0.2F;
+    const std::array<D, 4> x{D{0.004, 0.006, 0.001}, D{0.005, -0.007, 0.003}, D{0.0, 0.0, 0.0},
+                             D{0.01, 0.0005, -0.0002}};
+    for (std::size_t l = 0; l < 4; ++l) {
+        check_gradient<4>(
+            x, l, [&](const std::array<D, 4>& p) { return detail::hinge_energy(h, p); },
+            [&](const std::array<D, 4>& p) {
+                detail::Block<double> b;
+                detail::hinge_block(h, p, static_cast<std::uint32_t>(l), 1.0, b);
+                return b;
+            });
+    }
+}
+
+TEST_CASE("FR-SEW-05, FR-SEW-09: spring gradient matches finite differences") {
+    // A tack: weights (0.2, 0.5, 0.3) on one triangle minus (0.6, 0.4) on two vertices of another.
+    const std::array<double, 5> c{0.2, 0.5, 0.3, -0.6, -0.4};
+    const double k = 1e4;
+    const D target{0.001, -0.002, 0.0005};
+    const std::array<D, 5> x{D{0.0, 0.0, 0.0}, D{0.01, 0.0, 0.001}, D{0.0, 0.01, 0.0},
+                             D{0.003, 0.004, 0.002}, D{0.006, 0.001, -0.001}};
+    const auto residual = [&](const std::array<D, 5>& p) {
+        D r = D{} - target;
+        for (std::size_t j = 0; j < 5; ++j) {
+            r = r + c[j] * p[j];
+        }
+        return r;
+    };
+    for (std::size_t l = 0; l < 5; ++l) {
+        check_gradient<5>(
+            x, l, [&](const std::array<D, 5>& p) { return detail::spring_energy(k, residual(p)); },
+            [&](const std::array<D, 5>& p) {
+                detail::Block<double> b;
+                detail::spring_block(k, c[l], residual(p), b);
+                return b;
+            });
+    }
+}
+
+TEST_CASE("FR-SIM-03: plane contact gradient matches finite differences inside the thickness") {
+    const D n{0.0, 0.6, 0.8};
+    const double offset = 0.01;
+    const double thickness = 0.0005;
+    const double k = 1e3;
+    const std::array<D, 1> x{D{0.2, 0.01, 0.005375}}; // 0.0002 m inside the thickness
+    CHECK(detail::plane_energy(n, offset, thickness, k, x[0]) > 0.0);
+    check_gradient<1>(
+        x, 0,
+        [&](const std::array<D, 1>& p) {
+            return detail::plane_energy(n, offset, thickness, k, p[0]);
+        },
+        [&](const std::array<D, 1>& p) {
+            detail::Block<double> b;
+            detail::plane_block(n, offset, thickness, k, p[0], b);
+            return b;
+        });
+}
+
+TEST_CASE("D6: Rayleigh damping vanishes at rest and in rigid motion, and opposes straining") {
+    const TriangleParams t = test_triangle();
+    const std::array<D, 3> x{D{0.0, 0.0, 0.0}, D{0.0105, 0.0, 0.0}, D{0.004, 0.008, 0.0}};
+    const auto damping = [&](const std::array<D, 3>& dx, std::uint32_t local) {
+        detail::Block<double> b;
+        detail::Block<double> elastic;
+        detail::membrane_block(t, x, local, b, &dx, 0.5);
+        detail::membrane_block(t, x, local, elastic);
+        return b.gradient - elastic.gradient;
+    };
+    CHECK(detail::length(damping({}, 1)) == 0.0);
+    // A small rigid rotation about z and a translation: the strains do not change.
+    const double a = 1e-6;
+    std::array<D, 3> rigid;
+    for (std::size_t j = 0; j < 3; ++j) {
+        rigid[j] = D{-a * x[j].y + 1e-5, a * x[j].x, 2e-5};
+    }
+    for (std::uint32_t l = 0; l < 3; ++l) {
+        CHECK(detail::length(damping(rigid, l)) <
+              1e-9 * detail::length(damping({D{}, D{1e-5, 0, 0}, D{}}, l)) + 1e-12);
+    }
+    // Stretching the warp yarn: the force on the moving vertex opposes its motion.
+    const D dx{1e-5, 0.0, 0.0};
+    CHECK(detail::dot(damping({D{}, dx, D{}}, 1), dx) > 0.0);
+
+    HingeParams h;
+    h.stiffness = 2e-5F;
+    const std::array<D, 4> hx{D{0.004, 0.006, 0.0}, D{0.005, -0.007, 0.0}, D{0.0, 0.0, 0.0},
+                              D{0.01, 0.0, 0.0}};
+    std::array<D, 4> lift;
+    lift.fill(D{0.0, 0.0, 1e-5}); // the whole hinge rises: no change of angle
+    detail::Block<double> still;
+    detail::hinge_block(h, hx, 0, 1.0, still, &lift, 0.5);
+    CHECK(detail::length(still.gradient) < 1e-15);
+    detail::Block<double> folding;
+    const std::array<D, 4> fold{D{0.0, 0.0, 1e-5}, D{}, D{}, D{}};
+    detail::hinge_block(h, hx, 0, 1.0, folding, &fold, 0.5);
+    CHECK(detail::dot(folding.gradient, fold[0]) > 0.0);
+
+    TriangleParams with_drag = t;
+    with_drag.drag = 1.0F;
+    const std::array<D, 3> v{D{0.0, 0.0, -2.0}, D{0.0, 0.0, -2.0}, D{0.0, 0.0, -2.0}};
+    D normal;
+    const double c = detail::drag_coefficient(with_drag, 1.0, x, v, normal);
+    // 0.5 rho C A |v_n| / 3 per vertex.
+    CHECK(c == doctest::Approx(0.5 * 1.2 * t.area * 2.0 / 3.0).epsilon(1e-6));
+    CHECK(std::abs(normal.z) == doctest::Approx(1.0));
+    CHECK(detail::drag_coefficient(with_drag, 1.0, x, std::array<D, 3>{}, normal) == 0.0);
+}
+
+// ---- Bending under refinement ------------------------------------------------------------------
+
+namespace {
+
+Piece square(UuidSource& ids, double size) {
+    Piece p;
+    p.id = ids.next();
+    p.name = "Square";
+    for (const Vec2 q : {Vec2{0, 0}, Vec2{size, 0}, Vec2{size, size}, Vec2{0, size}}) {
+        Node n;
+        n.id = ids.next();
+        n.position = q;
+        p.outline.push_back(n);
+    }
+    return p;
+}
+
+Piece disc(UuidSource& ids, double r) {
+    Piece p;
+    p.id = ids.next();
+    p.name = "Disc";
+    const double k = 0.5522847498307936 * r;
+    const std::array<Vec2, 4> at{Vec2{r, 0}, Vec2{0, r}, Vec2{-r, 0}, Vec2{0, -r}};
+    const std::array<Vec2, 4> tangent{Vec2{0, 1}, Vec2{-1, 0}, Vec2{0, -1}, Vec2{1, 0}};
+    for (std::size_t i = 0; i < 4; ++i) {
+        Node n;
+        n.id = ids.next();
+        n.position = at[i];
+        n.segment = SegmentKind::cubic;
+        n.handle_out = at[i] + k * tangent[i];
+        n.handle_in = at[(i + 1) % 4] - k * tangent[(i + 1) % 4];
+        p.outline.push_back(n);
+    }
+    return p;
+}
+
+Simulation build_one(const Piece& piece, const fuail::fabric::Parameters& fabric,
+                     std::optional<Grainline> grain, double h) {
+    Project project;
+    project.pieces.push_back(piece);
+    project.pieces.back().grainline = grain;
+    Message error;
+    const auto mesh =
+        fuail::mesh::mesh_project(project, {.particle_distance_mm = h, .flatness_mm = 0.05}, error);
+    REQUIRE_MESSAGE(mesh.has_value(), error.key);
+    BuildInput input;
+    input.pieces.push_back({piece.id, fabric, grain, {}, false});
+    auto sim = build_simulation(*mesh, input, error);
+    REQUIRE_MESSAGE(sim.has_value(), error.key);
+    return std::move(*sim);
+}
+
+double bending_energy(const Simulation& sim, const std::vector<D>& x) {
+    double e = 0.0;
+    for (std::size_t i = 0; i < sim.mesh.hinges.size(); ++i) {
+        const auto& v = sim.mesh.hinges[i].v;
+        e += detail::hinge_energy(sim.params.hinges[i],
+                                  std::array<D, 4>{x[v[0]], x[v[1]], x[v[2]], x[v[3]]});
+    }
+    return e;
+}
+
+double rest_area(const Simulation& sim) {
+    double a = 0.0;
+    for (const TriangleParams& t : sim.params.triangles) {
+        a += t.area;
+    }
+    return a;
+}
+
+// Pattern points (mm) wrapped exactly onto a circular cylinder of curvature kappa (1/m) whose
+// bending direction is `dir` (a unit pattern vector): an isometry, so only bending energy changes.
+std::vector<D> cylinder(const Simulation& sim, Vec2 dir, double kappa) {
+    std::vector<D> x;
+    for (const Vec2 p : sim.mesh.pattern_mm) {
+        const double s = dot(p, dir) * 1e-3;
+        const double t = cross(dir, p) * 1e-3;
+        const Vec2 across{-dir.y, dir.x};
+        const double along = std::sin(kappa * s) / kappa;
+        x.push_back({along * dir.x + t * across.x, along * dir.y + t * across.y,
+                     (1.0 - std::cos(kappa * s)) / kappa});
+    }
+    return x;
+}
+
+// Pattern points lifted onto the small quadratic surface z = 0.5 p^T K p (K in 1/m, pattern axes).
+std::vector<D> quadratic(const Simulation& sim, double kxx, double kyy, double kxy) {
+    std::vector<D> x;
+    for (const Vec2 p : sim.mesh.pattern_mm) {
+        const double u = p.x * 1e-3;
+        const double v = p.y * 1e-3;
+        x.push_back({u, v, 0.5 * (kxx * u * u + kyy * v * v) + kxy * u * v});
+    }
+    return x;
+}
+
+// The discrete bending energy over the plate energy 0.5 B kappa² A of a cylindrical bend along
+// `dir`, where `rigidity` is the fabric's stiffness for that direction (N·m).
+double bend_ratio(const Simulation& sim, Vec2 dir, double rigidity) {
+    const double kappa = 2.0; // 1/m: a 0.5 m radius
+    return bending_energy(sim, cylinder(sim, dir, kappa)) /
+           (0.5 * rigidity * kappa * kappa * rest_area(sim));
+}
+
+fuail::fabric::Parameters fabric_with(double warp, double weft) {
+    fuail::fabric::Parameters f = fuail::fabric::default_fabric().parameters;
+    f.bending_warp_un_m = warp;
+    f.bending_weft_un_m = weft;
+    return f;
+}
+
+} // namespace
+
+TEST_CASE("D6: hinge bending converges to the plate energy under refinement, warp and weft") {
+    UuidSource ids(3);
+    const Piece piece = square(ids, 200.0);
+    const Vec2 warp{1, 0};
+    const Vec2 weft{0, 1};
+    for (const auto& [bw, bf] : {std::pair{15.0, 12.0}, std::pair{120.0, 70.0}, std::pair{2.0, 3.0},
+                                 std::pair{10.0, 10.0}}) {
+        const auto fabric = fabric_with(bw, bf);
+        double previous_warp = 1.0;
+        double previous_weft = 1.0;
+        for (const double h : {20.0, 10.0, 5.0, 3.0}) {
+            const Simulation sim = build_one(piece, fabric, Grainline{{0, 0}, {1, 0}}, h);
+            const double rw = bend_ratio(sim, warp, bw * 1e-6);
+            const double rf = bend_ratio(sim, weft, bf * 1e-6);
+            MESSAGE("Bw " << bw << " Bf " << bf << " h " << h << ": warp " << rw << " weft " << rf);
+            // Only the hinge-free boundary row is missing, and it shrinks with h.
+            CHECK(std::abs(rw - 1.0) <= previous_warp + 1e-3);
+            CHECK(std::abs(rf - 1.0) <= previous_weft + 1e-3);
+            previous_warp = std::abs(rw - 1.0);
+            previous_weft = std::abs(rf - 1.0);
+        }
+        CHECK(previous_warp < 0.02);
+        CHECK(previous_weft < 0.02);
+    }
+}
+
+TEST_CASE("D6: hinge bending converges on irregular meshes: a disc and a bias-cut piece") {
+    UuidSource ids(4);
+    const auto fabric = fabric_with(15.0, 12.0);
+    const double bw = 15e-6;
+    const double bf = 12e-6;
+    // A disc's outline cuts the lattice everywhere; a bias grainline turns the lattice 45 degrees
+    // to the outline. Bending along the grain is checked against Bw and Bf.
+    const Piece round = disc(ids, 100.0);
+    const Piece bias = square(ids, 200.0);
+    const double r = std::numbers::sqrt2 / 2.0;
+    for (const auto& [piece, grain] : {std::pair{&round, Grainline{{0, 0}, {1, 0}}},
+                                       std::pair{&bias, Grainline{{0, 0}, {1, 1}}}}) {
+        const Vec2 w = grain.end.y == 0.0 ? Vec2{1, 0} : Vec2{r, r};
+        const Vec2 f{-w.y, w.x};
+        double rw = 0.0;
+        double rf = 0.0;
+        for (const double h : {10.0, 5.0, 3.0}) {
+            const Simulation sim = build_one(*piece, fabric, grain, h);
+            rw = bend_ratio(sim, w, bw);
+            rf = bend_ratio(sim, f, bf);
+            MESSAGE(piece->name << " h " << h << ": warp " << rw << " weft " << rf);
+        }
+        CHECK(std::abs(rw - 1.0) < 0.03);
+        CHECK(std::abs(rf - 1.0) < 0.03);
+    }
+}
+
+TEST_CASE("D6: hinge bending does not couple to twist") {
+    // With bending-twist coupling the cloth can lower its bending energy by twisting (Spike A2).
+    // On a bend plus or minus a twist the energies must agree.
+    UuidSource ids(5);
+    const Piece piece = square(ids, 200.0);
+    for (const double h : {10.0, 5.0}) {
+        const Simulation sim =
+            build_one(piece, fabric_with(15.0, 12.0), Grainline{{0, 0}, {1, 0}}, h);
+        const double bend = bending_energy(sim, quadratic(sim, 0.2, 0.0, 0.0));
+        const double plus = bending_energy(sim, quadratic(sim, 0.2, 0.0, 0.1));
+        const double minus = bending_energy(sim, quadratic(sim, 0.2, 0.0, -0.1));
+        MESSAGE("h " << h << ": bend " << bend << " +twist " << plus << " -twist " << minus);
+        CHECK(std::abs(plus - minus) < 0.01 * bend);
+    }
+}
+
+// ---- The build step ----------------------------------------------------------------------------
+
+namespace {
+
+struct TwoPieces {
+    Project project;
+    fuail::mesh::ProjectMesh mesh;
+};
+
+// A 100 x 50 mm and an 80 x 50 mm rectangle side by side, sewn along their touching edges.
+TwoPieces two_pieces(UuidSource& ids) {
+    TwoPieces t;
+    Piece a = square(ids, 50.0);
+    a.outline[1].position = {100, 0};
+    a.outline[2].position = {100, 50};
+    Piece b = square(ids, 50.0);
+    for (Node& n : b.outline) {
+        n.position.x = n.position.x == 0.0 ? 100.0 : 180.0;
+    }
+    t.project.pieces = {a, b};
+    t.project.seams.push_back(
+        Seam{ids.next(),
+             {SeamRun{a.id, {a.outline[1].id, 0.0}, {a.outline[1].id, 1.0}, false}},
+             {SeamRun{b.id, {b.outline[3].id, 0.0}, {b.outline[3].id, 1.0}, true}}});
+    Message error;
+    auto mesh = fuail::mesh::mesh_project(t.project, {.particle_distance_mm = 10.0}, error);
+    REQUIRE_MESSAGE(mesh.has_value(), error.key);
+    t.mesh = std::move(*mesh);
+    return t;
+}
+
+double sim_pair_distance(const Simulation& s, const SewingPair& p) {
+    const Vec3f a = s.mesh.positions[p.a];
+    const Vec3f b = s.mesh.positions[p.b];
+    return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+// Every piece flat, placed back where it lies in the pattern (placement is about its centre).
+BuildInput setups(const Project& project) {
+    BuildInput input;
+    for (const Piece& p : project.pieces) {
+        Placement at;
+        const Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
+        at.position_mm = {centre.x, centre.y, 0.0};
+        input.pieces.push_back({p.id, fuail::fabric::default_fabric().parameters, {}, at, false});
+    }
+    return input;
+}
+
+} // namespace
+
+TEST_CASE("D10: the build converts to SI and simulates in a garment-local frame") {
+    UuidSource ids(6);
+    const TwoPieces t = two_pieces(ids);
+    BuildInput input = setups(t.project);
+    input.pieces[0].placement.position_mm = {1000.0, 1500.0, 200.0}; // far from the world origin
+    input.pieces[1].placement.position_mm = {1000.0, 1500.0, 200.0};
+    Message error;
+    const auto sim = build_simulation(t.mesh, input, error);
+    REQUIRE(sim.has_value());
+    const fuail::fabric::Parameters& calico = fuail::fabric::default_fabric().parameters;
+
+    // Each piece is placed about its own centre, so both sit round (1000, 1500, 200) mm, and the
+    // local frame's origin is the centre of the start bounding box.
+    CHECK(sim->mesh.origin.x == doctest::Approx(1.000));
+    CHECK(sim->mesh.origin.y == doctest::Approx(1.500));
+    CHECK(sim->mesh.origin.z == doctest::Approx(0.200));
+    float largest = 0.0F;
+    for (const Vec3f& p : sim->mesh.positions) {
+        largest = std::max({largest, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+    }
+    CHECK(largest == doctest::Approx(0.050).epsilon(1e-5));
+
+    // Areas sum to the pattern's 0.009 m², masses to density times area.
+    double area = 0.0;
+    for (const TriangleParams& tp : sim->params.triangles) {
+        area += tp.area;
+        CHECK(tp.stretch_warp == doctest::Approx(calico.stretch_warp_n_m));
+        CHECK(tp.strain_limit == doctest::Approx(1.0 + calico.strain_limit_percent / 100.0));
+    }
+    CHECK(area == doctest::Approx(0.009).epsilon(1e-6));
+    double mass = 0.0;
+    for (const VertexParams& v : sim->params.vertices) {
+        mass += v.mass;
+        CHECK(v.thickness == doctest::Approx(calico.thickness_mm * 1e-3));
+    }
+    CHECK(mass == doctest::Approx(calico.density_g_m2 * 1e-3 * 0.009).epsilon(1e-5));
+}
+
+TEST_CASE("ADR 0005: placement rotates, translates and wraps the pattern plane") {
+    UuidSource ids(8);
+    const TwoPieces t = two_pieces(ids);
+    BuildInput input = setups(t.project);
+    // Piece a (centre (50, 25) mm) lies horizontal, pattern +y towards -z, lifted 1 m.
+    input.pieces[0].placement.rotation_deg = {-90.0, 0.0, 0.0};
+    input.pieces[0].placement.position_mm = {0.0, 1000.0, 0.0};
+    // Piece b (centre (140, 25) mm) is wrapped round a 100 mm cylinder.
+    input.pieces[1].placement.wrap_radius_mm = 100.0;
+    input.pieces[1].placement.position_mm = {0.0, 0.0, 0.0};
+    Message error;
+    const auto sim = build_simulation(t.mesh, input, error);
+    REQUIRE(sim.has_value());
+    const auto world = [&](std::uint32_t v) {
+        const Vec3f p = sim->mesh.positions[v];
+        return Vec3d{sim->mesh.origin.x + p.x, sim->mesh.origin.y + p.y, sim->mesh.origin.z + p.z};
+    };
+    for (std::uint32_t v = sim->mesh.piece_vertex_offset[0]; v < sim->mesh.piece_vertex_offset[1];
+         ++v) {
+        const Vec2 q = sim->mesh.pattern_mm[v];
+        CHECK(world(v).x == doctest::Approx((q.x - 50.0) * 1e-3).epsilon(1e-5));
+        CHECK(world(v).y == doctest::Approx(1.0).epsilon(1e-5));
+        CHECK(world(v).z == doctest::Approx(-(q.y - 25.0) * 1e-3).epsilon(1e-5));
+    }
+    for (std::uint32_t v = sim->mesh.piece_vertex_offset[1]; v < sim->mesh.piece_vertex_offset[2];
+         ++v) {
+        const Vec2 q = sim->mesh.pattern_mm[v];
+        const Vec3d w = world(v);
+        // On the cylinder with its axis at z = -0.1 m, at arc length u from the piece's centre.
+        CHECK(std::hypot(w.x, w.z + 0.1) == doctest::Approx(0.1).epsilon(1e-5));
+        CHECK(std::atan2(w.x, w.z + 0.1) * 0.1 ==
+              doctest::Approx((q.x - 140.0) * 1e-3).epsilon(1e-5));
+        CHECK(w.y == doctest::Approx((q.y - 25.0) * 1e-3).epsilon(1e-5));
+    }
+}
+
+TEST_CASE("D8, FR-SEW-09: pins and tacks bind to the triangle holding their pattern point") {
+    UuidSource ids(9);
+    const TwoPieces t = two_pieces(ids);
+    BuildInput input = setups(t.project);
+    const Uuid a = t.project.pieces[0].id;
+    const Uuid b = t.project.pieces[1].id;
+    input.pins.push_back({{a, {33.3, 21.7}}, std::nullopt});
+    input.pins.push_back({{b, {180.0, 50.0}}, std::array<double, 3>{1.0, 2.0, 3.0}}); // a corner
+    input.tacks.push_back({{a, {90.0, 10.0}}, {b, {120.0, 40.0}}});
+    Message error;
+    const auto sim = build_simulation(t.mesh, input, error);
+    REQUIRE(sim.has_value());
+    REQUIRE(sim->constraints.pins.size() == 2);
+    REQUIRE(sim->constraints.tacks.size() == 1);
+    const auto pattern_point = [&](const BaryPoint& p) {
+        Vec2 q;
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(p.weights[i] >= 0.0F);
+            q = q + static_cast<double>(p.weights[i]) *
+                        sim->mesh.pattern_mm[sim->mesh.triangles[p.triangle][i]];
+        }
+        return q;
+    };
+    const Vec2 p0 = pattern_point(sim->constraints.pins[0].at);
+    CHECK(p0.x == doctest::Approx(33.3).epsilon(1e-5));
+    CHECK(p0.y == doctest::Approx(21.7).epsilon(1e-5));
+    // The first pin holds where its point starts; the second at world_mm.
+    CHECK(sim->constraints.pins[0].target.x == doctest::Approx(0.0333));
+    CHECK(sim->constraints.pins[0].target.y == doctest::Approx(0.0217));
+    CHECK(sim->constraints.pins[0].target.z == doctest::Approx(0.0));
+    CHECK(sim->constraints.pins[1].target == Vec3d{0.001, 0.002, 0.003});
+    CHECK(sim->constraints.pins[1].at.triangle >= sim->mesh.piece_triangle_offset[1]);
+    const Vec2 ta = pattern_point(sim->constraints.tacks[0].a);
+    const Vec2 tb = pattern_point(sim->constraints.tacks[0].b);
+    CHECK(ta.x == doctest::Approx(90.0));
+    CHECK(tb.y == doctest::Approx(40.0));
+
+    input.pins.push_back({{a, {120.0, 10.0}}, std::nullopt}); // on piece b's side, not a's
+    CHECK_FALSE(build_simulation(t.mesh, input, error).has_value());
+    CHECK(error.key == "sim.error.point_outside_piece");
+    input.pins.back().at.piece = UuidSource(99).next();
+    CHECK_FALSE(build_simulation(t.mesh, input, error).has_value());
+    CHECK(error.key == "sim.error.unknown_piece");
+}
+
+TEST_CASE("FR-SEW-05: sewn vertex pairs become springs, and welded seams get hinges across") {
+    UuidSource ids(10);
+    const TwoPieces t = two_pieces(ids);
+    BuildInput input = setups(t.project);
+    Message error;
+    const auto loose = build_simulation(t.mesh, input, error);
+    REQUIRE(loose.has_value());
+    const std::size_t pairs = t.mesh.seams.front().pairs.size();
+    CHECK(loose->constraints.sewing.size() == pairs);
+    for (const SewingPair& p : loose->constraints.sewing) {
+        CHECK_FALSE(p.welded);
+        CHECK(sim_pair_distance(*loose, p) < 1e-6);
+    }
+    const std::size_t inside = loose->mesh.hinges.size();
+
+    input.welded.push_back(t.project.seams.front().id);
+    const auto welded = build_simulation(t.mesh, input, error);
+    REQUIRE(welded.has_value());
+    CHECK(welded->mesh.hinges.size() == inside + pairs - 1); // one per sewn edge
+    for (std::size_t i = inside; i < welded->mesh.hinges.size(); ++i) {
+        const Hinge& h = welded->mesh.hinges[i];
+        CHECK(h.seam_pairs[0] != no_index);
+        CHECK(h.seam_pairs[1] != no_index);
+        CHECK(welded->params.hinges[i].stiffness > 0.0F);
+    }
+    for (const SewingPair& p : welded->constraints.sewing) {
+        CHECK(p.welded);
+    }
+
+    input.pieces[0].placement.wrap_radius_mm = 0.0;
+    CHECK_FALSE(build_simulation(t.mesh, input, error).has_value());
+    CHECK(error.key == "sim.error.wrap_radius");
+}
+
+TEST_CASE("FR-SIM-08: quality presets, and Fine is the accurate setting of ADR 0004") {
+    const QualityPreset fine = quality_preset(Quality::fine);
+    CHECK(fine.step.substeps == 10);
+    CHECK(fine.step.iterations == 20);
+    CHECK(fine.step.chebyshev_rho == doctest::Approx(0.9F));
+    const QualityPreset normal = quality_preset(Quality::normal);
+    const QualityPreset draft = quality_preset(Quality::draft);
+    CHECK(draft.particle_distance_mm > normal.particle_distance_mm);
+    CHECK(normal.particle_distance_mm > fine.particle_distance_mm);
+    CHECK(draft.step.substeps * draft.step.iterations <
+          normal.step.substeps * normal.step.iterations);
+}
