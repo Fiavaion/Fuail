@@ -9,7 +9,7 @@
 
 | ID | Item | Deferred | Est. cost to fix | Impact | Critical path? |
 |----|------|----------|------------------|--------|----------------|
-| TD-001 | `tools/spike_a/`: throwaway solver spike (M0 Spike A) kept in the build so its report can be reproduced and CI runs it on D3D12 and Metal. Nothing in `fuail-*` depends on it | 2026-12-07, until M2 | 0.5 h: delete the directory and its `add_subdirectory` line when M2's `ISolver` lands | none on the product; one extra CI target | No |
+| TD-001 | `tools/spike_a/`: throwaway solver spike (M0 Spike A) kept in the build so its report can be reproduced and CI runs it on D3D12 and Metal. Nothing in `fuail-*` depends on it | 2026-12-07, until M2 round 3 | 0.5 h: delete the directory and its `add_subdirectory` line when `fuail-sim-gpu` lands (M2 round 3). The CPU `ISolver` landed in round 1, but the spike is still the only D3D12 and Metal compute in CI, and its WGSL is the GPU slice's starting point (2026-12-09) | none on the product; one extra CI target | No |
 
 ## Deferral decision (fill in before accepting any deferral)
 

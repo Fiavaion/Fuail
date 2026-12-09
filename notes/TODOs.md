@@ -54,17 +54,14 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
       dependency)
 
 M2 (from the spikes):
-- [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
-      Newton for contact only, or a later Newton/XPBD (`docs/spikes/spike-b-oracle.md`)
-- [ ] General per-hinge bending mapping for mesher output, checked against plate energy with
-      twist free (no bending-twist coupling) and under grid refinement (Spike A2: the
-      checkerboard grid's error grows from -2.2% to -6.9% as the cell halves)
-- [ ] Virtual cantilever (FR-FAB-05, NFR-QUAL-01): the clamp hinge carries half a cell, or
-      the error is about 2 x particle distance / overhang (Spike A2)
-- [ ] Simulate in a garment-local frame or with float-pair positions: float32 1 m from the
-      origin moves the 2.5 mm cantilever from -1.8% to -7.8% (Spike A2)
 - [ ] Stretch defaults per fabric class from the hang test (5000 N/m is provisional)
-- [ ] Delete `tools/spike_a/` when `ISolver` lands (TECHNICAL_DEBT TD-001)
+- [ ] Compression and buckling (round 4, before C11): calico pinned at two top corners settles
+      flat (1.4 mm top-edge sag, 12 mm out of plane at 15 s) where real cloth sags and folds
+      diagonally from the pins. The provisional compression ratio 0.1 of 4000 N/m resists far
+      more than the 0.4 N/m self-weight load; gathers (C11) and garment folds need buckling.
+      Tune compression per class and check a symmetric flat start can buckle
+- [ ] CPU solver picks 1 thread for a 1,526-vertex mesh: 450 Normal frames took 102 s
+- [ ] Delete `tools/spike_a/` when `fuail-sim-gpu` lands (TECHNICAL_DEBT TD-001)
 - [ ] Seam tags ("1A", "1B") sit at fixed side starts and overlap each other in crowded layouts
       (seen on the 20-piece garment at 100% and 200%)
 - [ ] The selected piece's edge-length labels are drawn after the seam labels and do not keep
