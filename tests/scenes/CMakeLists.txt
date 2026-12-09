@@ -9,6 +9,7 @@ add_executable(fuail-scene-tests
     analytic/constraints_test.cpp
     analytic/rigid_test.cpp
     analytic/friction_test.cpp
+    analytic/buckle_test.cpp
     contact_test.cpp
     bench_test.cpp
     oracle/oracle_test.cpp)
