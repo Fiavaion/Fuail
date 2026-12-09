@@ -201,7 +201,7 @@ def write_reference(definition, x, record, check, out_dir):
     result["tolerance"] = TOLERANCES[name]
     result["result"] = {"positions": [round(v, 10) for v in x.ravel().tolist()]}
     path = out_dir / f"{name}.json"
-    path.write_text(json.dumps(result, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(result, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     return path
 
 
