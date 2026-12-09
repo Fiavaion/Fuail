@@ -277,12 +277,30 @@ void strain_limit_block(const TriangleParams& t, const std::array<V3<T>, 3>& x, 
     const T beta = f.bu[local] * p.v[0] + f.bv[local] * p.v[1];
     out.gradient = out.gradient + (k * over * beta) * p.u;
     add_outer(out.hessian, k * beta * beta, p.u);
-    // The tangent stiffness across the stretched direction, as for a yarn in tension (add_yarn):
-    // without it a strip held at its limit by a load fluttered sideways once the yarns gave in
-    // compression (FR-SIM-09 scene).
-    const T geometric = k * over / p.sigma * beta * beta;
-    add_diagonal(out.hessian, geometric);
-    add_outer(out.hessian, -geometric, p.u);
+    // The curvature of sigma, which is positive past the limit: with v2 the rest direction across
+    // v, u2 = F v2 / sigma2, beta2 the vertex's share of v2 and n the triangle's normal, the
+    // Hessian of sigma in this vertex's position is
+    //   (beta2 u + beta u2)(..)^T / (2 (sigma - sigma2)) + (beta2 u - beta u2)(..)^T
+    //   / (2 (sigma + sigma2)) + beta^2 n n^T / sigma.
+    // sigma - sigma2 is kept above 1% of sigma: where the two stretches meet, the largest of them
+    // has a kink and the first term no bound. Without these terms a strip held at its limit by a
+    // load fluttered at 4 to 7 mm/s once the yarns gave in compression (FR-SIM-09 scene).
+    const std::array<T, 2> v2{-p.v[1], p.v[0]};
+    const V3<T> fv2 = v2[0] * f.fu + v2[1] * f.fv;
+    const T sigma2 = length(fv2);
+    const V3<T> normal = cross(f.fu, f.fv);
+    const T normal_length = length(normal);
+    if (!(normal_length > T(0))) {
+        return;
+    }
+    const V3<T> n = (T(1) / normal_length) * normal;
+    const V3<T> u2 = sigma2 > T(0) ? (T(1) / sigma2) * fv2 : cross(n, p.u);
+    const T beta2 = f.bu[local] * v2[0] + f.bv[local] * v2[1];
+    const T gap = std::max(p.sigma - sigma2, T(0.01) * p.sigma);
+    const T c = k * over;
+    add_outer(out.hessian, c / (T(2) * gap), beta2 * p.u + beta * u2);
+    add_outer(out.hessian, c / (T(2) * (p.sigma + sigma2)), beta2 * p.u - beta * u2);
+    add_outer(out.hessian, c * beta * beta / p.sigma, n);
 }
 
 // ---- Bending (per hinge) ----------------------------------------------------------------------
