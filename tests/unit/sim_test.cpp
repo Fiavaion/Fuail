@@ -607,11 +607,24 @@ TEST_CASE("D8, FR-SEW-09: pins and tacks bind to the triangle holding their patt
     CHECK(error.key == "sim.error.unknown_piece");
     t.project.pins.pop_back();
 
-    // A tack to the body is refused until body contact reaches the build.
-    t.project.tacks.push_back({ids.next(), {a, {50.0, 25.0}}, BodyPoint{{0.0, 1000.0, 100.0}}});
+    // A tack to the body holds its cloth point to the body point, mm in the body's frame, which
+    // is the world frame: a pin after the two pins, with nothing added to the cloth tacks.
+    t.project.tacks.push_back({ids.next(), {a, {50.0, 25.0}}, BodyPoint{{10.0, 1000.0, 100.0}}});
+    const auto body = build_simulation(t.project, t.mesh, error);
+    REQUIRE(body.has_value());
+    REQUIRE(body->constraints.pins.size() == 3);
+    CHECK(body->constraints.tacks == sim->constraints.tacks);
+    CHECK(body->constraints.pins[2].target.x == doctest::Approx(0.01));
+    CHECK(body->constraints.pins[2].target.y == doctest::Approx(1.0));
+    CHECK(body->constraints.pins[2].target.z == doctest::Approx(0.1));
+    const Vec2 tp = pattern_point(body->constraints.pins[2].at);
+    CHECK(tp.x == doctest::Approx(50.0));
+    CHECK(tp.y == doctest::Approx(25.0));
+    CHECK(body->constraints.pins[2].at.triangle < body->mesh.piece_triangle_offset[1]);
+    // Its cloth point must lie on its piece, as any tack's.
+    t.project.tacks.back().a.point_mm = {500.0, 25.0};
     CHECK_FALSE(build_simulation(t.project, t.mesh, error).has_value());
-    CHECK(error.key == "sim.error.body_tack");
-    CHECK(error.args.at(0).second == t.project.tacks.back().id.to_string());
+    CHECK(error.key == "sim.error.point_outside_piece");
 }
 
 TEST_CASE("ADR 0005, FR-FAB-02, FR-SIM-06: the build reads fabrics, frozen pieces and the mesh") {

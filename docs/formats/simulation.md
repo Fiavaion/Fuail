@@ -59,8 +59,9 @@ without a grainline the warp is pattern +x):
   100 000 N/m; the bending hinges across a welded seam act only once their pairs have closed.
 - **Pins** (100 000 N/m) hold a pattern point to a world point, by default where it starts.
   **Tacks** (10 000 N/m) join two pattern points. Both are bound to a triangle by barycentric
-  weights, never by vertex index (D8). A tack to a body point is refused with
-  `sim.error.body_tack` until body contact is wired into the build.
+  weights, never by vertex index (D8). A tack to a body point (FR-SEW-09) holds its pattern point
+  to that point, mm in the body's frame and so in the world frame, as a pin (100 000 N/m): the
+  body is static in its rest pose, and the solver's tacks join two cloth points only.
 - **Frozen** pieces do not move at all.
 
 ## Body contact (FR-SIM-03)
@@ -80,6 +81,22 @@ metres. Each gives a signed distance φ and unit gradient g at a vertex x:
   vector from the clamped point to x.
   `body_colliders(mesh)` builds a `ColliderSet` from a mesh; `rest_body_mesh(model)` gives the
   default body (the avatar at default parameters, rest pose), body frame = world frame.
+
+**The project's body** (`scene.body`, `project.md`) becomes colliders through one function,
+`scene_colliders(body, files)`, which the CLI and the app both call:
+
+- `default`: the built-in body, `assets/avatar/body.fuavatar`, compiled into `fuail-core` at build
+  time (`avatar::BodyModel::builtin`), so an installed app needs no path to it and it loads from a
+  read-only install (NFR-PLAT-05); evaluated at its default parameters in its rest pose. Its frame
+  (+Y up, +Z its front, +X its left, origin at the hips, neck at about y = 0.76 m) is the world
+  frame (ADR 0005).
+- `mesh`: the container entry named by `file`, read by `io::import_obj_mesh` with every
+  coordinate times `scale`; its own frame is the world frame too.
+
+The grid is built once per simulation: about 1.4 s for the built-in body (244 × 375 × 103
+samples) on the development PC. Errors: `sim.error.body_builtin` (the compiled-in body cannot be
+read), `container.error.missing_file`, the importer's `obj.error.*`, and the grid's
+`sim.error.body_*`.
 
 With t the vertex's thickness (`VertexParams::thickness`, the fabric's thickness) and
 k_c = `StepSettings::contact_stiffness` (default 10 000 N/m per vertex), each collider adds
@@ -138,9 +155,10 @@ fuail-cli simulate <project.fuail> [--frames N] [--quality draft|normal|fine] [-
 ```
 
 Opens the project, meshes it at `simulation_settings`' particle distance, builds it and steps N
-frames (default 90) of 1/30 s on the CPU solver with the project's settings; `--quality` replaces
-the project's quality for this run. `solver: auto` also runs on the CPU until the GPU solver
-lands. It prints progress once per simulated second and a summary (frames, simulated seconds,
-wall time, fastest vertex at the end). `--export-obj` writes the draped garment with the OBJ
-exporter (`obj-export.md`) in world axes; it refuses to replace a file without `--force`. Body
-contact is not wired yet: the body is left out, with a one-line notice.
+frames (default 90) of 1/30 s on the CPU solver with the project's settings, on the project's
+body (`scene_colliders`, above); `--quality` replaces the project's quality for this run.
+`solver: auto` also runs on the CPU until the GPU solver lands. It prints progress once per
+simulated second, a summary (frames, simulated seconds, wall time, fastest vertex at the end) and
+the least signed distance of any garment point to the body, mm (below 0, a point is inside the
+body). `--export-obj` writes the draped garment with the OBJ exporter (`obj-export.md`) in world
+axes; it refuses to replace a file without `--force`.

@@ -13,9 +13,9 @@ tests/golden/oracle/<scene>.json (docs/formats/oracle-result.md, version 2).
 The scene definitions (mesh, fabrics, seams, pins) come from the scene-test executable's skipped
 case "D21: write the oracle scene definitions", which also gives the solver's own energy and
 gradient at random configurations; this tool compares them with its own before minimising and
-refuses to write a reference if they disagree. A scene without a tolerance below (the sphere
-scene, until body contact lands) is minimised and reported but not written; give
---contact-stiffness for it.
+refuses to write a reference if they disagree. A scene without a tolerance below is minimised and
+reported but not written. The sphere contact's stiffness k_c comes from the scene definition
+(the solver's StepSettings::contact_stiffness).
 """
 
 import argparse
@@ -50,6 +50,17 @@ TOLERANCES = {
     name: {"mean_vertex_distance_m": 1e-7, "max_vertex_distance_m": 1e-6, "justification": JUSTIFICATION}
     for name in ("hanging_sheet_calico", "hanging_sheet_satin", "cantilever_strip_calico", "cantilever_strip_satin")
 }
+SPHERE_JUSTIFICATION = (
+    "Frictionless cloth folding round a sphere has more than one minimum: from the flat start the "
+    "minimiser stops 2.4 mm (mean) and 14 mm (max) from where the solver comes to rest, at 0.7% "
+    "higher energy. So the minimiser starts from the solver's rest (the scene tests' "
+    "minimiser_start, Fine step settings) and converges from there; on Windows (2026-12-09) it moved "
+    "7 nm (mean) and 44 nm (max) to a gradient of 3e-11 N, with a remaining Newton step under 1e-11 m. "
+    "The check is that the solver's rest is a minimum of the independent energy with contact, within "
+    "the same tolerance as the other scenes (14x and 23x what was measured). A platform whose solver "
+    "comes to rest in another fold fails by millimetres; regenerate the reference there to confirm."
+)
+TOLERANCES["sheet_on_sphere_denim"] = {"mean_vertex_distance_m": 1e-7, "max_vertex_distance_m": 1e-6, "justification": SPHERE_JUSTIFICATION}
 
 GRADIENT_TOLERANCE = 1e-5  # largest gradient component on a free vertex, of the largest vertex weight
 CHECK_TOLERANCE = 1e-5  # relative: the solver's parameters are float32
@@ -104,9 +115,10 @@ def colouring(pattern):
     return colour
 
 
-def minimise(model):
+def minimise(model, x_start):
     """Newton's method on a sparse Hessian from coloured finite differences of the exact gradient,
-    damped (Levenberg) where the Hessian is indefinite, with a backtracking line search."""
+    damped (Levenberg) where the Hessian is indefinite, with a backtracking line search, from the
+    world positions `x_start` (N, 3)."""
     free = ~model.fixed
     index = np.full(model.n, -1)
     index[free] = np.arange(free.sum())
@@ -143,7 +155,7 @@ def minimise(model):
 
     tolerance = GRADIENT_TOLERANCE * model.mass.max() * energy.GRAVITY  # N
     start = time.perf_counter()
-    x = model.x0.copy()
+    x = x_start.copy()
     e, g = evaluate(x)
     iterations, damping = 0, 0.0
     while np.abs(g).max() > tolerance and iterations < 500:
@@ -191,7 +203,7 @@ def minimise(model):
 
 def write_reference(definition, x, record, check, out_dir):
     name = definition["scene"]
-    result = {k: v for k, v in definition.items() if k != "solver_checks"}
+    result = {k: v for k, v in definition.items() if k not in ("solver_checks", "minimiser_start")}
     mesh = dict(result["mesh"])
     mesh["pattern_mm"] = [round(v, 6) for v in mesh["pattern_mm"]]
     mesh["initial_positions"] = [round(v, 10) for v in mesh["initial_positions"]]
@@ -209,7 +221,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--scene-tests", required=True, type=Path, help="the fuail-scene-tests executable")
     parser.add_argument("--out", required=True, type=Path, help="tests/golden/oracle")
-    parser.add_argument("--contact-stiffness", type=float, help="k_c of the sphere contact energy, N/m")
     parser.add_argument("--scene", action="append", help="only these scenes (repeatable)")
     args = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as tmp:
@@ -222,11 +233,7 @@ def main(argv=None):
             raise ValueError(f"{name}: scene definition is format version {definition['format_version']}, not {FORMAT_VERSION}")
         if args.scene and name not in args.scene:
             continue
-        has_contact = bool(definition["parameters"]["spheres"])
-        if has_contact and args.contact_stiffness is None:
-            print(f"{name}: skipped (needs --contact-stiffness)")
-            continue
-        model = energy.Model(definition, args.contact_stiffness)
+        model = energy.Model(definition, definition["parameters"]["contact_stiffness_N_per_m"])
         check = cross_check(model, definition)
         terms = check["max_relative_difference"]
         summary = ", ".join(f"{t} {d['energy']:.1e} / {d['gradient']:.1e}" for t, d in terms.items())
@@ -235,8 +242,14 @@ def main(argv=None):
             print(f"  the solver's energy differs from the oracle's beyond {CHECK_TOLERANCE:g}; no reference written")
             status = 1
             continue
-        x, record = minimise(model)
-        print(f"  minimised: energy {record['final_energy_J']:.9e} J, max free gradient {record['max_free_gradient_N']:.2e} N (largest vertex weight {record['max_vertex_weight_N']:.2e} N), remaining Newton step {record['remaining_newton_step_max_m']:.1e} m, {record['wall_time_s']:.1f} s")
+        given = definition.get("minimiser_start")
+        start = model.x0 if given is None else np.asarray(given["positions"], dtype=float).reshape(model.n, 3)
+        x, record = minimise(model, start)
+        moved = np.linalg.norm(x - start, axis=1)
+        record["start"] = "mesh.initial_positions" if given is None else given["from"]
+        record["moved_from_start_mean_m"] = float(moved.mean())
+        record["moved_from_start_max_m"] = float(moved.max())
+        print(f"  minimised from {record['start']}: energy {record['final_energy_J']:.9e} J, max free gradient {record['max_free_gradient_N']:.2e} N (largest vertex weight {record['max_vertex_weight_N']:.2e} N), remaining Newton step {record['remaining_newton_step_max_m']:.1e} m, moved {record['moved_from_start_mean_m']:.2e} m mean and {record['moved_from_start_max_m']:.2e} m max from the start, {record['wall_time_s']:.1f} s")
         if record["max_free_gradient_N"] > record["gradient_tolerance_N"]:
             print("  did not reach the gradient tolerance; no reference written")
             status = 1

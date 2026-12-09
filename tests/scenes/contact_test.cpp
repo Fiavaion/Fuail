@@ -1,8 +1,10 @@
 // Body contact (FR-SIM-03, M2 criterion C7): a sheet dropped on a sphere and a poncho dropped on
 // the built-in body's shoulders settle with no vertex inside (signed distance >= 0 everywhere),
-// and the sphere drape is bit-reproducible on four threads (NFR-QUAL-03).
+// and the sphere drape is bit-reproducible on four threads (NFR-QUAL-03). A tack to the body
+// (FR-SEW-09, M2 criterion C9) holds its cloth point within 1 mm of the body point.
 #include "scene_support.hpp"
 
+#include <fuail/core/avatar.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 #include <fuail/core/uuid.hpp>
@@ -16,6 +18,8 @@
 #include <cstdio>
 #include <cstring>
 #include <numbers>
+#include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -80,6 +84,39 @@ scene::Scene poncho(unsigned threads) {
     project.pieces.push_back(piece);
     lay_flat(project, {0.0, 765.0, 50.0});
     scene::Scene s = scene::make_scene(project, mesh_h(), threads);
+    s.solver->setColliders(scene::default_body());
+    return s;
+}
+
+// A point just in front of the built-in body's chest, mm in the body's frame: 3 mm forward of the
+// vertex of the rest-pose mesh farthest forward within 30 mm of the centre line at a height of
+// 0.5 m. Off the skin, so the grid's interpolation (a fraction of a millimetre) cannot put the
+// point inside the body, where the tack and the contact would pull against each other.
+pattern::Point3 chest_point() {
+    std::string error;
+    const std::optional<avatar::BodyModel> model = avatar::BodyModel::builtin(error);
+    REQUIRE_MESSAGE(model.has_value(), error);
+    const sim::BodyMesh body = sim::rest_body_mesh(*model);
+    sim::Vec3f front{0.0F, 0.0F, -1.0F};
+    for (const sim::Vec3f& p : body.positions) {
+        if (std::abs(p.x) < 0.03F && std::abs(p.y - 0.5F) < 0.03F && p.z > front.z) {
+            front = p;
+        }
+    }
+    REQUIRE(front.z > 0.0F);
+    return {1e3 * front.x, 1e3 * front.y, 1e3 * front.z + 3.0};
+}
+
+// A 100 x 150 mm calico strip hanging upright 20 mm in front of the body's chest, its top centre
+// tacked to the chest point (FR-SEW-09).
+scene::Scene tacked_strip(pattern::Point3 chest_mm) {
+    UuidSource ids(43);
+    pattern::Project project;
+    project.pieces.push_back(scene::rectangle(ids, "Strip", 0.0, 0.0, 100.0, 150.0));
+    scene::place(project, project.pieces[0].id, {chest_mm.x, chest_mm.y - 75.0, chest_mm.z + 20.0});
+    project.tacks.push_back(
+        {ids.next(), {project.pieces[0].id, {50.0, 150.0}}, pattern::BodyPoint{chest_mm}});
+    scene::Scene s = scene::make_scene(project, mesh_h(), 4);
     s.solver->setColliders(scene::default_body());
     return s;
 }
@@ -153,6 +190,32 @@ TEST_CASE("FR-SIM-03: a poncho dropped on the built-in body's shoulders settles 
                 s.sim.mesh.positions.size(), end.seconds, end.least_m * 1e3,
                 s.sim.params.vertices[0].thickness * 1e3);
     CHECK(end.seconds > 0.0);
+    CHECK(end.least_m >= 0.0);
+}
+
+TEST_CASE("FR-SEW-09: a tack to the body holds its cloth point within 1 mm of the body point") {
+    const pattern::Point3 chest = chest_point();
+    scene::Scene s = tacked_strip(chest);
+    REQUIRE(s.sim.constraints.pins.size() == 1); // the tack, as a spring to the body point
+    const sim::ColliderSet& body = scene::default_body();
+    const Settled end = settle(s, body, 12.0);
+    const sim::BaryPoint& at = s.sim.constraints.pins[0].at;
+    const std::vector<sim::Vec3f> x = s.positions();
+    std::array<double, 3> p{};
+    for (std::size_t j = 0; j < 3; ++j) {
+        const sim::Vec3f& q = x[s.sim.mesh.triangles[at.triangle][j]];
+        p[0] += at.weights[j] * q.x;
+        p[1] += at.weights[j] * q.y;
+        p[2] += at.weights[j] * q.z;
+    }
+    const double gap =
+        std::hypot(p[0] - 1e-3 * chest.x, p[1] - 1e-3 * chest.y, p[2] - 1e-3 * chest.z);
+    std::printf("strip tacked to the body at (%.1f, %.1f, %.1f) mm: settled after %.2f s "
+                "simulated, tacked point %.4f mm from the body point, least signed distance "
+                "%.3f mm over the next second\n",
+                chest.x, chest.y, chest.z, end.seconds, gap * 1e3, end.least_m * 1e3);
+    CHECK(end.seconds > 0.0);
+    CHECK(gap < 1e-3);
     CHECK(end.least_m >= 0.0);
 }
 

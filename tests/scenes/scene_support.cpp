@@ -2,8 +2,6 @@
 
 #include "elements.hpp"
 
-#include <fuail/core/avatar.hpp>
-
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -79,13 +77,9 @@ void cut_all_from(UuidSource& ids, pattern::Project& project, const fabric::Para
 
 const sim::ColliderSet& default_body() {
     static const sim::ColliderSet colliders = [] {
-        std::string error;
-        const auto model = avatar::BodyModel::load(FUAIL_AVATAR_FILE, error);
-        REQUIRE_MESSAGE(model.has_value(), error);
-        const sim::BodyMesh mesh = sim::rest_body_mesh(*model);
         const auto start = std::chrono::steady_clock::now();
         Message message;
-        auto body = sim::body_colliders(mesh, message);
+        auto body = sim::scene_colliders(pattern::Body{}, {}, message);
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         REQUIRE_MESSAGE(body.has_value(), message.key);
