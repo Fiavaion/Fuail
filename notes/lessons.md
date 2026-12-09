@@ -142,3 +142,10 @@ Entry format:
 **Fix:** Gave the new `Project` members default initialisers (`{}`); clang does not warn about an omitted field that has one (as `Seam::welded = false` already showed). The importers now build their one-piece project by name.
 **Prevention:** Every field added to an existing struct gets a default member initialiser, even `{}` on a vector, so older positional initialisers stay valid on clang.
 **Location:** `fuail-core/src/io/dxf_import.cpp`, `svg_import.cpp` · **Impact:** low
+
+#### LESSON-BUILD-011: std::jthread does not build on macOS
+**Problem:** The solver scene tests used `std::jthread`. Windows built and passed; the macOS CI build failed with "no member named 'jthread' in namespace 'std'".
+**Root cause:** Apple's libc++ on the CI runner does not ship `std::jthread`, although it is C++20. MSVC's library does.
+**Fix:** `std::thread` with an explicit `join()` in `scene_support.hpp` and the determinism scene.
+**Prevention:** Use `std::thread` and join explicitly. Treat C++20 library features with patchy libc++ support (`std::jthread`, `std::stop_token`) as Windows-only until macOS CI has built them.
+**Location:** `tests/scenes/scene_support.hpp`, `tests/scenes/analytic/determinism_test.cpp` · **Impact:** low

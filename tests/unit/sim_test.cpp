@@ -26,7 +26,6 @@ using fuail::UuidSource;
 using namespace fuail::pattern;
 using namespace fuail::sim;
 using D = detail::V3<double>;
-using Built = fuail::sim::Simulation; // pattern::Simulation is the project's settings
 
 namespace {
 
@@ -258,23 +257,27 @@ Piece disc(UuidSource& ids, double r) {
     return p;
 }
 
-Built build_one(const Piece& piece, const fuail::fabric::Parameters& fabric,
+Model build_one(const Piece& piece, const fuail::fabric::Parameters& fabric,
                 std::optional<Grainline> grain, double h) {
     Project project;
     project.pieces.push_back(piece);
     project.pieces.back().grainline = grain;
+    ProjectFabric cloth;
+    cloth.id = UuidSource(42).next();
+    cloth.fabric.name = "Test fabric";
+    cloth.fabric.parameters = fabric;
+    project.fabrics.push_back(cloth);
+    project.assignments[piece.id] = cloth.id;
     Message error;
     const auto mesh =
         fuail::mesh::mesh_project(project, {.particle_distance_mm = h, .flatness_mm = 0.05}, error);
     REQUIRE_MESSAGE(mesh.has_value(), error.key);
-    BuildInput input;
-    input.pieces.push_back({piece.id, fabric, grain, {}, false});
-    auto sim = build_simulation(*mesh, input, error);
+    auto sim = build_simulation(project, *mesh, error);
     REQUIRE_MESSAGE(sim.has_value(), error.key);
     return std::move(*sim);
 }
 
-double bending_energy(const Built& sim, const std::vector<D>& x) {
+double bending_energy(const Model& sim, const std::vector<D>& x) {
     double e = 0.0;
     for (std::size_t i = 0; i < sim.mesh.hinges.size(); ++i) {
         const auto& v = sim.mesh.hinges[i].v;
@@ -284,7 +287,7 @@ double bending_energy(const Built& sim, const std::vector<D>& x) {
     return e;
 }
 
-double rest_area(const Built& sim) {
+double rest_area(const Model& sim) {
     double a = 0.0;
     for (const TriangleParams& t : sim.params.triangles) {
         a += t.area;
@@ -294,7 +297,7 @@ double rest_area(const Built& sim) {
 
 // Pattern points (mm) wrapped exactly onto a circular cylinder of curvature kappa (1/m) whose
 // bending direction is `dir` (a unit pattern vector): an isometry, so only bending energy changes.
-std::vector<D> cylinder(const Built& sim, Vec2 dir, double kappa) {
+std::vector<D> cylinder(const Model& sim, Vec2 dir, double kappa) {
     std::vector<D> x;
     for (const Vec2 p : sim.mesh.pattern_mm) {
         const double s = dot(p, dir) * 1e-3;
@@ -308,7 +311,7 @@ std::vector<D> cylinder(const Built& sim, Vec2 dir, double kappa) {
 }
 
 // Pattern points lifted onto the small quadratic surface z = 0.5 p^T K p (K in 1/m, pattern axes).
-std::vector<D> quadratic(const Built& sim, double kxx, double kyy, double kxy) {
+std::vector<D> quadratic(const Model& sim, double kxx, double kyy, double kxy) {
     std::vector<D> x;
     for (const Vec2 p : sim.mesh.pattern_mm) {
         const double u = p.x * 1e-3;
@@ -320,7 +323,7 @@ std::vector<D> quadratic(const Built& sim, double kxx, double kyy, double kxy) {
 
 // The discrete bending energy over the plate energy 0.5 B kappa² A of a cylindrical bend along
 // `dir`, where `rigidity` is the fabric's stiffness for that direction (N·m).
-double bend_ratio(const Built& sim, Vec2 dir, double rigidity) {
+double bend_ratio(const Model& sim, Vec2 dir, double rigidity) {
     const double kappa = 2.0; // 1/m: a 0.5 m radius
     return bending_energy(sim, cylinder(sim, dir, kappa)) /
            (0.5 * rigidity * kappa * kappa * rest_area(sim));
@@ -346,7 +349,7 @@ TEST_CASE("D6: hinge bending converges to the plate energy under refinement, war
         double previous_warp = 1.0;
         double previous_weft = 1.0;
         for (const double h : {20.0, 10.0, 5.0, 3.0}) {
-            const Built sim = build_one(piece, fabric, Grainline{{0, 0}, {1, 0}}, h);
+            const Model sim = build_one(piece, fabric, Grainline{{0, 0}, {1, 0}}, h);
             const double rw = bend_ratio(sim, warp, bw * 1e-6);
             const double rf = bend_ratio(sim, weft, bf * 1e-6);
             MESSAGE("Bw " << bw << " Bf " << bf << " h " << h << ": warp " << rw << " weft " << rf);
@@ -378,7 +381,7 @@ TEST_CASE("D6: hinge bending converges on irregular meshes: a disc and a bias-cu
         double rw = 0.0;
         double rf = 0.0;
         for (const double h : {10.0, 5.0, 3.0}) {
-            const Built sim = build_one(*piece, fabric, grain, h);
+            const Model sim = build_one(*piece, fabric, grain, h);
             rw = bend_ratio(sim, w, bw);
             rf = bend_ratio(sim, f, bf);
             MESSAGE(piece->name << " h " << h << ": warp " << rw << " weft " << rf);
@@ -394,7 +397,7 @@ TEST_CASE("D6: hinge bending does not couple to twist") {
     UuidSource ids(5);
     const Piece piece = square(ids, 200.0);
     for (const double h : {10.0, 5.0}) {
-        const Built sim = build_one(piece, fabric_with(15.0, 12.0), Grainline{{0, 0}, {1, 0}}, h);
+        const Model sim = build_one(piece, fabric_with(15.0, 12.0), Grainline{{0, 0}, {1, 0}}, h);
         const double bend = bending_energy(sim, quadratic(sim, 0.2, 0.0, 0.0));
         const double plus = bending_energy(sim, quadratic(sim, 0.2, 0.0, 0.1));
         const double minus = bending_energy(sim, quadratic(sim, 0.2, 0.0, -0.1));
@@ -434,34 +437,31 @@ TwoPieces two_pieces(UuidSource& ids) {
     return t;
 }
 
-double sim_pair_distance(const Built& s, const SewingPair& p) {
+double sim_pair_distance(const Model& s, const SewingPair& p) {
     const Vec3f a = s.mesh.positions[p.a];
     const Vec3f b = s.mesh.positions[p.b];
     return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 // Every piece flat, placed back where it lies in the pattern (placement is about its centre).
-BuildInput setups(const Project& project) {
-    BuildInput input;
+void place_flat(Project& project) {
     for (const Piece& p : project.pieces) {
-        fuail::sim::Placement at;
         const Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
-        at.position_mm = {centre.x, centre.y, 0.0};
-        input.pieces.push_back({p.id, fuail::fabric::default_fabric().parameters, {}, at, false});
+        project.scene.placements.push_back({p.id, {centre.x, centre.y, 0.0}, {}, std::nullopt});
     }
-    return input;
 }
 
 } // namespace
 
 TEST_CASE("D10: the build converts to SI and simulates in a garment-local frame") {
     UuidSource ids(6);
-    const TwoPieces t = two_pieces(ids);
-    BuildInput input = setups(t.project);
-    input.pieces[0].placement.position_mm = {1000.0, 1500.0, 200.0}; // far from the world origin
-    input.pieces[1].placement.position_mm = {1000.0, 1500.0, 200.0};
+    TwoPieces t = two_pieces(ids);
+    place_flat(t.project);
+    auto& placements = t.project.scene.placements;
+    placements[0].position_mm = {1000.0, 1500.0, 200.0}; // far from the world origin
+    placements[1].position_mm = {1000.0, 1500.0, 200.0};
     Message error;
-    const auto sim = build_simulation(t.mesh, input, error);
+    const auto sim = build_simulation(t.project, t.mesh, error);
     REQUIRE(sim.has_value());
     const fuail::fabric::Parameters& calico = fuail::fabric::default_fabric().parameters;
 
@@ -494,16 +494,14 @@ TEST_CASE("D10: the build converts to SI and simulates in a garment-local frame"
 
 TEST_CASE("ADR 0005: placement rotates, translates and wraps the pattern plane") {
     UuidSource ids(8);
-    const TwoPieces t = two_pieces(ids);
-    BuildInput input = setups(t.project);
+    TwoPieces t = two_pieces(ids);
     // Piece a (centre (50, 25) mm) lies horizontal, pattern +y towards -z, lifted 1 m.
-    input.pieces[0].placement.rotation_deg = {-90.0, 0.0, 0.0};
-    input.pieces[0].placement.position_mm = {0.0, 1000.0, 0.0};
+    t.project.scene.placements.push_back(
+        {t.project.pieces[0].id, {0.0, 1000.0, 0.0}, {-90.0, 0.0, 0.0}, std::nullopt});
     // Piece b (centre (140, 25) mm) is wrapped round a 100 mm cylinder.
-    input.pieces[1].placement.wrap_radius_mm = 100.0;
-    input.pieces[1].placement.position_mm = {0.0, 0.0, 0.0};
+    t.project.scene.placements.push_back({t.project.pieces[1].id, {}, {}, 100.0});
     Message error;
-    const auto sim = build_simulation(t.mesh, input, error);
+    const auto sim = build_simulation(t.project, t.mesh, error);
     REQUIRE(sim.has_value());
     const auto world = [&](std::uint32_t v) {
         const Vec3f p = sim->mesh.positions[v];
@@ -530,15 +528,15 @@ TEST_CASE("ADR 0005: placement rotates, translates and wraps the pattern plane")
 
 TEST_CASE("D8, FR-SEW-09: pins and tacks bind to the triangle holding their pattern point") {
     UuidSource ids(9);
-    const TwoPieces t = two_pieces(ids);
-    BuildInput input = setups(t.project);
+    TwoPieces t = two_pieces(ids);
+    place_flat(t.project);
     const Uuid a = t.project.pieces[0].id;
     const Uuid b = t.project.pieces[1].id;
-    input.pins.push_back({{a, {33.3, 21.7}}, std::nullopt});
-    input.pins.push_back({{b, {180.0, 50.0}}, std::array<double, 3>{1.0, 2.0, 3.0}}); // a corner
-    input.tacks.push_back({{a, {90.0, 10.0}}, {b, {120.0, 40.0}}});
+    t.project.pins.push_back({ids.next(), {a, {33.3, 21.7}}, std::nullopt});
+    t.project.pins.push_back({ids.next(), {b, {180.0, 50.0}}, Point3{1.0, 2.0, 3.0}}); // a corner
+    t.project.tacks.push_back({ids.next(), {a, {90.0, 10.0}}, ClothPoint{b, {120.0, 40.0}}});
     Message error;
-    const auto sim = build_simulation(t.mesh, input, error);
+    const auto sim = build_simulation(t.project, t.mesh, error);
     REQUIRE(sim.has_value());
     REQUIRE(sim->constraints.pins.size() == 2);
     REQUIRE(sim->constraints.tacks.size() == 1);
@@ -565,20 +563,67 @@ TEST_CASE("D8, FR-SEW-09: pins and tacks bind to the triangle holding their patt
     CHECK(ta.x == doctest::Approx(90.0));
     CHECK(tb.y == doctest::Approx(40.0));
 
-    input.pins.push_back({{a, {120.0, 10.0}}, std::nullopt}); // on piece b's side, not a's
-    CHECK_FALSE(build_simulation(t.mesh, input, error).has_value());
+    t.project.pins.push_back({ids.next(), {a, {120.0, 10.0}}, std::nullopt}); // on b, not a
+    CHECK_FALSE(build_simulation(t.project, t.mesh, error).has_value());
     CHECK(error.key == "sim.error.point_outside_piece");
-    input.pins.back().at.piece = UuidSource(99).next();
-    CHECK_FALSE(build_simulation(t.mesh, input, error).has_value());
+    t.project.pins.back().at.piece = UuidSource(99).next();
+    CHECK_FALSE(build_simulation(t.project, t.mesh, error).has_value());
+    CHECK(error.key == "sim.error.unknown_piece");
+    t.project.pins.pop_back();
+
+    // A tack to the body is refused until body contact reaches the build.
+    t.project.tacks.push_back({ids.next(), {a, {50.0, 25.0}}, BodyPoint{{0.0, 1000.0, 100.0}}});
+    CHECK_FALSE(build_simulation(t.project, t.mesh, error).has_value());
+    CHECK(error.key == "sim.error.body_tack");
+    CHECK(error.args.at(0).second == t.project.tacks.back().id.to_string());
+}
+
+TEST_CASE("ADR 0005, FR-FAB-02, FR-SIM-06: the build reads fabrics, frozen pieces and the mesh") {
+    UuidSource ids(12);
+    TwoPieces t = two_pieces(ids);
+    const Uuid a = t.project.pieces[0].id;
+    const Uuid b = t.project.pieces[1].id;
+    // Piece b is cut from denim and frozen; piece a has no fabric, so it is cut from calico; no
+    // piece has a placement, so each starts flat about the origin.
+    ProjectFabric denim;
+    denim.id = ids.next();
+    denim.fabric = fuail::fabric::find_preset("denim")->fabric;
+    t.project.fabrics.push_back(denim);
+    t.project.assignments[b] = denim.id;
+    t.project.scene.frozen.push_back(b);
+    Message error;
+    const auto sim = build_simulation(t.project, t.mesh, error);
+    REQUIRE_MESSAGE(sim.has_value(), error.key);
+    const double calico_mm = fuail::fabric::default_fabric().parameters.thickness_mm;
+    const double denim_mm = denim.fabric.parameters.thickness_mm;
+    REQUIRE(calico_mm != denim_mm);
+    for (std::uint32_t v = 0; v < sim->mesh.positions.size(); ++v) {
+        const bool on_b = v >= sim->mesh.piece_vertex_offset[1];
+        CHECK(sim->params.vertices[v].thickness ==
+              doctest::Approx((on_b ? denim_mm : calico_mm) * 1e-3));
+        CHECK(sim->constraints.frozen[v] == (on_b ? 1 : 0));
+    }
+    // Unplaced: both pieces centred on the world origin, so the start box is centred there too.
+    CHECK(std::abs(sim->mesh.origin.x) < 1e-9);
+    CHECK(std::abs(sim->mesh.origin.y) < 1e-9);
+    CHECK(std::abs(sim->mesh.origin.z) < 1e-9);
+
+    // A fabric assignment that names no fabric of the project, and a mesh of another project.
+    t.project.assignments[a] = ids.next();
+    CHECK_FALSE(build_simulation(t.project, t.mesh, error).has_value());
+    CHECK(error.key == "sim.error.unknown_fabric");
+    t.project.assignments.erase(a);
+    t.project.pieces.pop_back();
+    CHECK_FALSE(build_simulation(t.project, t.mesh, error).has_value());
     CHECK(error.key == "sim.error.unknown_piece");
 }
 
 TEST_CASE("FR-SEW-05: sewn vertex pairs become springs, and welded seams get hinges across") {
     UuidSource ids(10);
-    const TwoPieces t = two_pieces(ids);
-    BuildInput input = setups(t.project);
+    TwoPieces t = two_pieces(ids);
+    place_flat(t.project);
     Message error;
-    const auto loose = build_simulation(t.mesh, input, error);
+    const auto loose = build_simulation(t.project, t.mesh, error);
     REQUIRE(loose.has_value());
     const std::size_t pairs = t.mesh.seams.front().pairs.size();
     CHECK(loose->constraints.sewing.size() == pairs);
@@ -588,8 +633,8 @@ TEST_CASE("FR-SEW-05: sewn vertex pairs become springs, and welded seams get hin
     }
     const std::size_t inside = loose->mesh.hinges.size();
 
-    input.welded.push_back(t.project.seams.front().id);
-    const auto welded = build_simulation(t.mesh, input, error);
+    t.project.seams.front().welded = true;
+    const auto welded = build_simulation(t.project, t.mesh, error);
     REQUIRE(welded.has_value());
     CHECK(welded->mesh.hinges.size() == inside + pairs - 1); // one per sewn edge
     for (std::size_t i = inside; i < welded->mesh.hinges.size(); ++i) {
@@ -602,20 +647,42 @@ TEST_CASE("FR-SEW-05: sewn vertex pairs become springs, and welded seams get hin
         CHECK(p.welded);
     }
 
-    input.pieces[0].placement.wrap_radius_mm = 0.0;
-    CHECK_FALSE(build_simulation(t.mesh, input, error).has_value());
+    t.project.scene.placements[0].wrap_radius_mm = 0.0;
+    CHECK_FALSE(build_simulation(t.project, t.mesh, error).has_value());
     CHECK(error.key == "sim.error.wrap_radius");
 }
 
 TEST_CASE("FR-SIM-08: quality presets, and Fine is the accurate setting of ADR 0004") {
-    const QualityPreset fine = quality_preset(fuail::sim::Quality::fine);
+    const QualityPreset fine = quality_preset(Quality::fine);
     CHECK(fine.step.substeps == 10);
     CHECK(fine.step.iterations == 20);
     CHECK(fine.step.chebyshev_rho == doctest::Approx(0.9F));
-    const QualityPreset normal = quality_preset(fuail::sim::Quality::normal);
-    const QualityPreset draft = quality_preset(fuail::sim::Quality::draft);
+    const QualityPreset normal = quality_preset(Quality::normal);
+    const QualityPreset draft = quality_preset(Quality::draft);
     CHECK(draft.particle_distance_mm > normal.particle_distance_mm);
     CHECK(normal.particle_distance_mm > fine.particle_distance_mm);
     CHECK(draft.step.substeps * draft.step.iterations <
           normal.step.substeps * normal.step.iterations);
+}
+
+TEST_CASE("FR-SIM-02: the project's overrides replace the preset's values") {
+    fuail::pattern::Simulation settings;
+    settings.quality = Quality::draft;
+    const QualityPreset draft = quality_preset(Quality::draft);
+    CHECK(simulation_settings(settings).particle_distance_mm == draft.particle_distance_mm);
+    CHECK(simulation_settings(settings).step == draft.step);
+    settings.overrides.particle_distance_mm = 7.5;
+    settings.overrides.substeps = 4;
+    settings.overrides.iterations = 30;
+    settings.overrides.gravity_m_s2 = 1.62;
+    settings.overrides.air_damping = 0.0;
+    settings.overrides.global_damping = 5.0;
+    const QualityPreset set = simulation_settings(settings);
+    CHECK(set.particle_distance_mm == 7.5);
+    CHECK(set.step.substeps == 4);
+    CHECK(set.step.iterations == 30);
+    CHECK(set.step.gravity == Vec3f{0.0F, -1.62F, 0.0F});
+    CHECK(set.step.air_damping == 0.0F);
+    CHECK(set.step.global_damping == 5.0F);
+    CHECK(set.step.chebyshev_rho == draft.step.chebyshev_rho);
 }
