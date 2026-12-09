@@ -59,8 +59,9 @@ without a grainline the warp is pattern +x):
   100 000 N/m; the bending hinges across a welded seam act only once their pairs have closed.
 - **Pins** (100 000 N/m) hold a pattern point to a world point, by default where it starts.
   **Tacks** (10 000 N/m) join two pattern points. Both are bound to a triangle by barycentric
-  weights, never by vertex index (D8). A tack to a body point is refused with
-  `sim.error.body_tack` until body contact is wired into the build.
+  weights, never by vertex index (D8). A tack to a body point (FR-SEW-09) holds its pattern point
+  to that point, mm in the body's frame and so in the world frame, as a pin (100 000 N/m): the
+  body is static in its rest pose, and the solver's tacks join two cloth points only.
 - **Frozen** pieces do not move at all.
 
 ## Body contact (FR-SIM-03)
@@ -80,6 +81,22 @@ metres. Each gives a signed distance φ and unit gradient g at a vertex x:
   vector from the clamped point to x.
   `body_colliders(mesh)` builds a `ColliderSet` from a mesh; `rest_body_mesh(model)` gives the
   default body (the avatar at default parameters, rest pose), body frame = world frame.
+
+**The project's body** (`scene.body`, `project.md`) becomes colliders through one function,
+`scene_colliders(body, files)`, which the CLI and the app both call:
+
+- `default`: the built-in body, `assets/avatar/body.fuavatar`, compiled into `fuail-core` at build
+  time (`avatar::BodyModel::builtin`), so an installed app needs no path to it and it loads from a
+  read-only install (NFR-PLAT-05); evaluated at its default parameters in its rest pose. Its frame
+  (+Y up, +Z its front, +X its left, origin at the hips, neck at about y = 0.76 m) is the world
+  frame (ADR 0005).
+- `mesh`: the container entry named by `file`, read by `io::import_obj_mesh` with every
+  coordinate times `scale`; its own frame is the world frame too.
+
+The grid is built once per simulation: about 1.4 s for the built-in body (244 × 375 × 103
+samples) on the development PC. Errors: `sim.error.body_builtin` (the compiled-in body cannot be
+read), `container.error.missing_file`, the importer's `obj.error.*`, and the grid's
+`sim.error.body_*`.
 
 With t the vertex's thickness (`VertexParams::thickness`, the fabric's thickness) and
 k_c = `StepSettings::contact_stiffness` (default 10 000 N/m per vertex), each collider adds
@@ -114,8 +131,17 @@ sewing pairs form one node: the node first moves all its vertices together, then
 substep starts each piece from x + h v, or from x + h v / 2, x + h v / 4 or x when x + h v has the
 higher incremental potential (cloth driven against its pins or strain limit), and Chebyshev
 acceleration stops for the rest of a substep once an iteration's largest move grows. Each colour is
-split over the worker threads in fixed ranges, so results are bit-identical run to run and for any
-thread count.
+split over the worker threads in fixed ranges; the start choice and the rigid step run on every
+worker, but each of their sums (a body's energy, its mass and centre, each row of its 6 x 6 system)
+is added up in one fixed order, as on one thread. So results are bit-identical run to run and for
+any thread count.
+
+**Thread count.** `CpuSolverOptions::threads` sets it; 0, the default, takes one thread per 32
+vertices, at most half the machine's hardware threads (about one per core, leaving the SMT siblings
+to the app and the rest of the machine) and at most 8. So the count may depend on the mesh and the
+machine, never the result. On an 8-core, 16-thread laptop at the Normal setting, 114 vertices ran
+as fast on 4 threads as on 8, 270 and more ran fastest on 8, and all 16 ran 1.3 to 10 times slower
+than 8. The `FR-SIM-11` benchmarks in `tests/scenes/bench_test.cpp` measure it.
 
 ## Solver (GPU, NFR-QUAL-04, FR-SIM-11)
 
@@ -199,10 +225,12 @@ fuail-cli simulate <project.fuail> [--frames N] [--quality draft|normal|fine] [-
 ```
 
 Opens the project, meshes it at `simulation_settings`' particle distance, builds it and steps N
-frames (default 90) of 1/30 s with the project's settings; `--quality` and `--solver` replace the
-project's quality and solver for this run. `auto` starts a headless hardware adapter (no software
-fallback) and drapes on the GPU solver; without one, or when the solver cannot start on it, it
-drapes on the CPU solver and prints the reason. `cpu` always uses the CPU solver. It prints progress once per simulated second and a summary (frames, simulated seconds,
-wall time, fastest vertex at the end). `--export-obj` writes the draped garment with the OBJ
-exporter (`obj-export.md`) in world axes; it refuses to replace a file without `--force`. Body
-contact is not wired yet: the body is left out, with a one-line notice.
+frames (default 90) of 1/30 s with the project's settings, on the project's body
+(`scene_colliders`, above); `--quality` and `--solver` replace the project's quality and solver for
+this run. `auto` starts a headless hardware adapter (no software fallback) and drapes on the GPU
+solver; without one, or when the solver cannot start on it, it drapes on the CPU solver and prints
+the reason. `cpu` always uses the CPU solver. It prints progress once per simulated second, a
+summary (frames, simulated seconds, wall time, fastest vertex at the end) and the least signed
+distance of any garment point to the body, mm (below 0, a point is inside the body).
+`--export-obj` writes the draped garment with the OBJ exporter (`obj-export.md`) in world axes; it
+refuses to replace a file without `--force`.

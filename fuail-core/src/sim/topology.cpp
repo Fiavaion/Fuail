@@ -219,6 +219,13 @@ Topology build_topology(const SimMesh& mesh, const ConstraintSet& constraints,
         topo.bodies[b].first_element = static_cast<std::uint32_t>(topo.body_elements.size());
         topo.body_elements.insert(topo.body_elements.end(), owned[b].begin(), owned[b].end());
         topo.bodies[b].last_element = static_cast<std::uint32_t>(topo.body_elements.size());
+        topo.bodies[b].first_spring = static_cast<std::uint32_t>(topo.body_springs.size());
+        for (const Incidence& inc : owned[b]) {
+            if (inc.kind == Kind::spring) {
+                topo.body_springs.push_back(inc.element);
+            }
+        }
+        topo.bodies[b].last_spring = static_cast<std::uint32_t>(topo.body_springs.size());
     }
     topo.body_of = std::move(body_of);
     return topo;

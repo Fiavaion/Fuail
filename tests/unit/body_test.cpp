@@ -216,3 +216,67 @@ TEST_CASE("FR-SIM-03, D11: the built-in body in its rest pose is a triangle mesh
     }
     CHECK(hi - lo == doctest::Approx(1.838).epsilon(0.01)); // metres, Spike C
 }
+
+TEST_CASE("FR-SIM-03, NFR-PLAT-05: the built-in body is compiled in, the same as its file") {
+    std::string error;
+    const auto file = fuail::avatar::BodyModel::load(FUAIL_AVATAR_FILE, error);
+    REQUIRE_MESSAGE(file.has_value(), error);
+    const auto builtin = fuail::avatar::BodyModel::builtin(error);
+    REQUIRE_MESSAGE(builtin.has_value(), error);
+    const BodyMesh a = rest_body_mesh(*file);
+    const BodyMesh b = rest_body_mesh(*builtin);
+    CHECK(a.positions == b.positions);
+    CHECK(a.triangles == b.triangles);
+}
+
+TEST_CASE("FR-SIM-03, ADR 0005: the scene's body becomes colliders") {
+    using fuail::pattern::Body;
+    using fuail::pattern::BodySource;
+    std::map<std::string, std::vector<std::uint8_t>> files;
+    Message error;
+
+    // The default: the built-in body in its rest pose, in the world frame (neck at y = 0.76 m).
+    const auto builtin = scene_colliders(Body{}, files, error);
+    REQUIRE_MESSAGE(builtin.has_value(), error.key);
+    REQUIRE(builtin->body != nullptr);
+    CHECK(builtin->planes.empty());
+    CHECK(builtin->spheres.empty());
+    CHECK(signed_distance(*builtin->body, {0.0, 0.5, 0.05}) < 0.0); // the chest
+    CHECK(signed_distance(*builtin->body, {0.0, 1.2, 0.0}) > 0.15); // above the head
+
+    // A mesh: the container entry, as OBJ, scaled into metres. A sphere written in millimetres.
+    const BodyMesh sphere = icosphere(3);
+    std::string obj;
+    for (const Vec3f& p : sphere.positions) {
+        obj += "v " + std::to_string(1e3 * p.x) + ' ' + std::to_string(1e3 * p.y) + ' ' +
+               std::to_string(1e3 * p.z) + '\n';
+    }
+    for (const auto& t : sphere.triangles) {
+        obj += "f " + std::to_string(t[0] + 1) + ' ' + std::to_string(t[1] + 1) + ' ' +
+               std::to_string(t[2] + 1) + '\n';
+    }
+    files["bodies/sphere.obj"] = std::vector<std::uint8_t>(obj.begin(), obj.end());
+    Body mesh;
+    mesh.source = BodySource::mesh;
+    mesh.file = "bodies/sphere.obj";
+    mesh.scale = 0.001;
+    const auto ball = scene_colliders(mesh, files, error);
+    REQUIRE_MESSAGE(ball.has_value(), error.key);
+    for (const Vec3d p : points({0.09, 0.1, 0.11})) {
+        CHECK(std::abs(signed_distance(*ball->body, p) - analytic(p)) < 1e-3);
+    }
+
+    // Refused: an entry that is not there, text that is not OBJ, a scale that makes it too large.
+    mesh.file = "bodies/missing.obj";
+    CHECK_FALSE(scene_colliders(mesh, files, error).has_value());
+    CHECK(error.key == "container.error.missing_file");
+    CHECK(error.args.at(0).second == "bodies/missing.obj");
+    files["bodies/bad.obj"] = {'v', ' ', 'x', '\n'};
+    mesh.file = "bodies/bad.obj";
+    CHECK_FALSE(scene_colliders(mesh, files, error).has_value());
+    CHECK(error.key.starts_with("obj.error."));
+    mesh.file = "bodies/sphere.obj";
+    mesh.scale = 1.0; // millimetres read as metres
+    CHECK_FALSE(scene_colliders(mesh, files, error).has_value());
+    CHECK(error.key == "sim.error.body_too_large");
+}

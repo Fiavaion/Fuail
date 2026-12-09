@@ -36,6 +36,18 @@ foreach(preset IN ITEMS calico poplin denim wool_suiting satin cotton_jersey)
     list(APPEND preset_sources ${preset_cpp})
 endforeach()
 
+# The built-in body (D11, FR-SIM-03), compiled in for the same reason.
+set(avatar_file ${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar)
+set(avatar_cpp ${generated_dir}/builtin_body.cpp)
+add_custom_command(
+    OUTPUT ${avatar_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${avatar_file} -DOUTPUT=${avatar_cpp}
+            -DHEADER=embedded_body.hpp -DNAMESPACE=fuail::avatar::detail
+            -DFUNCTION=builtin_body -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${avatar_file} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    COMMENT "Embedding the built-in body body.fuavatar"
+    VERBATIM)
+
 # miniz, built from its unmodified amalgamated source. Memory only: no stdio, and no clock, so
 # zip entries carry a zero timestamp and saving the same project gives the same bytes.
 add_library(miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
@@ -70,12 +82,13 @@ add_library(fuail-core STATIC
     src/sim/presets.cpp
     src/sim/topology.cpp
     ${table_sources}
-    ${preset_sources})
+    ${preset_sources}
+    ${avatar_cpp})
 add_library(fuail::core ALIAS fuail-core)
 
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
-    PRIVATE src/i18n src/fabric)
+    PRIVATE src/i18n src/fabric src/avatar)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
     FastFloat::fast_float CDT::CDT Threads::Threads)
 if(WIN32)

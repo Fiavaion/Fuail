@@ -39,6 +39,8 @@ struct Body {
     std::uint32_t last_vertex = 0;
     std::uint32_t first_element = 0;
     std::uint32_t last_element = 0;
+    std::uint32_t first_spring = 0; // its pins and tacks, in Topology::body_springs
+    std::uint32_t last_spring = 0;
     bool movable = true; // false when it holds a frozen vertex
 };
 
@@ -57,7 +59,8 @@ struct Topology {
     // Every triangle, hinge and sewing pair once, under the body of its first vertex; a spring
     // under each body it touches.
     std::vector<Incidence> body_elements{};
-    std::vector<std::uint32_t> body_of{}; // per vertex
+    std::vector<std::uint32_t> body_springs{}; // the springs each body carries, in element order
+    std::vector<std::uint32_t> body_of{};      // per vertex
 };
 
 // `frozen` has one flag per vertex of the mesh.

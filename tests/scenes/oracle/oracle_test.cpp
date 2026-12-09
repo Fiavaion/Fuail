@@ -53,6 +53,9 @@ struct OracleScene {
     double h_mm = 10.0;
     unsigned threads = 1; // the solver's; the result does not depend on it (NFR-QUAL-03)
     std::vector<Sphere> spheres{};
+    // The minimiser starts from where this solver comes to rest, not from the start: for a scene
+    // with more than one minimum (cloth folding round a sphere), so that both find the same one.
+    bool minimise_from_rest = false;
 };
 
 const fuail::fabric::Parameters& preset(const char* id) {
@@ -134,33 +137,65 @@ OracleScene cantilever_strip(const char* fabric_id) {
     return o;
 }
 
-// A 400 x 400 mm sheet laid horizontal, centred 5 mm above an analytic sphere of radius 100 mm at
-// the world origin. Its contact energy is the solver's body contact (docs/formats/simulation.md),
-// so its reference waits for that to land; until then it is written for the minimiser only.
+// A 240 x 240 mm sheet laid horizontal, centred 2 mm above an analytic sphere of radius 100 mm
+// whose top is at the world origin, meshed at 30 mm, held by three pins round its centre where
+// they start; its edges drape down round the sphere. Checks the collider contact energy
+// (docs/formats/simulation.md) with the membrane, bending, pins and gravity. Without friction,
+// which dissipates and has no static energy (mu = 0 here), a free sheet on a sphere has no stable
+// rest: it can turn about the vertical, and slides off once its centre of mass leaves the top.
+// The pins hold it. Denim and a coarse mesh keep the solver's run to rest within the comparison's
+// time budget; folding round the sphere, the sheet has more than one minimum, hence
+// minimise_from_rest.
 OracleScene sheet_on_sphere(const char* fabric_id) {
     using namespace fuail;
     UuidSource ids(41);
     OracleScene o;
     o.name = std::string("sheet_on_sphere_") + fabric_id;
-    o.description = "400 x 400 mm sheet laid horizontal, centred 5 mm above a sphere of radius "
-                    "100 mm";
+    o.description = "240 x 240 mm sheet laid horizontal 2 mm above a sphere of radius 100 mm, "
+                    "pinned at three points about 20 mm from its centre, frictionless";
+    o.h_mm = 30.0;
     pattern::Project& project = o.project;
-    project.pieces.push_back(scene::rectangle(ids, "Sheet", 0.0, 0.0, 400.0, 400.0));
-    project.pieces[0].grainline = pattern::Grainline{{0.0, 200.0}, {400.0, 200.0}};
-    scene::cut_all_from(ids, project, preset(fabric_id));
-    scene::place(project, project.pieces[0].id, {0.0, 105.0, 0.0}, {-90.0, 0.0, 0.0});
-    o.spheres.push_back({{0.0, 0.0, 0.0}, 0.1});
+    project.pieces.push_back(scene::rectangle(ids, "Sheet", 0.0, 0.0, 240.0, 240.0));
+    project.pieces[0].grainline = pattern::Grainline{{0.0, 120.0}, {240.0, 120.0}};
+    fabric::Parameters f = preset(fabric_id);
+    f.friction_body = 0.0;
+    scene::cut_all_from(ids, project, f);
+    // Pattern +x along world +x, pattern +y towards world -z.
+    constexpr double height_mm = 2.0;
+    scene::place(project, project.pieces[0].id, {0.0, height_mm, 0.0}, {-90.0, 0.0, 0.0});
+    // Pins near the origin, where the solver's float32 barycentric weights place a pin to about
+    // 1e-9 m (at y = 0.1 m that rounding alone was 1e-5 of the pins' force, past the energy
+    // cross-check's limit), and off the mesh's edges, so that each lies in one triangle.
+    for (const Vec2 q : {Vec2{101.3, 113.7}, Vec2{138.7, 113.7}, Vec2{119.3, 138.7}}) {
+        pattern::Pin pin;
+        pin.id = ids.next();
+        pin.at = {project.pieces[0].id, q};
+        pin.world_mm = pattern::Point3{q.x - 120.0, height_mm, 120.0 - q.y};
+        project.pins.push_back(pin);
+    }
+    o.spheres.push_back({{0.0, -0.1, 0.0}, 0.1});
+    o.minimise_from_rest = true;
     return o;
 }
 
 // The scenes with a committed reference.
 std::vector<OracleScene> compared_scenes() {
     return {hanging_sheet("calico"), hanging_sheet("satin"), cantilever_strip("calico"),
-            cantilever_strip("satin")};
+            cantilever_strip("satin"), sheet_on_sphere("denim")};
+}
+
+fuail::sim::ColliderSet colliders(const OracleScene& o) {
+    fuail::sim::ColliderSet c;
+    for (const Sphere& s : o.spheres) {
+        c.spheres.push_back({{s.centre_m[0], s.centre_m[1], s.centre_m[2]}, s.radius_m});
+    }
+    return c;
 }
 
 scene::Scene build(const OracleScene& o) {
-    return scene::make_scene(o.project, o.h_mm, o.threads);
+    scene::Scene s = scene::make_scene(o.project, o.h_mm, o.threads);
+    s.solver->setColliders(colliders(o));
+    return s;
 }
 
 std::vector<Vec3d> world_start(const scene::Scene& s) {
@@ -191,15 +226,16 @@ struct Term {
 };
 
 // This solver's energy at world positions x, term by term (membrane with the strain limit,
-// bending, sewing and pins, gravity), from the solver's own element functions and parameters;
-// welded sewing pairs closed.
-std::map<std::string, Term> solver_energy(const scene::Scene& s, const std::vector<Vec3d>& x) {
+// bending, sewing and pins, gravity, contact with the colliders), from the solver's own element
+// functions and parameters; welded sewing pairs closed.
+std::map<std::string, Term> solver_energy(const scene::Scene& s, const fuail::sim::ColliderSet& col,
+                                          const std::vector<Vec3d>& x) {
     namespace d = fuail::sim::detail;
     const fuail::sim::SimMesh& mesh = s.sim.mesh;
     const fuail::sim::ElementParams& params = s.sim.params;
     const fuail::sim::ConstraintSet& c = s.sim.constraints;
     std::map<std::string, Term> terms;
-    for (const char* name : {"membrane", "bending", "constraints", "gravity"}) {
+    for (const char* name : {"membrane", "bending", "constraints", "gravity", "contact"}) {
         terms[name].gradient.assign(x.size(), V3{});
     }
     Term& membrane = terms["membrane"];
@@ -258,6 +294,21 @@ std::map<std::string, Term> solver_energy(const scene::Scene& s, const std::vect
         gravity.energy += weight * x[v].y;
         gravity.gradient[v].y += weight;
     }
+    Term& contact = terms["contact"];
+    const double k_c =
+        fuail::sim::quality_preset(fuail::pattern::Quality::fine).step.contact_stiffness;
+    for (const fuail::sim::Sphere& sphere : col.spheres) {
+        for (std::size_t v = 0; v < x.size(); ++v) {
+            const V3 r = v3(x[v]) - v3(sphere.centre);
+            const double distance = d::length(r);
+            const double t = params.vertices[v].thickness;
+            const double phi = distance - sphere.radius;
+            contact.energy += d::contact_energy<double>(phi, t, k_c);
+            d::Block<double> b;
+            d::contact_block<double>(phi, (1.0 / distance) * r, t, k_c, b);
+            contact.gradient[v] = contact.gradient[v] + b.gradient;
+        }
+    }
     return terms;
 }
 
@@ -287,11 +338,14 @@ Json definition(const OracleScene& o, const scene::Scene& s) {
     for (const Sphere& sphere : o.spheres) {
         spheres.push_back({{"centre_m", sphere.centre_m}, {"radius_m", sphere.radius_m}});
     }
-    j["parameters"] = {{"particle_distance_mm", o.h_mm},
-                       {"sewing_stiffness_N_per_m", c.sewing_stiffness},
-                       {"closed_stiffness_N_per_m", c.closed_stiffness},
-                       {"pin_stiffness_N_per_m", c.pin_stiffness},
-                       {"spheres", spheres}};
+    j["parameters"] = {
+        {"particle_distance_mm", o.h_mm},
+        {"sewing_stiffness_N_per_m", c.sewing_stiffness},
+        {"closed_stiffness_N_per_m", c.closed_stiffness},
+        {"pin_stiffness_N_per_m", c.pin_stiffness},
+        {"contact_stiffness_N_per_m",
+         fuail::sim::quality_preset(fuail::pattern::Quality::fine).step.contact_stiffness},
+        {"spheres", spheres}};
 
     Json pieces = Json::array();
     std::map<Uuid, std::uint32_t> offset;
@@ -368,18 +422,23 @@ Json definition(const OracleScene& o, const scene::Scene& s) {
                  {"seams", seams},
                  {"pins", pins}};
 
-    // This solver's energy at random configurations about the start, contact left out.
+    // This solver's energy at random configurations about the start and, for a scene with
+    // colliders, about the start lowered 8 mm, into them.
     Json checks = Json::array();
     const std::vector<Vec3d> start = world_start(s);
     std::mt19937 engine(2026);
-    for (const double amplitude : {0.2e-3, 1e-3, 3e-3}) {
+    std::vector<std::pair<double, double>> configurations{{0.2e-3, 0.0}, {1e-3, 0.0}, {3e-3, 0.0}};
+    if (!o.spheres.empty()) {
+        configurations.emplace_back(1e-3, 8e-3);
+    }
+    for (const auto& [amplitude, lower] : configurations) {
         std::uniform_real_distribution<double> jitter(-amplitude, amplitude);
         std::vector<Vec3d> x = start;
         for (Vec3d& p : x) {
-            p = {p.x + jitter(engine), p.y + jitter(engine), p.z + jitter(engine)};
+            p = {p.x + jitter(engine), p.y - lower + jitter(engine), p.z + jitter(engine)};
         }
         Json terms;
-        for (const auto& [name, term] : solver_energy(s, x)) {
+        for (const auto& [name, term] : solver_energy(s, colliders(o), x)) {
             Json g = Json::array();
             for (const V3& q : term.gradient) {
                 g.insert(g.end(), {q.x, q.y, q.z});
@@ -494,12 +553,35 @@ TEST_CASE("D21, D22: the CPU solver at rest matches the static energy minimiser 
 // Writes each scene's definition, for tools/oracle/minimise.py to minimise, into the working
 // directory. Run only by that tool (doctest --no-skip).
 TEST_CASE("D21: write the oracle scene definitions" * doctest::skip()) {
-    std::vector<OracleScene> scenes = compared_scenes();
-    scenes.push_back(sheet_on_sphere("calico"));
-    for (const OracleScene& o : scenes) {
-        const scene::Scene s = build(o);
+    const fuail::sim::StepSettings fine =
+        fuail::sim::quality_preset(fuail::pattern::Quality::fine).step;
+    for (const OracleScene& o : compared_scenes()) {
+        scene::Scene s = build(o);
+        Json j = definition(o, s);
+        if (o.minimise_from_rest) {
+            // As the comparison runs it, watching the mean distance from the start.
+            const std::vector<Vec3d> start = world_start(s);
+            const double settled = scene::run_to_rest(s, fine, 60.0, 1e-4, [&] {
+                const auto x = s.positions();
+                double sum = 0.0;
+                for (std::size_t v = 0; v < x.size(); ++v) {
+                    sum +=
+                        std::hypot(x[v].x - start[v].x, x[v].y - start[v].y, x[v].z - start[v].z);
+                }
+                return sum / static_cast<double>(x.size());
+            });
+            REQUIRE_MESSAGE(settled > 0.0, o.name << " did not settle");
+            std::vector<Vec3d> rest;
+            for (const Vec3f& p : s.positions()) {
+                rest.push_back({p.x, p.y, p.z});
+            }
+            j["minimiser_start"] = {
+                {"from",
+                 "this solver at rest at the Fine step settings, as the comparison runs it"},
+                {"positions", flat(rest)}};
+        }
         std::ofstream out(o.name + ".scene.json");
-        out << definition(o, s).dump() << '\n';
+        out << j.dump() << '\n';
         REQUIRE(out.good());
     }
 }

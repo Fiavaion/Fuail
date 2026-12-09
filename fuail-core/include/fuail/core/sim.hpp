@@ -16,9 +16,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -152,7 +154,7 @@ struct BaryPoint {
     friend bool operator==(const BaryPoint&, const BaryPoint&) = default;
 };
 
-// Holds a cloth point to a world point (FR-SEW-09).
+// Holds a cloth point to a world point: a pin, or a tack to the body (FR-SEW-09).
 struct Pin {
     BaryPoint at{};
     Vec3d target{}; // world, m
@@ -256,6 +258,18 @@ struct ColliderSet {
 // world frame. Empty (refused by build_distance_grid) if the model cannot shape its defaults.
 [[nodiscard]] BodyMesh rest_body_mesh(const avatar::BodyModel& model);
 
+// The colliders for a project's body (scene.body, ADR 0005), the one place the CLI and the app
+// turn it into a ColliderSet: for BodySource::builtin the built-in body compiled into the library
+// (avatar::BodyModel::builtin) in its rest pose; for BodySource::mesh the container entry named by
+// body.file, read as OBJ (io::import_obj_mesh) and scaled by body.scale. `files` are the
+// container's other entries (pattern::ProjectFile::files). The body's own frame is the world
+// frame. On failure returns nullopt and sets `error`: "sim.error.body_builtin" if the built-in
+// body cannot be read, "container.error.missing_file" if the entry is absent, an "obj.error.*" key
+// from the import, or a "sim.error.body_*" key from build_distance_grid.
+[[nodiscard]] std::optional<ColliderSet>
+scene_colliders(const pattern::Body& body,
+                const std::map<std::string, std::vector<std::uint8_t>>& files, Message& error);
+
 // How one frame is integrated (FR-SIM-02): implicit Euler in `substeps` steps, each minimised by
 // `iterations` Gauss-Seidel sweeps over the vertex colouring, started from where the velocity
 // carries the cloth, with Chebyshev acceleration (Spike A2) when chebyshev_rho > 0.
@@ -340,8 +354,9 @@ struct Model {
 // from its placement (flat at the origin without one; pattern::place_point), and the frozen
 // pieces, welded seams, pins and tacks. It places every piece, converts to SI, samples each
 // fabric onto the triangles and hinges (the property sampler), sews every seam and dart vertex
-// pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles.
-// Tacks to the body are refused with "sim.error.body_tack" until body contact is wired.
+// pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles. A tack
+// to a body point holds its cloth point to that point like a pin (FR-SEW-09): the body's own
+// frame is the world frame and the body is static in its rest pose.
 //
 // Bending: each hinge of edge e between triangles of rest areas A1 and A2 gets
 // k = 3 |e|² / (A1 + A2) * beta(psi), where psi is the angle from the warp of the edge's in-plane

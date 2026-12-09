@@ -36,6 +36,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <new>
 #include <numbers>
@@ -543,9 +544,10 @@ public:
     }
 
     // Drapes the project (FR-APP-09): meshes it at its quality's particle distance, or the
-    // project's override, builds it (ADR 0005) and steps `frames` frames of 1/30 s with the
-    // project's simulation settings (FR-SIM-02, FR-SIM-08); `quality` and `solver_choice` replace
-    // the project's own. Reports progress once per simulated second and a summary, and writes the
+    // project's override, builds it (ADR 0005) and steps `frames` frames of 1/30 s on the
+    // project's body (FR-SIM-03), with its simulation settings (FR-SIM-02, FR-SIM-08);
+    // `quality` and `solver_choice` replace the project's own. Reports progress once per
+    // simulated second, a summary and the garment's least distance to the body, and writes the
     // draped garment to `export_path` as OBJ in world axes (FR-EXP-01).
     int simulate(const std::string& path, int frames, std::optional<pattern::Quality> quality,
                  std::optional<pattern::SolverChoice> solver_choice,
@@ -579,6 +581,11 @@ public:
         if (!model) {
             return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
         }
+        // The body to drape on (FR-SIM-03): the built-in one or the project's mesh.
+        const auto body = fuail::sim::scene_colliders(project.scene.body, file->files, error);
+        if (!body) {
+            return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+        }
         // auto drapes on a hardware adapter's GPU solver when one starts, otherwise on the CPU
         // solver with the reason (FR-SIM-11). The device outlives the solver.
         fuail::render::Gpu gpu;
@@ -595,9 +602,7 @@ public:
         if (!selection.notice.empty()) {
             std::cout << tr_.format(selection.notice) << '\n';
         }
-        // Body contact (FR-SIM-03) is not wired to this command yet, so every body, the default
-        // one or a mesh, is left out with a notice.
-        std::cout << tr_.get("cli.simulate.no_body") << '\n';
+        solver->setColliders(*body);
         const std::string quality_name(
             tr_.get(std::string("cli.simulate.quality.") +
                     (settings.quality == pattern::Quality::draft
@@ -633,12 +638,21 @@ public:
                                  {"wall", fixed(wall.count(), 2)},
                                  {"speed", fixed(stats.max_speed_m_s * 1e3)}})
                   << '\n';
+        // The draped positions, world metres, and how close they come to the body: below 0, a
+        // point is inside it.
+        std::vector<fuail::sim::Vec3f> x(model->mesh.positions.size());
+        solver->readPositions(x);
+        double clearance = std::numeric_limits<double>::infinity();
+        for (const fuail::sim::Vec3f& p : x) {
+            clearance =
+                std::min(clearance, fuail::sim::signed_distance(*body->body, {p.x, p.y, p.z}));
+        }
+        std::cout << tr_.format("cli.simulate.clearance", {{"distance", fixed(clearance * 1e3, 2)}})
+                  << '\n';
         if (!export_path) {
             return 0;
         }
-        // The draped positions, world metres, piece by piece, to millimetres for the exporter.
-        std::vector<fuail::sim::Vec3f> x(model->mesh.positions.size());
-        solver->readPositions(x);
+        // Piece by piece, to millimetres for the exporter.
         std::vector<std::vector<fuail::mesh::Vec3>> draped(meshed->pieces.size());
         for (std::size_t i = 0; i < draped.size(); ++i) {
             for (auto v = model->mesh.piece_vertex_offset[i];

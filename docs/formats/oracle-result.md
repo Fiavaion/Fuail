@@ -46,7 +46,8 @@ definition keys of `mesh` and `parameters` below, and `oracle` and `tolerance`.
 |---|---|
 | `particle_distance_mm` | the mesher's target edge length |
 | `sewing_stiffness_N_per_m`, `closed_stiffness_N_per_m`, `pin_stiffness_N_per_m` | the constraint stiffnesses (`docs/formats/simulation.md`); welded pairs are taken as closed |
-| `spheres` | `[{"centre_m": [x, y, z], "radius_m": r}]`, analytic colliders; contact energy ½ k_c (t − φ)² for φ = \|x − c\| − r < t, t the vertex's thickness and k_c the contact stiffness given to the minimiser |
+| `contact_stiffness_N_per_m` | k_c, the solver's `StepSettings::contact_stiffness` at Fine (10 000 N/m); the minimiser's contact energy uses it |
+| `spheres` | `[{"centre_m": [x, y, z], "radius_m": r}]`, analytic colliders; contact energy ½ k_c (t − φ)² for φ = \|x − c\| − r < t, t the vertex's thickness. Friction dissipates and has no static energy, so a scene with spheres cuts its cloth with cloth–body friction 0 |
 
 ## `mesh` (minimiser)
 
@@ -64,6 +65,13 @@ shapes, stiffnesses, bending, masses, pin binding) the minimiser computes itself
 | `seams` | per seam or dart: `welded` and `pairs`, flat `[a0, b0, a1, b1, ...]` vertex indices in sewing order |
 | `pins` | `piece` (index), `point_mm` (pattern point), `target_m` (world) |
 
+A scene definition may also carry `minimiser_start`: `from` (text) and `positions` (flat world
+positions, m), where the scene tests' own solver comes to rest at the Fine step settings. The
+minimiser then starts there instead of at `initial_positions`. It is used where the energy has
+more than one minimum, so that the minimiser converges to the one the solver reaches; the check
+is then that the solver's rest is a minimum of the independent energy. The key is not copied into
+the reference.
+
 A reader rebuilds the scene from its own project, checks that its mesh has the same triangles,
 pattern coordinates and starting positions, and only then compares positions with
 `result.positions`.
@@ -75,13 +83,18 @@ Newton's files (version 1 layout) instead carry `rest_uv`, `pinned_vertices` and
 `method`; `gradient_tolerance_N`, the largest gradient component allowed on a free vertex;
 `newton_iterations`; `final_energy_J`; `max_free_gradient_N` and `gradient_norm_N` at the result;
 `remaining_newton_step_max_m`, the largest move one more Newton step would make, an estimate of
-how far the result is from the exact minimum; `max_vertex_weight_N` for scale; `wall_time_s`.
+how far the result is from the exact minimum; `max_vertex_weight_N` for scale; `wall_time_s`;
+`start`, where the minimiser started (`mesh.initial_positions` or `minimiser_start.from`), and
+`moved_from_start_mean_m` and `moved_from_start_max_m`, how far it moved from there.
 
 `energy_cross_check`: before minimising, the tool evaluates its energy at the random
 configurations the scene tests wrote with Fuáil's own element functions and parameters, term by
-term (`membrane` with the strain limit, `bending`, `constraints`, `gravity`), and records the
-largest relative difference in energy and in gradient. It refuses to write a reference above
-1e-5; the solver's per-element parameters are float32, so about 1e-7 to 1e-6 is expected.
+term (`membrane` with the strain limit, `bending`, `constraints`, `gravity`, `contact`), and records
+the largest relative difference in energy and in gradient. A scene with spheres adds a
+configuration lowered 8 mm into them, so that the contact term is exercised. It refuses to write a
+reference above 1e-5; the solver's per-element parameters are float32, so about 1e-7 to 1e-6 is
+expected (a pin's float32 barycentric weights add about 1e-9 m per 0.1 m from the origin, so
+pinned scenes keep their pins near it).
 
 ## `tolerance`
 
