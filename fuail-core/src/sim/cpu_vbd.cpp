@@ -10,7 +10,9 @@
 // Each step starts from the position the velocity carries the cloth to, x + h v, not from the
 // previous position (ADR 0004): Gauss-Seidel moves a stiff sheet's near-rigid motions (a sheet
 // swinging from a pin) only by the inertia term, so from the previous position a pinned calico
-// sheet barely moved, while carrying the velocity forward keeps the motion it has.
+// sheet barely moved, while carrying the velocity forward keeps the motion it has. A piece whose
+// incremental potential is higher there than at x (cloth driven against its pins or its strain
+// limit) starts nearer x instead.
 //
 // Each iteration starts with a body step: every connected piece of cloth without a frozen vertex
 // takes the rigid motion that best lowers the incremental potential. Vertex by vertex, motion in a
@@ -261,6 +263,12 @@ public:
                         y_[i] = x_[i];
                     }
                     km1_[i] = x_[i];
+                }
+                w.sync();
+                if (t == 0) {
+                    for (std::uint32_t b = 0; b < bodies_.size(); ++b) {
+                        choose_start(b, h);
+                    }
                 }
                 w.sync();
                 double omega = 1.0;
@@ -846,6 +854,35 @@ private:
             }
         }
         return e;
+    }
+
+    // Starts a body at x + alpha h v for the first alpha of 1, 1/2 and 1/4 whose incremental
+    // potential is no higher than at x itself, else at x. Gauss-Seidel stops short of the minimum
+    // on stiff cloth, and from x + h v the part it leaves becomes velocity: cloth pinned 40 mm
+    // short of its width and tacked at the far corner was driven against its strain limit every
+    // substep and flailed at 3 to 5 m/s. Moving freely (falling, swinging), x + h v is the lower
+    // and is kept.
+    void choose_start(std::uint32_t index, double h) {
+        const Body& b = bodies_[index];
+        const auto place = [&](double alpha) {
+            for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
+                const std::uint32_t i = body_vertices_[k];
+                if (frozen_[i] == 0) {
+                    x_[i] = x_prev_[i] + (alpha * h) * v_[i];
+                    km1_[i] = x_[i];
+                }
+            }
+        };
+        const double full = body_energy(b, h);
+        place(0.0);
+        const double still = body_energy(b, h);
+        for (double alpha = 1.0; alpha > 0.2; alpha *= 0.5) {
+            place(alpha);
+            if ((alpha == 1.0 ? full : body_energy(b, h)) <= still) {
+                return;
+            }
+        }
+        place(0.0);
     }
 
     [[nodiscard]] V spring_residual(const PointSpring& s) const {

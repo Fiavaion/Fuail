@@ -2,7 +2,8 @@
 // target, a tack holds its two points to within 1 mm of each other, and a frozen piece does not
 // move at all. A hanging piece is pinned by one top corner to a point 4 mm inward of where it
 // starts, so the pin has to move the cloth, and tacked by the other to the corner of a frozen
-// piece.
+// piece. Pinned 20 mm outward instead, the pin and the tack stretch the piece's top edge 10% past
+// its length, against its strain limit; the cloth must still come to rest.
 #include "../scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
@@ -12,6 +13,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -40,15 +42,21 @@ double distance(const Vec3d& a, const Vec3d& b) {
                      (a.z - b.z) * (a.z - b.z));
 }
 
-} // namespace
+// The hanging piece pinned by its top left corner to world (pin_x_mm, 650, 0) mm and tacked by its
+// top right corner to the frozen piece's top left one, at world (200, 650, 0) mm.
+struct PinnedScene {
+    fuail::pattern::Project project;
+    fuail::sim::BuildInput input;
+};
 
-TEST_CASE("FR-SEW-09, FR-SIM-06: pins and tacks hold, and a frozen piece stays put") {
+PinnedScene pinned(double pin_x_mm) {
     using namespace fuail;
     UuidSource ids(13);
-    pattern::Project project;
+    PinnedScene out;
+    pattern::Project& project = out.project;
     project.pieces.push_back(scene::rectangle(ids, "Hanging", 0.0, 0.0, 200.0, 100.0));
     project.pieces.push_back(scene::rectangle(ids, "Frozen", 300.0, 0.0, 400.0, 100.0));
-    sim::BuildInput input;
+    sim::BuildInput& input = out.input;
     for (std::size_t i = 0; i < project.pieces.size(); ++i) {
         const pattern::Piece& p = project.pieces[i];
         sim::PieceSetup setup;
@@ -64,15 +72,22 @@ TEST_CASE("FR-SEW-09, FR-SIM-06: pins and tacks hold, and a frozen piece stays p
     }
     sim::PinSetup pin;
     pin.at = {project.pieces[0].id, {0.0, 100.0}};
-    pin.world_mm = std::array<double, 3>{4.0, 650.0, 0.0};
+    pin.world_mm = std::array<double, 3>{pin_x_mm, 650.0, 0.0};
     input.pins.push_back(pin);
     sim::TackSetup tack;
     tack.a = {project.pieces[0].id, {200.0, 100.0}};
     tack.b = {project.pieces[1].id, {300.0, 100.0}};
     input.tacks.push_back(tack);
+    return out;
+}
 
+} // namespace
+
+TEST_CASE("FR-SEW-09, FR-SIM-06: pins and tacks hold, and a frozen piece stays put") {
+    using namespace fuail;
+    PinnedScene setup = pinned(4.0);
     const sim::QualityPreset normal = sim::quality_preset(sim::Quality::normal);
-    scene::Scene s = scene::make_scene(project, normal.particle_distance_mm, input);
+    scene::Scene s = scene::make_scene(setup.project, normal.particle_distance_mm, setup.input);
     const auto frozen = s.vertices(1, [](pattern::Vec2) { return true; });
     REQUIRE(!frozen.empty());
     const auto start = s.positions();
@@ -97,4 +112,26 @@ TEST_CASE("FR-SEW-09, FR-SIM-06: pins and tacks hold, and a frozen piece stays p
     CHECK(pin_error < 1e-4);
     CHECK(tack_gap < 1e-3);
     CHECK(moved == 0);
+}
+
+TEST_CASE("FR-SEW-09: cloth pinned wider than itself comes to rest") {
+    using namespace fuail;
+    PinnedScene setup = pinned(-20.0);
+    const sim::QualityPreset normal = sim::quality_preset(sim::Quality::normal);
+    scene::Scene s = scene::make_scene(setup.project, normal.particle_distance_mm, setup.input);
+    double fastest = 0.0; // the largest speed from 2 s on, m/s
+    bool finite = true;
+    for (int f = 1; f <= 150; ++f) {
+        s.solver->step(1.0F / 30.0F, normal.step);
+        if (f >= 60) {
+            fastest = std::max(fastest, static_cast<double>(s.solver->stats().max_speed_m_s));
+        }
+    }
+    for (const sim::Vec3f& q : s.positions()) {
+        finite = finite && std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z);
+    }
+    std::printf("pinned wider than itself: fastest vertex from 2 s to 5 s %.4f mm/s\n",
+                fastest * 1e3);
+    CHECK(finite);
+    CHECK(fastest < 5e-3);
 }

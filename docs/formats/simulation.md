@@ -64,13 +64,14 @@ without a grainline the warp is pattern +x):
 Implicit Euler per substep, minimised by Vertex Block Descent: Gauss-Seidel over a greedy
 colouring, each vertex taking one Newton step with a backtracking line search on its share of the
 incremental potential. Each iteration first moves every connected piece of cloth that holds no
-frozen vertex by the rigid motion (6 degrees of freedom) that best lowers the incremental potential,
-which vertex by vertex is all but locked in a membrane's own plane. Vertices joined by sewing pairs
-form one node: the node first moves all its
-vertices together, then each in turn. Each substep starts from x + h v, and Chebyshev acceleration
-stops for the rest of a substep once an iteration's largest move grows. Each colour is split over
-the worker threads in fixed ranges, so results are bit-identical run to run and for any thread
-count.
+frozen vertex by the rigid motion (6 degrees of freedom) that best lowers the incremental
+potential, which vertex by vertex is all but locked in a membrane's own plane. Vertices joined by
+sewing pairs form one node: the node first moves all its vertices together, then each in turn. Each
+substep starts each piece from x + h v, or from x + h v / 2, x + h v / 4 or x when x + h v has the
+higher incremental potential (cloth driven against its pins or strain limit), and Chebyshev
+acceleration stops for the rest of a substep once an iteration's largest move grows. Each colour is
+split over the worker threads in fixed ranges, so results are bit-identical run to run and for any
+thread count.
 
 ## Quality presets (FR-SIM-08)
 
