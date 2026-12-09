@@ -192,6 +192,9 @@ is the one implementation:
 4. **Translation** by `position_mm`.
 
 A piece with no placement is placed as if by the identity: no wrap, no rotation, no translation.
+The simulation build (`sim::build_simulation`, `simulation.md`) places pieces this way. A tack
+to a body point is stored and kept, but the build refuses it (`sim.error.body_tack`) until body
+contact is wired in.
 
 | Key | Type | Notes |
 |---|---|---|

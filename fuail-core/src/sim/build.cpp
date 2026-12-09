@@ -1,14 +1,17 @@
-// From the meshed pattern to solver input (ADR 0004): placement, SI conversion (D10), the property
-// sampler (D6) and the constraints (FR-SEW-05, FR-SEW-09, FR-SIM-06).
+// From the project and its mesh to solver input (ADR 0004, ADR 0005): placement, SI conversion
+// (D10), the property sampler (D6) and the constraints (FR-SEW-05, FR-SEW-09, FR-SIM-06).
+#include <fuail/core/fabric.hpp>
+#include <fuail/core/geometry.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <map>
-#include <numbers>
+#include <set>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace fuail::sim {
 namespace {
@@ -45,48 +48,10 @@ Frame grain_frame(const std::optional<pattern::Grainline>& grainline) {
     return f;
 }
 
-// The piece's own origin: the centre of its outline's bounding box, from the mesh's boundary
-// vertices (holes lie inside the outline).
-Vec2 piece_centre(const mesh::PieceMesh& m) {
-    Vec2 lo = m.positions.front();
-    Vec2 hi = lo;
-    for (const mesh::TrackVertex& t : m.boundary) {
-        const Vec2 q = m.positions[t.vertex];
-        lo = {std::min(lo.x, q.x), std::min(lo.y, q.y)};
-        hi = {std::max(hi.x, q.x), std::max(hi.y, q.y)};
-    }
-    return 0.5 * (lo + hi);
-}
-
 // Pattern point (mm) to world (m) through the placement (ADR 0005), about the piece's centre.
-Vec3d place(const Placement& placement, Vec2 centre, Vec2 q) {
-    const Vec2 p = q - centre;
-    double x = p.x;
-    double y = p.y;
-    double z = 0.0;
-    if (placement.wrap_radius_mm) {
-        const double r = *placement.wrap_radius_mm;
-        x = r * std::sin(p.x / r);
-        z = r * (std::cos(p.x / r) - 1.0);
-    }
-    const auto rad = [](double deg) { return deg * std::numbers::pi / 180.0; };
-    const double ax = rad(placement.rotation_deg[0]);
-    const double ay = rad(placement.rotation_deg[1]);
-    const double az = rad(placement.rotation_deg[2]);
-    // About X.
-    double t = y * std::cos(ax) - z * std::sin(ax);
-    z = y * std::sin(ax) + z * std::cos(ax);
-    y = t;
-    // About Y.
-    t = x * std::cos(ay) + z * std::sin(ay);
-    z = -x * std::sin(ay) + z * std::cos(ay);
-    x = t;
-    // About Z.
-    t = x * std::cos(az) - y * std::sin(az);
-    y = x * std::sin(az) + y * std::cos(az);
-    x = t;
-    return {(x + placement.position_mm[0]) * mm, (y + placement.position_mm[1]) * mm,
-            (z + placement.position_mm[2]) * mm};
+Vec3d place(const pattern::Placement& placement, Vec2 centre, Vec2 q) {
+    const pattern::Point3 p = pattern::place_point(placement, centre, q);
+    return {p.x * mm, p.y * mm, p.z * mm};
 }
 
 // beta(psi) of the header comment, in N·m, for an edge (du, dv) in the grain frame.
@@ -106,7 +71,8 @@ double hinge_beta(const fabric::Parameters& f, double du, double dv) {
 
 struct PieceData {
     const mesh::PieceMesh* mesh = nullptr;
-    const PieceSetup* setup = nullptr;
+    const fabric::Parameters* fabric = nullptr;
+    bool frozen = false; // FR-SIM-06
     Frame frame{};
     std::uint32_t vertex_offset = 0;
     std::uint32_t triangle_offset = 0;
@@ -134,7 +100,7 @@ TriangleParams sample_triangle(const PieceData& p, const std::array<std::uint32_
     const double d01 = x2[0] - x0[0];
     const double d11 = x2[1] - x0[1];
     const double det = d00 * d11 - d01 * d10;
-    const fabric::Parameters& f = p.setup->fabric;
+    const fabric::Parameters& f = *p.fabric;
     TriangleParams out;
     out.rest = {static_cast<float>(d11 / det), static_cast<float>(-d01 / det),
                 static_cast<float>(-d10 / det), static_cast<float>(d00 / det)};
@@ -236,41 +202,67 @@ std::optional<BaryPoint> bind(const PieceData& p, Vec2 point) {
 
 } // namespace
 
-std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const BuildInput& input,
-                                           Message& error) {
-    std::map<Uuid, const PieceSetup*> setups;
-    for (const PieceSetup& s : input.pieces) {
-        setups[s.piece] = &s;
-        if (s.placement.wrap_radius_mm && !(*s.placement.wrap_radius_mm > 0.0)) {
-            error = error_message("sim.error.wrap_radius", s.piece);
+std::optional<Model> build_simulation(const pattern::Project& project,
+                                      const mesh::ProjectMesh& mesh, Message& error) {
+    // The mesh must be this project's: one piece mesh per piece, in project order.
+    for (std::size_t i = 0; i < std::max(project.pieces.size(), mesh.pieces.size()); ++i) {
+        if (i >= project.pieces.size() || i >= mesh.pieces.size() ||
+            mesh.pieces[i].piece != project.pieces[i].id) {
+            const Uuid& piece =
+                i < mesh.pieces.size() ? mesh.pieces[i].piece : project.pieces[i].id;
+            error = error_message("sim.error.unknown_piece", piece);
             return std::nullopt;
         }
     }
+    const pattern::Scene& scene = project.scene;
+    std::map<Uuid, const pattern::Placement*> placements;
+    for (const pattern::Placement& placement : scene.placements) {
+        placements[placement.piece] = &placement;
+        if (placement.wrap_radius_mm && !(*placement.wrap_radius_mm > 0.0)) {
+            error = error_message("sim.error.wrap_radius", placement.piece);
+            return std::nullopt;
+        }
+    }
+    const std::set<Uuid> frozen(scene.frozen.begin(), scene.frozen.end());
+    const pattern::Placement unplaced{}; // flat at the origin (ADR 0005)
 
-    Simulation sim;
+    Model sim;
     SimMesh& out = sim.mesh;
     std::vector<PieceData> pieces;
     std::map<Uuid, std::size_t> piece_index;
     std::vector<Vec3d> world;
-    for (const mesh::PieceMesh& m : mesh.pieces) {
-        const auto found = setups.find(m.piece);
-        if (found == setups.end()) {
-            error = error_message("sim.error.unknown_piece", m.piece);
-            return std::nullopt;
-        }
+    for (std::size_t i = 0; i < mesh.pieces.size(); ++i) {
+        const mesh::PieceMesh& m = mesh.pieces[i];
+        const pattern::Piece& piece = project.pieces[i];
         PieceData p;
         p.mesh = &m;
-        p.setup = found->second;
-        p.frame = grain_frame(p.setup->grainline);
+        p.fabric = &fabric::default_fabric().parameters;
+        if (const auto assigned = project.assignments.find(piece.id);
+            assigned != project.assignments.end()) {
+            const auto f = std::find_if(project.fabrics.begin(), project.fabrics.end(),
+                                        [&](const pattern::ProjectFabric& candidate) {
+                                            return candidate.id == assigned->second;
+                                        });
+            if (f == project.fabrics.end()) {
+                error = error_message("sim.error.unknown_fabric", piece.id);
+                return std::nullopt;
+            }
+            p.fabric = &f->fabric.parameters;
+        }
+        p.frozen = frozen.contains(piece.id);
+        p.frame = grain_frame(piece.grainline);
         p.vertex_offset = static_cast<std::uint32_t>(world.size());
         p.triangle_offset = static_cast<std::uint32_t>(out.triangles.size());
         piece_index[m.piece] = pieces.size();
         out.pieces.push_back(m.piece);
         out.piece_vertex_offset.push_back(p.vertex_offset);
         out.piece_triangle_offset.push_back(p.triangle_offset);
-        const Vec2 centre = piece_centre(m);
+        const auto placed = placements.find(piece.id);
+        const pattern::Placement& placement =
+            placed == placements.end() ? unplaced : *placed->second;
+        const Vec2 centre = pattern::outline_centre(piece);
         for (const Vec2 q : m.positions) {
-            world.push_back(place(p.setup->placement, centre, q));
+            world.push_back(place(placement, centre, q));
             out.pattern_mm.push_back(q);
         }
         for (const auto& t : m.triangles) {
@@ -278,12 +270,6 @@ std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const 
                 {p.vertex_offset + t[0], p.vertex_offset + t[1], p.vertex_offset + t[2]});
         }
         pieces.push_back(p);
-    }
-    for (const PieceSetup& s : input.pieces) {
-        if (!piece_index.contains(s.piece)) {
-            error = error_message("sim.error.unknown_piece", s.piece);
-            return std::nullopt;
-        }
     }
     out.piece_vertex_offset.push_back(static_cast<std::uint32_t>(world.size()));
     out.piece_triangle_offset.push_back(static_cast<std::uint32_t>(out.triangles.size()));
@@ -310,7 +296,7 @@ std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const 
     ConstraintSet& constraints = sim.constraints;
     constraints.frozen.assign(world.size(), 0);
     for (const PieceData& p : pieces) {
-        const fabric::Parameters& f = p.setup->fabric;
+        const fabric::Parameters& f = *p.fabric;
         for (const auto& t : p.mesh->triangles) {
             const TriangleParams tp = sample_triangle(p, t);
             params.triangles.push_back(tp);
@@ -322,7 +308,7 @@ std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const 
         for (std::uint32_t v = 0; v < p.mesh->positions.size(); ++v) {
             params.vertices[p.vertex_offset + v].thickness =
                 static_cast<float>(f.thickness_mm * mm);
-            constraints.frozen[p.vertex_offset + v] = p.setup->frozen ? 1 : 0;
+            constraints.frozen[p.vertex_offset + v] = p.frozen ? 1 : 0;
         }
     }
 
@@ -340,12 +326,12 @@ std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const 
             const double dv = x1[1] - x0[1];
             const double area = triangle_area(p, p.mesh->triangles[sides[0].triangle]) +
                                 triangle_area(p, p.mesh->triangles[sides[1].triangle]);
-            const double k = 3.0 * (du * du + dv * dv) / area * hinge_beta(p.setup->fabric, du, dv);
+            const double k = 3.0 * (du * du + dv * dv) / area * hinge_beta(*p.fabric, du, dv);
             Hinge h;
             h.v = {p.vertex_offset + sides[0].opposite, p.vertex_offset + sides[1].opposite,
                    p.vertex_offset + key.first, p.vertex_offset + key.second};
             out.hinges.push_back(h);
-            params.hinges.push_back(hinge_params(p.setup->fabric, k));
+            params.hinges.push_back(hinge_params(*p.fabric, k));
         }
     }
 
@@ -392,14 +378,14 @@ std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const 
             const double dva = ea1[1] - ea0[1];
             const double area_a = triangle_area(pa, pa.mesh->triangles[side_a->second[0].triangle]);
             const double area_b = triangle_area(pb, pb.mesh->triangles[side_b->second[0].triangle]);
-            const double beta_a = hinge_beta(pa.setup->fabric, dua, dva);
-            const double beta_b = hinge_beta(pb.setup->fabric, eb1[0] - eb0[0], eb1[1] - eb0[1]);
+            const double beta_a = hinge_beta(*pa.fabric, dua, dva);
+            const double beta_b = hinge_beta(*pb.fabric, eb1[0] - eb0[0], eb1[1] - eb0[1]);
             // A frozen side cannot bend, so only the free side's cloth counts.
             double beta = 0.5 * (beta_a + beta_b);
             double area = area_a + area_b;
-            if (pa.setup->frozen != pb.setup->frozen) {
-                beta = pa.setup->frozen ? beta_b : beta_a;
-                area = pa.setup->frozen ? area_b : area_a;
+            if (pa.frozen != pb.frozen) {
+                beta = pa.frozen ? beta_b : beta_a;
+                area = pa.frozen ? area_b : area_a;
             }
             Hinge h;
             h.v = {pa.vertex_offset + side_a->second[0].opposite,
@@ -407,20 +393,25 @@ std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const 
                    pa.vertex_offset + p1.a.vertex};
             h.seam_pairs = {pair_index[i], pair_index[i + 1]};
             out.hinges.push_back(h);
-            const fabric::Parameters& f = pa.setup->frozen ? pb.setup->fabric : pa.setup->fabric;
+            const fabric::Parameters& f = pa.frozen ? *pb.fabric : *pa.fabric;
             params.hinges.push_back(hinge_params(f, 3.0 * (dua * dua + dva * dva) / area * beta));
         }
     };
+    std::set<Uuid> welded;
+    for (const pattern::Seam& seam : project.seams) {
+        if (seam.welded) {
+            welded.insert(seam.id);
+        }
+    }
     for (const mesh::SewnPairs& seam : mesh.seams) {
-        add_sewn(seam, std::find(input.welded.begin(), input.welded.end(), seam.id) !=
-                           input.welded.end());
+        add_sewn(seam, welded.contains(seam.id));
     }
     for (const mesh::SewnPairs& dart : mesh.darts) {
         add_sewn(dart, true);
     }
 
     // Pins and tacks, bound to the triangles holding their points (D8).
-    const auto bind_point = [&](const ClothPoint& c) -> std::optional<BaryPoint> {
+    const auto bind_point = [&](const pattern::ClothPoint& c) -> std::optional<BaryPoint> {
         const auto found = piece_index.find(c.piece);
         if (found == piece_index.end()) {
             error = error_message("sim.error.unknown_piece", c.piece);
@@ -432,14 +423,14 @@ std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const 
         }
         return bound;
     };
-    for (const PinSetup& pin : input.pins) {
+    for (const pattern::Pin& pin : project.pins) {
         const auto at = bind_point(pin.at);
         if (!at) {
             return std::nullopt;
         }
         Vec3d target;
         if (pin.world_mm) {
-            target = {(*pin.world_mm)[0] * mm, (*pin.world_mm)[1] * mm, (*pin.world_mm)[2] * mm};
+            target = {pin.world_mm->x * mm, pin.world_mm->y * mm, pin.world_mm->z * mm};
         } else {
             const auto& t = out.triangles[at->triangle];
             for (std::size_t i = 0; i < 3; ++i) {
@@ -450,12 +441,17 @@ std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh, const 
         }
         constraints.pins.push_back({*at, target});
     }
-    for (const TackSetup& tack : input.tacks) {
+    for (const pattern::Tack& tack : project.tacks) {
+        const auto* other = std::get_if<pattern::ClothPoint>(&tack.b);
+        if (other == nullptr) { // a body point: body contact is not wired to the build yet
+            error = Message{"sim.error.body_tack", {{"tack", tack.id.to_string()}}};
+            return std::nullopt;
+        }
         const auto a = bind_point(tack.a);
         if (!a) {
             return std::nullopt;
         }
-        const auto b = bind_point(tack.b);
+        const auto b = bind_point(*other);
         if (!b) {
             return std::nullopt;
         }

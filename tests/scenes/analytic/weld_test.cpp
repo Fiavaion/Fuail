@@ -20,7 +20,7 @@ TEST_CASE("FR-SEW-05: a welded seam bends like uncut cloth, an unwelded one hing
     const fuail::fabric::Parameters& calico = fuail::fabric::default_fabric().parameters;
     // Not a virtual swatch test: Normal steps, on 5 and 10 mm meshes.
     const fuail::sim::StepSettings normal =
-        fuail::sim::quality_preset(fuail::sim::Quality::normal).step;
+        fuail::sim::quality_preset(fuail::pattern::Quality::normal).step;
     constexpr std::array<double, 2> spacing{5.0, 10.0};
     constexpr std::array<scene::Split, 3> splits{scene::Split::none, scene::Split::welded,
                                                  scene::Split::unwelded};

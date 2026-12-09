@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 namespace {
@@ -33,7 +34,7 @@ fabric::Parameters undamped() {
 }
 
 sim::StepSettings undamped_step() {
-    sim::StepSettings step = sim::quality_preset(sim::Quality::normal).step;
+    sim::StepSettings step = sim::quality_preset(pattern::Quality::normal).step;
     step.global_damping = 0.0F;
     step.air_damping = 0.0F;
     return step;
@@ -45,25 +46,21 @@ scene::Scene sheet(double degrees, bool pinned) {
     UuidSource ids(17);
     pattern::Project project;
     project.pieces.push_back(scene::rectangle(ids, "Sheet", 0.0, 0.0, width_mm, height_mm));
-    sim::BuildInput input;
-    sim::PieceSetup setup;
-    setup.piece = project.pieces[0].id;
-    setup.fabric = undamped();
+    scene::cut_all_from(ids, project, undamped());
     // The corner relative to the piece's centre, rotated, then moved to (0, 1000).
     const double a = degrees * std::numbers::pi / 180.0;
     const double cx = -0.5 * width_mm;
     const double cy = 0.5 * height_mm;
-    setup.placement.rotation_deg = {0.0, 0.0, degrees};
-    setup.placement.position_mm = {-(std::cos(a) * cx - std::sin(a) * cy),
-                                   1000.0 - (std::sin(a) * cx + std::cos(a) * cy), 0.0};
-    input.pieces.push_back(setup);
+    scene::place(project, project.pieces[0].id,
+                 {-(std::cos(a) * cx - std::sin(a) * cy),
+                  1000.0 - (std::sin(a) * cx + std::cos(a) * cy), 0.0},
+                 {0.0, 0.0, degrees});
     if (pinned) {
-        sim::PinSetup pin;
-        pin.at = {project.pieces[0].id, {0.0, height_mm}};
-        input.pins.push_back(pin);
+        project.pins.push_back(
+            {ids.next(), {project.pieces[0].id, {0.0, height_mm}}, std::nullopt});
     }
     return scene::make_scene(project,
-                             sim::quality_preset(sim::Quality::normal).particle_distance_mm, input);
+                             sim::quality_preset(pattern::Quality::normal).particle_distance_mm);
 }
 
 // The mass-weighted centre of the cloth, world, m.
