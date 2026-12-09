@@ -85,13 +85,13 @@ bool SceneRenderer::init(const Gpu& gpu, std::string& error) {
     gpu.device().PushErrorScope(wgpu::ErrorFilter::Validation);
     const wgpu::ShaderModule module = gpu.device().CreateShaderModule(&module_descriptor);
 
-    std::array<wgpu::VertexAttribute, 2> attributes{};
-    attributes[0].format = wgpu::VertexFormat::Float32x3;
-    attributes[0].offset = 0;
-    attributes[0].shaderLocation = 0;
-    attributes[1].format = wgpu::VertexFormat::Float32x3;
-    attributes[1].offset = 3 * sizeof(float);
-    attributes[1].shaderLocation = 1;
+    // Position, then normal.
+    const std::array<wgpu::VertexAttribute, 2> attributes{
+        wgpu::VertexAttribute{
+            .format = wgpu::VertexFormat::Float32x3, .offset = 0, .shaderLocation = 0},
+        wgpu::VertexAttribute{.format = wgpu::VertexFormat::Float32x3,
+                              .offset = 3 * sizeof(float),
+                              .shaderLocation = 1}};
     wgpu::VertexBufferLayout vertex_layout;
     vertex_layout.arrayStride = floats_per_vertex * sizeof(float);
     vertex_layout.attributeCount = attributes.size();
@@ -242,7 +242,7 @@ void SceneRenderer::draw(const Gpu& gpu, const RenderTarget& target, const Scene
         return;
     }
     resize(gpu, target.width(), target.height());
-    for (Mesh& mesh : meshes_) {
+    for (const Mesh& mesh : meshes_) {
         Uniforms u;
         u.view_projection = view.view_projection;
         u.key = light(view.key);
