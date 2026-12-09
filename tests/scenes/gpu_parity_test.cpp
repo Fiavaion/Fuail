@@ -1,8 +1,8 @@
 // NFR-QUAL-04 (M2 criterion C5): the GPU solver agrees with the CPU reference. Each scene is built
 // once, run to rest on both solvers side by side, and the settled positions compared: mean and
 // largest vertex distance, each against the scene's stated tolerance (docs/formats/simulation.md).
-// Without a WebGPU adapter (hardware or software) every case prints "SKIP:", which CTest reports
-// as skipped.
+// Without a WebGPU adapter every case prints "SKIP:", which CTest reports as skipped; on a
+// software adapter so do the drape and poncho, naming it.
 #include "scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
@@ -26,26 +26,56 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include <webgpu/webgpu_cpp.h>
 
 namespace {
 
 using namespace fuail;
 
-// The device of the first adapter Dawn offers; a software adapter (WARP, SwiftShader) is accepted,
-// so CI runners without a GPU still run these scenes. Null when there is none.
-const wgpu::Device* device() {
+// The first adapter Dawn offers; a software adapter (WARP, SwiftShader) is accepted, so CI runners
+// without a GPU still run the small scenes. Every test prints the adapter, its backend and whether
+// it is software, so a CI log shows what ran. No device when there is none.
+struct Adapter {
+    const wgpu::Device* device = nullptr;
+    bool software = false;
+    std::string name{};
+};
+
+const Adapter& adapter() {
     static render::Gpu gpu;
-    static const bool ok = [] {
+    static const Adapter found = [] {
+        Adapter out;
         std::string error;
-        const render::GpuStatus status = gpu.init({.allow_fallback_adapter = true}, error);
-        if (status != render::GpuStatus::ok) {
+        if (gpu.init({.allow_fallback_adapter = true}, error) != render::GpuStatus::ok) {
             std::printf("SKIP: no WebGPU adapter: %s\n", error.c_str());
-            return false;
+            return out;
         }
-        std::printf("GPU solver on %s\n", gpu.adapter_name().c_str());
-        return true;
+        wgpu::AdapterInfo info;
+        out.software = gpu.adapter().GetInfo(&info) == wgpu::Status::Success &&
+                       info.adapterType == wgpu::AdapterType::CPU;
+        out.device = &gpu.device();
+        out.name = gpu.adapter_name();
+        std::printf("GPU solver on %s, a %s adapter\n", out.name.c_str(),
+                    out.software ? "software" : "hardware");
+        return out;
     }();
-    return ok ? &gpu.device() : nullptr;
+    return found;
+}
+
+const wgpu::Device* device() {
+    return adapter().device;
+}
+
+// The drape and poncho scenes run hundreds of frames to rest, too slow on a software adapter:
+// there they are skipped, naming it.
+bool software_skip() {
+    if (!adapter().software) {
+        return false;
+    }
+    std::printf("SKIP: %s is a software adapter; this parity scene needs a hardware GPU to finish "
+                "in reasonable time\n",
+                adapter().name.c_str());
+    return true;
 }
 
 // Settled: no vertex faster than rest_speed for 10 frames running (M2 criterion C10).
@@ -174,7 +204,7 @@ void lay_flat(pattern::Project& project, pattern::Point3 centre_mm) {
 } // namespace
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a sheet draped over a sphere") {
-    if (device() == nullptr) {
+    if (device() == nullptr || software_skip()) {
         return;
     }
     // As contact_test.cpp: 400 x 400 mm of calico 30 mm above a sphere of radius 150 mm.
@@ -207,7 +237,7 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a calico cantilever at the Fine set
 }
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in body") {
-    if (device() == nullptr) {
+    if (device() == nullptr || software_skip()) {
         return;
     }
     // As contact_test.cpp: 700 x 500 mm of calico with a neck hole, dropped round the neck.

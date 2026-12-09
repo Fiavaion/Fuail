@@ -202,8 +202,11 @@ block 263.46 mm), 292.84 and 292.70 mm at µ = 0.5 (288.83 mm); 2° short of it 
 0.15 mm. The test requires the GPU within 2% of the CPU and of the rigid block when sliding, and
 within 1 mm of the CPU when holding.
 
-Without an adapter the scenes print `SKIP:` and CTest reports them skipped. They accept a
-software adapter (WARP on Windows), so a runner without a GPU still runs them.
+Each GPU test prints the adapter it runs on and its backend, and whether it is a hardware or a
+software adapter. Without an adapter the scenes print `SKIP:` and CTest reports them skipped. On a
+software adapter (WARP, SwiftShader) the cantilever and slope scenes still run; the sheet on a
+sphere and the poncho print `SKIP:` naming the adapter, as they are too slow to settle there. Every
+`gpu`-labelled CTest case has a timeout (60 s, the parity scenes 1 200 s).
 
 **Performance (NFR-PERF-01), indicative.** `fuail-gpu-bench` (not in CTest) times 30 frames of
 1/30 s, Normal preset, on a poncho dropped round the built-in body's neck, after 5 frames; RTX 3080
