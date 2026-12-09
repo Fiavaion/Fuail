@@ -60,7 +60,7 @@ M2 (from the spikes):
       diagonally from the pins. The provisional compression ratio 0.1 of 4000 N/m resists far
       more than the 0.4 N/m self-weight load; gathers (C11) and garment folds need buckling.
       Tune compression per class and check a symmetric flat start can buckle
-- [ ] CPU solver picks 1 thread for a 1,526-vertex mesh: 450 Normal frames took 102 s
+- [ ] Garment panel reads "0 frames a second" while paused; show the last rate or none
 - [ ] Delete `tools/spike_a/` when `fuail-sim-gpu` lands (TECHNICAL_DEBT TD-001)
 - [ ] Seam tags ("1A", "1B") sit at fixed side starts and overlap each other in crowded layouts
       (seen on the 20-piece garment at 100% and 200%)
@@ -68,6 +68,9 @@ M2 (from the spikes):
       clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
+- [ ] The app steps the solver on the UI thread (Draft: 15–38 fps at about 900 points). Move
+      stepping to a worker with a position hand-off before FR-SIM-07 live editing, which needs
+      the same hand-off
 - [ ] Body contact is checked at cloth vertices only, so at 20 mm the body can cut through a
       triangle between them (skin shows near the shoulders in the M2 poncho render). Add
       edge/face–body contact or a finer contact sampling with FR-SIM-04's edge–edge work
