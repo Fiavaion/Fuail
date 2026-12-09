@@ -68,6 +68,7 @@ add_library(fuail-core STATIC
     src/sim/build.cpp
     src/sim/cpu_vbd.cpp
     src/sim/presets.cpp
+    src/sim/topology.cpp
     ${table_sources}
     ${preset_sources})
 add_library(fuail::core ALIAS fuail-core)
