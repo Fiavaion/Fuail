@@ -10,6 +10,7 @@ add_executable(fuail-scene-tests
     analytic/rigid_test.cpp
     analytic/friction_test.cpp
     contact_test.cpp
+    bench_test.cpp
     oracle/oracle_test.cpp)
 target_link_libraries(fuail-scene-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json)
