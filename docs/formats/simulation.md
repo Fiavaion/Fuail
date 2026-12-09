@@ -152,16 +152,27 @@ substep a predict, a start-energy and a start-choice dispatch, then per iteratio
 (gather, which also lags friction; solve; energy; apply), one dispatch per colour and the
 Chebyshev update, then finish and the sewing latch. Sums over a piece are fixed tree reductions,
 so results are the same run to run on one device. Line searches compare energy differences summed
-term by term: in float32 the difference of two large sums is lost in their rounding. Where it
-differs from the CPU solver:
+term by term: in float32 the difference of two large sums is lost in their rounding.
 
-- **Friction against a stiff contact.** λ is taken from the contact depth t − φ, which at the
-  default k_c = 10 000 N/m is 10 to 50 nm for one vertex's weight, below float32 resolution of a
-  position (60 nm at 0.5 m). λ is then quantised and kinetic friction is wrong: a calico strip on
-  a plane 2° steeper than its friction angle (µ = 0.5) slides 584 mm in 2.5 s on the GPU, 389 mm
-  on the CPU (analytic 390 mm). At k_c = 100 N/m the depth is resolved and the two agree (391 and
-  389 mm). Frictionless slides agree to 10⁻⁴ mm. Draped on the body, the GPU poncho settles about
-  5 mm higher than the CPU one; without friction the two overlap.
+**Two-part positions.** Friction's λ is lagged from the contact depth t − φ, which at the default
+k_c = 10 000 N/m is 10 to 50 nm under one vertex's weight: less than a float32 step of a position
+0.5 m from the origin (60 nm). With float32 positions λ was quantised and kinetic friction wrong
+(a calico strip 2° past its friction angle at µ = 0.5 slid 584 mm in 2.5 s on the GPU, 389 mm on
+the CPU). So every position the solver keeps (x, x at the substep start, the two Chebyshev
+positions) is two float32 parts, h on a 2⁻²⁰ m grid and the rest l, updated by exact operations
+only. Plane and sphere distances are summed exactly from 12-bit halves of their factors, which
+resolves the depth to about 10⁻¹² m; the body grid's offset within its cell comes from whole grid
+steps, about 5 × 10⁻¹⁰ m. Elastic energies read h + l rounded to float32, as before.
+
+A softer contact both solvers share was the alternative: at k_c = 100 N/m the depth under a
+vertex's weight is resolved in float32 and the old GPU solver agreed (391 against 389 mm). It was
+rejected on a tight load: a 40 mm calico strip pulled over a 150 mm sphere with 0.9 N at each end
+(CPU, Normal) sinks 0.30 mm into it at 10 mm particle distance and 0.16 mm at 5 mm at k_c = 100,
+against 0.03 and 0.02 mm at k_c = 1 000 and 0.008 mm (5 mm) at the default; 0.30 mm is most of
+calico's 0.35 mm thickness. Two-part positions keep the default k_c and the CPU's results.
+
+Where the GPU solver differs from the CPU solver:
+
 - Tacks across two pieces of cloth are processed by both pieces' threads in the same colour
   dispatch rather than one after the other.
 - One solver per device thread: two GPU solvers stepped from different threads on one device
@@ -179,9 +190,15 @@ RTX 3080 Laptop GPU (D3D12):
 
 | Scene | Vertices | GPU − CPU mean / max | Nudged CPU − CPU mean / max | Mean height GPU − CPU | Tolerance mean / max / height |
 |---|---|---|---|---|---|
-| Sheet on a sphere | 509 | 10.5 / 51.6 mm | 10.2 / 61.1 mm | +0.6 mm | 20 / 100 / 2 mm |
-| Calico cantilever, Fine | 48 | 0.003 / 0.016 mm | 0.000 / 0.002 mm | +0.003 mm | 0.1 / 0.5 / 0.1 mm |
-| Poncho on the body | 931 | 20.1 / 103 mm | 11.2 / 85.0 mm | +5.4 mm | 30 / 150 / 8 mm |
+| Sheet on a sphere | 509 | 6.5 / 26.0 mm | 10.2 / 61.1 mm | +0.1 mm | 20 / 100 / 2 mm |
+| Calico cantilever, Fine | 48 | 0.004 / 0.017 mm | 0.000 / 0.002 mm | +0.003 mm | 0.1 / 0.5 / 0.1 mm |
+| Poncho on the body | 931 | 13.5 / 81.3 mm | 11.2 / 85.0 mm | +1.7 mm | 30 / 150 / 4 mm |
+
+The friction slope (C7, `friction_test.cpp`) is compared directly, 2 s at Normal: 2° past the
+friction angle the strip slid 267.42 mm on the GPU and 267.31 mm on the CPU at µ = 0.2 (rigid
+block 263.46 mm), 292.84 and 292.70 mm at µ = 0.5 (288.83 mm); 2° short of it both moved 0.12 and
+0.15 mm. The test requires the GPU within 2% of the CPU and of the rigid block when sliding, and
+within 1 mm of the CPU when holding.
 
 Without an adapter the scenes print `SKIP:` and CTest reports them skipped. They accept a
 software adapter (WARP on Windows), so a runner without a GPU still runs them.

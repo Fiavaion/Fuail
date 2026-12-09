@@ -229,10 +229,10 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in bod
     lay_flat(project, {0.0, 765.0, 50.0});
     scene::Scene s = scene::make_scene(project, draft_h());
     const Parity p = run_all(s, scene::default_body(), normal_step(), 0.005, 12.0);
-    // Chaotic as the drape (nudged CPU runs: mean 11 to 19 mm, largest 85 mm), and the GPU settles
-    // about 5 mm higher: float32 cannot resolve the contact depth friction is lagged from.
+    // Chaotic as the drape: nudged CPU runs differ by 11 to 19 mm on average, 85 mm at most, and
+    // settle up to 3 mm apart in height.
     check("poncho", p, s.sim.mesh.positions.size(),
-          {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.008});
+          {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.004});
 }
 
 TEST_CASE("FR-SIM-11: the automatic choice falls back to the CPU solver with the reason") {
@@ -257,4 +257,53 @@ TEST_CASE("FR-SIM-11: the automatic choice falls back to the CPU solver with the
         sim::select_solver(pattern::SolverChoice::automatic, *device(), s.sim);
     CHECK(automatic.gpu);
     CHECK(automatic.notice.empty());
+}
+
+TEST_CASE("NFR-QUAL-04: GPU and CPU agree on the friction slope at the default contact stiffness") {
+    if (device() == nullptr) {
+        return;
+    }
+    // M2 criterion C7 (friction_test.cpp): 2 degrees steeper than atan mu the strip slides, 2
+    // degrees shallower it holds. Friction is lagged from a contact depth of tens of nanometres,
+    // so this is the scene that needs the GPU solver's two-part positions.
+    const sim::StepSettings step = normal_step();
+    constexpr int frames = 60; // 2 s
+    for (const double mu : {0.2, 0.5}) {
+        CAPTURE(mu);
+        const double critical = std::atan(mu) * 180.0 / std::numbers::pi;
+        for (const double degrees : {critical + 2.0, critical - 2.0}) {
+            scene::Slope s = scene::slope(mu, degrees);
+            const std::size_t n = s.scene.sim.mesh.positions.size();
+            std::unique_ptr<sim::ISolver> gpu = sim::make_gpu_solver(*device());
+            gpu->build(s.scene.sim.mesh, s.scene.sim.params, s.scene.sim.constraints);
+            gpu->setColliders(s.colliders);
+            const double start = scene::travelled(s, s.scene.positions());
+            std::thread cpu_run([&] {
+                for (int f = 0; f < frames; ++f) {
+                    s.scene.solver->step(1.0F / 30.0F, step);
+                }
+            });
+            for (int f = 0; f < frames; ++f) {
+                gpu->step(1.0F / 30.0F, step);
+            }
+            cpu_run.join();
+            const double cpu = scene::travelled(s, s.scene.positions()) - start;
+            const double on_gpu = scene::travelled(s, positions(*gpu, n)) - start;
+            const double a = degrees * std::numbers::pi / 180.0;
+            const double gamma = step.global_damping;
+            const double accel = scene::gravity * (std::sin(a) - mu * std::cos(a));
+            // A rigid block slides this far, or holds (0) below the critical angle.
+            const double block =
+                std::max(0.0, accel / gamma * (2.0 - (1.0 - std::exp(-gamma * 2.0)) / gamma));
+            std::printf("parity slope mu %.1f at %.2f deg: 2 s moved CPU %.2f mm GPU %.2f mm "
+                        "(rigid block %.2f mm)\n",
+                        mu, degrees, cpu * 1e3, on_gpu * 1e3, block * 1e3);
+            if (degrees > critical) {
+                CHECK(std::abs(on_gpu - cpu) < 0.02 * cpu);
+                CHECK(std::abs(on_gpu - block) < 0.02 * block);
+            } else {
+                CHECK(std::abs(on_gpu - cpu) < 0.001);
+            }
+        }
+    }
 }

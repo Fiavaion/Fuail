@@ -21,6 +21,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -69,6 +70,27 @@ struct Globals {
 static_assert(sizeof(Globals) == 192 && std::is_trivially_copyable_v<Globals>);
 
 using Vec4 = std::array<float, 4>;
+
+// vbd.wgsl, S: x, x at the substep start and the two Chebyshev positions are each two arrays
+// (h on a 2^-20 m grid, and the rest l), then v, y and the lagged friction.
+constexpr std::size_t state_arrays = 11;
+
+// A garment-local coordinate as vbd.wgsl's Pos: h on the 2^-20 m grid, l the rest.
+std::array<float, 2> split_position(double v) {
+    const double h = std::round(v * 1048576.0) / 1048576.0;
+    return {static_cast<float>(h),
+            static_cast<float>(v - static_cast<double>(static_cast<float>(h)))};
+}
+
+// Writes p (garment-local) as a Pos at index i of the array pair starting at `first`.
+void put_position(std::vector<Vec4>& state, std::size_t n, std::size_t first, std::size_t i,
+                  Vec3d p) {
+    const auto x = split_position(p.x);
+    const auto y = split_position(p.y);
+    const auto z = split_position(p.z);
+    state[first * n + i] = {x[0], y[0], z[0], 0.0F};
+    state[(first + 1) * n + i] = {x[1], y[1], z[1], 0.0F};
+}
 
 std::uint32_t bits(float f) {
     return std::bit_cast<std::uint32_t>(f);
@@ -296,23 +318,22 @@ public:
         params_ = params;
         n_ = u32(n);
         if (groups(n) > limits_.maxComputeWorkgroupsPerDimension ||
-            std::uint64_t{n} * 7U * 16U > limits_.maxStorageBufferBindingSize) {
+            std::uint64_t{n} * state_arrays * sizeof(Vec4) > limits_.maxStorageBufferBindingSize) {
             throw std::invalid_argument("sim: the mesh is too large for the GPU solver");
         }
-        std::vector<Vec4> state(7 * std::size_t{n_}, Vec4{});
+        std::vector<Vec4> state(state_arrays * std::size_t{n_}, Vec4{});
         for (std::size_t i = 0; i < n; ++i) {
             const Vec3f& p = mesh.positions[i];
-            const Vec4 x{p.x, p.y, p.z, 0.0F};
-            state[i] = x;         // x
-            state[n + i] = x;     // x_prev
-            state[3 * n + i] = x; // y
-            state[4 * n + i] = x; // x(k-1)
-            state[5 * n + i] = x; // x(k-2)
+            const Vec3d x{p.x, p.y, p.z};
+            for (const std::size_t first : {0U, 2U, 6U, 8U}) { // x, x_prev, x(k-1), x(k-2)
+                put_position(state, n, first, i, x);
+            }
+            state[5 * n + i] = {p.x, p.y, p.z, 0.0F}; // y
         }
         state_ = make_buffer(std::max<std::size_t>(state.size(), 1) * sizeof(Vec4),
                              wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, "fuail state",
                              state.data());
-        positions_readback_ = make_buffer(std::max<std::size_t>(n, 1) * sizeof(Vec4),
+        positions_readback_ = make_buffer(std::max<std::size_t>(2 * n, 1) * sizeof(Vec4),
                                           wgpu::BufferUsage::MapRead, "fuail position readback");
         simulated_ = 0.0;
         max_speed_ = 0.0;
@@ -471,17 +492,19 @@ public:
         if (n_ == 0) {
             return;
         }
-        const std::size_t bytes = std::size_t{n_} * sizeof(Vec4);
+        const std::size_t bytes = 2 * std::size_t{n_} * sizeof(Vec4); // x's h and l
         const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
         encoder.CopyBufferToBuffer(state_, 0, positions_readback_, 0, bytes);
         const wgpu::CommandBuffer commands = encoder.Finish();
         queue_.Submit(1, &commands);
-        std::vector<Vec4> x(n_);
+        std::vector<Vec4> x(2 * std::size_t{n_});
         map_read(positions_readback_, bytes, x.data());
         const Vec3d& o = mesh_.origin;
         for (std::size_t i = 0; i < n_; ++i) {
-            out[i] = {static_cast<float>(o.x + x[i][0]), static_cast<float>(o.y + x[i][1]),
-                      static_cast<float>(o.z + x[i][2])};
+            const Vec4& h = x[i];
+            const Vec4& l = x[n_ + i];
+            out[i] = {static_cast<float>(o.x + h[0] + l[0]), static_cast<float>(o.y + h[1] + l[1]),
+                      static_cast<float>(o.z + h[2] + l[2])};
         }
     }
 
@@ -491,13 +514,12 @@ public:
             return;
         }
         const Vec3d& o = mesh_.origin;
-        std::vector<Vec4> x(n_);
+        std::vector<Vec4> x(2 * std::size_t{n_});
         for (std::size_t i = 0; i < n_; ++i) {
-            x[i] = {static_cast<float>(positions[i].x - o.x),
-                    static_cast<float>(positions[i].y - o.y),
-                    static_cast<float>(positions[i].z - o.z), 0.0F};
+            put_position(x, n_, 0, i,
+                         {positions[i].x - o.x, positions[i].y - o.y, positions[i].z - o.z});
         }
-        queue_.WriteBuffer(state_, 0, x.data(), x.size() * sizeof(Vec4));
+        queue_.WriteBuffer(state_, 0, x.data(), x.size() * sizeof(Vec4)); // x's h and l
     }
 
     [[nodiscard]] SolverStats stats() const override {

@@ -174,4 +174,17 @@ double max_pair_gap(const Scene& s);
 // The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
 double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 
+// The friction slope (FR-SIM-03, M2 criterion C7): a 100 x 40 mm calico strip with cloth-body
+// friction mu, resting at its thickness on a plane through the origin tilted by `degrees` about Z,
+// so that it would slide towards +X. Meshed at Normal; the plane is set on the CPU solver.
+struct Slope {
+    Scene scene{};
+    fuail::sim::ColliderSet colliders{};
+    fuail::sim::Vec3d downhill{}; // unit, along the plane
+};
+Slope slope(double mu, double degrees);
+
+// How far the strip's centre is down the slope at positions x, m.
+double travelled(const Slope& s, const std::vector<fuail::sim::Vec3f>& x);
+
 } // namespace scene

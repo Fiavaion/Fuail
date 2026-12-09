@@ -8,6 +8,14 @@
 //   finish, latch.
 // Line searches compare energy differences summed term by term, not two sums: in float32 the
 // difference of two sums over a body or a vertex's elements is lost in their rounding.
+//
+// Positions are kept as two parts (Pos): h on a grid of 2^-20 m and the rest l. Contact needs
+// it: under its own weight a vertex rests 10 to 50 nm into a collider at the default contact
+// stiffness, less than a float32 step of a position 0.5 m from the origin, and friction is
+// lagged from that depth. Plane and sphere distances are summed exactly from 12-bit halves
+// (exact_add), the body grid's within-cell offset from whole grid steps, so the depth is resolved
+// to about 1e-12 m (planes, spheres) and 5e-10 m (the body grid). Elastic energies use h + l
+// rounded to float32, as before.
 
 const NONE: u32 = 0xffffffffu;
 const WG: u32 = 64u;
@@ -52,15 +60,43 @@ struct Globals {
 
 // ---- State and topology access ------------------------------------------------------------------
 
+const Q: f32 = 1048576.0;            // 2^20, grid steps per metre of a position's h
+const IQ: f32 = 9.5367431640625e-7;  // 2^-20 m
+const V28: f32 = 3.7252902984619141e-9; // 2^-28, m² per unit of sphere_distance's sums
+
+struct Pos {
+    h: vec3<f32>, // on the 2^-20 m grid while |h| < 8 m
+    l: vec3<f32>, // the rest
+}
+
 fn nv() -> u32 { return G.counts.x; }
-fn xv(i: u32) -> vec3<f32> { return S[i].xyz; }
-fn prev(i: u32) -> vec3<f32> { return S[nv() + i].xyz; }
-fn vel(i: u32) -> vec3<f32> { return S[2u * nv() + i].xyz; }
-fn yv(i: u32) -> vec3<f32> { return S[3u * nv() + i].xyz; }
-fn km1(i: u32) -> vec3<f32> { return S[4u * nv() + i].xyz; }
-fn km2(i: u32) -> vec3<f32> { return S[5u * nv() + i].xyz; }
-fn fric(i: u32) -> vec4<f32> { return S[6u * nv() + i]; }
-fn set_x(i: u32, p: vec3<f32>) { S[i] = vec4<f32>(p, 0.0); }
+// State arrays (n each, in S): 0, 1 x; 2, 3 x at the substep start; 4 v; 5 the inertial target y;
+// 6, 7 and 8, 9 Chebyshev x(k-1) and x(k-2); 10 the lagged friction (unit normal, mu * force).
+fn pos(k: u32, i: u32) -> Pos { return Pos(S[k * nv() + i].xyz, S[(k + 1u) * nv() + i].xyz); }
+fn put(k: u32, i: u32, p: Pos) {
+    S[k * nv() + i] = vec4<f32>(p.h, 0.0);
+    S[(k + 1u) * nv() + i] = vec4<f32>(p.l, 0.0);
+}
+fn rounded(p: Pos) -> vec3<f32> { return p.h + p.l; }
+// a - b, keeping the precision of both parts.
+fn diff(a: Pos, b: Pos) -> vec3<f32> { return (a.h - b.h) + (a.l - b.l); }
+// The same position with l in [0, 2^-20): every operation is exact while |h| < 8 m.
+fn normal_form(p: Pos) -> Pos {
+    let h = p.h + floor(p.l * Q) * IQ;
+    return Pos(h, p.l - (h - p.h));
+}
+fn moved(p: Pos, d: vec3<f32>) -> Pos { return Pos(p.h, p.l + d); }
+
+fn xp(i: u32) -> Pos { return pos(0u, i); }
+fn xv(i: u32) -> vec3<f32> { return rounded(xp(i)); }
+fn prevp(i: u32) -> Pos { return pos(2u, i); }
+fn prev(i: u32) -> vec3<f32> { return rounded(prevp(i)); }
+fn vel(i: u32) -> vec3<f32> { return S[4u * nv() + i].xyz; }
+fn yv(i: u32) -> vec3<f32> { return S[5u * nv() + i].xyz; }
+fn km1p(i: u32) -> Pos { return pos(6u, i); }
+fn km2p(i: u32) -> Pos { return pos(8u, i); }
+fn fric(i: u32) -> vec4<f32> { return S[10u * nv() + i]; }
+fn set_x(i: u32, p: Pos) { put(0u, i, normal_form(p)); }
 
 fn tf(k: u32) -> f32 { return bitcast<f32>(T[k]); }
 
@@ -251,14 +287,86 @@ fn friction_factor(mu_lambda: f32, n: vec3<f32>, dx: vec3<f32>, eps: f32) -> f32
 
 // ---- Colliders (sim.hpp, body.hpp) --------------------------------------------------------------
 
-// The body grid's signed distance and gradient at p relative to its origin (body.hpp, sample).
-fn grid_sample(p: vec3<f32>) -> vec4<f32> {
+// Contact distances are refined to full precision within this distance of a collider (m).
+const REFINE: f32 = 0.01;
+
+// An exact sum of floats: whole parts in exact_i, fractions in exact_f.
+var<private> exact_i: i32;
+var<private> exact_f: f32;
+
+fn exact_add(v: f32) {
+    let w = floor(v);
+    exact_i += i32(w);
+    exact_f += v - w;
+}
+
+// a as hi + lo with at most 12 significant bits each, so that a product of two halves is exact.
+fn halves(a: f32) -> vec2<f32> {
+    let hi = bitcast<f32>(bitcast<u32>(a) & 0xfffff000u);
+    return vec2<f32>(hi, a - hi);
+}
+
+// dot(n, p) - offset for a normal-form p with |p.h| < 8 m.
+fn plane_distance(n: vec3<f32>, offset: f32, p: Pos) -> f32 {
+    exact_i = 0;
+    exact_f = 0.0;
+    for (var k = 0u; k < 3u; k++) {
+        let m = p.h[k] * Q; // whole grid steps, |m| < 2^23
+        let m1 = floor(m / 4096.0);
+        let m2 = m - m1 * 4096.0;
+        let nh = halves(n[k]);
+        exact_add(nh.x * m1 * 4096.0);
+        exact_add(nh.y * m1 * 4096.0);
+        exact_add(nh.x * m2);
+        exact_add(nh.y * m2);
+    }
+    exact_add(-offset * Q);
+    return (f32(exact_i) + (exact_f + dot(n, p.l) * Q)) * IQ;
+}
+
+// |p - c| - r for a normal-form p, from |p - c|² - r² summed exactly in units of 2^-28 m² and
+// divided by |p - c| + r; for |p - c| < 1.9 m and r < 1.9 m.
+fn sphere_distance(c: vec3<f32>, r: f32, p: Pos, len: f32) -> f32 {
+    exact_i = 0;
+    exact_f = 0.0;
+    for (var k = 0u; k < 3u; k++) {
+        let cm = c[k] * Q;
+        let cw = floor(cm);
+        let dm = p.h[k] * Q - cw;        // whole grid steps, exact
+        let dl = p.l[k] * Q - (cm - cw); // the rest, in steps
+        let a = floor(dm / 2048.0);
+        let b = dm - a * 2048.0;
+        exact_add(a * a * 1024.0);
+        exact_add(a * b);
+        exact_add(b * b / 4096.0);
+        exact_f += (2.0 * dm * dl + dl * dl) / 4096.0;
+    }
+    let rh = halves(r * Q);
+    exact_add(-(rh.x * rh.x) / 4096.0);
+    exact_add(-(2.0 * rh.x * rh.y) / 4096.0);
+    exact_add(-(rh.y * rh.y) / 4096.0);
+    return (f32(exact_i) + exact_f) * V28 / (len + r);
+}
+
+// The body grid's signed distance and gradient at p (body.hpp, sample). Inside the grid the
+// offset within the cell comes from whole grid steps, so it keeps p's precision.
+fn grid_sample(p: Pos) -> vec4<f32> {
     let s = G.grid_o.w;
     let n = G.grid_n.xyz;
-    let at = p / s;
+    let om = G.grid_o.xyz * Q;
+    let ow = floor(om);
+    let rm = p.h * Q - ow;        // whole steps from the origin
+    let rl = p.l * Q - (om - ow); // the rest
+    let sq = s * Q;
+    let at = (rm + rl) / sq;
     let c = clamp(at, vec3<f32>(0.0), vec3<f32>(n - 1u));
     let cell = min(vec3<u32>(c), n - 2u);
-    let t = c - vec3<f32>(cell);
+    var t = c - vec3<f32>(cell);
+    if (all(at == c) && all(abs(p.h) < vec3<f32>(8.0))) {
+        let fc = vec3<f32>(cell);
+        let sh = halves(sq);
+        t = ((rm - fc * sh.x) + (rl - fc * sh.y)) / sq;
+    }
     let sy = n.x;
     let sz = n.x * n.y;
     let base = cell.x + cell.y * sy + cell.z * sz;
@@ -292,11 +400,18 @@ fn grid_sample(p: vec3<f32>) -> vec4<f32> {
 
 fn collider_count() -> u32 { return G.colliders.x + G.colliders.y + G.colliders.z; }
 
-// Collider k's gradient (xyz) and signed distance (w) at x; a huge distance when it cannot touch.
-fn collider(k: u32, x: vec3<f32>) -> vec4<f32> {
+// Collider k's gradient (xyz) and signed distance (w) at q; a huge distance when it cannot touch.
+fn collider(k: u32, q: Pos) -> vec4<f32> {
+    let p = normal_form(q);
+    let x = rounded(p);
+    let near = all(abs(p.h) < vec3<f32>(8.0));
     if (k < G.colliders.x) {
-        let p = C[k];
-        return vec4<f32>(p.xyz, dot(p.xyz, x) - p.w);
+        let pl = C[k];
+        var d = dot(pl.xyz, x) - pl.w;
+        if (near && d < REFINE) {
+            d = plane_distance(pl.xyz, pl.w, p);
+        }
+        return vec4<f32>(pl.xyz, d);
     }
     if (k < G.colliders.x + G.colliders.y) {
         let sp = C[k];
@@ -305,24 +420,28 @@ fn collider(k: u32, x: vec3<f32>) -> vec4<f32> {
         if (!(len > 0.0)) {
             return vec4<f32>(0.0, 0.0, 0.0, 3.0e38);
         }
-        return vec4<f32>((1.0 / len) * r, len - sp.w);
+        var d = len - sp.w;
+        if (near && d < REFINE && len < 1.9 && sp.w < 1.9) {
+            d = sphere_distance(sp.xyz, sp.w, p, len);
+        }
+        return vec4<f32>((1.0 / len) * r, d);
     }
-    return grid_sample(x - G.grid_o.xyz);
+    return grid_sample(p);
 }
 
-// Contact and lagged friction energy of vertex i at x.
-fn contact_energy(i: u32, x: vec3<f32>) -> f32 {
+// Contact and lagged friction energy of vertex i at p.
+fn contact_energy(i: u32, p: Pos) -> f32 {
     let t = thickness(i);
     let k = G.misc.y;
     var e = 0.0;
     for (var c = 0u; c < collider_count(); c++) {
-        let depth = t - collider(c, x).w;
+        let depth = t - collider(c, p).w;
         if (depth > 0.0) {
             e += 0.5 * k * depth * depth;
         }
     }
     let fr = fric(i);
-    return e + friction_energy(fr.w, fr.xyz, x - prev(i), G.misc.z);
+    return e + friction_energy(fr.w, fr.xyz, diff(p, prevp(i)), G.misc.z);
 }
 
 // ---- Configurations for the body energies ---------------------------------------------------------
@@ -340,20 +459,22 @@ var<private> rig_t: vec3<f32>;
 var<private> rig_w: vec3<f32>;
 var<private> rig_c: vec3<f32>;
 
-fn cp(j: u32) -> vec3<f32> {
+fn cpp(j: u32) -> Pos {
     if (cfg_mode == 0u) {
         if (frozen(j)) {
-            return prev(j);
+            return prevp(j);
         }
         let a = select(1.0, cfg_a, body_of(j) == cfg_body);
-        return prev(j) + (a * G.g_h.w) * vel(j);
+        return moved(prevp(j), (a * G.g_h.w) * vel(j));
     }
-    let x = xv(j);
+    let x = xp(j);
     if (body_of(j) != cfg_body) {
         return x;
     }
-    return x + cfg_a * (rig_t + cross(rig_w, x - rig_c));
+    return moved(x, cfg_a * (rig_t + cross(rig_w, rounded(x) - rig_c)));
 }
+
+fn cp(j: u32) -> vec3<f32> { return rounded(cpp(j)); }
 
 fn spring_residual_cp(s: u32) -> vec3<f32> {
     let b = spbase(s);
@@ -391,13 +512,13 @@ fn element_energy(item: u32) -> f32 {
 // with the inertia difference in the form 0.5 m/h² s.(2 r + s), which keeps its precision.
 fn vertex_item_diff(i: u32, a: f32) -> f32 {
     cfg_a = 0.0;
-    let x0 = cp(i);
+    let p0 = cpp(i);
     cfg_a = a;
-    let x1 = cp(i);
-    let s = x1 - x0;
+    let p1 = cpp(i);
+    let s = diff(p1, p0);
     let h = G.g_h.w;
-    let inertia = 0.5 * (mass(i) / (h * h)) * dot(s, 2.0 * (x0 - yv(i)) + s);
-    return inertia + contact_energy(i, x1) - contact_energy(i, x0);
+    let inertia = 0.5 * (mass(i) / (h * h)) * dot(s, 2.0 * (rounded(p0) - yv(i)) + s);
+    return inertia + contact_energy(i, p1) - contact_energy(i, p0);
 }
 
 fn item_diff(item: u32, a: f32) -> f32 {
@@ -468,14 +589,14 @@ fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
     if (i >= nv()) {
         return;
     }
-    let x = xv(i);
+    let x = xp(i);
     let h = G.g_h.w;
-    S[nv() + i] = vec4<f32>(x, 0.0);
-    var y = x;
+    put(2u, i, x);
+    var y = rounded(x);
     if (!frozen(i)) {
-        y = x + h * vel(i) + (h * h) * G.g_h.xyz;
+        y = y + h * vel(i) + (h * h) * G.g_h.xyz;
     }
-    S[3u * nv() + i] = vec4<f32>(y, 0.0);
+    S[5u * nv() + i] = vec4<f32>(y, 0.0);
 }
 
 // Per chunk: the change of each item's energy from x_prev to x_prev + a h v, a = 1, 1/2, 1/4.
@@ -521,14 +642,15 @@ fn start_choose(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation
     var moment = vec4<f32>(0.0);
     for (var k = T[bb + 4u] + lid; k < T[bb + 5u]; k += WG) {
         let i = T[G.tb3.x + k];
-        var x = prev(i);
+        var p = prevp(i);
         if (!frozen(i)) {
-            x = x + (a * h) * vel(i);
+            p = moved(p, (a * h) * vel(i));
         }
-        set_x(i, x);
-        S[4u * nv() + i] = vec4<f32>(x, 0.0);
+        p = normal_form(p);
+        put(0u, i, p);
+        put(6u, i, p);
         let m = mass(i);
-        moment += vec4<f32>(m * x, m);
+        moment += vec4<f32>(m * rounded(p), m);
     }
     red[lid][0] = moment.x;
     red[lid][1] = moment.y;
@@ -581,7 +703,7 @@ fn lag_contact(i: u32) {
     let mu = friction_mu(i);
     if (!frozen(i) && mu > 0.0) {
         let t = thickness(i);
-        let x = xv(i);
+        let x = xp(i);
         for (var c = 0u; c < collider_count(); c++) {
             let col = collider(c, x);
             let len = length(col.xyz);
@@ -592,7 +714,7 @@ fn lag_contact(i: u32) {
             }
         }
     }
-    S[6u * nv() + i] = vec4<f32>(normal, mu * strongest);
+    S[10u * nv() + i] = vec4<f32>(normal, mu * strongest);
 }
 
 // Per chunk: every vertex lags its friction; then each vertex and spring of a movable body adds
@@ -623,14 +745,14 @@ fn rigid_gather(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation
             let t = thickness(e);
             let kc = G.misc.y;
             for (var k = 0u; k < collider_count(); k++) {
-                let col = collider(k, x);
+                let col = collider(k, xp(e));
                 if (col.w < t) {
                     add_point(1.0, q, (-kc * (t - col.w)) * col.xyz, 0.0, kc, col.xyz);
                 }
             }
             let fr = fric(e);
             if (fr.w > 0.0) {
-                let dx = x - prev(e);
+                let dx = diff(xp(e), prevp(e));
                 let cf = friction_factor(fr.w, fr.xyz, dx, G.misc.z);
                 add_point(1.0, q, cf * tangential(fr.xyz, dx), cf, -cf, fr.xyz);
             }
@@ -793,8 +915,8 @@ fn rigid_apply(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_
     let bb = bbase(b);
     for (var k = T[bb + 4u] + lid; k < T[bb + 5u]; k += WG) {
         let i = T[G.tb3.x + k];
-        let x = xv(i);
-        set_x(i, x + a * (rig_t + cross(rig_w, x - rig_c)));
+        let x = xp(i);
+        set_x(i, moved(x, a * (rig_t + cross(rig_w, rounded(x) - rig_c))));
     }
 }
 
@@ -978,7 +1100,7 @@ fn accumulate(i: u32, with_sewing: bool) {
             }
         }
     }
-    let x = xv(i);
+    let x = xp(i);
     let t = thickness(i);
     let kc = G.misc.y;
     for (var c = 0u; c < collider_count(); c++) {
@@ -991,7 +1113,7 @@ fn accumulate(i: u32, with_sewing: bool) {
     }
     let fr = fric(i);
     if (fr.w > 0.0) {
-        let dx = x - prev(i);
+        let dx = diff(x, prevp(i));
         let cf = friction_factor(fr.w, fr.xyz, dx, G.misc.z);
         eg += cf * tangential(fr.xyz, dx);
         eh += diag(cf) - outer(cf, fr.xyz);
@@ -1012,6 +1134,13 @@ fn tp(j: u32) -> vec3<f32> {
         return xv(j) + mv_s;
     }
     return xv(j);
+}
+
+fn tpp(j: u32) -> Pos {
+    if (moving(j)) {
+        return moved(xp(j), mv_s);
+    }
+    return xp(j);
 }
 
 // The change of vertex i's share of the incremental potential under the trial move
@@ -1069,7 +1198,7 @@ fn vertex_energy_diff(i: u32, with_sewing: bool) -> f32 {
             }
         }
     }
-    return e + contact_energy(i, xt) - contact_energy(i, x);
+    return e + contact_energy(i, tpp(i)) - contact_energy(i, xp(i));
 }
 
 // Moves the node's vertices [first, last) of the node list by a d (cpu_vbd.cpp, descend): d itself
@@ -1080,7 +1209,7 @@ fn descend(first: u32, last: u32, with_sewing: bool, d: vec3<f32>) {
     if (dot(d, d) < WHOLE_STEP2) {
         for (var k = first; k < last; k++) {
             let i = T[nb + k];
-            set_x(i, xv(i) + d);
+            set_x(i, moved(xp(i), d));
         }
         return;
     }
@@ -1095,7 +1224,7 @@ fn descend(first: u32, last: u32, with_sewing: bool, d: vec3<f32>) {
         if (after <= 0.0) {
             for (var k = first; k < last; k++) {
                 let i = T[nb + k];
-                set_x(i, xv(i) + s);
+                set_x(i, moved(xp(i), s));
             }
             return;
         }
@@ -1158,7 +1287,7 @@ fn solve_node(node: u32) {
     // the iteration once its colour is solved.
     for (var k = first; k < last; k++) {
         let i = T[nb + k];
-        atomicMax(&F[G.work.y + Iter.x], bitcast<u32>(length(xv(i) - km1(i))));
+        atomicMax(&F[G.work.y + Iter.x], bitcast<u32>(length(diff(xp(i), km1p(i)))));
     }
 }
 
@@ -1186,14 +1315,15 @@ fn chebyshev(@builtin(global_invocation_id) id: vec3<u32>) {
             return;
         }
     }
-    var x = xv(i);
+    var x = xp(i);
     if (it > 0u) {
-        let back = km2(i);
-        x = bitcast<f32>(Iter.y) * (x - back) + back;
+        let back = km2p(i);
+        x = moved(back, bitcast<f32>(Iter.y) * diff(x, back));
     }
-    S[5u * nv() + i] = S[4u * nv() + i];
-    S[4u * nv() + i] = vec4<f32>(x, 0.0);
-    set_x(i, x);
+    x = normal_form(x);
+    put(8u, i, km1p(i));
+    put(6u, i, x);
+    put(0u, i, x);
 }
 
 @compute @workgroup_size(64)
@@ -1204,9 +1334,9 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var v = vec3<f32>(0.0);
     if (!frozen(i)) {
-        v = (G.misc.x / G.g_h.w) * (xv(i) - prev(i));
+        v = (G.misc.x / G.g_h.w) * diff(xp(i), prevp(i));
     }
-    S[2u * nv() + i] = vec4<f32>(v, 0.0);
+    S[4u * nv() + i] = vec4<f32>(v, 0.0);
     if (Iter.w != 0u) {
         atomicMax(&F[0], bitcast<u32>(length(v)));
     }
