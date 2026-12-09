@@ -296,7 +296,7 @@ public:
         params_ = params;
         n_ = u32(n);
         if (groups(n) > limits_.maxComputeWorkgroupsPerDimension ||
-            7 * 16 * std::uint64_t{n} > limits_.maxStorageBufferBindingSize) {
+            std::uint64_t{n} * 7U * 16U > limits_.maxStorageBufferBindingSize) {
             throw std::invalid_argument("sim: the mesh is too large for the GPU solver");
         }
         std::vector<Vec4> state(7 * std::size_t{n_}, Vec4{});
