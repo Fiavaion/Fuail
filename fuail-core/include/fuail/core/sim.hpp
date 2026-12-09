@@ -14,6 +14,7 @@
 #include <fuail/core/uuid.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -21,6 +22,10 @@
 #include <span>
 #include <variant>
 #include <vector>
+
+namespace fuail::avatar {
+class BodyModel;
+} // namespace fuail::avatar
 
 namespace fuail::sim {
 
@@ -99,6 +104,7 @@ struct HingeParams {
 struct VertexParams {
     float mass = 0.0F;      // lumped mass, kg
     float thickness = 0.0F; // collision offset, m
+    float friction = 0.0F;  // Coulomb friction against the colliders, µ (the fabric's cloth-body)
 
     friend bool operator==(const VertexParams&, const VertexParams&) = default;
 };
@@ -186,14 +192,70 @@ struct Plane {
     friend bool operator==(const Plane&, const Plane&) = default;
 };
 
-// What the cloth collides with: a penalty energy on every vertex closer to a collider than its
-// thickness. No friction yet.
+// A solid ball, world frame: signed distance |x - centre| - radius.
+struct Sphere {
+    Vec3d centre{};      // m
+    double radius = 0.0; // m
+
+    friend bool operator==(const Sphere&, const Sphere&) = default;
+};
+
+// A static triangle mesh in the world frame, m: a body to drape on (FR-SIM-03). It need not be
+// closed.
+struct BodyMesh {
+    std::vector<Vec3f> positions{};
+    std::vector<std::array<std::uint32_t, 3>> triangles{};
+};
+
+// The signed distance to a body, sampled on a regular grid in the world frame: negative inside.
+// Sample (i, j, k) lies at origin + spacing (i, j, k) and is distance[i + size[0] (j + size[1] k)].
+struct DistanceGrid {
+    Vec3d origin{};                      // m
+    double spacing = 0.0;                // m
+    std::array<std::uint32_t, 3> size{}; // samples along x, y, z
+    std::vector<float> distance{};       // m
+
+    friend bool operator==(const DistanceGrid&, const DistanceGrid&) = default;
+};
+
+// The default grid spacing, m, and the margin of samples kept round the body's bounding box.
+inline constexpr double default_grid_spacing_m = 0.005;
+inline constexpr std::uint32_t grid_margin_samples = 3;
+// The most samples a grid may hold (256 MB of distances).
+inline constexpr std::size_t max_grid_samples = std::size_t{64} << 20U;
+
+// The distance field of a body: at each sample, the distance to the nearest triangle, negative
+// where the generalised winding number of the mesh (Jacobson et al. 2013, evaluated
+// hierarchically as in Barill et al. 2018) is at least 1/2 in magnitude, so holes and open seams
+// do not turn the inside out and either winding works. On failure (no triangles, an index past
+// the positions, a point that is not finite, more than max_grid_samples samples) returns nullopt
+// and sets `error` to a "sim.error.body_*" string-table key.
+[[nodiscard]] std::optional<DistanceGrid>
+build_distance_grid(const BodyMesh& body, Message& error,
+                    double spacing_m = default_grid_spacing_m);
+
+// The grid's signed distance at a world point, m: trilinear between samples; beyond the grid, the
+// value at the nearest point of the grid plus the distance to it.
+[[nodiscard]] double signed_distance(const DistanceGrid& grid, Vec3d world);
+
+// What the cloth collides with. Each vertex closer to a collider than its thickness t takes the
+// penalty energy 0.5 k_c (t - phi)², phi the collider's signed distance, and Coulomb friction
+// (StepSettings; docs/formats/simulation.md). The grid is shared, not copied.
 struct ColliderSet {
     std::vector<Plane> planes{};
-    float contact_stiffness = 1e3F; // N/m
+    std::vector<Sphere> spheres{};
+    std::shared_ptr<const DistanceGrid> body{};
 
     friend bool operator==(const ColliderSet&, const ColliderSet&) = default;
 };
+
+// The colliders for draping on `body`: its distance grid at the default spacing. On failure,
+// as build_distance_grid.
+[[nodiscard]] std::optional<ColliderSet> body_colliders(const BodyMesh& body, Message& error);
+
+// The built-in body (D11) at its default parameters in its rest pose. The body's own frame is the
+// world frame.
+[[nodiscard]] BodyMesh rest_body_mesh(const avatar::BodyModel& model);
 
 // How one frame is integrated (FR-SIM-02): implicit Euler in `substeps` steps, each minimised by
 // `iterations` Gauss-Seidel sweeps over the vertex colouring, started from where the velocity
@@ -205,6 +267,9 @@ struct StepSettings {
     Vec3f gravity{0.0F, -9.81F, 0.0F}; // m/s², world (+Y up)
     float global_damping = 2.0F;       // mass-proportional, 1/s
     float air_damping = 1.0F;          // multiplies every fabric's air drag; 0 is a vacuum
+    float contact_stiffness = 1e4F;    // k_c of the collider contact, N/m per vertex
+    // eps_v: below this sliding speed friction is smoothed from rest to its full value, m/s.
+    float friction_speed = 1e-4F;
 
     friend bool operator==(const StepSettings&, const StepSettings&) = default;
 };

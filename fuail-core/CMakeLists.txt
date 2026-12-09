@@ -52,6 +52,7 @@ add_library(fuail-core STATIC
     src/io/dxf_import.cpp
     src/io/import_shared.cpp
     src/io/obj_export.cpp
+    src/io/obj_import.cpp
     src/io/paths.cpp
     src/io/svg_export.cpp
     src/io/svg_import.cpp
@@ -63,6 +64,7 @@ add_library(fuail-core STATIC
     src/pattern/project_json.cpp
     src/pattern/sewing.cpp
     src/pattern/uuid.cpp
+    src/sim/body.cpp
     src/sim/build.cpp
     src/sim/cpu_vbd.cpp
     src/sim/presets.cpp
