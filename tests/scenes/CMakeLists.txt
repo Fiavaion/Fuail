@@ -24,3 +24,17 @@ target_compile_options(fuail-scene-tests PRIVATE "$<$<CXX_COMPILER_ID:Clang,Appl
 
 include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
 doctest_discover_tests(fuail-scene-tests PROPERTIES LABELS scene)
+
+# NFR-QUAL-04 (C5): the GPU solver against the CPU reference on the same scenes. A separate
+# executable, since only it links Dawn. "SKIP:" means no WebGPU adapter, reported as skipped.
+add_executable(fuail-gpu-scene-tests scene_support.cpp gpu_parity_test.cpp)
+target_link_libraries(fuail-gpu-scene-tests PRIVATE fuail::core fuail::sim_gpu fuail::render
+    doctest::doctest_with_main)
+target_include_directories(fuail-gpu-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
+target_compile_definitions(fuail-gpu-scene-tests PRIVATE
+    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar")
+fuail_first_party_options(fuail-gpu-scene-tests)
+target_compile_options(fuail-gpu-scene-tests PRIVATE
+    "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
+doctest_discover_tests(fuail-gpu-scene-tests PROPERTIES LABELS "scene;gpu"
+    SKIP_REGULAR_EXPRESSION "SKIP:")
