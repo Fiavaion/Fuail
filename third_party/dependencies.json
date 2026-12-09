@@ -121,6 +121,17 @@
       "linkage": "none",
       "modified": true,
       "path": "assets/avatar"
+    },
+    {
+      "name": "scipy",
+      "version": "1.17.1",
+      "source": "https://github.com/scipy/scipy",
+      "license": "BSD-3-Clause",
+      "kind": "library",
+      "use": "dev-tool",
+      "linkage": "none",
+      "modified": false,
+      "path": "tools/oracle"
     }
   ]
 }

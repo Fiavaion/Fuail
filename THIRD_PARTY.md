@@ -135,15 +135,18 @@ component enters the build:
 ## 3. Development-only tools (not shipped)
 
 Python packages used by dev tools under `tools/`. They are installed into a local virtual
-environment, never linked by a CMake target and never shipped (PRD D21), so they are not in
-`third_party/dependencies.json`. Licences were read from each wheel's own metadata and licence
-files (2026-12-06).
+environment, never linked by a CMake target and never shipped (PRD D21). They are not in
+`third_party/dependencies.json`, except SciPy, which is listed there with `"use": "dev-tool"` and
+its user's folder as `path`. Licences were read from each wheel's own metadata and licence files
+(2026-12-06); SciPy's and NumPy's project licences were also read from `LICENSE.txt` in their
+repositories at the pinned tags (2026-12-09).
 
 | Package | Version | Used by | Licence (SPDX) | Upstream | Notes |
 |---|---|---|---|---|---|
 | newton | 1.8.0 | `tools/oracle/` | Apache-2.0 (docs CC-BY-4.0) | https://github.com/newton-physics/newton | Bundles notice files for unittest-parallel (MIT) and the viser viewer and Inter font, unused here |
 | warp-lang | 1.20.0 | `tools/oracle/` (Newton runtime) | Apache-2.0 | https://github.com/NVIDIA/warp | The Windows/Linux wheel also carries NVIDIA-proprietary binaries (CUDA runtime pieces, NVRTC, libmathdx) under the NVIDIA Software License Agreement; acceptable only because nothing is redistributed |
-| numpy | 2.4.6 | `tools/oracle/` (Warp dependency); also `tools/bake_avatar` (2.3.5, see the avatar data audit above) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | https://github.com/numpy/numpy | The Windows wheel bundles OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1); see below |
+| numpy | 2.4.6 | `tools/oracle/` (Warp dependency, and the static energy minimiser); also `tools/bake_avatar` (2.3.5, see the avatar data audit above) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | https://github.com/numpy/numpy | The Windows wheel bundles OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1); see below |
+| scipy | 1.17.1 | `tools/oracle/minimise.py` (static energy minimiser: sparse LU) | BSD-3-Clause | https://github.com/scipy/scipy | `LICENSE.txt` at v1.17.1: BSD-3-Clause. The Windows wheel bundles OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1), as listed in its `LICENSE.txt`, as NumPy's does; see below |
 
 The NVIDIA binaries and the GCC runtime in these wheels fall outside the D14 code list. That is
 acceptable for a tool that runs on a developer's machine and is never redistributed; it would
