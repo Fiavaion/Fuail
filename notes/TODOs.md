@@ -61,7 +61,6 @@ M2 (from the spikes):
       more than the 0.4 N/m self-weight load; gathers (C11) and garment folds need buckling.
       Tune compression per class and check a symmetric flat start can buckle
 - [ ] Garment panel reads "0 frames a second" while paused; show the last rate or none
-- [ ] Delete `tools/spike_a/` when `fuail-sim-gpu` lands (TECHNICAL_DEBT TD-001)
 - [ ] Seam tags ("1A", "1B") sit at fixed side starts and overlap each other in crowded layouts
       (seen on the 20-piece garment at 100% and 200%)
 - [ ] The selected piece's edge-length labels are drawn after the seam labels and do not keep

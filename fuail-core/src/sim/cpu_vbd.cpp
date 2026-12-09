@@ -27,6 +27,7 @@
 // nor on the thread count.
 #include "body.hpp"
 #include "elements.hpp"
+#include "topology.hpp"
 
 #include <fuail/core/sim.hpp>
 
@@ -37,7 +38,6 @@
 #include <cstddef>
 #include <functional>
 #include <mutex>
-#include <numeric>
 #include <stdexcept>
 #include <thread>
 #include <variant>
@@ -53,6 +53,11 @@ namespace {
 using V = detail::V3<double>;
 using S = detail::S3<double>;
 using B = detail::Block<double>;
+using detail::Body;
+using detail::Incidence;
+using detail::Kind;
+using detail::PointSpring;
+using detail::Term;
 
 V to_v(Vec3f a) {
     return {a.x, a.y, a.z};
@@ -196,37 +201,6 @@ std::pair<std::size_t, std::size_t> chunk(std::size_t n, unsigned t, unsigned co
     return {n * t / count, n * (t + 1) / count};
 }
 
-enum class Kind : std::uint8_t { triangle, hinge, sewing, spring };
-
-struct Incidence {
-    std::uint32_t element = 0;
-    std::uint32_t local = 0; // the vertex's place in the element
-    Kind kind = Kind::triangle;
-};
-
-// A pin or a tack: 0.5 k |sum_j c_j x_j - target|² over its terms.
-struct Term {
-    std::uint32_t vertex = 0;
-    double coefficient = 0.0;
-};
-struct PointSpring {
-    std::uint32_t first = 0;
-    std::uint32_t count = 0;
-    double stiffness = 0.0;
-    V target{};
-};
-
-// A connected piece of cloth: its vertices and the elements whose energy it carries.
-struct Body {
-    std::uint32_t first_vertex = 0;
-    std::uint32_t last_vertex = 0;
-    std::uint32_t first_element = 0;
-    std::uint32_t last_element = 0;
-    std::uint32_t first_spring = 0; // its pins and tacks, in body_springs_
-    std::uint32_t last_spring = 0;
-    bool movable = true; // false when it holds a frozen vertex
-};
-
 // A body step's motion, dx_i = translation + rotation x (x_i - centre).
 struct RigidMotion {
     V translation{};
@@ -340,7 +314,7 @@ public:
         friction_eps_ =
             std::max(static_cast<double>(settings.friction_speed), min_friction_speed) * h;
         const std::size_t n = x_.size();
-        const std::size_t colours = colour_offset_.size() - 1;
+        const std::size_t colours = topo_.colour_offset.size() - 1;
         const double air = settings.air_damping;
         Workers& w = *workers_;
         w.run([&](unsigned t) {
@@ -370,7 +344,7 @@ public:
                         {v_[tri[0]], v_[tri[1]], v_[tri[2]]}, normal);
                     drag_normal_[k] = normal;
                 }
-                for (std::uint32_t b = 0; b < bodies_.size(); ++b) {
+                for (std::uint32_t b = 0; b < topo_.bodies.size(); ++b) {
                     choose_start(b, h, t, count);
                 }
                 w.sync();
@@ -382,16 +356,16 @@ public:
                         lag_contact(i);
                     }
                     w.sync();
-                    for (std::uint32_t b = 0; b < bodies_.size(); ++b) {
+                    for (std::uint32_t b = 0; b < topo_.bodies.size(); ++b) {
                         body_step(b, h, t, count);
                     }
                     w.sync();
                     for (std::size_t c = 0; c < colours; ++c) {
                         const auto [c0, c1] =
-                            chunk(colour_offset_[c + 1] - colour_offset_[c], t, count);
-                        for (std::size_t k = colour_offset_[c] + c0; k < colour_offset_[c] + c1;
-                             ++k) {
-                            solve_node(colour_nodes_[k], h);
+                            chunk(topo_.colour_offset[c + 1] - topo_.colour_offset[c], t, count);
+                        for (std::size_t k = topo_.colour_offset[c] + c0;
+                             k < topo_.colour_offset[c] + c1; ++k) {
+                            solve_node(topo_.colour_nodes[k], h);
                         }
                         w.sync();
                     }
@@ -466,8 +440,8 @@ public:
     [[nodiscard]] SolverStats stats() const override {
         SolverStats s;
         s.vertices = static_cast<std::uint32_t>(x_.size());
-        s.colours =
-            static_cast<std::uint32_t>(colour_offset_.empty() ? 0 : colour_offset_.size() - 1);
+        s.colours = static_cast<std::uint32_t>(
+            topo_.colour_offset.empty() ? 0 : topo_.colour_offset.size() - 1);
         s.threads = workers_ ? workers_->count() : 0;
         s.last_step_ms = last_step_ms_;
         s.max_speed_m_s = static_cast<float>(max_speed_);
@@ -580,239 +554,15 @@ private:
     }
 
     void rebuild_topology() {
-        const std::size_t n = x_.size();
-
-        // Pins and tacks as springs over their vertices, coefficients merged per vertex.
-        springs_.clear();
-        terms_.clear();
-        const auto add_terms = [&](const BaryPoint& p, double sign) {
-            const auto& t = mesh_.triangles.at(p.triangle);
-            for (std::size_t j = 0; j < 3; ++j) {
-                const auto first = terms_.begin() + springs_.back().first;
-                const auto found = std::find_if(
-                    first, terms_.end(), [&](const Term& term) { return term.vertex == t[j]; });
-                if (found != terms_.end()) {
-                    found->coefficient += sign * p.weights[j];
-                } else {
-                    terms_.push_back({t[j], sign * p.weights[j]});
-                }
-            }
-            springs_.back().count =
-                static_cast<std::uint32_t>(terms_.size()) - springs_.back().first;
-        };
-        for (const Pin& pin : constraints_.pins) {
-            springs_.push_back({static_cast<std::uint32_t>(terms_.size()),
-                                0,
-                                constraints_.pin_stiffness,
-                                {pin.target.x - mesh_.origin.x, pin.target.y - mesh_.origin.y,
-                                 pin.target.z - mesh_.origin.z}});
-            add_terms(pin.at, 1.0);
-        }
-        for (const Tack& tack : constraints_.tacks) {
-            springs_.push_back(
-                {static_cast<std::uint32_t>(terms_.size()), 0, constraints_.tack_stiffness, V{}});
-            add_terms(tack.a, 1.0);
-            add_terms(tack.b, -1.0);
-        }
-
-        // Incidence lists.
-        std::vector<std::vector<Incidence>> lists(n);
-        for (std::uint32_t t = 0; t < mesh_.triangles.size(); ++t) {
-            for (std::uint32_t l = 0; l < 3; ++l) {
-                lists.at(mesh_.triangles[t][l]).push_back({t, l, Kind::triangle});
-            }
-        }
-        for (std::uint32_t h = 0; h < mesh_.hinges.size(); ++h) {
-            for (std::uint32_t l = 0; l < 4; ++l) {
-                lists.at(mesh_.hinges[h].v[l]).push_back({h, l, Kind::hinge});
-            }
-        }
-        for (std::uint32_t p = 0; p < constraints_.sewing.size(); ++p) {
-            lists.at(constraints_.sewing[p].a).push_back({p, 0, Kind::sewing});
-            lists.at(constraints_.sewing[p].b).push_back({p, 1, Kind::sewing});
-        }
-        for (std::uint32_t s = 0; s < springs_.size(); ++s) {
-            for (std::uint32_t l = 0; l < springs_[s].count; ++l) {
-                lists.at(terms_[springs_[s].first + l].vertex).push_back({s, l, Kind::spring});
-            }
-        }
-        incidence_offset_.assign(1, 0);
-        incidence_.clear();
-        for (const auto& list : lists) {
-            incidence_.insert(incidence_.end(), list.begin(), list.end());
-            incidence_offset_.push_back(static_cast<std::uint32_t>(incidence_.size()));
-        }
-
-        // Nodes: the connected sets of sewn vertices, numbered by their first vertex.
-        std::vector<std::uint32_t> parent(n);
-        std::iota(parent.begin(), parent.end(), 0U);
-        const auto root = [&](std::uint32_t v) {
-            while (parent[v] != v) {
-                parent[v] = parent[parent[v]];
-                v = parent[v];
-            }
-            return v;
-        };
-        for (const SewingPair& p : constraints_.sewing) {
-            const std::uint32_t a = root(p.a);
-            const std::uint32_t b = root(p.b);
-            parent[std::max(a, b)] = std::min(a, b);
-        }
-        node_of_.assign(n, no_index);
-        std::vector<std::vector<std::uint32_t>> members;
-        for (std::uint32_t v = 0; v < n; ++v) {
-            const std::uint32_t r = root(v);
-            if (node_of_[r] == no_index) {
-                node_of_[r] = static_cast<std::uint32_t>(members.size());
-                members.emplace_back();
-            }
-            node_of_[v] = node_of_[r];
-            members[node_of_[v]].push_back(v);
-        }
-        node_offset_.assign(1, 0);
-        node_vertices_.clear();
-        for (const auto& m : members) {
-            node_vertices_.insert(node_vertices_.end(), m.begin(), m.end());
-            node_offset_.push_back(static_cast<std::uint32_t>(node_vertices_.size()));
-        }
-
-        // Greedy colouring of the nodes: two nodes sharing an element differ.
-        const std::size_t nodes = members.size();
-        std::vector<std::uint32_t> colour(nodes, no_index);
-        std::vector<std::uint32_t> used; // used[c] == node: colour c is taken by a neighbour
-        std::uint32_t colours = 0;
-        const auto mark = [&](std::uint32_t node, std::uint32_t vertex) {
-            const std::uint32_t c = colour[node_of_[vertex]];
-            if (node_of_[vertex] != node && c != no_index) {
-                used[c] = node;
-            }
-        };
-        for (std::uint32_t node = 0; node < nodes; ++node) {
-            used.assign(colours + 1, no_index);
-            for (const std::uint32_t v : members[node]) {
-                for (std::uint32_t k = incidence_offset_[v]; k < incidence_offset_[v + 1]; ++k) {
-                    const Incidence& inc = incidence_[k];
-                    switch (inc.kind) {
-                    case Kind::triangle:
-                        for (const std::uint32_t u : mesh_.triangles[inc.element]) {
-                            mark(node, u);
-                        }
-                        break;
-                    case Kind::hinge:
-                        for (const std::uint32_t u : mesh_.hinges[inc.element].v) {
-                            mark(node, u);
-                        }
-                        break;
-                    case Kind::sewing:
-                        break; // inside the node
-                    case Kind::spring:
-                        for (std::uint32_t l = 0; l < springs_[inc.element].count; ++l) {
-                            mark(node, terms_[springs_[inc.element].first + l].vertex);
-                        }
-                        break;
-                    }
-                }
-            }
-            std::uint32_t c = 0;
-            while (used[c] == node) {
-                ++c;
-            }
-            colour[node] = c;
-            colours = std::max(colours, c + 1);
-        }
-        colour_offset_.assign(colours + 1, 0);
-        for (std::uint32_t node = 0; node < nodes; ++node) {
-            ++colour_offset_[colour[node] + 1];
-        }
-        std::partial_sum(colour_offset_.begin(), colour_offset_.end(), colour_offset_.begin());
-        colour_nodes_.assign(nodes, 0);
-        std::vector<std::uint32_t> fill(colour_offset_.begin(), colour_offset_.end() - 1);
-        for (std::uint32_t node = 0; node < nodes; ++node) {
-            colour_nodes_[fill[colour[node]]++] = node;
-        }
-
-        // Bodies: the connected sets of cloth (triangles and sewing). Each moves rigidly in a body
-        // step unless it holds a frozen vertex.
-        std::iota(parent.begin(), parent.end(), 0U);
-        const auto join = [&](std::uint32_t a, std::uint32_t b) {
-            a = root(a);
-            b = root(b);
-            parent[std::max(a, b)] = std::min(a, b);
-        };
-        for (const auto& t : mesh_.triangles) {
-            join(t[0], t[1]);
-            join(t[0], t[2]);
-        }
-        for (const SewingPair& p : constraints_.sewing) {
-            join(p.a, p.b);
-        }
-        std::vector<std::uint32_t> body_of(n, no_index);
-        std::vector<std::vector<std::uint32_t>> body_members;
-        for (std::uint32_t v = 0; v < n; ++v) {
-            const std::uint32_t r = root(v);
-            if (body_of[r] == no_index) {
-                body_of[r] = static_cast<std::uint32_t>(body_members.size());
-                body_members.emplace_back();
-            }
-            body_of[v] = body_of[r];
-            body_members[body_of[v]].push_back(v);
-        }
-        bodies_.clear();
-        body_vertices_.clear();
-        body_elements_.clear();
-        for (const auto& m : body_members) {
-            Body b;
-            b.first_vertex = static_cast<std::uint32_t>(body_vertices_.size());
-            b.movable =
-                std::none_of(m.begin(), m.end(), [&](std::uint32_t v) { return frozen_[v] != 0; });
-            body_vertices_.insert(body_vertices_.end(), m.begin(), m.end());
-            b.last_vertex = static_cast<std::uint32_t>(body_vertices_.size());
-            bodies_.push_back(b);
-        }
-        // Every element once, under the body of its first vertex; a spring under each body it
-        // touches.
-        std::vector<std::vector<Incidence>> owned(bodies_.size());
-        for (std::uint32_t t = 0; t < mesh_.triangles.size(); ++t) {
-            owned[body_of[mesh_.triangles[t][0]]].push_back({t, 0, Kind::triangle});
-        }
-        for (std::uint32_t h = 0; h < mesh_.hinges.size(); ++h) {
-            owned[body_of[mesh_.hinges[h].v[0]]].push_back({h, 0, Kind::hinge});
-        }
-        for (std::uint32_t p = 0; p < constraints_.sewing.size(); ++p) {
-            owned[body_of[constraints_.sewing[p].a]].push_back({p, 0, Kind::sewing});
-        }
-        for (std::uint32_t sp = 0; sp < springs_.size(); ++sp) {
-            for (std::size_t b = 0; b < bodies_.size(); ++b) {
-                for (std::uint32_t l = 0; l < springs_[sp].count; ++l) {
-                    if (body_of[terms_[springs_[sp].first + l].vertex] == b) {
-                        owned[b].push_back({sp, 0, Kind::spring});
-                        break;
-                    }
-                }
-            }
-        }
-        body_springs_.clear();
-        for (std::size_t b = 0; b < bodies_.size(); ++b) {
-            bodies_[b].first_element = static_cast<std::uint32_t>(body_elements_.size());
-            body_elements_.insert(body_elements_.end(), owned[b].begin(), owned[b].end());
-            bodies_[b].last_element = static_cast<std::uint32_t>(body_elements_.size());
-            bodies_[b].first_spring = static_cast<std::uint32_t>(body_springs_.size());
-            for (const Incidence& inc : owned[b]) {
-                if (inc.kind == Kind::spring) {
-                    body_springs_.push_back(inc.element);
-                }
-            }
-            bodies_[b].last_spring = static_cast<std::uint32_t>(body_springs_.size());
-        }
-        body_of_ = std::move(body_of);
+        topo_ = detail::build_topology(mesh_, constraints_, frozen_);
         std::size_t most_vertices = 0;
         std::size_t most_elements = 0;
-        for (const Body& b : bodies_) {
+        for (const Body& b : topo_.bodies) {
             most_vertices = std::max<std::size_t>(most_vertices, b.last_vertex - b.first_vertex);
             most_elements = std::max<std::size_t>(most_elements, b.last_element - b.first_element);
         }
         body_start_.assign(most_vertices, V{});
-        rigid_.assign(bodies_.size(), RigidMotion{});
+        rigid_.assign(topo_.bodies.size(), RigidMotion{});
         vertex_terms_.assign(most_vertices, 0.0);
         element_terms_.assign(most_elements, 0.0);
     }
@@ -840,8 +590,8 @@ private:
     // the damping and air drag to `damping`; sewing springs only when asked.
     void accumulate(std::uint32_t i, bool with_sewing, double h, B& out, B& damping) const {
         const V dx = x_[i] - x_prev_[i];
-        for (std::uint32_t k = incidence_offset_[i]; k < incidence_offset_[i + 1]; ++k) {
-            const Incidence& inc = incidence_[k];
+        for (std::uint32_t k = topo_.incidence_offset[i]; k < topo_.incidence_offset[i + 1]; ++k) {
+            const Incidence& inc = topo_.incidence[k];
             switch (inc.kind) {
             case Kind::triangle: {
                 const auto& t = mesh_.triangles[inc.element];
@@ -883,14 +633,14 @@ private:
                 break;
             }
             case Kind::spring: {
-                const PointSpring& s = springs_[inc.element];
+                const PointSpring& s = topo_.springs[inc.element];
                 V residual = V{} - s.target;
                 for (std::uint32_t l = 0; l < s.count; ++l) {
-                    const Term& term = terms_[s.first + l];
+                    const Term& term = topo_.terms[s.first + l];
                     residual = residual + term.coefficient * x_[term.vertex];
                 }
-                detail::spring_block(s.stiffness, terms_[s.first + inc.local].coefficient, residual,
-                                     out);
+                detail::spring_block(s.stiffness, topo_.terms[s.first + inc.local].coefficient,
+                                     residual, out);
                 break;
             }
             }
@@ -916,8 +666,8 @@ private:
     [[nodiscard]] double energy(std::uint32_t i, bool with_sewing, double h) const {
         const V r = x_[i] - y_[i];
         double e = 0.5 * (params_.vertices[i].mass / (h * h)) * detail::dot(r, r);
-        for (std::uint32_t k = incidence_offset_[i]; k < incidence_offset_[i + 1]; ++k) {
-            const Incidence& inc = incidence_[k];
+        for (std::uint32_t k = topo_.incidence_offset[i]; k < topo_.incidence_offset[i + 1]; ++k) {
+            const Incidence& inc = topo_.incidence[k];
             switch (inc.kind) {
             case Kind::triangle: {
                 const auto& t = mesh_.triangles[inc.element];
@@ -944,10 +694,10 @@ private:
                 break;
             }
             case Kind::spring: {
-                const PointSpring& s = springs_[inc.element];
+                const PointSpring& s = topo_.springs[inc.element];
                 V residual = V{} - s.target;
                 for (std::uint32_t l = 0; l < s.count; ++l) {
-                    const Term& term = terms_[s.first + l];
+                    const Term& term = topo_.terms[s.first + l];
                     residual = residual + term.coefficient * x_[term.vertex];
                 }
                 e += detail::spring_energy(s.stiffness, residual);
@@ -958,16 +708,16 @@ private:
         return e + contact_energy(i);
     }
 
-    // Moves node_vertices_[first, last) by alpha d, for the largest alpha of 1, 1/2, ..., 1/128
-    // that does not raise their energy plus the quadratic model of the damping (by d itself when it
-    // is shorter than whole_step_m). A full Newton step
-    // on the nonconvex cloth energy (a hinge folded far from rest, a yarn in compression) can
-    // overshoot without bound; without this backtracking, drapes and pinned sheets diverged.
+    // Moves topo_.node_vertices[first, last) by alpha d, for the largest alpha of 1, 1/2, ...,
+    // 1/128 that does not raise their energy plus the quadratic model of the damping (by d itself
+    // when it is shorter than whole_step_m). A full Newton step on the nonconvex cloth energy (a
+    // hinge folded far from rest, a yarn in compression) can overshoot without bound; without this
+    // backtracking, drapes and pinned sheets diverged.
     void descend(std::uint32_t first, std::uint32_t last, bool with_sewing, double h, V d,
                  const B& damping) {
         if (detail::dot(d, d) < whole_step_m * whole_step_m) {
             for (std::uint32_t k = first; k < last; ++k) {
-                x_[node_vertices_[k]] = x_[node_vertices_[k]] + d;
+                x_[topo_.node_vertices[k]] = x_[topo_.node_vertices[k]] + d;
             }
             return;
         }
@@ -975,8 +725,8 @@ private:
         start.clear();
         double before = 0.0;
         for (std::uint32_t k = first; k < last; ++k) {
-            start.push_back(x_[node_vertices_[k]]);
-            before += energy(node_vertices_[k], with_sewing, h);
+            start.push_back(x_[topo_.node_vertices[k]]);
+            before += energy(topo_.node_vertices[k], with_sewing, h);
         }
         double alpha = 1.0;
         for (int attempt = 0; attempt < 8; ++attempt, alpha *= 0.5) {
@@ -984,17 +734,17 @@ private:
             double after = detail::dot(damping.gradient, s) +
                            0.5 * detail::dot(s, detail::mul(damping.hessian, s));
             for (std::uint32_t k = first; k < last; ++k) {
-                x_[node_vertices_[k]] = start[k - first] + s;
+                x_[topo_.node_vertices[k]] = start[k - first] + s;
             }
             for (std::uint32_t k = first; k < last; ++k) {
-                after += energy(node_vertices_[k], with_sewing, h);
+                after += energy(topo_.node_vertices[k], with_sewing, h);
             }
             if (after <= before) {
                 return;
             }
         }
         for (std::uint32_t k = first; k < last; ++k) {
-            x_[node_vertices_[k]] = start[k - first];
+            x_[topo_.node_vertices[k]] = start[k - first];
         }
     }
 
@@ -1026,8 +776,8 @@ private:
                                          x_[p.a] - x_[p.b]);
         }
         case Kind::spring:
-            return detail::spring_energy(springs_[inc.element].stiffness,
-                                         spring_residual(springs_[inc.element]));
+            return detail::spring_energy(topo_.springs[inc.element].stiffness,
+                                         spring_residual(topo_.springs[inc.element]));
         }
         return 0.0;
     }
@@ -1039,11 +789,11 @@ private:
     [[nodiscard]] double body_energy(const Body& b, double h, unsigned t, unsigned count) {
         const auto [v0, v1] = chunk(b.last_vertex - b.first_vertex, t, count);
         for (std::size_t k = v0; k < v1; ++k) {
-            vertex_terms_[k] = vertex_energy(body_vertices_[b.first_vertex + k], h);
+            vertex_terms_[k] = vertex_energy(topo_.body_vertices[b.first_vertex + k], h);
         }
         const auto [e0, e1] = chunk(b.last_element - b.first_element, t, count);
         for (std::size_t k = e0; k < e1; ++k) {
-            element_terms_[k] = element_energy(body_elements_[b.first_element + k]);
+            element_terms_[k] = element_energy(topo_.body_elements[b.first_element + k]);
         }
         workers_->sync();
         if (t == 0) {
@@ -1068,11 +818,11 @@ private:
     // and is kept.
     // Every worker calls it together, as body_energy.
     void choose_start(std::uint32_t index, double h, unsigned t, unsigned count) {
-        const Body& b = bodies_[index];
+        const Body& b = topo_.bodies[index];
         const auto [v0, v1] = chunk(b.last_vertex - b.first_vertex, t, count);
         const auto place = [&](double alpha) {
             for (std::size_t k = b.first_vertex + v0; k < b.first_vertex + v1; ++k) {
-                const std::uint32_t i = body_vertices_[k];
+                const std::uint32_t i = topo_.body_vertices[k];
                 if (frozen_[i] == 0) {
                     x_[i] = x_prev_[i] + (alpha * h) * v_[i];
                     km1_[i] = x_[i];
@@ -1096,7 +846,7 @@ private:
     [[nodiscard]] V spring_residual(const PointSpring& s) const {
         V residual = V{} - s.target;
         for (std::uint32_t l = 0; l < s.count; ++l) {
-            const Term& term = terms_[s.first + l];
+            const Term& term = topo_.terms[s.first + l];
             residual = residual + term.coefficient * x_[term.vertex];
         }
         return residual;
@@ -1112,7 +862,7 @@ private:
     //
     // Every worker calls it together, as rigid_motion and body_energy.
     void body_step(std::uint32_t index, double h, unsigned t, unsigned count) {
-        const Body& b = bodies_[index];
+        const Body& b = topo_.bodies[index];
         if (!b.movable) {
             return;
         }
@@ -1122,7 +872,7 @@ private:
         const RigidMotion& motion = rigid_[index];
         const auto [v0, v1] = chunk(b.last_vertex - b.first_vertex, t, count);
         for (std::size_t k = v0; k < v1; ++k) {
-            body_start_[k] = x_[body_vertices_[b.first_vertex + k]];
+            body_start_[k] = x_[topo_.body_vertices[b.first_vertex + k]];
         }
         const double before = body_energy(b, h, t, count);
         double alpha = 1.0;
@@ -1131,7 +881,7 @@ private:
                 const V start = body_start_[k];
                 const V q = start - motion.centre;
                 const V move = alpha * (motion.translation + detail::cross(motion.rotation, q));
-                x_[body_vertices_[b.first_vertex + k]] = start + move;
+                x_[topo_.body_vertices[b.first_vertex + k]] = start + move;
             }
             workers_->sync();
             if (body_energy(b, h, t, count) <= before) {
@@ -1139,7 +889,7 @@ private:
             }
         }
         for (std::size_t k = v0; k < v1; ++k) {
-            x_[body_vertices_[b.first_vertex + k]] = body_start_[k];
+            x_[topo_.body_vertices[b.first_vertex + k]] = body_start_[k];
         }
         workers_->sync();
     }
@@ -1151,12 +901,12 @@ private:
     // terms in the same order, so the workers share them out whole: each sum is added up as one
     // thread would, and the result does not depend on the thread count.
     bool rigid_motion(std::uint32_t index, double h, unsigned t, unsigned count) {
-        const Body& b = bodies_[index];
+        const Body& b = topo_.bodies[index];
         const auto [s0, s1] = chunk(4, t, count);
         for (std::size_t j = s0; j < s1; ++j) {
             double sum = 0.0;
             for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
-                const std::uint32_t i = body_vertices_[k];
+                const std::uint32_t i = topo_.body_vertices[k];
                 const double m = params_.vertices[i].mass;
                 sum = j == 0 ? sum + m : sum + m * (j == 1 ? x_[i].x : j == 2 ? x_[i].y : x_[i].z);
             }
@@ -1210,7 +960,7 @@ private:
             }
         };
         for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
-            const std::uint32_t i = body_vertices_[k];
+            const std::uint32_t i = topo_.body_vertices[k];
             const double m = params_.vertices[i].mass / (h * h);
             const V q = x_[i] - c;
             add(1.0, q, m * (x_[i] - y_[i]), m, 0.0, V{});
@@ -1227,12 +977,12 @@ private:
             }
         }
         for (std::uint32_t k = b.first_spring; k < b.last_spring; ++k) {
-            const PointSpring& sp = springs_[body_springs_[k]];
+            const PointSpring& sp = topo_.springs[topo_.body_springs[k]];
             double s = 0.0;
             V q{};
             for (std::uint32_t l = 0; l < sp.count; ++l) {
-                const Term& term = terms_[sp.first + l];
-                if (body_of_[term.vertex] == index) {
+                const Term& term = topo_.terms[sp.first + l];
+                if (topo_.body_of[term.vertex] == index) {
                     s += term.coefficient;
                     q = q + term.coefficient * (x_[term.vertex] - c);
                 }
@@ -1286,17 +1036,17 @@ private:
     }
 
     void solve_node(std::uint32_t node, double h) {
-        const std::uint32_t first = node_offset_[node];
-        const std::uint32_t last = node_offset_[node + 1];
+        const std::uint32_t first = topo_.node_offset[node];
+        const std::uint32_t last = topo_.node_offset[node + 1];
         bool any_frozen = false;
         for (std::uint32_t k = first; k < last; ++k) {
-            any_frozen = any_frozen || frozen_[node_vertices_[k]] != 0;
+            any_frozen = any_frozen || frozen_[topo_.node_vertices[k]] != 0;
         }
         if (last - first > 1 && !any_frozen) {
             B sum;
             B damping;
             for (std::uint32_t k = first; k < last; ++k) {
-                const std::uint32_t i = node_vertices_[k];
+                const std::uint32_t i = topo_.node_vertices[k];
                 B b = inertia(i, h);
                 accumulate(i, false, h, b, damping);
                 sum.gradient = sum.gradient + b.gradient;
@@ -1310,7 +1060,7 @@ private:
             }
         }
         for (std::uint32_t k = first; k < last; ++k) {
-            const std::uint32_t i = node_vertices_[k];
+            const std::uint32_t i = topo_.node_vertices[k];
             if (frozen_[i] != 0) {
                 continue;
             }
@@ -1340,33 +1090,20 @@ private:
 
     std::vector<std::uint8_t> frozen_;
     std::vector<std::uint8_t> closed_; // per sewing pair
-    std::vector<PointSpring> springs_;
-    std::vector<Term> terms_;
-    std::vector<std::uint32_t> incidence_offset_;
-    std::vector<Incidence> incidence_;
-    std::vector<std::uint32_t> node_of_;
-    std::vector<std::uint32_t> node_offset_;
-    std::vector<std::uint32_t> node_vertices_;
-    std::vector<std::uint32_t> colour_offset_{0};
-    std::vector<std::uint32_t> colour_nodes_;
+    detail::Topology topo_;
 
     std::vector<V> x_, v_, x_prev_, y_, km1_, km2_;
-    std::vector<double> mu_lambda_;  // per vertex, mu times the lagged normal force, N
-    std::vector<V> friction_normal_; // per vertex, the lagged contact normal
-    std::vector<double> drag_;       // per triangle, this substep's drag coefficient c
-    std::vector<V> drag_normal_;     // per triangle, the normal it acts along
-    std::vector<Body> bodies_;
-    std::vector<std::uint32_t> body_vertices_;
-    std::vector<Incidence> body_elements_;
-    std::vector<std::uint32_t> body_of_;
-    std::vector<V> body_start_;         // scratch for the body step's line search
-    std::vector<double> vertex_terms_;  // scratch for body_energy, per body vertex
-    std::vector<double> element_terms_; // scratch for body_energy, per body element
-    double body_energy_ = 0.0;          // body_energy's sum, from worker 0 to all
-    std::vector<RigidMotion> rigid_;    // per body, rigid_motion's result from worker 0 to all
-    std::vector<std::uint32_t> body_springs_; // the springs each body carries, in element order
-    std::array<double, 4> mass_centre_{};     // rigid_motion: mass, and mass times the centre
-    std::array<double, 6> rigid_g_{};         // rigid_motion: the gradient
+    std::vector<double> mu_lambda_;       // per vertex, mu times the lagged normal force, N
+    std::vector<V> friction_normal_;      // per vertex, the lagged contact normal
+    std::vector<double> drag_;            // per triangle, this substep's drag coefficient c
+    std::vector<V> drag_normal_;          // per triangle, the normal it acts along
+    std::vector<V> body_start_;           // scratch for the body step's line search
+    std::vector<double> vertex_terms_;    // scratch for body_energy, per body vertex
+    std::vector<double> element_terms_;   // scratch for body_energy, per body element
+    double body_energy_ = 0.0;            // body_energy's sum, from worker 0 to all
+    std::vector<RigidMotion> rigid_;      // per body, rigid_motion's result from worker 0 to all
+    std::array<double, 4> mass_centre_{}; // rigid_motion: mass, and mass times the centre
+    std::array<double, 6> rigid_g_{};     // rigid_motion: the gradient
     std::array<std::array<double, 6>, 6> rigid_a_{}; // rigid_motion: the Hessian
     std::vector<double> largest_change_;             // per worker, for the Chebyshev guard
     double simulated_ = 0.0;

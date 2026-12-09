@@ -80,6 +80,7 @@ add_library(fuail-core STATIC
     src/sim/build.cpp
     src/sim/cpu_vbd.cpp
     src/sim/presets.cpp
+    src/sim/topology.cpp
     ${table_sources}
     ${preset_sources}
     ${avatar_cpp})
@@ -96,3 +97,6 @@ if(WIN32)
     target_link_libraries(fuail-core PRIVATE shell32)
 endif()
 fuail_first_party_options(fuail-core)
+
+# The GPU solver, in its own library so this one never depends on Dawn (ADR 0004).
+add_subdirectory(src/sim/gpu_vbd)

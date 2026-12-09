@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <string>
@@ -325,6 +326,35 @@ double min_distance(const Scene& s, const sim::ColliderSet& colliders) {
         }
     }
     return least;
+}
+
+Slope slope(double mu, double degrees) {
+    UuidSource ids(23);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Strip", 0.0, 0.0, 100.0, 40.0));
+    fabric::Parameters cloth = fabric::default_fabric().parameters;
+    cloth.friction_body = mu;
+    cut_all_from(ids, project, cloth);
+    const double a = degrees * std::numbers::pi / 180.0;
+    const sim::Vec3d normal{std::sin(a), std::cos(a), 0.0};
+    // Face up (X by -90), then tilted with the plane (Z by -degrees), resting at its thickness.
+    const double t = cloth.thickness_mm;
+    place(project, project.pieces[0].id, {t * normal.x, t * normal.y, 0.0}, {-90.0, 0.0, -degrees});
+    Slope s{make_scene(project, sim::quality_preset(pattern::Quality::normal).particle_distance_mm),
+            {},
+            {std::cos(a), -std::sin(a), 0.0}};
+    s.colliders.planes.push_back(
+        {{static_cast<float>(normal.x), static_cast<float>(normal.y), 0.0F}, 0.0});
+    s.scene.solver->setColliders(s.colliders);
+    return s;
+}
+
+double travelled(const Slope& s, const std::vector<sim::Vec3f>& x) {
+    double sum = 0.0;
+    for (const sim::Vec3f& p : x) {
+        sum += p.x * s.downhill.x + p.y * s.downhill.y;
+    }
+    return sum / static_cast<double>(x.size());
 }
 
 } // namespace scene

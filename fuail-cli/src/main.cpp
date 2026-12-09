@@ -1,7 +1,8 @@
 // fuail-cli: headless command-line runner (FR-APP-09). It opens and saves project files, lists
 // the edit commands with their schemas and runs scripts of them (FR-APP-10), and lists and checks
 // fabrics (FR-FAB-03, FR-FAB-06), exports the garment mesh as OBJ (FR-EXP-01), and drapes a project
-// on the CPU solver (FR-SIM-02, FR-SIM-08). Every message comes from the string tables (D17);
+// on the GPU solver or the CPU one (FR-SIM-02, FR-SIM-08, FR-SIM-11). Every message comes from the
+// string tables (D17);
 // --lang switches them (FR-APP-03).
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
@@ -17,6 +18,8 @@
 #include <fuail/core/sim.hpp>
 #include <fuail/core/svg.hpp>
 #include <fuail/core/uuid.hpp>
+#include <fuail/render/gpu.hpp>
+#include <fuail/sim/gpu_solver.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -111,7 +114,8 @@ void print_help(const Translator& tr, std::string_view program) {
     row("export-obj " + project + " --out " + obj +
             " [--distance <mm>] [--units mm|cm|m] [--weld] [--thick]",
         "cli.command.export_obj");
-    row("simulate " + project + " [--frames <N>] [--quality draft|normal|fine] [--solver cpu]" +
+    row("simulate " + project +
+            " [--frames <N>] [--quality draft|normal|fine] [--solver auto|cpu]" +
             " [--export-obj " + obj + " [--units mm|cm|m] [--weld] [--thick]]",
         "cli.command.simulate");
     row("fabrics", "cli.command.fabrics");
@@ -123,7 +127,7 @@ void print_help(const Translator& tr, std::string_view program) {
               << tr.format("cli.option.frames", {{"default", std::to_string(default_frames)}})
               << '\n';
     row("--quality draft|normal|fine", "cli.option.quality");
-    row("--solver cpu", "cli.option.solver");
+    row("--solver auto|cpu", "cli.option.solver");
     row("--force", "cli.option.force");
     row("--scale <factor>", "cli.option.scale");
     row("--units mm|cm|m", "cli.option.units");
@@ -540,12 +544,13 @@ public:
     }
 
     // Drapes the project (FR-APP-09): meshes it at its quality's particle distance, or the
-    // project's override, builds it (ADR 0005) and steps `frames` frames of 1/30 s on the CPU
-    // solver, on the project's body (FR-SIM-03), with its simulation settings (FR-SIM-02,
-    // FR-SIM-08); `quality` replaces the project's own. Reports progress once per simulated
-    // second, a summary and the garment's least distance to the body, and writes the draped
-    // garment to `export_path` as OBJ in world axes (FR-EXP-01).
+    // project's override, builds it (ADR 0005) and steps `frames` frames of 1/30 s on the
+    // project's body (FR-SIM-03), with its simulation settings (FR-SIM-02, FR-SIM-08);
+    // `quality` and `solver_choice` replace the project's own. Reports progress once per
+    // simulated second, a summary and the garment's least distance to the body, and writes the
+    // draped garment to `export_path` as OBJ in world axes (FR-EXP-01).
     int simulate(const std::string& path, int frames, std::optional<pattern::Quality> quality,
+                 std::optional<pattern::SolverChoice> solver_choice,
                  const std::optional<std::string>& export_path, fuail::io::ObjOptions options,
                  bool force) const {
         if (export_path && !may_write(*export_path, std::nullopt, force)) {
@@ -560,6 +565,9 @@ public:
         pattern::Simulation settings = project.scene.simulation;
         if (quality) {
             settings.quality = *quality;
+        }
+        if (solver_choice) {
+            settings.solver = *solver_choice;
         }
         const fuail::sim::QualityPreset preset = fuail::sim::simulation_settings(settings);
         fuail::mesh::MeshSettings mesh_settings;
@@ -578,22 +586,36 @@ public:
         if (!body) {
             return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
         }
-        // Both auto and cpu run on the CPU solver: the GPU solver comes in M2 round 3.
-        const std::unique_ptr<fuail::sim::ISolver> solver = fuail::sim::make_cpu_solver();
-        solver->build(model->mesh, model->params, model->constraints);
+        // auto drapes on a hardware adapter's GPU solver when one starts, otherwise on the CPU
+        // solver with the reason (FR-SIM-11). The device outlives the solver.
+        fuail::render::Gpu gpu;
+        wgpu::Device device;
+        if (settings.solver == pattern::SolverChoice::automatic) {
+            std::string unused;
+            if (gpu.init({}, unused) == fuail::render::GpuStatus::ok) {
+                device = gpu.device();
+            }
+        }
+        const fuail::sim::SolverSelection selection =
+            fuail::sim::select_solver(settings.solver, device, *model);
+        const std::unique_ptr<fuail::sim::ISolver>& solver = selection.solver;
+        if (!selection.notice.empty()) {
+            std::cout << tr_.format(selection.notice) << '\n';
+        }
         solver->setColliders(*body);
         const std::string quality_name(
             tr_.get(std::string("cli.simulate.quality.") +
                     (settings.quality == pattern::Quality::draft
                          ? "draft"
                          : (settings.quality == pattern::Quality::fine ? "fine" : "normal"))));
-        std::cout << tr_.format("cli.simulate.start",
+        std::cout << tr_.format(selection.gpu ? "cli.simulate.start_gpu" : "cli.simulate.start",
                                 {{"path", path},
                                  {"pieces", std::to_string(meshed->pieces.size())},
                                  {"vertices", std::to_string(model->mesh.positions.size())},
                                  {"distance", fixed(preset.particle_distance_mm)},
                                  {"quality", quality_name},
-                                 {"threads", std::to_string(solver->stats().threads)}})
+                                 {"threads", std::to_string(solver->stats().threads)},
+                                 {"adapter", gpu.adapter_name()}})
                   << '\n';
         const auto started = std::chrono::steady_clock::now();
         for (int f = 1; f <= frames; ++f) {
@@ -971,14 +993,21 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
                 return cli.fail("cli.error.quality", {{"value", *options.quality}});
             }
         }
-        if (options.solver && *options.solver != "cpu") {
-            return cli.fail("cli.error.solver", {{"value", *options.solver}});
+        std::optional<pattern::SolverChoice> solver;
+        if (options.solver) {
+            if (*options.solver == "auto") {
+                solver = pattern::SolverChoice::automatic;
+            } else if (*options.solver == "cpu") {
+                solver = pattern::SolverChoice::cpu;
+            } else {
+                return cli.fail("cli.error.solver", {{"value", *options.solver}});
+            }
         }
         std::optional<std::string> export_path;
         if (options.export_obj) {
             export_path = std::string(*options.export_obj);
         }
-        return cli.simulate(target, *frames, quality, export_path, obj, options.force);
+        return cli.simulate(target, *frames, quality, solver, export_path, obj, options.force);
     }
     const std::optional<double> distance = parse_distance(options.distance);
     if (!distance) {
