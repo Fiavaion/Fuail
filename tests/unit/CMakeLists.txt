@@ -27,3 +27,13 @@ set_tests_properties(FR-VIS-05.render_clear_readback PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 60
     LABELS gpu)
+
+# fuail-render: the lit, double-sided scene pass, offscreen (FR-VIS-01, M2 criterion C13).
+add_executable(fuail-render-scene-test render_scene_test.cpp)
+target_link_libraries(fuail-render-scene-test PRIVATE fuail::render)
+fuail_first_party_options(fuail-render-scene-test)
+add_test(NAME FR-VIS-01.render_scene_double_sided COMMAND fuail-render-scene-test)
+set_tests_properties(FR-VIS-01.render_scene_double_sided PROPERTIES
+    SKIP_RETURN_CODE 77
+    TIMEOUT 60
+    LABELS gpu)
