@@ -461,6 +461,8 @@
   "sim.error.unknown_fabric": "Piece {piece} is cut from a fabric that is not in the project. Assign it one of the project's fabrics.",
   "sim.error.unknown_piece": "Piece {piece} is not part of the garment being simulated.",
   "sim.error.wrap_radius": "The wrap radius of piece {piece} must be more than 0 mm.",
+  "sim.solver.gpu_failed": "The graphics card could not run the solver ({reason}), so the garment is draped on the CPU solver.",
+  "sim.solver.no_gpu": "No suitable graphics card was found, so the garment is draped on the CPU solver.",
   "svg.error.bad_size": "The SVG file's page size or viewBox is not valid.",
   "svg.error.no_pieces": "The SVG file has no closed shapes that could become pattern pieces.",
   "svg.error.not_svg": "The file is not an SVG drawing.",

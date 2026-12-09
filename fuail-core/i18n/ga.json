@@ -461,6 +461,8 @@
   "sim.error.unknown_fabric": "Tá an píosa {piece} gearrtha as fabraic nach bhfuil sa tionscadal. Sann ceann d'fhabraicí an tionscadail dó.",
   "sim.error.unknown_piece": "Níl an píosa {piece} mar chuid den bhall éadaigh atá á ionsamhlú.",
   "sim.error.wrap_radius": "Caithfidh ga fillte an phíosa {piece} a bheith níos mó ná 0 mm.",
+  "sim.solver.gpu_failed": "Níorbh fhéidir leis an gcárta grafaice an réiteoir a rith ({reason}), mar sin crochtar an ball éadaigh ar an réiteoir LAP.",
+  "sim.solver.no_gpu": "Níor aimsíodh cárta grafaice oiriúnach, mar sin crochtar an ball éadaigh ar an réiteoir LAP.",
   "svg.error.bad_size": "Níl méid an leathanaigh ná an viewBox sa chomhad SVG bailí.",
   "svg.error.no_pieces": "Níl aon chruth dúnta sa chomhad SVG ar féidir píosa patrúin a dhéanamh de.",
   "svg.error.not_svg": "Ní líníocht SVG é an comhad.",
