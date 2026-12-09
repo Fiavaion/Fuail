@@ -62,7 +62,46 @@ without a grainline the warp is pattern +x):
   weights, never by vertex index (D8). A tack to a body point is refused with
   `sim.error.body_tack` until body contact is wired into the build.
 - **Frozen** pieces do not move at all.
-- **Planes**: penalty contact, 1000 N/m, at each vertex's thickness from the plane. No friction yet.
+
+## Body contact (FR-SIM-03)
+
+Colliders (`ColliderSet`) are planes, spheres and one static body distance grid, all in world
+metres. Each gives a signed distance φ and unit gradient g at a vertex x:
+
+- **Plane** (n unit, offset d): φ = n·x − d, g = n.
+- **Sphere** (centre c, radius r): φ = |x − c| − r, g = (x − c)/|x − c|.
+- **Body grid** (`DistanceGrid`, from `build_distance_grid` on a triangle mesh): samples at 5 mm
+  (`default_grid_spacing_m`) over the mesh bounds plus 3 samples, x fastest. Within 2.5 samples of
+  the surface each sample holds the exact distance to the nearest triangle; beyond that a
+  26-neighbour chamfer transform. The sign is the generalised winding number (inside when ≥ ½), so
+  a mesh with holes or flipped triangles still has a sensible inside. φ is the trilinear
+  interpolant and g its exact gradient, not normalised (|g| is close to 1). Outside the grid, φ
+  is the value at the point clamped into the grid plus the distance to it, and g is the unit
+  vector from the clamped point to x.
+  `body_colliders(mesh)` builds a `ColliderSet` from a mesh; `rest_body_mesh(model)` gives the
+  default body (the avatar at default parameters, rest pose), body frame = world frame.
+
+With t the vertex's thickness (`VertexParams::thickness`, the fabric's thickness) and
+k_c = `StepSettings::contact_stiffness` (default 10 000 N/m per vertex), each collider adds
+
+  E_c = ½ k_c (t − φ)²  for φ < t, else 0,
+
+gradient −k_c (t − φ) g and the Gauss-Newton Hessian k_c g gᵀ (the curvature of φ is dropped).
+
+**Friction** is lagged Coulomb friction, as in IPC. At the start of every solver iteration each
+vertex with µ > 0 records, from the contact with the largest normal force λ = k_c (t − φ) |g|,
+that force and the normal n = g / |g| (λ = 0 without contact). With µ = `VertexParams::friction` (the fabric's cloth–body friction), h the
+substep, x_prev the vertex at the start of the substep and ε = ε_v h,
+ε_v = `StepSettings::friction_speed` (default 10⁻⁴ m/s, never below 10⁻⁶):
+
+  u = (I − n nᵀ)(x − x_prev),  y = |u|,
+  E_f = µ λ f₀(y),  f₀(y) = y²/ε − y³/(3ε²) + ε/3 for y < ε, else y,
+
+gradient µ λ f₁(y) u / y with f₁(y) = 2y/ε − y²/ε² for y < ε, else 1, and the Hessian
+µ λ (f₁(y)/y)(I − n nᵀ). The sticking zone is a slip below ε_v; above it the force is µλ.
+Both terms enter the per-vertex Newton step, the line search, the rigid step and the energy
+that guards Chebyshev acceleration. n and λ are lagged, so they do not change within an iteration,
+which keeps each vertex's energy smooth and the result independent of the thread count.
 
 ## Solver (CPU, NFR-QUAL-03)
 
