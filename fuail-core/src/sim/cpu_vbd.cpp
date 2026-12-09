@@ -213,6 +213,8 @@ public:
         v_.assign(n, V{});
         x_prev_ = x_;
         mu_lambda_.assign(n, 0.0);
+        drag_.assign(mesh.triangles.size(), 0.0);
+        drag_normal_.assign(mesh.triangles.size(), V{});
         friction_normal_.assign(n, V{});
         y_ = x_;
         km1_ = x_;
@@ -279,10 +281,12 @@ public:
             std::max(static_cast<double>(settings.friction_speed), min_friction_speed) * h;
         const std::size_t n = x_.size();
         const std::size_t colours = colour_offset_.size() - 1;
+        const double air = settings.air_damping;
         Workers& w = *workers_;
         w.run([&](unsigned t) {
             const unsigned count = w.count();
             const auto [v0, v1] = chunk(n, t, count);
+            const auto [d0, d1] = chunk(mesh_.triangles.size(), t, count);
             for (int sub = 0; sub < substeps; ++sub) {
                 for (std::size_t i = v0; i < v1; ++i) {
                     x_prev_[i] = x_[i];
@@ -295,6 +299,17 @@ public:
                     km1_[i] = x_[i];
                 }
                 w.sync();
+                // Each triangle's air drag, from the start of the substep
+                // (detail::drag_coefficient).
+                for (std::size_t k = d0; k < d1; ++k) {
+                    const auto& tri = mesh_.triangles[k];
+                    V normal;
+                    drag_[k] = detail::drag_coefficient(
+                        params_.triangles[k], air,
+                        {x_prev_[tri[0]], x_prev_[tri[1]], x_prev_[tri[2]]},
+                        {v_[tri[0]], v_[tri[1]], v_[tri[2]]}, normal);
+                    drag_normal_[k] = normal;
+                }
                 for (std::uint32_t b = 0; b < bodies_.size(); ++b) {
                     choose_start(b, h, t, count);
                 }
@@ -316,7 +331,7 @@ public:
                             chunk(colour_offset_[c + 1] - colour_offset_[c], t, count);
                         for (std::size_t k = colour_offset_[c] + c0; k < colour_offset_[c] + c1;
                              ++k) {
-                            solve_node(colour_nodes_[k], h, settings.air_damping);
+                            solve_node(colour_nodes_[k], h);
                         }
                         w.sync();
                     }
@@ -763,8 +778,7 @@ private:
 
     // Adds every element's gradient and Hessian block at vertex i, the elastic part to `out` and
     // the damping and air drag to `damping`; sewing springs only when asked.
-    void accumulate(std::uint32_t i, bool with_sewing, double h, double air, B& out,
-                    B& damping) const {
+    void accumulate(std::uint32_t i, bool with_sewing, double h, B& out, B& damping) const {
         const V dx = x_[i] - x_prev_[i];
         for (std::uint32_t k = incidence_offset_[i]; k < incidence_offset_[i + 1]; ++k) {
             const Incidence& inc = incidence_[k];
@@ -776,10 +790,8 @@ private:
                 const std::array<V, 3> d = displacement(t);
                 detail::membrane_block(tp, x, inc.local, out, &d, tp.damping / h, &damping);
                 detail::strain_limit_block(tp, x, inc.local, out);
-                V normal;
-                const double c =
-                    detail::drag_coefficient(tp, air, {x_prev_[t[0]], x_prev_[t[1]], x_prev_[t[2]]},
-                                             {v_[t[0]], v_[t[1]], v_[t[2]]}, normal);
+                const double c = drag_[inc.element];
+                const V normal = drag_normal_[inc.element];
                 if (c > 0.0) {
                     damping.gradient =
                         damping.gradient + ((c / h) * detail::dot(normal, dx)) * normal;
@@ -1213,7 +1225,7 @@ private:
         return true;
     }
 
-    void solve_node(std::uint32_t node, double h, double air) {
+    void solve_node(std::uint32_t node, double h) {
         const std::uint32_t first = node_offset_[node];
         const std::uint32_t last = node_offset_[node + 1];
         bool any_frozen = false;
@@ -1226,7 +1238,7 @@ private:
             for (std::uint32_t k = first; k < last; ++k) {
                 const std::uint32_t i = node_vertices_[k];
                 B b = inertia(i, h);
-                accumulate(i, false, h, air, b, damping);
+                accumulate(i, false, h, b, damping);
                 sum.gradient = sum.gradient + b.gradient;
                 detail::add_scaled(sum.hessian, 1.0, b.hessian);
             }
@@ -1244,7 +1256,7 @@ private:
             }
             B b = inertia(i, h);
             B damping;
-            accumulate(i, true, h, air, b, damping);
+            accumulate(i, true, h, b, damping);
             b.gradient = b.gradient + damping.gradient;
             detail::add_scaled(b.hessian, 1.0, damping.hessian);
             V d;
@@ -1281,6 +1293,8 @@ private:
     std::vector<V> x_, v_, x_prev_, y_, km1_, km2_;
     std::vector<double> mu_lambda_;  // per vertex, mu times the lagged normal force, N
     std::vector<V> friction_normal_; // per vertex, the lagged contact normal
+    std::vector<double> drag_;       // per triangle, this substep's drag coefficient c
+    std::vector<V> drag_normal_;     // per triangle, the normal it acts along
     std::vector<Body> bodies_;
     std::vector<std::uint32_t> body_vertices_;
     std::vector<Incidence> body_elements_;
