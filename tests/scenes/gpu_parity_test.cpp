@@ -46,7 +46,9 @@ const Adapter& adapter() {
     static const Adapter found = [] {
         Adapter out;
         std::string error;
-        if (gpu.init({.allow_fallback_adapter = true}, error) != render::GpuStatus::ok) {
+        render::GpuOptions options;
+        options.allow_fallback_adapter = true;
+        if (gpu.init(options, error) != render::GpuStatus::ok) {
             std::printf("SKIP: no WebGPU adapter: %s\n", error.c_str());
             return out;
         }
