@@ -25,6 +25,7 @@
 // Nodes of one colour share no element, so each colour runs in parallel over fixed ranges of
 // nodes; a node's result reads only nodes of other colours, so it depends neither on thread timing
 // nor on the thread count.
+#include "body.hpp"
 #include "elements.hpp"
 
 #include <fuail/core/sim.hpp>
@@ -174,6 +175,14 @@ struct LocalPlane {
     double offset = 0.0;
 };
 
+struct LocalSphere {
+    V centre{};
+    double radius = 0.0;
+};
+
+// The smallest friction smoothing speed eps_v, m/s: friction needs eps_v h above 0.
+constexpr double min_friction_speed = 1e-6;
+
 class CpuSolver final : public ISolver {
 public:
     explicit CpuSolver(const CpuSolverOptions& options) : options_(options) {}
@@ -193,6 +202,8 @@ public:
         }
         v_.assign(n, V{});
         x_prev_ = x_;
+        mu_lambda_.assign(n, 0.0);
+        friction_normal_.assign(n, V{});
         y_ = x_;
         km1_ = x_;
         km2_ = x_;
@@ -253,6 +264,9 @@ public:
         const double h = dt / static_cast<double>(substeps);
         const V g = to_v(settings.gravity);
         const double keep = 1.0 / (1.0 + settings.global_damping * h);
+        contact_stiffness_ = settings.contact_stiffness;
+        friction_eps_ =
+            std::max(static_cast<double>(settings.friction_speed), min_friction_speed) * h;
         const std::size_t n = x_.size();
         const std::size_t colours = colour_offset_.size() - 1;
         Workers& w = *workers_;
@@ -281,6 +295,10 @@ public:
                 bool accelerate = settings.chebyshev_rho > 0.0;
                 double last_change = 0.0;
                 for (int it = 0; it < settings.iterations; ++it) {
+                    for (std::size_t i = v0; i < v1; ++i) {
+                        lag_contact(i);
+                    }
+                    w.sync();
                     if (t == 0) {
                         for (std::uint32_t b = 0; b < bodies_.size(); ++b) {
                             body_step(b, h);
@@ -394,12 +412,79 @@ private:
     }
 
     void set_colliders_local() {
+        if (colliders_.body && !detail::valid(*colliders_.body)) {
+            throw std::invalid_argument("sim: the body's distance grid is malformed");
+        }
+        const V origin{mesh_.origin.x, mesh_.origin.y, mesh_.origin.z};
         planes_.clear();
         for (const Plane& p : colliders_.planes) {
-            const double shift = p.normal.x * mesh_.origin.x + p.normal.y * mesh_.origin.y +
-                                 p.normal.z * mesh_.origin.z;
-            planes_.push_back({to_v(p.normal), p.offset - shift});
+            planes_.push_back({to_v(p.normal), p.offset - detail::dot(to_v(p.normal), origin)});
         }
+        spheres_.clear();
+        for (const Sphere& sp : colliders_.spheres) {
+            spheres_.push_back({V{sp.centre.x, sp.centre.y, sp.centre.z} - origin, sp.radius});
+        }
+        if (colliders_.body) {
+            const Vec3d& o = colliders_.body->origin;
+            grid_origin_ = V{o.x, o.y, o.z} - origin;
+        }
+    }
+
+    // Calls f(phi, g) for each collider closer to x than `thickness`: its signed distance at x
+    // and the gradient of that distance.
+    template <typename F>
+    void for_each_contact(V x, double thickness, F&& f) const {
+        for (const LocalPlane& p : planes_) {
+            const double phi = detail::dot(p.normal, x) - p.offset;
+            if (phi < thickness) {
+                f(phi, p.normal);
+            }
+        }
+        for (const LocalSphere& sp : spheres_) {
+            const V r = x - sp.centre;
+            const double len = detail::length(r);
+            if (len > 0.0 && len - sp.radius < thickness) {
+                f(len - sp.radius, (1.0 / len) * r);
+            }
+        }
+        if (colliders_.body) {
+            const detail::GridSample g = detail::sample(*colliders_.body, x - grid_origin_);
+            if (g.phi < thickness) {
+                f(g.phi, g.gradient);
+            }
+        }
+    }
+
+    // The friction of vertex i for this iteration (lagged, ADR 0004): mu times the normal force
+    // of its strongest contact, k_c (t - phi) |g|, and that contact's unit normal.
+    void lag_contact(std::size_t i) {
+        double strongest = 0.0;
+        V normal{};
+        const VertexParams& vp = params_.vertices[i];
+        if (frozen_[i] == 0 && vp.friction > 0.0F) {
+            const double t = vp.thickness;
+            for_each_contact(x_[i], t, [&](double phi, V g) {
+                const double len = detail::length(g);
+                const double force = contact_stiffness_ * (t - phi) * len;
+                if (len > 0.0 && force > strongest) {
+                    strongest = force;
+                    normal = (1.0 / len) * g;
+                }
+            });
+        }
+        mu_lambda_[i] = static_cast<double>(vp.friction) * strongest;
+        friction_normal_[i] = normal;
+    }
+
+    // Vertex i's contact and friction energy.
+    [[nodiscard]] double contact_energy(std::uint32_t i) const {
+        const double t = params_.vertices[i].thickness;
+        double e = 0.0;
+        for_each_contact(x_[i], t, [&](double phi, V) {
+            e += detail::contact_energy(phi, t, contact_stiffness_);
+        });
+        return e + detail::friction_energy(mu_lambda_[i], friction_normal_[i], x_[i] - x_prev_[i],
+                                           friction_eps_);
     }
 
     // A welded pair that has come within closed_distance_m stays closed.
@@ -715,10 +800,10 @@ private:
             }
         }
         const double thickness = params_.vertices[i].thickness;
-        for (const LocalPlane& p : planes_) {
-            detail::plane_block(p.normal, p.offset, thickness,
-                                static_cast<double>(colliders_.contact_stiffness), x_[i], out);
-        }
+        for_each_contact(x_[i], thickness, [&](double phi, V g) {
+            detail::contact_block(phi, g, thickness, contact_stiffness_, out);
+        });
+        detail::friction_block(mu_lambda_[i], friction_normal_[i], dx, friction_eps_, out);
     }
 
     // The vertex's own inertia term of the incremental potential.
@@ -774,12 +859,7 @@ private:
             }
             }
         }
-        const double thickness = params_.vertices[i].thickness;
-        for (const LocalPlane& p : planes_) {
-            e += detail::plane_energy(p.normal, p.offset, thickness,
-                                      static_cast<double>(colliders_.contact_stiffness), x_[i]);
-        }
-        return e;
+        return e + contact_energy(i);
     }
 
     // Moves node_vertices_[first, last) by alpha d, for the largest alpha of 1, 1/2, ..., 1/128
@@ -822,19 +902,14 @@ private:
         }
     }
 
-    // The incremental potential of one body, without damping: its vertices' inertia and plane
-    // contact, and every element it carries.
+    // The incremental potential of one body, without damping: its vertices' inertia, contact and
+    // friction, and every element it carries.
     [[nodiscard]] double body_energy(const Body& b, double h) const {
         double e = 0.0;
         for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
             const std::uint32_t i = body_vertices_[k];
             const V r = x_[i] - y_[i];
-            e += 0.5 * (params_.vertices[i].mass / (h * h)) * detail::dot(r, r);
-            for (const LocalPlane& p : planes_) {
-                e += detail::plane_energy(p.normal, p.offset,
-                                          static_cast<double>(params_.vertices[i].thickness),
-                                          static_cast<double>(colliders_.contact_stiffness), x_[i]);
-            }
+            e += 0.5 * (params_.vertices[i].mass / (h * h)) * detail::dot(r, r) + contact_energy(i);
         }
         for (std::uint32_t k = b.first_element; k < b.last_element; ++k) {
             const Incidence& inc = body_elements_[k];
@@ -914,7 +989,7 @@ private:
     // membrane is thousands of times stiffer than a vertex's inertia over a step, so vertex by
     // vertex a sheet barely translates or turns in its own plane: a falling upright sheet fell
     // 2 mm in 0.5 s, a pinned one swung at 2 cm/s. Elastic energy does not change under rigid
-    // motion, so only inertia, plane contact and the pins and tacks enter this 6 x 6 solve.
+    // motion, so only inertia, contact, friction and the pins and tacks enter this 6 x 6 solve.
     void body_step(std::uint32_t index, double h) {
         const Body& b = bodies_[index];
         if (!b.movable) {
@@ -963,14 +1038,16 @@ private:
             const double m = params_.vertices[i].mass / (h * h);
             const V q = x_[i] - c;
             add(1.0, q, m * (x_[i] - y_[i]), m, 0.0, V{});
-            for (const LocalPlane& p : planes_) {
-                const double depth =
-                    params_.vertices[i].thickness - (detail::dot(p.normal, x_[i]) - p.offset);
-                if (depth > 0.0) {
-                    const V n = p.normal;
-                    const double kc = colliders_.contact_stiffness;
-                    add(1.0, q, (-kc * depth) * n, 0.0, kc, n);
-                }
+            const double thickness = params_.vertices[i].thickness;
+            const double kc = contact_stiffness_;
+            for_each_contact(x_[i], thickness, [&](double phi, V g) {
+                add(1.0, q, (-kc * (thickness - phi)) * g, 0.0, kc, g);
+            });
+            if (mu_lambda_[i] > 0.0) {
+                const V n = friction_normal_[i];
+                const V dx = x_[i] - x_prev_[i];
+                const double cf = detail::friction_factor(mu_lambda_[i], n, dx, friction_eps_);
+                add(1.0, q, cf * detail::tangential(n, dx), cf, -cf, n);
             }
         }
         for (std::uint32_t k = b.first_element; k < b.last_element; ++k) {
@@ -1108,6 +1185,10 @@ private:
     ConstraintSet constraints_;
     ColliderSet colliders_;
     std::vector<LocalPlane> planes_;
+    std::vector<LocalSphere> spheres_;
+    V grid_origin_{};                // the body grid's origin, garment-local
+    double contact_stiffness_ = 0.0; // k_c of this step, N/m
+    double friction_eps_ = 0.0;      // eps_v h of this step, m
 
     std::vector<std::uint8_t> frozen_;
     std::vector<std::uint8_t> closed_; // per sewing pair
@@ -1122,6 +1203,8 @@ private:
     std::vector<std::uint32_t> colour_nodes_;
 
     std::vector<V> x_, v_, x_prev_, y_, km1_, km2_;
+    std::vector<double> mu_lambda_;  // per vertex, mu times the lagged normal force, N
+    std::vector<V> friction_normal_; // per vertex, the lagged contact normal
     std::vector<Body> bodies_;
     std::vector<std::uint32_t> body_vertices_;
     std::vector<Incidence> body_elements_;

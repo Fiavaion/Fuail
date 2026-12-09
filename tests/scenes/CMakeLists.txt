@@ -1,4 +1,5 @@
-# Headless solver scenes on the CPU solver (D22, PRD §8): analytic checks in analytic/.
+# Headless solver scenes on the CPU solver (D22, PRD §8): analytic checks in analytic/, and body
+# contact (contact_test.cpp).
 add_executable(fuail-scene-tests
     scene_support.cpp
     analytic/cantilever_test.cpp
@@ -7,12 +8,15 @@ add_executable(fuail-scene-tests
     analytic/determinism_test.cpp
     analytic/constraints_test.cpp
     analytic/rigid_test.cpp
+    analytic/friction_test.cpp
+    contact_test.cpp
     oracle/oracle_test.cpp)
 target_link_libraries(fuail-scene-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json)
 target_include_directories(fuail-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-scene-tests PRIVATE
-    FUAIL_ORACLE_DIR="${PROJECT_SOURCE_DIR}/tests/golden/oracle")
+    FUAIL_ORACLE_DIR="${PROJECT_SOURCE_DIR}/tests/golden/oracle"
+    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar")
 fuail_first_party_options(fuail-scene-tests)
 # doctest always includes <ciso646> under Clang, and libstdc++ 15 / libc++ flag that header with a
 # #warning in C++20; -Werror would turn it into an error. Test target only.

@@ -360,24 +360,71 @@ void spring_block(T k, T coefficient, V3<T> residual, Block<T>& out) {
     add_diagonal(out.hessian, k * coefficient * coefficient);
 }
 
-// ---- Contact with a plane ----------------------------------------------------------------------
+// ---- Contact with a collider -------------------------------------------------------------------
 //
-// 0.5 k (thickness - distance)² while the vertex is closer to the plane than its thickness.
+// 0.5 k (thickness - phi)² while the vertex is closer to the collider than its thickness, phi the
+// collider's signed distance at the vertex and g its gradient. The Hessian block is the
+// Gauss-Newton k g g^T: the curvature term -k (thickness - phi) grad² phi is left out, so the
+// block stays positive semi-definite.
 
 template <typename T>
-double plane_energy(V3<T> normal, T offset, T thickness, T k, V3<T> x) {
-    const double depth = static_cast<double>(thickness) - (dot(normal, x) - offset);
+double contact_energy(T phi, T thickness, T k) {
+    const double depth = static_cast<double>(thickness) - static_cast<double>(phi);
     return depth > 0 ? 0.5 * static_cast<double>(k) * depth * depth : 0.0;
 }
 
 template <typename T>
-void plane_block(V3<T> normal, T offset, T thickness, T k, V3<T> x, Block<T>& out) {
-    const T depth = thickness - (dot(normal, x) - offset);
+void contact_block(T phi, V3<T> g, T thickness, T k, Block<T>& out) {
+    const T depth = thickness - phi;
     if (!(depth > T(0))) {
         return;
     }
-    out.gradient = out.gradient - (k * depth) * normal;
-    add_outer(out.hessian, k, normal);
+    out.gradient = out.gradient - (k * depth) * g;
+    add_outer(out.hessian, k, g);
+}
+
+// ---- Friction against a collider ---------------------------------------------------------------
+//
+// Lagged, linearised Coulomb friction (IPC, Li et al. 2020, as in VBD): with the normal force
+// lambda and the unit normal n held from the start of the iteration, u = (I - n n^T) dx the
+// vertex's sliding over the step and eps = eps_v h, the potential is mu lambda f0(|u|), where
+// f0(y) = y² / eps - y³ / (3 eps²) + eps / 3 below eps and y above. Its force has magnitude
+// mu lambda f1(|u|), f1(y) = 2 y / eps - y² / eps² below eps and 1 above: static friction up to
+// mu lambda while the vertex slides slower than eps_v, kinetic friction mu lambda beyond. The
+// Hessian block is mu lambda f1(y) / y (I - n n^T), positive semi-definite.
+
+template <typename T>
+V3<T> tangential(V3<T> n, V3<T> dx) {
+    return dx - dot(n, dx) * n;
+}
+
+template <typename T>
+double friction_energy(T mu_lambda, V3<T> n, V3<T> dx, T eps) {
+    if (!(mu_lambda > T(0))) {
+        return 0.0;
+    }
+    const double y = static_cast<double>(length(tangential(n, dx)));
+    const double e = static_cast<double>(eps);
+    const double f0 = y < e ? y * y / e - y * y * y / (3.0 * e * e) + e / 3.0 : y;
+    return static_cast<double>(mu_lambda) * f0;
+}
+
+// mu lambda f1(y) / y, the factor of the force -c u and of the Hessian c (I - n n^T).
+template <typename T>
+T friction_factor(T mu_lambda, V3<T> n, V3<T> dx, T eps) {
+    const T y = length(tangential(n, dx));
+    return y < eps ? mu_lambda * (T(2) / eps - y / (eps * eps)) : mu_lambda / y;
+}
+
+template <typename T>
+void friction_block(T mu_lambda, V3<T> n, V3<T> dx, T eps, Block<T>& out) {
+    if (!(mu_lambda > T(0))) {
+        return;
+    }
+    const T c = friction_factor(mu_lambda, n, dx, eps);
+    out.gradient = out.gradient + c * tangential(n, dx);
+    add_diagonal(out.hessian, c);
+    add_outer(out.hessian, -c, n);
 }
 
 // ---- Damping -----------------------------------------------------------------------------------

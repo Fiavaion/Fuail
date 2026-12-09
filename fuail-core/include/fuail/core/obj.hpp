@@ -1,15 +1,18 @@
 // OBJ export of the garment mesh (FR-EXP-01): welded or unwelded at seams, thin or thick, with
-// the pattern layout as UVs. What the file holds: docs/formats/obj-export.md.
+// the pattern layout as UVs. What the file holds: docs/formats/obj-export.md. And OBJ import of a
+// static body mesh to drape on (FR-SIM-03).
 #pragma once
 
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/sim.hpp>
 
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fuail::io {
@@ -44,5 +47,15 @@ struct ObjOptions {
 export_obj(const pattern::Project& project, const mesh::ProjectMesh& mesh,
            std::span<const std::vector<mesh::Vec3>> positions, const ObjOptions& options,
            Message& error);
+
+// A body mesh from OBJ text: every `v` position times scale_to_m (0.001 for a file in
+// millimetres), and every `f` face, fanned into triangles from its first corner. Corners may be
+// `v`, `v/vt`, `v//vn` or `v/vt/vn`, and negative indices count back from the last vertex read.
+// Every other statement is skipped. Never throws on bad text. On failure returns nullopt and sets
+// `error` to an "obj.error.*" string-table key: a scale that is not above 0, a line that cannot
+// be read (with its number), a face naming a vertex not yet read, a position beyond 10 km, more
+// than 2^25 vertices or triangles, or no faces at all.
+[[nodiscard]] std::optional<sim::BodyMesh> import_obj_mesh(std::string_view text, double scale_to_m,
+                                                           Message& error);
 
 } // namespace fuail::io

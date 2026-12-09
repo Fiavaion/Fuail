@@ -152,23 +152,59 @@ TEST_CASE("FR-SEW-05, FR-SEW-09: spring gradient matches finite differences") {
     }
 }
 
-TEST_CASE("FR-SIM-03: plane contact gradient matches finite differences inside the thickness") {
-    const D n{0.0, 0.6, 0.8};
-    const double offset = 0.01;
+TEST_CASE("FR-SIM-03: contact gradient matches finite differences inside the thickness") {
+    // On a sphere, phi = |x - c| - r and g = (x - c) / |x - c|.
+    const D c{0.1, -0.2, 0.05};
+    const double r = 0.15;
     const double thickness = 0.0005;
-    const double k = 1e3;
-    const std::array<D, 1> x{D{0.2, 0.01, 0.005375}}; // 0.0002 m inside the thickness
-    CHECK(detail::plane_energy(n, offset, thickness, k, x[0]) > 0.0);
+    const double k = 1e4;
+    const D dir{0.0, 0.6, 0.8};
+    const std::array<D, 1> x{c + (r + 0.0002) * dir}; // 0.3 mm inside the thickness
+    const auto phi = [&](const D& p) { return detail::length(p - c) - r; };
+    CHECK(detail::contact_energy(phi(x[0]), thickness, k) > 0.0);
     check_gradient<1>(
         x, 0,
-        [&](const std::array<D, 1>& p) {
-            return detail::plane_energy(n, offset, thickness, k, p[0]);
-        },
+        [&](const std::array<D, 1>& p) { return detail::contact_energy(phi(p[0]), thickness, k); },
         [&](const std::array<D, 1>& p) {
             detail::Block<double> b;
-            detail::plane_block(n, offset, thickness, k, p[0], b);
+            const D g = (1.0 / detail::length(p[0] - c)) * (p[0] - c);
+            detail::contact_block(phi(p[0]), g, thickness, k, b);
             return b;
         });
+    detail::Block<double> outside;
+    detail::contact_block(phi(c + (r + 0.001) * dir), dir, thickness, k, outside);
+    CHECK(detail::length(outside.gradient) == 0.0);
+}
+
+TEST_CASE("FR-SIM-03: friction gradient matches finite differences, sticking and sliding") {
+    const D n{0.0, 0.6, 0.8};
+    const double mu_lambda = 2e-4; // N
+    const double eps = 1e-4;       // m, large beside the finite-difference step
+    const D x_prev{0.01, 0.02, -0.03};
+    // Tangential slides of a third of eps (static) and of 5 eps (kinetic), plus a normal part
+    // that friction ignores.
+    for (const double slide : {eps / 3.0, 5.0 * eps}) {
+        const D dx = slide * D{1.0, 0.0, 0.0} + 2e-6 * n;
+        const std::array<D, 1> x{x_prev + dx};
+        check_gradient<1>(
+            x, 0,
+            [&](const std::array<D, 1>& p) {
+                return detail::friction_energy(mu_lambda, n, p[0] - x_prev, eps);
+            },
+            [&](const std::array<D, 1>& p) {
+                detail::Block<double> b;
+                detail::friction_block(mu_lambda, n, p[0] - x_prev, eps, b);
+                return b;
+            });
+        detail::Block<double> b;
+        detail::friction_block(mu_lambda, n, dx, eps, b);
+        // The force lies in the tangent plane and never exceeds mu lambda.
+        CHECK(std::abs(detail::dot(b.gradient, n)) < 1e-12);
+        CHECK(detail::length(b.gradient) <= mu_lambda * (1.0 + 1e-12));
+    }
+    detail::Block<double> sliding;
+    detail::friction_block(mu_lambda, n, D{5.0 * eps, 0.0, 0.0}, eps, sliding);
+    CHECK(detail::length(sliding.gradient) == doctest::Approx(mu_lambda).epsilon(1e-9));
 }
 
 TEST_CASE("D6: Rayleigh damping vanishes at rest and in rigid motion, and opposes straining") {

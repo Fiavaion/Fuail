@@ -290,7 +290,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
                                  static_cast<float>(w.z - out.origin.z)});
     }
 
-    // Triangles, lumped masses and thickness.
+    // Triangles, lumped masses, thickness and friction.
     ElementParams& params = sim.params;
     params.vertices.assign(world.size(), VertexParams{});
     ConstraintSet& constraints = sim.constraints;
@@ -308,6 +308,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
         for (std::uint32_t v = 0; v < p.mesh->positions.size(); ++v) {
             params.vertices[p.vertex_offset + v].thickness =
                 static_cast<float>(f.thickness_mm * mm);
+            params.vertices[p.vertex_offset + v].friction = static_cast<float>(f.friction_body);
             constraints.frozen[p.vertex_offset + v] = p.frozen ? 1 : 0;
         }
     }
