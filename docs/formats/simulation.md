@@ -117,6 +117,67 @@ acceleration stops for the rest of a substep once an iteration's largest move gr
 split over the worker threads in fixed ranges, so results are bit-identical run to run and for any
 thread count.
 
+## Solver (GPU, NFR-QUAL-04, FR-SIM-11)
+
+`make_gpu_solver(wgpu::Device)` (library `fuail-sim-gpu`, `fuail-core/src/sim/gpu_vbd/`) runs the
+same algorithm in WGSL compute, in float32 and in the same garment-local frame; it shares the CPU
+solver's colouring, nodes and pieces (`topology.hpp`). Each frame is one compute pass: per
+substep a predict, a start-energy and a start-choice dispatch, then per iteration the rigid step
+(gather, which also lags friction; solve; energy; apply), one dispatch per colour and the
+Chebyshev update, then finish and the sewing latch. Sums over a piece are fixed tree reductions,
+so results are the same run to run on one device. Line searches compare energy differences summed
+term by term: in float32 the difference of two large sums is lost in their rounding. Where it
+differs from the CPU solver:
+
+- **Friction against a stiff contact.** λ is taken from the contact depth t − φ, which at the
+  default k_c = 10 000 N/m is 10 to 50 nm for one vertex's weight, below float32 resolution of a
+  position (60 nm at 0.5 m). λ is then quantised and kinetic friction is wrong: a calico strip on
+  a plane 2° steeper than its friction angle (µ = 0.5) slides 584 mm in 2.5 s on the GPU, 389 mm
+  on the CPU (analytic 390 mm). At k_c = 100 N/m the depth is resolved and the two agree (391 and
+  389 mm). Frictionless slides agree to 10⁻⁴ mm. Draped on the body, the GPU poncho settles about
+  5 mm higher than the CPU one; without friction the two overlap.
+- Tacks across two pieces of cloth are processed by both pieces' threads in the same colour
+  dispatch rather than one after the other.
+- One solver per device thread: two GPU solvers stepped from different threads on one device
+  crashed in Dawn, so callers use a device from one thread.
+
+`select_solver(choice, device, model)` gives the GPU solver for `SolverChoice::automatic` when a
+device is given and the solver compiles and builds on it; otherwise the CPU solver, with
+`sim.solver.no_gpu` (no device) or `sim.solver.gpu_failed` (with the reason) as the notice.
+
+**Parity scenes** (`tests/scenes/gpu_parity_test.cpp`, CTest labels `scene` and `gpu`) settle each
+scene on both solvers and on a CPU solver started one float32 step away (every x moved by one
+ulp). The nudged run is the yardstick: draping is chaotic, and rounding alone moves its folds by
+centimetres, so the drape tolerances bound that spread rather than float32 error. Measured on an
+RTX 3080 Laptop GPU (D3D12):
+
+| Scene | Vertices | GPU − CPU mean / max | Nudged CPU − CPU mean / max | Mean height GPU − CPU | Tolerance mean / max / height |
+|---|---|---|---|---|---|
+| Sheet on a sphere | 509 | 10.5 / 51.6 mm | 10.2 / 61.1 mm | +0.6 mm | 20 / 100 / 2 mm |
+| Calico cantilever, Fine | 48 | 0.003 / 0.016 mm | 0.000 / 0.002 mm | +0.003 mm | 0.1 / 0.5 / 0.1 mm |
+| Poncho on the body | 931 | 20.1 / 103 mm | 11.2 / 85.0 mm | +5.4 mm | 30 / 150 / 8 mm |
+
+Without an adapter the scenes print `SKIP:` and CTest reports them skipped. They accept a
+software adapter (WARP on Windows), so a runner without a GPU still runs them.
+
+**Performance (NFR-PERF-01), indicative.** `fuail-gpu-bench` (not in CTest) times 30 frames of
+1/30 s, Normal preset, on a poncho dropped round the built-in body's neck, after 5 frames; RTX 3080
+Laptop GPU (D3D12) against the CPU solver on 16 threads of the same laptop. The CPU was shared
+with other work while measured, so its times are noisy.
+
+| Vertices | Body | GPU ms/frame | CPU ms/frame |
+|---|---|---|---|
+| 9 962 | no | 47 | 640 |
+| 9 962 | yes | 69 | 1 024 |
+| 31 052 | no | 115 | 2 252 |
+| 31 052 | yes | 145 | 2 979 |
+
+NFR-PERF-01 asks for 30 frames per second (33 ms) at 30 000 vertices; the GPU solver gives about
+7. A 1 268-vertex poncho still takes 24 ms a frame: the Normal preset records 675 dispatches a
+frame (5 substeps × (3 + 10 × (4 rigid + 8 colours + 1) + 2)), about 30 µs each on the GPU, as
+each colour dispatch waits for its slowest vertex's line search. Encoding and submitting take
+about 3 ms a frame.
+
 ## Quality presets (FR-SIM-08) and overrides (FR-SIM-02)
 
 `quality_preset(pattern::Quality)` gives a preset; `simulation_settings(pattern::Simulation)` gives
@@ -133,14 +194,15 @@ the project's preset with each override it sets in place of the preset's value
 ## `fuail-cli simulate` (FR-APP-09)
 
 ```
-fuail-cli simulate <project.fuail> [--frames N] [--quality draft|normal|fine] [--solver cpu]
+fuail-cli simulate <project.fuail> [--frames N] [--quality draft|normal|fine] [--solver auto|cpu]
           [--export-obj <garment.obj> [--units mm|cm|m] [--weld] [--thick]] [--force]
 ```
 
 Opens the project, meshes it at `simulation_settings`' particle distance, builds it and steps N
-frames (default 90) of 1/30 s on the CPU solver with the project's settings; `--quality` replaces
-the project's quality for this run. `solver: auto` also runs on the CPU until the GPU solver
-lands. It prints progress once per simulated second and a summary (frames, simulated seconds,
+frames (default 90) of 1/30 s with the project's settings; `--quality` and `--solver` replace the
+project's quality and solver for this run. `auto` starts a headless hardware adapter (no software
+fallback) and drapes on the GPU solver; without one, or when the solver cannot start on it, it
+drapes on the CPU solver and prints the reason. `cpu` always uses the CPU solver. It prints progress once per simulated second and a summary (frames, simulated seconds,
 wall time, fastest vertex at the end). `--export-obj` writes the draped garment with the OBJ
 exporter (`obj-export.md`) in world axes; it refuses to replace a file without `--force`. Body
 contact is not wired yet: the body is left out, with a one-line notice.

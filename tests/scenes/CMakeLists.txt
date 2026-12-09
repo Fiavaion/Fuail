@@ -38,3 +38,14 @@ target_compile_options(fuail-gpu-scene-tests PRIVATE
     "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
 doctest_discover_tests(fuail-gpu-scene-tests PROPERTIES LABELS "scene;gpu"
     SKIP_REGULAR_EXPRESSION "SKIP:")
+
+# NFR-PERF-01, indicative: GPU and CPU frame times, run by hand (docs/formats/simulation.md).
+add_executable(fuail-gpu-bench scene_support.cpp gpu_bench.cpp)
+target_link_libraries(fuail-gpu-bench PRIVATE fuail::core fuail::sim_gpu fuail::render
+    doctest::doctest_with_main)
+target_include_directories(fuail-gpu-bench PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
+target_compile_definitions(fuail-gpu-bench PRIVATE
+    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar")
+fuail_first_party_options(fuail-gpu-bench)
+target_compile_options(fuail-gpu-bench PRIVATE
+    "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
