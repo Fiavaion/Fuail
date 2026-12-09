@@ -26,6 +26,7 @@ using fuail::UuidSource;
 using namespace fuail::pattern;
 using namespace fuail::sim;
 using D = detail::V3<double>;
+using Built = fuail::sim::Simulation; // pattern::Simulation is the project's settings
 
 namespace {
 
@@ -257,7 +258,7 @@ Piece disc(UuidSource& ids, double r) {
     return p;
 }
 
-Simulation build_one(const Piece& piece, const fuail::fabric::Parameters& fabric,
+Built build_one(const Piece& piece, const fuail::fabric::Parameters& fabric,
                      std::optional<Grainline> grain, double h) {
     Project project;
     project.pieces.push_back(piece);
@@ -273,7 +274,7 @@ Simulation build_one(const Piece& piece, const fuail::fabric::Parameters& fabric
     return std::move(*sim);
 }
 
-double bending_energy(const Simulation& sim, const std::vector<D>& x) {
+double bending_energy(const Built& sim, const std::vector<D>& x) {
     double e = 0.0;
     for (std::size_t i = 0; i < sim.mesh.hinges.size(); ++i) {
         const auto& v = sim.mesh.hinges[i].v;
@@ -283,7 +284,7 @@ double bending_energy(const Simulation& sim, const std::vector<D>& x) {
     return e;
 }
 
-double rest_area(const Simulation& sim) {
+double rest_area(const Built& sim) {
     double a = 0.0;
     for (const TriangleParams& t : sim.params.triangles) {
         a += t.area;
@@ -293,7 +294,7 @@ double rest_area(const Simulation& sim) {
 
 // Pattern points (mm) wrapped exactly onto a circular cylinder of curvature kappa (1/m) whose
 // bending direction is `dir` (a unit pattern vector): an isometry, so only bending energy changes.
-std::vector<D> cylinder(const Simulation& sim, Vec2 dir, double kappa) {
+std::vector<D> cylinder(const Built& sim, Vec2 dir, double kappa) {
     std::vector<D> x;
     for (const Vec2 p : sim.mesh.pattern_mm) {
         const double s = dot(p, dir) * 1e-3;
@@ -307,7 +308,7 @@ std::vector<D> cylinder(const Simulation& sim, Vec2 dir, double kappa) {
 }
 
 // Pattern points lifted onto the small quadratic surface z = 0.5 p^T K p (K in 1/m, pattern axes).
-std::vector<D> quadratic(const Simulation& sim, double kxx, double kyy, double kxy) {
+std::vector<D> quadratic(const Built& sim, double kxx, double kyy, double kxy) {
     std::vector<D> x;
     for (const Vec2 p : sim.mesh.pattern_mm) {
         const double u = p.x * 1e-3;
@@ -319,7 +320,7 @@ std::vector<D> quadratic(const Simulation& sim, double kxx, double kyy, double k
 
 // The discrete bending energy over the plate energy 0.5 B kappa² A of a cylindrical bend along
 // `dir`, where `rigidity` is the fabric's stiffness for that direction (N·m).
-double bend_ratio(const Simulation& sim, Vec2 dir, double rigidity) {
+double bend_ratio(const Built& sim, Vec2 dir, double rigidity) {
     const double kappa = 2.0; // 1/m: a 0.5 m radius
     return bending_energy(sim, cylinder(sim, dir, kappa)) /
            (0.5 * rigidity * kappa * kappa * rest_area(sim));
@@ -345,7 +346,7 @@ TEST_CASE("D6: hinge bending converges to the plate energy under refinement, war
         double previous_warp = 1.0;
         double previous_weft = 1.0;
         for (const double h : {20.0, 10.0, 5.0, 3.0}) {
-            const Simulation sim = build_one(piece, fabric, Grainline{{0, 0}, {1, 0}}, h);
+            const Built sim = build_one(piece, fabric, Grainline{{0, 0}, {1, 0}}, h);
             const double rw = bend_ratio(sim, warp, bw * 1e-6);
             const double rf = bend_ratio(sim, weft, bf * 1e-6);
             MESSAGE("Bw " << bw << " Bf " << bf << " h " << h << ": warp " << rw << " weft " << rf);
@@ -377,7 +378,7 @@ TEST_CASE("D6: hinge bending converges on irregular meshes: a disc and a bias-cu
         double rw = 0.0;
         double rf = 0.0;
         for (const double h : {10.0, 5.0, 3.0}) {
-            const Simulation sim = build_one(*piece, fabric, grain, h);
+            const Built sim = build_one(*piece, fabric, grain, h);
             rw = bend_ratio(sim, w, bw);
             rf = bend_ratio(sim, f, bf);
             MESSAGE(piece->name << " h " << h << ": warp " << rw << " weft " << rf);
@@ -393,7 +394,7 @@ TEST_CASE("D6: hinge bending does not couple to twist") {
     UuidSource ids(5);
     const Piece piece = square(ids, 200.0);
     for (const double h : {10.0, 5.0}) {
-        const Simulation sim =
+        const Built sim =
             build_one(piece, fabric_with(15.0, 12.0), Grainline{{0, 0}, {1, 0}}, h);
         const double bend = bending_energy(sim, quadratic(sim, 0.2, 0.0, 0.0));
         const double plus = bending_energy(sim, quadratic(sim, 0.2, 0.0, 0.1));
@@ -434,7 +435,7 @@ TwoPieces two_pieces(UuidSource& ids) {
     return t;
 }
 
-double sim_pair_distance(const Simulation& s, const SewingPair& p) {
+double sim_pair_distance(const Built& s, const SewingPair& p) {
     const Vec3f a = s.mesh.positions[p.a];
     const Vec3f b = s.mesh.positions[p.b];
     return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -444,7 +445,7 @@ double sim_pair_distance(const Simulation& s, const SewingPair& p) {
 BuildInput setups(const Project& project) {
     BuildInput input;
     for (const Piece& p : project.pieces) {
-        Placement at;
+        fuail::sim::Placement at;
         const Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
         at.position_mm = {centre.x, centre.y, 0.0};
         input.pieces.push_back({p.id, fuail::fabric::default_fabric().parameters, {}, at, false});
@@ -608,12 +609,12 @@ TEST_CASE("FR-SEW-05: sewn vertex pairs become springs, and welded seams get hin
 }
 
 TEST_CASE("FR-SIM-08: quality presets, and Fine is the accurate setting of ADR 0004") {
-    const QualityPreset fine = quality_preset(Quality::fine);
+    const QualityPreset fine = quality_preset(fuail::sim::Quality::fine);
     CHECK(fine.step.substeps == 10);
     CHECK(fine.step.iterations == 20);
     CHECK(fine.step.chebyshev_rho == doctest::Approx(0.9F));
-    const QualityPreset normal = quality_preset(Quality::normal);
-    const QualityPreset draft = quality_preset(Quality::draft);
+    const QualityPreset normal = quality_preset(fuail::sim::Quality::normal);
+    const QualityPreset draft = quality_preset(fuail::sim::Quality::draft);
     CHECK(draft.particle_distance_mm > normal.particle_distance_mm);
     CHECK(normal.particle_distance_mm > fine.particle_distance_mm);
     CHECK(draft.step.substeps * draft.step.iterations <
