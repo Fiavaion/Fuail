@@ -1,4 +1,5 @@
 add_subdirectory(unit)
+add_subdirectory(scenes)
 add_subdirectory(app)
 add_subdirectory(tools)
 

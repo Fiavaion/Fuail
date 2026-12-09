@@ -1,0 +1,160 @@
+// Shared set-up for the headless solver scenes (D22): rectangular pieces, the clamp used by the
+// cantilever and hang tests, running to rest, and the analytic cantilever (Peirce 1930; the exact
+// elastica of Spike B, tools/oracle/scenes.py).
+#pragma once
+
+#include <fuail/core/fabric.hpp>
+#include <fuail/core/mesh.hpp>
+#include <fuail/core/pattern.hpp>
+#include <fuail/core/sim.hpp>
+#include <fuail/core/uuid.hpp>
+
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace scene {
+
+inline constexpr double gravity = 9.81;
+
+// An axis-aligned rectangle [x0, x1] x [y0, y1], mm, anticlockwise from (x0, y0). Edges 0 to 3
+// are bottom, right, top, left.
+fuail::pattern::Piece rectangle(fuail::UuidSource& ids, std::string name, double x0, double y0,
+                                double x1, double y1);
+
+// Edge i of `a` sewn to edge k of `b`, `b` sewn backward, so two rectangles that touch along
+// those edges are sewn straight across.
+fuail::pattern::Seam edge_seam(fuail::UuidSource& ids, const fuail::pattern::Piece& a,
+                               std::size_t i, const fuail::pattern::Piece& b, std::size_t k);
+
+// A built simulation with its pattern, mesh and solver.
+struct Scene {
+    fuail::pattern::Project project{};
+    fuail::mesh::ProjectMesh mesh{};
+    fuail::sim::Simulation sim{};
+    std::unique_ptr<fuail::sim::ISolver> solver{};
+
+    [[nodiscard]] std::vector<fuail::sim::Vec3f> positions() const;
+    // The vertices of piece `piece` (index into the project) whose pattern point satisfies pred.
+    template <typename Pred>
+    [[nodiscard]] std::vector<std::uint32_t> vertices(std::size_t piece, Pred pred) const {
+        std::vector<std::uint32_t> out;
+        for (auto v = sim.mesh.piece_vertex_offset[piece];
+             v < sim.mesh.piece_vertex_offset[piece + 1]; ++v) {
+            if (pred(sim.mesh.pattern_mm[v])) {
+                out.push_back(v);
+            }
+        }
+        return out;
+    }
+};
+
+// Meshes the project at h, builds it with `input` and makes a CPU solver with this many threads.
+Scene make_scene(fuail::pattern::Project project, double h_mm, fuail::sim::BuildInput input,
+                 unsigned threads = 1);
+
+// Steps until every vertex is slower than rest_speed for 30 frames running and then, for 5 s
+// more, the watched value changes by less than 1% of itself (Spike A2: a slow creep passes a
+// speed test). Gives up after max_seconds. Returns the simulated seconds, or -1 on giving up.
+template <typename Watch>
+double run_to_rest(Scene& s, const fuail::sim::StepSettings& step, double max_seconds,
+                   double rest_speed, Watch watch) {
+    constexpr float dt = 1.0F / 30.0F;
+    int calm = 0;
+    double t = 0.0;
+    while (t < max_seconds) {
+        s.solver->step(dt, step);
+        t += dt;
+        calm = s.solver->stats().max_speed_m_s < rest_speed ? calm + 1 : 0;
+        if (calm < 30) {
+            continue;
+        }
+        const double before = watch();
+        for (int f = 0; f < 150; ++f) {
+            s.solver->step(dt, step);
+            t += dt;
+        }
+        const double after = watch();
+        if (std::abs(after - before) < 0.01 * std::abs(after)) {
+            return t;
+        }
+        calm = 0;
+    }
+    return -1.0;
+}
+
+// run_to_rest on each item's `scene`, watching watch(item), every item on a thread of its own:
+// the runs are independent, and the scenes are built and checked on the caller's thread, where
+// doctest's assertions work. Returns each run's settling time in item order.
+template <typename Item, typename Watch>
+std::vector<double> run_all_to_rest(std::vector<Item>& items, const fuail::sim::StepSettings& step,
+                                    double max_seconds, double rest_speed, Watch watch) {
+    std::vector<double> settled(items.size(), 0.0);
+    std::vector<std::jthread> threads;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        threads.emplace_back([&, i] {
+            settled[i] = run_to_rest(items[i].scene, step, max_seconds, rest_speed,
+                                     [&] { return watch(items[i]); });
+        });
+    }
+    threads.clear(); // joins
+    return settled;
+}
+
+// Peirce bending length c = (B / (rho g))^(1/3), m, from SI rigidity and areal density.
+double bending_length(double rigidity_n_m, double density_kg_m2);
+
+// The exact inextensible elastica of a clamped horizontal strip under its own weight: the tip
+// drop as a fraction of the overhang, for overhang / bending length `ratio` in (0, 4].
+double elastica_drop(double ratio);
+
+// The bending length whose elastica gives this tip drop for this overhang (same units).
+double elastica_bending_length(double overhang, double drop);
+
+// A horizontal cantilever (NFR-QUAL-01, FR-FAB-05): a strip of `fabric`, the overhang cut along
+// the warp or the weft, clamped by a frozen piece welded to its root (Spike A2: the clamp hinge
+// carries only the free side). The overhang is a whole number of particle distances near twice
+// the bending length, at least 2 and at most 3.9 c. With `split`, the overhang is cut in two at
+// its middle and sewn back, welded or not (FR-SEW-05).
+enum class Split : std::uint8_t { none, welded, unwelded };
+
+struct Cantilever {
+    Scene scene{};
+    double bending_length_m = 0.0; // analytic
+    double overhang_m = 0.0;
+    std::vector<std::uint32_t> tip{}; // the free edge's vertices
+};
+
+Cantilever make_cantilever(const fuail::fabric::Parameters& fabric, bool weft, double h_mm,
+                           Split split = Split::none);
+
+// The tip's mean drop below the clamp, m.
+double tip_drop(const Cantilever& c);
+
+// A hang test (NFR-QUAL-02, FR-FAB-04): a 50 x 100 mm strip of `fabric` hanging from a frozen
+// clamp welded to its top edge, cut along the warp or the weft, with a weight spread along its
+// bottom edge that would stretch it by `strain` if the yarn obeyed its stretch stiffness alone.
+struct Hang {
+    Scene scene{};
+    double length_m = 0.0;
+    double load_n = 0.0;
+    double extension_m =
+        0.0; // analytic, with the strip's own weight: (P L + rho g W L² / 2) / (k W)
+    std::vector<std::uint32_t> bottom{};
+};
+
+Hang make_hang(const fuail::fabric::Parameters& fabric, bool weft, double h_mm, double strain);
+
+// The bottom edge's mean drop below its rest height, m.
+double extension(const Hang& hang);
+
+// The largest principal stretch of any triangle of piece `piece`.
+double max_principal_stretch(const Scene& s, std::size_t piece);
+
+// The widest gap between the two vertices of any sewing pair, m.
+double max_pair_gap(const Scene& s);
+
+} // namespace scene
