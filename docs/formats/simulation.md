@@ -44,7 +44,11 @@ without a grainline the warp is pattern +x):
   gets none and stays flat however compressed, as real cloth, which is never quite flat, does not.
   Scenes that test folding start tilted, so gravity has a component across the cloth.
 - **Strain limit** (FR-SIM-09): area × ½ k_limit (σ - (1 + limit))² while the largest principal
-  stretch σ is past the limit; k_limit is 100 times the stiffer yarn.
+  stretch σ is past the limit; k_limit is 100 times the stiffer yarn. A vertex's Hessian block
+  for it is k_limit A β² (u uᵀ + ((σ - (1 + limit)) / σ)(I − u uᵀ)), u the stretched direction
+  deformed and β that vertex's share of it: the second term, the stiffness across the stretched
+  direction as for a yarn in tension, kept a strip loaded to twice its limit from fluttering once
+  the yarns gave in compression.
 - **Bending** per interior edge: ½ k (d² + ½ s d⁴), d the dihedral angle less its rest angle, s
   the fabric's bend stiffening, k = 3 |e|² / (A₁ + A₂) × β(ψ). β interpolates the warp, weft and
   (optional) bias rigidities by the angle ψ of the edge's normal from the warp, chosen so the

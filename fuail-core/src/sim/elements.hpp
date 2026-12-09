@@ -277,6 +277,12 @@ void strain_limit_block(const TriangleParams& t, const std::array<V3<T>, 3>& x, 
     const T beta = f.bu[local] * p.v[0] + f.bv[local] * p.v[1];
     out.gradient = out.gradient + (k * over * beta) * p.u;
     add_outer(out.hessian, k * beta * beta, p.u);
+    // The tangent stiffness across the stretched direction, as for a yarn in tension (add_yarn):
+    // without it a strip held at its limit by a load fluttered sideways once the yarns gave in
+    // compression (FR-SIM-09 scene).
+    const T geometric = k * over / p.sigma * beta * beta;
+    add_diagonal(out.hessian, geometric);
+    add_outer(out.hessian, -geometric, p.u);
 }
 
 // ---- Bending (per hinge) ----------------------------------------------------------------------
