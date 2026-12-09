@@ -68,6 +68,11 @@ M2 (from the spikes):
       clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
+- [ ] Body contact is checked at cloth vertices only, so at 20 mm the body can cut through a
+      triangle between them (skin shows near the shoulders in the M2 poncho render). Add
+      edge/face–body contact or a finer contact sampling with FR-SIM-04's edge–edge work
+- [ ] Body tacks are pins (1e5 N/m) to a fixed world point, right for the static M2 body. When
+      the body moves (posing, M6 motion) they must follow the body point each step
 - [ ] Measurement-to-parameter solve (the height parameter is not in mm)
 - [ ] Bone frames (head, tail, roll) in the avatar file for retargeting
 - [ ] Twist bones or dual-quaternion skinning for forearm twist
