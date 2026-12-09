@@ -91,3 +91,17 @@ the project's preset with each override it sets in place of the preset's value
 | Normal | 10 mm | 5 × 10 | 0.9 | provisional, tuned in M2 round 4 |
 | Fine | 5 mm | 10 × 20 | 0.9 | the virtual swatch tests' setting |
 
+## `fuail-cli simulate` (FR-APP-09)
+
+```
+fuail-cli simulate <project.fuail> [--frames N] [--quality draft|normal|fine] [--solver cpu]
+          [--export-obj <garment.obj> [--units mm|cm|m] [--weld] [--thick]] [--force]
+```
+
+Opens the project, meshes it at `simulation_settings`' particle distance, builds it and steps N
+frames (default 90) of 1/30 s on the CPU solver with the project's settings; `--quality` replaces
+the project's quality for this run. `solver: auto` also runs on the CPU until the GPU solver
+lands. It prints progress once per simulated second and a summary (frames, simulated seconds,
+wall time, fastest vertex at the end). `--export-obj` writes the draped garment with the OBJ
+exporter (`obj-export.md`) in world axes; it refuses to replace a file without `--force`. Body
+contact is not wired yet: the body is left out, with a one-line notice.
