@@ -8,24 +8,39 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <numbers>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <vector>
 
 TEST_CASE("FR-SEW-05: a welded seam bends like uncut cloth, an unwelded one hinges freely") {
     const fuail::fabric::Parameters& calico = fuail::fabric::default_fabric().parameters;
-    const fuail::sim::StepSettings fine =
-        fuail::sim::quality_preset(fuail::sim::Quality::fine).step;
-    for (const double h : {5.0, 10.0}) {
+    // Not a virtual swatch test: Normal steps, on 5 and 10 mm meshes.
+    const fuail::sim::StepSettings normal =
+        fuail::sim::quality_preset(fuail::sim::Quality::normal).step;
+    constexpr std::array<double, 2> spacing{5.0, 10.0};
+    constexpr std::array<scene::Split, 3> splits{scene::Split::none, scene::Split::welded,
+                                                 scene::Split::unwelded};
+    // The six runs are independent and run side by side.
+    std::vector<scene::Cantilever> runs;
+    for (const double h : spacing) {
+        for (const scene::Split split : splits) {
+            runs.push_back(scene::make_cantilever(calico, false, h, split));
+        }
+    }
+    const std::vector<double> settled = scene::run_all_to_rest(
+        runs, normal, 60.0, 1e-4, [](const scene::Cantilever& c) { return scene::tip_drop(c); });
+    for (std::size_t r = 0; r < spacing.size(); ++r) {
+        const double h = spacing[r];
         double uncut = 0.0;
         double welded = 0.0;
-        for (const scene::Split split :
-             {scene::Split::none, scene::Split::welded, scene::Split::unwelded}) {
-            scene::Cantilever c = scene::make_cantilever(calico, false, h, split);
-            const double settled =
-                scene::run_to_rest(c.scene, fine, 60.0, 1e-4, [&] { return scene::tip_drop(c); });
-            CHECK(settled > 0.0);
+        for (std::size_t k = 0; k < splits.size(); ++k) {
+            const scene::Split split = splits[k];
+            const scene::Cantilever& c = runs[r * splits.size() + k];
+            CHECK(settled[r * splits.size() + k] > 0.0);
             const double gap = scene::max_pair_gap(c.scene);
             CHECK(gap < 1e-3);
             if (split == scene::Split::unwelded) {

@@ -163,6 +163,12 @@ struct Body {
     bool movable = true; // false when it holds a frozen vertex
 };
 
+// A vertex step shorter than this, m, is taken whole without the line search: 0.2% of the finest
+// particle distance (5 mm), where the energy is as near quadratic as the Newton step assumes.
+// Settling cloth takes almost only such steps, and the line search's two energy evaluations were
+// 70% of a cantilever's run time.
+constexpr double whole_step_m = 1e-5;
+
 struct LocalPlane {
     V normal{};
     double offset = 0.0;
@@ -777,11 +783,18 @@ private:
     }
 
     // Moves node_vertices_[first, last) by alpha d, for the largest alpha of 1, 1/2, ..., 1/128
-    // that does not raise their energy plus the quadratic model of the damping. A full Newton step
+    // that does not raise their energy plus the quadratic model of the damping (by d itself when it
+    // is shorter than whole_step_m). A full Newton step
     // on the nonconvex cloth energy (a hinge folded far from rest, a yarn in compression) can
     // overshoot without bound; without this backtracking, drapes and pinned sheets diverged.
     void descend(std::uint32_t first, std::uint32_t last, bool with_sewing, double h, V d,
                  const B& damping) {
+        if (detail::dot(d, d) < whole_step_m * whole_step_m) {
+            for (std::uint32_t k = first; k < last; ++k) {
+                x_[node_vertices_[k]] = x_[node_vertices_[k]] + d;
+            }
+            return;
+        }
         thread_local std::vector<V> start;
         start.clear();
         double before = 0.0;

@@ -10,11 +10,15 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <numbers>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -34,7 +38,7 @@ std::uint64_t hash(const std::vector<fuail::sim::Vec3f>& x) {
     return h;
 }
 
-std::uint64_t drape(unsigned threads) {
+scene::Scene drape(unsigned threads) {
     using namespace fuail;
     UuidSource ids(11);
     pattern::Project project;
@@ -65,22 +69,38 @@ std::uint64_t drape(unsigned threads) {
     plane.offset = 0.3;
     colliders.planes.push_back(plane);
     s.solver->setColliders(colliders);
+    return s;
+}
+
+// 60 frames at the Normal setting.
+void run(scene::Scene& s) {
+    const fuail::sim::StepSettings step =
+        fuail::sim::quality_preset(fuail::sim::Quality::normal).step;
     for (int f = 0; f < 60; ++f) {
-        s.solver->step(1.0F / 30.0F, normal.step);
+        s.solver->step(1.0F / 30.0F, step);
     }
-    const auto x = s.positions();
-    for (const sim::Vec3f& p : x) {
-        REQUIRE(std::isfinite(p.x + p.y + p.z));
-    }
-    return hash(x);
 }
 
 } // namespace
 
 TEST_CASE("NFR-QUAL-03: CPU solver positions hash the same run to run and on any thread count") {
-    const std::uint64_t first = drape(4);
-    const std::uint64_t second = drape(4);
-    const std::uint64_t single = drape(1);
+    // The three runs are independent and run side by side; each solver has its own threads.
+    std::array<scene::Scene, 3> runs{drape(4), drape(4), drape(1)};
+    {
+        std::vector<std::jthread> threads;
+        for (scene::Scene& s : runs) {
+            threads.emplace_back([&s] { run(s); });
+        }
+    }
+    std::array<std::uint64_t, 3> hashes{};
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        const auto x = runs[i].positions();
+        for (const fuail::sim::Vec3f& p : x) {
+            REQUIRE(std::isfinite(p.x + p.y + p.z));
+        }
+        hashes[i] = hash(x);
+    }
+    const auto [first, second, single] = hashes;
     std::printf("determinism: 4 threads %016llx, again %016llx, 1 thread %016llx\n",
                 static_cast<unsigned long long>(first), static_cast<unsigned long long>(second),
                 static_cast<unsigned long long>(single));
