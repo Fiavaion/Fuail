@@ -20,7 +20,7 @@
   "app.drape.keys_list": "Spás: seinn nó stop. R: athshocraigh. G: beir ar an éadach faoin bpointeoir nó sa lár, nó lig dó. P: cuir biorán ann. F: reoigh nó scaoil a phíosa. Saigheada: cas an t-amharc, nó bog an t-éadach faoi ghreim 10 mm. Shift+saigheada: bog an t-amharc. Page Up, Page Down: bog an t-éadach faoi ghreim níos gaire nó níos faide. + agus -: súmáil. Home: an corp ar fad. Luch: súmálann an roth, casann tarraingt dheas, bogann tarraingt láir an t-amharc.",
   "app.drape.let_go": "Lig don éadach",
   "app.drape.no_view": "Níorbh fhéidir an t-amharc 3T a thosú. Nuashonraigh tiománaí na grafaice agus atosaigh.",
-  "app.drape.pause": "Stop",
+  "app.drape.pause": "Cuir ar sos",
   "app.drape.pin_middle": "Cuir biorán san éadach i lár an amhairc",
   "app.drape.play": "Seinn",
   "app.drape.play_tip": "Croch an ball éadaigh ar an gcorp, nó stop é (Spás san amharc 3T, F5 áit ar bith).",
