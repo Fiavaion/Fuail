@@ -73,6 +73,7 @@ void print_help(const Translator& tr, std::string_view program) {
               << "  --open <file>         " << tr.get("app.option.open") << '\n'
               << "  --fabric-library <folder>\n"
               << "                        " << tr.get("app.option.fabric_library") << '\n'
+              << "  --play                " << tr.get("app.option.play") << '\n'
               << "  --smoke-test          " << tr.get("app.option.smoke_test") << '\n'
               << "  --screenshot <file>   " << tr.get("app.option.screenshot") << '\n'
               << "  --frames N            "
@@ -108,6 +109,10 @@ ExitCode run(const std::vector<std::string>& arguments) {
         }
         if (arg == "--smoke-test") {
             options.smoke_test = true;
+            continue;
+        }
+        if (arg == "--play") {
+            options.play = true;
             continue;
         }
         if (arg != "--lang" && arg != "--ui-scale" && arg != "--screenshot" && arg != "--frames" &&
