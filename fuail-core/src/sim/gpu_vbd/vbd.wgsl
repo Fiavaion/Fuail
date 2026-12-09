@@ -2,10 +2,11 @@
 // float32, in the garment-local frame. Every energy, gradient and Hessian block repeats
 // elements.hpp and body.hpp line for line. The host (gpu_solver.cpp) records one compute pass per
 // frame; per substep:
-//   predict, start_energy, start_choose,
-//   per iteration: rigid_gather, rigid_solve, rigid_energy, rigid_apply, one colour_solve per
-//                  colour, chebyshev,
-//   finish, latch.
+//   start_energy, start_choose,
+//   per iteration: rigid_gather, rigid_solve, rigid_energy, rigid_apply, rigid_move, one
+//                  colour_solve per colour, chebyshev (but after the last iteration),
+//   finish (the last Chebyshev step and the next substep's predict), latch;
+// with one predict before the first substep.
 // Line searches compare energy differences summed term by term, not two sums: in float32 the
 // difference of two sums over a body or a vertex's elements is lost in their rounding.
 //
@@ -34,7 +35,7 @@ struct Globals {
     tb0: vec4<u32>,       // Topo bases: triangles, hinges, vertices, sewing pairs
     tb1: vec4<u32>,       // springs, terms, incidence offsets, incidence entries
     tb2: vec4<u32>,       // node offsets, node vertices, colour nodes, bodies
-    tb3: vec4<u32>,       // body vertices, body items, chunks, -
+    tb3: vec4<u32>,       // body vertices, body items, chunks, body vertex count
     grid_o: vec4<f32>,    // grid origin (garment-local, m), spacing (m)
     grid_n: vec4<u32>,    // grid samples along x, y, z
     work: vec4<u32>,      // W: body states; F: changes, closed flags; -
@@ -486,7 +487,7 @@ fn spring_residual_cp(s: u32) -> vec3<f32> {
 }
 
 // An element item's energy at the current configuration. Items: kind << 29 | index, kinds 1
-// triangle, 2 hinge, 3 sewing pair, 4 spring (0, a vertex, is handled by vertex_item_diff).
+// triangle, 2 hinge, 3 sewing pair, 4 spring (0, a vertex, is handled by item_diffs).
 fn element_energy(item: u32) -> f32 {
     let kind = item >> 29u;
     let e = item & 0x1fffffffu;
@@ -508,27 +509,35 @@ fn element_energy(item: u32) -> f32 {
     return 0.5 * tf(spbase(e) + 2u) * dot(r, r);
 }
 
-// Vertex i's inertia, contact and friction energy at configuration a, less at configuration 0,
-// with the inertia difference in the form 0.5 m/h² s.(2 r + s), which keeps its precision.
-fn vertex_item_diff(i: u32, a: f32) -> f32 {
+// red[lid][k] = an item's energy at configuration a = 2^-k, less at configuration 0, for k <
+// count; the energy at configuration 0 is evaluated once. A vertex item is its inertia, contact and
+// friction, with the inertia difference in the form 0.5 m/h² s.(2 r + s), which keeps its precision.
+fn item_diffs(item: u32, count: u32, lid: u32) {
     cfg_a = 0.0;
-    let p0 = cpp(i);
-    cfg_a = a;
-    let p1 = cpp(i);
-    let s = diff(p1, p0);
-    let h = G.g_h.w;
-    let inertia = 0.5 * (mass(i) / (h * h)) * dot(s, 2.0 * (rounded(p0) - yv(i)) + s);
-    return inertia + contact_energy(i, p1) - contact_energy(i, p0);
-}
-
-fn item_diff(item: u32, a: f32) -> f32 {
     if ((item >> 29u) == 0u) {
-        return vertex_item_diff(item & 0x1fffffffu, a);
+        let i = item & 0x1fffffffu;
+        let p0 = cpp(i);
+        let r = rounded(p0) - yv(i);
+        let c0 = contact_energy(i, p0);
+        let h = G.g_h.w;
+        let m = mass(i) / (h * h);
+        var a = 1.0;
+        for (var k = 0u; k < count; k++) {
+            cfg_a = a;
+            let p1 = cpp(i);
+            let s = diff(p1, p0);
+            red[lid][k] = 0.5 * m * dot(s, 2.0 * r + s) + contact_energy(i, p1) - c0;
+            a *= 0.5;
+        }
+        return;
     }
-    cfg_a = 0.0;
     let e0 = element_energy(item);
-    cfg_a = a;
-    return element_energy(item) - e0;
+    var a = 1.0;
+    for (var k = 0u; k < count; k++) {
+        cfg_a = a;
+        red[lid][k] = element_energy(item) - e0;
+        a *= 0.5;
+    }
 }
 
 // ---- Workgroup reductions -------------------------------------------------------------------------
@@ -555,6 +564,7 @@ fn chunk_item(c: u32, lid: u32) -> u32 { return T[G.tb3.y + T[G.tb3.z + 4u * c +
 fn chunk_count(c: u32) -> u32 { return T[G.tb3.z + 4u * c + 2u]; }
 // Body record: first item, last item, first chunk, last chunk, first vertex, last vertex, movable.
 fn bbase(b: u32) -> u32 { return G.tb2.w + 8u * b; }
+// Body state in W: centre of mass, mass, rigid t, ok, rigid w, chosen scale.
 fn body_state(b: u32) -> u32 { return G.work.x + 12u * b; }
 
 // Each thread sums its share of body b's chunk partials (count values each) into red[lid].
@@ -578,17 +588,9 @@ fn write_partials(chunk: u32, lid: u32, count: u32) {
 
 // ---- Substep start (cpu_vbd.cpp, choose_start) -----------------------------------------------------
 
-@compute @workgroup_size(64)
-fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x;
-    if (i == 0u) {
-        for (var k = 0u; k < G.colliders.w; k++) {
-            atomicStore(&F[G.work.y + k], 0u);
-        }
-    }
-    if (i >= nv()) {
-        return;
-    }
+// Vertex i's substep start x_prev and inertial target y. The first substep of a frame runs it as
+// predict; every other substep's runs in the finish of the one before.
+fn predict_vertex(i: u32) {
     let x = xp(i);
     let h = G.g_h.w;
     put(2u, i, x);
@@ -599,19 +601,30 @@ fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
     S[5u * nv() + i] = vec4<f32>(y, 0.0);
 }
 
+@compute @workgroup_size(64)
+fn predict(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < nv()) {
+        predict_vertex(id.x);
+    }
+}
+
 // Per chunk: the change of each item's energy from x_prev to x_prev + a h v, a = 1, 1/2, 1/4.
 @compute @workgroup_size(64)
 fn start_energy(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let chunk = wid.x;
+    // Clears the substep's largest move per iteration (the Chebyshev guard).
+    if (chunk == 0u && lid == 0u) {
+        for (var k = 0u; k < G.colliders.w; k++) {
+            atomicStore(&F[G.work.y + k], 0u);
+        }
+    }
     cfg_mode = 0u;
     cfg_body = chunk_body(chunk);
-    var a = 1.0;
     for (var k = 0u; k < 3u; k++) {
         red[lid][k] = 0.0;
-        if (lid < chunk_count(chunk)) {
-            red[lid][k] = item_diff(chunk_item(chunk, lid), a);
-        }
-        a *= 0.5;
+    }
+    if (lid < chunk_count(chunk)) {
+        item_diffs(chunk_item(chunk, lid), 3u, lid);
     }
     reduce(lid, 3u);
     write_partials(chunk, lid, 3u);
@@ -876,48 +889,54 @@ fn rigid_energy(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation
     let ok = load_rigid(b);
     cfg_mode = 1u;
     cfg_body = b;
-    var a = 1.0;
     for (var k = 0u; k < LINE_SEARCH; k++) {
         red[lid][k] = 0.0;
-        if (ok && lid < chunk_count(chunk)) {
-            red[lid][k] = item_diff(chunk_item(chunk, lid), a);
-        }
-        a *= 0.5;
+    }
+    if (ok && lid < chunk_count(chunk)) {
+        item_diffs(chunk_item(chunk, lid), LINE_SEARCH, lid);
     }
     reduce(lid, LINE_SEARCH);
     write_partials(chunk, lid, LINE_SEARCH);
 }
 
-// Per body: moves it by the largest scale of the rigid motion that does not raise its energy.
+// Per body: records the largest scale of the rigid motion that does not raise its energy (0 for
+// none) in W.
 @compute @workgroup_size(64)
 fn rigid_apply(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let b = wid.x;
     gather_partials(b, lid, LINE_SEARCH);
     reduce(lid, LINE_SEARCH);
-    let ok = load_rigid(b);
-    if (lid == 0u) {
-        var chosen = 0.0;
-        var a = 1.0;
-        for (var k = 0u; k < LINE_SEARCH; k++) {
-            if (red[0][k] <= 0.0) {
-                chosen = a;
-                break;
-            }
-            a *= 0.5;
-        }
-        shared_choice = vec4<f32>(select(0.0, chosen, ok), 0.0, 0.0, 0.0);
+    if (lid != 0u) {
+        return;
     }
-    workgroupBarrier();
-    let a = shared_choice.x;
+    let ok = load_rigid(b);
+    var chosen = 0.0;
+    var a = 1.0;
+    for (var k = 0u; k < LINE_SEARCH; k++) {
+        if (red[0][k] <= 0.0) {
+            chosen = a;
+            break;
+        }
+        a *= 0.5;
+    }
+    W[body_state(b) + 11u] = select(0.0, chosen, ok);
+}
+
+// Per body vertex: moves it by its body's chosen scale of the rigid motion.
+@compute @workgroup_size(64)
+fn rigid_move(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= G.tb3.w) {
+        return;
+    }
+    let i = T[G.tb3.x + id.x];
+    let b = body_of(i);
+    let a = W[body_state(b) + 11u];
     if (!(a > 0.0)) {
         return;
     }
-    let bb = bbase(b);
-    for (var k = T[bb + 4u] + lid; k < T[bb + 5u]; k += WG) {
-        let i = T[G.tb3.x + k];
-        let x = xp(i);
-        set_x(i, moved(x, a * (rig_t + cross(rig_w, rounded(x) - rig_c))));
-    }
+    load_rigid(b);
+    let x = xp(i);
+    set_x(i, moved(x, a * (rig_t + cross(rig_w, rounded(x) - rig_c))));
 }
 
 // ---- Vertex Block Descent per node (cpu_vbd.cpp, solve_node) ----------------------------------------
@@ -1301,14 +1320,10 @@ fn colour_solve(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // ---- Chebyshev acceleration with its guard, end of substep -----------------------------------------
 
-// Accelerates while no iteration's largest move has grown since the one before (cpu_vbd.cpp): the
-// moves are non-negative floats, whose bits order as the floats do.
-@compute @workgroup_size(64)
-fn chebyshev(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x;
-    if (i >= nv() || Iter.z == 0u || frozen(i)) {
-        return;
-    }
+// Accelerates vertex i after iteration Iter.x while no iteration's largest move has grown since
+// the one before (cpu_vbd.cpp): the moves are non-negative floats, whose bits order as the floats
+// do. The last iteration's runs in finish.
+fn accelerate(i: u32) {
     let it = Iter.x;
     for (var k = 1u; k <= it; k++) {
         if (atomicLoad(&F[G.work.y + k]) > atomicLoad(&F[G.work.y + k - 1u])) {
@@ -1327,10 +1342,23 @@ fn chebyshev(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 @compute @workgroup_size(64)
+fn chebyshev(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i < nv() && Iter.z != 0u && !frozen(i)) {
+        accelerate(i);
+    }
+}
+
+// The end of a substep: the last iteration's Chebyshev step, the velocity, and, but in the frame's
+// last substep (Iter.w, which also records the fastest speed), the next substep's predict.
+@compute @workgroup_size(64)
 fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
     if (i >= nv()) {
         return;
+    }
+    if (Iter.z != 0u && !frozen(i)) {
+        accelerate(i);
     }
     var v = vec3<f32>(0.0);
     if (!frozen(i)) {
@@ -1339,6 +1367,8 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
     S[4u * nv() + i] = vec4<f32>(v, 0.0);
     if (Iter.w != 0u) {
         atomicMax(&F[0], bitcast<u32>(length(v)));
+    } else {
+        predict_vertex(i);
     }
 }
 

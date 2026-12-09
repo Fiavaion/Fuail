@@ -1,7 +1,7 @@
 // NFR-PERF-01, indicative: wall time per 1/30 s frame of the GPU and CPU solvers at the Normal
-// preset, on a poncho of about 10,000 and 30,000 vertices dropped round the built-in body's neck,
-// with and without the body. Not in CTest: run fuail-gpu-bench by hand; the results are recorded in
-// docs/formats/simulation.md.
+// preset, on a poncho of about 1,000, 10,000 and 30,000 vertices dropped round the built-in body's
+// neck, with and without the body. Not in CTest: run fuail-gpu-bench by hand; the results are
+// recorded in docs/formats/simulation.md.
 #include "scene_support.hpp"
 
 #include <fuail/core/pattern.hpp>
@@ -77,7 +77,7 @@ TEST_CASE("NFR-PERF-01: GPU and CPU frame times at the Normal preset") {
         double width_mm;
         double height_mm;
     };
-    for (const Size size : {Size{1000.0, 900.0}, Size{1750.0, 1550.0}}) {
+    for (const Size size : {Size{400.0, 400.0}, Size{1000.0, 900.0}, Size{1750.0, 1550.0}}) {
         for (const bool body : {false, true}) {
             scene::Scene s =
                 poncho(size.width_mm, size.height_mm, normal.particle_distance_mm, threads);

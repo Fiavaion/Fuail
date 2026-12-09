@@ -265,6 +265,7 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
         w.insert(w.end(), r.begin(), r.end());
     }
     p.tb3[0] = at();
+    p.tb3[3] = u32(topo.body_vertices.size());
     w.insert(w.end(), topo.body_vertices.begin(), topo.body_vertices.end());
     p.tb3[1] = at();
     w.insert(w.end(), items.begin(), items.end());
@@ -449,8 +450,9 @@ public:
         const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
         const wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
         const auto bodies = u32(topo_cpu_.bodies.size());
+        // Every later substep's predict runs in the finish of the one before.
+        dispatch(pass, predict_, vgroups, 0, plain_slot());
         for (int sub = 0; sub < substeps; ++sub) {
-            dispatch(pass, predict_, vgroups, 0, plain_slot());
             dispatch(pass, start_energy_, packed_.chunks, 0, plain_slot());
             dispatch(pass, start_choose_, bodies, 0, plain_slot());
             for (int it = 0; it < iterations; ++it) {
@@ -461,13 +463,15 @@ public:
                     dispatch(pass, rigid_solve_, bodies, 0, slot);
                     dispatch(pass, rigid_energy_, packed_.chunks, 0, slot);
                     dispatch(pass, rigid_apply_, bodies, 0, slot);
+                    dispatch(pass, rigid_move_, groups(packed_.tb3[3]), 0, slot);
                 }
                 for (std::uint32_t c = 0; c < colours_; ++c) {
                     dispatch(pass, colour_,
                              groups(topo_cpu_.colour_offset[c + 1] - topo_cpu_.colour_offset[c]), c,
                              slot);
                 }
-                if (settings.chebyshev_rho > 0.0F) {
+                // The last iteration's Chebyshev step runs in finish.
+                if (settings.chebyshev_rho > 0.0F && it + 1 < iterations) {
                     dispatch(pass, chebyshev_, vgroups, 0, slot);
                 }
             }
@@ -625,6 +629,7 @@ private:
         rigid_solve_ = pipeline("rigid_solve");
         rigid_energy_ = pipeline("rigid_energy");
         rigid_apply_ = pipeline("rigid_apply");
+        rigid_move_ = pipeline("rigid_move");
         colour_ = pipeline("colour_solve");
         chebyshev_ = pipeline("chebyshev");
         finish_ = pipeline("finish");
@@ -698,7 +703,19 @@ private:
                 {static_cast<std::uint32_t>(it), bits(static_cast<float>(omega)),
                  rho > 0.0F ? 1U : 0U, 0});
         }
-        put(colours_ + static_cast<std::size_t>(iterations), {0, 0, 0, 1});
+        // finish's two slots: the last iteration's Chebyshev step, and whether this is the frame's
+        // last substep (record the fastest speed) or not (predict the next substep).
+        std::array<std::uint32_t, 4> last{0, 0, 0, 0};
+        if (iterations > 0) {
+            std::memcpy(last.data(),
+                        bytes.data() +
+                            (colours_ + static_cast<std::size_t>(iterations) - 1) * slot_bytes,
+                        sizeof last);
+        }
+        last[3] = 1;
+        put(colours_ + static_cast<std::size_t>(iterations), last);
+        last[3] = 0;
+        put(colours_ + static_cast<std::size_t>(iterations) + 1, last);
         const std::uint64_t size = bytes.size();
         if (!loop_ || loop_.GetSize() < size) {
             loop_ = make_buffer(bytes.size(), wgpu::BufferUsage::Uniform, "fuail loop");
@@ -757,7 +774,7 @@ private:
     wgpu::Limits limits_{};
     wgpu::BindGroupLayout layout_;
     wgpu::ComputePipeline predict_, start_energy_, start_choose_, rigid_gather_, rigid_solve_,
-        rigid_energy_, rigid_apply_, colour_, chebyshev_, finish_, latch_;
+        rigid_energy_, rigid_apply_, rigid_move_, colour_, chebyshev_, finish_, latch_;
     wgpu::Buffer globals_buffer_, loop_, state_, topo_, colliders_buffer_, grid_, work_, flags_;
     wgpu::Buffer positions_readback_, speed_readback_;
     wgpu::BindGroup bind_group_;

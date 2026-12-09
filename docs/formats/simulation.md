@@ -148,9 +148,11 @@ than 8. The `FR-SIM-11` benchmarks in `tests/scenes/bench_test.cpp` measure it.
 `make_gpu_solver(wgpu::Device)` (library `fuail-sim-gpu`, `fuail-core/src/sim/gpu_vbd/`) runs the
 same algorithm in WGSL compute, in float32 and in the same garment-local frame; it shares the CPU
 solver's colouring, nodes and pieces (`topology.hpp`). Each frame is one compute pass: per
-substep a predict, a start-energy and a start-choice dispatch, then per iteration the rigid step
-(gather, which also lags friction; solve; energy; apply), one dispatch per colour and the
-Chebyshev update, then finish and the sewing latch. Sums over a piece are fixed tree reductions,
+substep a start-energy and a start-choice dispatch, then per iteration the rigid step (gather,
+which also lags friction; solve; energy; the choice of scale per piece; the move, one thread per
+vertex), one dispatch per colour and the Chebyshev update, then finish and the sewing latch.
+Finish also takes the last iteration's Chebyshev update and the next substep's predict, so one
+predict runs before the first substep. Sums over a piece are fixed tree reductions,
 so results are the same run to run on one device. Line searches compare energy differences summed
 term by term: in float32 the difference of two large sums is lost in their rounding.
 
@@ -205,21 +207,21 @@ software adapter (WARP on Windows), so a runner without a GPU still runs them.
 
 **Performance (NFR-PERF-01), indicative.** `fuail-gpu-bench` (not in CTest) times 30 frames of
 1/30 s, Normal preset, on a poncho dropped round the built-in body's neck, after 5 frames; RTX 3080
-Laptop GPU (D3D12) against the CPU solver on 16 threads of the same laptop. The CPU was shared
-with other work while measured, so its times are noisy.
+Laptop GPU (D3D12) against the CPU solver on 16 threads of the same laptop.
 
 | Vertices | Body | GPU ms/frame | CPU ms/frame |
 |---|---|---|---|
-| 9 962 | no | 47 | 640 |
-| 9 962 | yes | 69 | 1 024 |
-| 31 052 | no | 115 | 2 252 |
-| 31 052 | yes | 145 | 2 979 |
+| 1 268 | no | 25 | 99 |
+| 1 268 | yes | 47 | 84 |
+| 9 962 | no | 40 | 363 |
+| 9 962 | yes | 67 | 463 |
+| 31 052 | no | 86 | 1 053 |
+| 31 052 | yes | 116 | 1 490 |
 
 NFR-PERF-01 asks for 30 frames per second (33 ms) at 30 000 vertices; the GPU solver gives about
-7. A 1 268-vertex poncho still takes 24 ms a frame: the Normal preset records 675 dispatches a
-frame (5 substeps × (3 + 10 × (4 rigid + 8 colours + 1) + 2)), about 30 µs each on the GPU, as
-each colour dispatch waits for its slowest vertex's line search. Encoding and submitting take
-about 3 ms a frame.
+9. The Normal preset records 716 dispatches a frame (1 + 5 substeps × (2 + 10 × (5 rigid +
+8 colours + 1) − 1 + 2)). Per iteration the rigid step costs most: without it the 31 052-vertex
+poncho on the body takes about 64 ms a frame. Encoding and submitting take about 3 ms a frame.
 
 ## Quality presets (FR-SIM-08) and overrides (FR-SIM-02)
 
