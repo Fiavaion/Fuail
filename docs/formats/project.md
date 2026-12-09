@@ -193,8 +193,8 @@ is the one implementation:
 
 A piece with no placement is placed as if by the identity: no wrap, no rotation, no translation.
 The simulation build (`sim::build_simulation`, `simulation.md`) places pieces this way. A tack
-to a body point is stored and kept, but the build refuses it (`sim.error.body_tack`) until body
-contact is wired in.
+to a body point holds its cloth point to that point of the body in its rest pose, whose frame is
+the world frame.
 
 | Key | Type | Notes |
 |---|---|---|
@@ -207,9 +207,12 @@ The **body** the garment drapes on (FR-SIM-03):
 
 | Key | Type | Notes |
 |---|---|---|
-| `source` | `"default"` or `"mesh"` | `default` is the built-in body in its rest pose, and has no other keys |
+| `source` | `"default"` or `"mesh"` | `default` is the built-in body in its rest pose (compiled into the app), and has no other keys |
 | `file` | string | `mesh` only: an OBJ entry of the `.fuail` container, named by the container's entry-name rules (and not `project.json`); the entry must be present |
 | `scale` | number | `mesh` only: multiplies the file's coordinates into metres, above 0 and at most 1000; 0.001 for a file in millimetres |
+
+Either body's own frame is the world frame. `sim::scene_colliders` turns the body into the
+solver's colliders (`simulation.md`, "Body contact").
 
 The **simulation** settings (FR-SIM-02, 08, 11):
 

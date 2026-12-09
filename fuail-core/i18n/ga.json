@@ -457,7 +457,6 @@
   "sim.error.body_empty": "Níl aon aghaidh ar an gcorp le héadach a leagan air.",
   "sim.error.body_invalid": "Tá mogalra an choirp damáistithe: ainmníonn aghaidh pointe atá ar iarraidh, nó níl pointe ina uimhir.",
   "sim.error.body_too_large": "Tá an corp rómhór le héadach a leagan air. Seiceáil go bhfuil scála aonaid chomhad an choirp ceart.",
-  "sim.error.body_tack": "Coinníonn an greim {tack} an t-éadach leis an gcorp, agus ní féidir greamanna leis an gcorp a ionsamhlú fós. Greamaigh le píosa eile é, nó scrios é.",
   "sim.error.point_outside_piece": "Tá biorán nó greim ar an bpíosa {piece} lasmuigh den phíosa. Bog ar an éadach é.",
   "sim.error.unknown_fabric": "Tá an píosa {piece} gearrtha as fabraic nach bhfuil sa tionscadal. Sann ceann d'fhabraicí an tionscadail dó.",
   "sim.error.unknown_piece": "Níl an píosa {piece} mar chuid den bhall éadaigh atá á ionsamhlú.",

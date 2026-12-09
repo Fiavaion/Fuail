@@ -154,7 +154,7 @@ struct BaryPoint {
     friend bool operator==(const BaryPoint&, const BaryPoint&) = default;
 };
 
-// Holds a cloth point to a world point (FR-SEW-09).
+// Holds a cloth point to a world point: a pin, or a tack to the body (FR-SEW-09).
 struct Pin {
     BaryPoint at{};
     Vec3d target{}; // world, m
@@ -354,8 +354,9 @@ struct Model {
 // from its placement (flat at the origin without one; pattern::place_point), and the frozen
 // pieces, welded seams, pins and tacks. It places every piece, converts to SI, samples each
 // fabric onto the triangles and hinges (the property sampler), sews every seam and dart vertex
-// pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles.
-// Tacks to the body are refused with "sim.error.body_tack" until body contact is wired.
+// pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles. A tack
+// to a body point holds its cloth point to that point like a pin (FR-SEW-09): the body's own
+// frame is the world frame and the body is static in its rest pose.
 //
 // Bending: each hinge of edge e between triangles of rest areas A1 and A2 gets
 // k = 3 |e|² / (A1 + A2) * beta(psi), where psi is the angle from the warp of the edge's in-plane

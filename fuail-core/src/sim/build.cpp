@@ -443,16 +443,17 @@ std::optional<Model> build_simulation(const pattern::Project& project,
         constraints.pins.push_back({*at, target});
     }
     for (const pattern::Tack& tack : project.tacks) {
-        const auto* other = std::get_if<pattern::ClothPoint>(&tack.b);
-        if (other == nullptr) { // a body point: body contact is not wired to the build yet
-            error = Message{"sim.error.body_tack", {{"tack", tack.id.to_string()}}};
-            return std::nullopt;
-        }
         const auto a = bind_point(tack.a);
         if (!a) {
             return std::nullopt;
         }
-        const auto b = bind_point(*other);
+        // A body point is in the body's own frame, the world frame of the static rest-pose body.
+        if (const auto* body = std::get_if<pattern::BodyPoint>(&tack.b)) {
+            const pattern::Point3& p = body->body_mm;
+            constraints.pins.push_back({*a, {p.x * mm, p.y * mm, p.z * mm}});
+            continue;
+        }
+        const auto b = bind_point(std::get<pattern::ClothPoint>(tack.b));
         if (!b) {
             return std::nullopt;
         }

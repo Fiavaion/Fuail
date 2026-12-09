@@ -121,7 +121,7 @@ cli(2 simulate "${WORK}/garment.fuail" --out "${WORK}/x.obj")
 cli(2 info "${WORK}/garment.fuail" --frames 3)
 cli(2 export-obj "${WORK}/garment.fuail" --out "${WORK}/flat.obj" --quality fine)
 
-# A tack to the body is refused until body contact reaches the build, with the reason.
+# A tack to the body (FR-SEW-09) simulates: a spring from the cloth point to the body point.
 file(WRITE "${WORK}/tack.json" [=[
 [{"command": "tack.add",
   "args": {"id": "d0000000-0000-4000-8000-000000000002",
@@ -129,7 +129,4 @@ file(WRITE "${WORK}/tack.json" [=[
            "b": {"body_mm": [0, 1050, 110]}}}]
 ]=])
 cli(0 run "${WORK}/tack.json" --in "${WORK}/garment.fuail" --out "${WORK}/tacked.fuail")
-cli(1 simulate "${WORK}/tacked.fuail" --frames 1)
-if(NOT out MATCHES "Tack d0000000-0000-4000-8000-000000000002 holds the cloth to the body")
-    message(FATAL_ERROR "a body tack must be refused with its reason:\n${out}")
-endif()
+cli(0 simulate "${WORK}/tacked.fuail" --frames 1 --quality draft)
