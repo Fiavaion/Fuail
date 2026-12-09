@@ -34,7 +34,7 @@ fuail::pattern::Seam edge_seam(fuail::UuidSource& ids, const fuail::pattern::Pie
 struct Scene {
     fuail::pattern::Project project{};
     fuail::mesh::ProjectMesh mesh{};
-    fuail::sim::Simulation sim{};
+    fuail::sim::Model sim{};
     std::unique_ptr<fuail::sim::ISolver> solver{};
 
     [[nodiscard]] std::vector<fuail::sim::Vec3f> positions() const;
@@ -52,9 +52,16 @@ struct Scene {
     }
 };
 
-// Meshes the project at h, builds it with `input` and makes a CPU solver with this many threads.
-Scene make_scene(fuail::pattern::Project project, double h_mm, fuail::sim::BuildInput input,
-                 unsigned threads = 1);
+// Meshes the project at h, builds it and makes a CPU solver with this many threads.
+Scene make_scene(fuail::pattern::Project project, double h_mm, unsigned threads = 1);
+
+// Adds `fabric` to the project and assigns it to every piece (FR-FAB-02).
+void cut_all_from(fuail::UuidSource& ids, fuail::pattern::Project& project,
+                  const fuail::fabric::Parameters& fabric);
+
+// Places piece `piece` (ADR 0005) at position_mm, rotated by rotation_deg.
+void place(fuail::pattern::Project& project, const fuail::Uuid& piece,
+           fuail::pattern::Point3 position_mm, fuail::pattern::Point3 rotation_deg = {});
 
 // Steps until every vertex is slower than rest_speed for 30 frames running and then, for 5 s
 // more, the watched value changes by less than 1% of itself (Spike A2: a slow creep passes a

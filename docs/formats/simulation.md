@@ -1,14 +1,21 @@
 # Simulation set-up and solver conventions
 
-How `fuail::sim` (`fuail-core/include/fuail/core/sim.hpp`) turns a meshed pattern into solver
-input, and the conventions the CPU solver follows (D5, D6, D10; ADR 0004, ADR 0005). This is an
+How `fuail::sim` (`fuail-core/include/fuail/core/sim.hpp`) turns a project and its mesh into
+solver input, and the conventions the CPU solver follows (D5, D6, D10; ADR 0004, ADR 0005). This is an
 in-memory interface, not a file format; it is written down here because the simulation cache, the
 GPU solver and the virtual swatch tests all depend on the same conventions.
 
 ## Units and frames
 
-- `BuildInput` is in pattern units: millimetres, degrees, and the fabric's own units (g/m², N/m,
-  µN·m, mm). `build_simulation` is the only place they are converted to SI (D10).
+- `build_simulation(project, mesh, error)` reads everything from the project (ADR 0005): each
+  piece's fabric through `assignments` (the default fabric, calico, when it has none), its warp
+  from its grainline, its placement, the frozen pieces, which seams are welded, the pins and the
+  tacks. The project is in pattern units: millimetres, degrees, and the fabric's own units (g/m²,
+  N/m, µN·m, mm). `build_simulation` is the only place they are converted to SI (D10). The result
+  is a `sim::Model`: the mesh, element parameters and constraints that `ISolver::build` takes.
+- The mesh must be `mesh_project`'s for the same project, one piece mesh per piece in project
+  order; otherwise the build fails with `sim.error.unknown_piece`. A piece assigned a fabric the
+  project does not hold fails with `sim.error.unknown_fabric`.
 - World frame: metres, +Y up, +Z the body's front.
 - The solver works in a **garment-local frame**: `SimMesh::origin` (double, world) is the centre
   of the garment's starting bounding box, and every position is relative to it, so precision does
@@ -18,14 +25,11 @@ GPU solver and the virtual swatch tests all depend on the same conventions.
 
 ## Placement (ADR 0005)
 
-Each piece is placed about its own centre, the centre of the bounding box of its meshed outline.
-A pattern point (u, v) relative to that centre becomes (u, v, 0), right side facing +Z. With a wrap
-radius R it is first rolled round a vertical cylinder: x = R sin(u / R), z = R cos(u / R) - R.
-Then the rotation is applied, about the fixed X, then Y, then Z axes (degrees), then the
-translation (mm).
-
-The meshed outline's bounding box approximates the curved outline's. When the pattern module
-gains its own placement function, `build_simulation` will use it.
+Every mesh vertex starts where `pattern::place_point` puts its pattern point, about the piece's
+`outline_centre` (the bounding box of the curved outline): (u, v) relative to the centre becomes
+(u, v, 0), right side facing +Z; with a wrap radius R it is first rolled round a vertical
+cylinder, x = R sin(u / R), z = R cos(u / R) - R; then it is rotated about the fixed X, then Y,
+then Z axes (degrees) and translated (mm). A piece with no placement starts flat at the origin.
 
 ## Material model (D6)
 
@@ -55,7 +59,8 @@ without a grainline the warp is pattern +x):
   100 000 N/m; the bending hinges across a welded seam act only once their pairs have closed.
 - **Pins** (100 000 N/m) hold a pattern point to a world point, by default where it starts.
   **Tacks** (10 000 N/m) join two pattern points. Both are bound to a triangle by barycentric
-  weights, never by vertex index (D8).
+  weights, never by vertex index (D8). A tack to a body point is refused with
+  `sim.error.body_tack` until body contact is wired into the build.
 - **Frozen** pieces do not move at all.
 - **Planes**: penalty contact, 1000 N/m, at each vertex's thickness from the plane. No friction yet.
 
@@ -73,10 +78,30 @@ acceleration stops for the rest of a substep once an iteration's largest move gr
 split over the worker threads in fixed ranges, so results are bit-identical run to run and for any
 thread count.
 
-## Quality presets (FR-SIM-08)
+## Quality presets (FR-SIM-08) and overrides (FR-SIM-02)
+
+`quality_preset(pattern::Quality)` gives a preset; `simulation_settings(pattern::Simulation)` gives
+the project's preset with each override it sets in place of the preset's value
+(`particle_distance_mm`, `substeps`, `iterations`, `gravity_m_s2` as gravity down -Y,
+`air_damping`, `global_damping`).
 
 | Preset | Particle distance | Substeps × iterations | Chebyshev ρ | Status |
 |---|---|---|---|---|
 | Draft | 20 mm | 3 × 8 | 0.9 | provisional, tuned in M2 round 4 |
 | Normal | 10 mm | 5 × 10 | 0.9 | provisional, tuned in M2 round 4 |
 | Fine | 5 mm | 10 × 20 | 0.9 | the virtual swatch tests' setting |
+
+## `fuail-cli simulate` (FR-APP-09)
+
+```
+fuail-cli simulate <project.fuail> [--frames N] [--quality draft|normal|fine] [--solver cpu]
+          [--export-obj <garment.obj> [--units mm|cm|m] [--weld] [--thick]] [--force]
+```
+
+Opens the project, meshes it at `simulation_settings`' particle distance, builds it and steps N
+frames (default 90) of 1/30 s on the CPU solver with the project's settings; `--quality` replaces
+the project's quality for this run. `solver: auto` also runs on the CPU until the GPU solver
+lands. It prints progress once per simulated second and a summary (frames, simulated seconds,
+wall time, fastest vertex at the end). `--export-obj` writes the draped garment with the OBJ
+exporter (`obj-export.md`) in world axes; it refuses to replace a file without `--force`. Body
+contact is not wired yet: the body is left out, with a one-line notice.

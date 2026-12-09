@@ -6,11 +6,15 @@ lines, with no normals and no material library. The same input always gives the 
 
 ## What is written
 
-- **Positions** come from the caller, one 3D point in millimetres per mesh vertex. Until the
-  solver exists, the CLI passes the flat pattern layout: pattern x and y, z = 0.
+- **Positions** come from the caller, one 3D point in millimetres per mesh vertex.
+  `fuail-cli export-obj` passes the flat pattern layout (pattern x and y, z = 0);
+  `fuail-cli simulate --export-obj` passes the draped garment in world space (`simulation.md`).
 - **Units**: millimetres, centimetres or metres. Positions are divided by 1, 10 or 1000.
-- **Axes**: x and y are the pattern's x and y (y up in the pattern); z is along the pattern's
-  normal, towards the viewer of the 2D window. Axis and scale presets for Blender, Maya, Unreal
+- **Axes**: for the flat layout (`ObjAxes::pattern`, the default), x and y are the pattern's x and
+  y (y up in the pattern); z is along the pattern's normal, towards the viewer of the 2D window.
+  For a draped garment (`ObjAxes::world`) they are the world axes of ADR 0005: +y up, +z the
+  body's front, +x the body's left, which is the OBJ convention Blender's importer expects. The
+  option changes only the header line; the positions are written as given. Axis and scale presets for Blender, Maya, Unreal
   and Unity are FR-EXP-07 and come later.
 - **Faces** are the mesh triangles, anticlockwise seen from +z in the flat layout.
 - **Unwelded** (the default): one `o` per piece, holding the piece's own vertices, UVs and faces.
@@ -49,6 +53,9 @@ spans less. Thick output uses the same UVs on the back faces and walls.
 # uv_scale_mm: 550 (1 UV unit = this many mm of pattern)
 # uv_origin_mm: 0 0 (the pattern point at UV 0 0)
 ```
+
+With `ObjAxes::world` the axes line reads
+`# axes: world; y up, z the body's front, x the body's left`.
 
 `uv_scale_mm` and `uv_origin_mm` give the real scale: the pattern point at UV (u, v) is
 (origin x + u × scale, origin y + v × scale) mm. A fabric texture that covers S mm of cloth

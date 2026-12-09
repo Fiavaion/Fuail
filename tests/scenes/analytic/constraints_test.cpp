@@ -6,7 +6,6 @@
 // its length, against its strain limit; the cloth must still come to rest.
 #include "../scene_support.hpp"
 
-#include <fuail/core/fabric.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 #include <fuail/core/uuid.hpp>
@@ -14,7 +13,6 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -43,51 +41,37 @@ double distance(const Vec3d& a, const Vec3d& b) {
 }
 
 // The hanging piece pinned by its top left corner to world (pin_x_mm, 650, 0) mm and tacked by its
-// top right corner to the frozen piece's top left one, at world (200, 650, 0) mm.
-struct PinnedScene {
-    fuail::pattern::Project project;
-    fuail::sim::BuildInput input;
-};
-
-PinnedScene pinned(double pin_x_mm) {
+// top right corner to the frozen piece's top left one, at world (200, 650, 0) mm. Both are cut
+// from the default fabric.
+fuail::pattern::Project pinned(double pin_x_mm) {
     using namespace fuail;
     UuidSource ids(13);
-    PinnedScene out;
-    pattern::Project& project = out.project;
+    pattern::Project project;
     project.pieces.push_back(scene::rectangle(ids, "Hanging", 0.0, 0.0, 200.0, 100.0));
     project.pieces.push_back(scene::rectangle(ids, "Frozen", 300.0, 0.0, 400.0, 100.0));
-    sim::BuildInput& input = out.input;
     for (std::size_t i = 0; i < project.pieces.size(); ++i) {
         const pattern::Piece& p = project.pieces[i];
-        sim::PieceSetup setup;
-        setup.piece = p.id;
-        setup.fabric = fabric::default_fabric().parameters;
         const pattern::Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
         // Upright: the hanging piece's pattern point (u, v) at world (u, 550 + v, 0) mm, the frozen
         // piece's at (u - 100, 550 + v, 0), so its top left corner meets the hanging piece's top
         // right one.
-        setup.placement.position_mm = {centre.x - (i == 1 ? 100.0 : 0.0), 550.0 + centre.y, 0.0};
-        setup.frozen = i == 1;
-        input.pieces.push_back(setup);
+        scene::place(project, p.id, {centre.x - (i == 1 ? 100.0 : 0.0), 550.0 + centre.y, 0.0});
     }
-    sim::PinSetup pin;
-    pin.at = {project.pieces[0].id, {0.0, 100.0}};
-    pin.world_mm = std::array<double, 3>{pin_x_mm, 650.0, 0.0};
-    input.pins.push_back(pin);
-    sim::TackSetup tack;
-    tack.a = {project.pieces[0].id, {200.0, 100.0}};
-    tack.b = {project.pieces[1].id, {300.0, 100.0}};
-    input.tacks.push_back(tack);
-    return out;
+    project.scene.frozen.push_back(project.pieces[1].id);
+    project.pins.push_back(
+        {ids.next(), {project.pieces[0].id, {0.0, 100.0}}, pattern::Point3{pin_x_mm, 650.0, 0.0}});
+    project.tacks.push_back({ids.next(),
+                             {project.pieces[0].id, {200.0, 100.0}},
+                             pattern::ClothPoint{project.pieces[1].id, {300.0, 100.0}}});
+    return project;
 }
 
 } // namespace
 
 TEST_CASE("FR-SEW-09, FR-SIM-06: pins and tacks hold, and a frozen piece stays put") {
     using namespace fuail;
-    PinnedScene setup = pinned(4.0);
-    const sim::QualityPreset normal = sim::quality_preset(sim::Quality::normal);
-    scene::Scene s = scene::make_scene(setup.project, normal.particle_distance_mm, setup.input);
+    const sim::QualityPreset normal = sim::quality_preset(pattern::Quality::normal);
+    scene::Scene s = scene::make_scene(pinned(4.0), normal.particle_distance_mm);
     const auto frozen = s.vertices(1, [](pattern::Vec2) { return true; });
     REQUIRE(!frozen.empty());
     const auto start = s.positions();
@@ -116,9 +100,8 @@ TEST_CASE("FR-SEW-09, FR-SIM-06: pins and tacks hold, and a frozen piece stays p
 
 TEST_CASE("FR-SEW-09: cloth pinned wider than itself comes to rest") {
     using namespace fuail;
-    PinnedScene setup = pinned(-20.0);
-    const sim::QualityPreset normal = sim::quality_preset(sim::Quality::normal);
-    scene::Scene s = scene::make_scene(setup.project, normal.particle_distance_mm, setup.input);
+    const sim::QualityPreset normal = sim::quality_preset(pattern::Quality::normal);
+    scene::Scene s = scene::make_scene(pinned(-20.0), normal.particle_distance_mm);
     double fastest = 0.0; // the largest speed from 2 s on, m/s
     bool finite = true;
     for (int f = 1; f <= 150; ++f) {
