@@ -259,7 +259,7 @@ Piece disc(UuidSource& ids, double r) {
 }
 
 Built build_one(const Piece& piece, const fuail::fabric::Parameters& fabric,
-                     std::optional<Grainline> grain, double h) {
+                std::optional<Grainline> grain, double h) {
     Project project;
     project.pieces.push_back(piece);
     project.pieces.back().grainline = grain;
@@ -394,8 +394,7 @@ TEST_CASE("D6: hinge bending does not couple to twist") {
     UuidSource ids(5);
     const Piece piece = square(ids, 200.0);
     for (const double h : {10.0, 5.0}) {
-        const Built sim =
-            build_one(piece, fabric_with(15.0, 12.0), Grainline{{0, 0}, {1, 0}}, h);
+        const Built sim = build_one(piece, fabric_with(15.0, 12.0), Grainline{{0, 0}, {1, 0}}, h);
         const double bend = bending_energy(sim, quadratic(sim, 0.2, 0.0, 0.0));
         const double plus = bending_energy(sim, quadratic(sim, 0.2, 0.0, 0.1));
         const double minus = bending_energy(sim, quadratic(sim, 0.2, 0.0, -0.1));
