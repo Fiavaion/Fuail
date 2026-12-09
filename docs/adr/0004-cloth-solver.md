@@ -77,6 +77,10 @@ is float32 (WGSL has no double).
 - Each vertex takes a Newton step on its block, with a backtracking line search on the
   incremental potential (skipped for steps under 10 µm). Seam-joined vertices also take one group
   translation step. Without the line search, drapes and pinned sheets diverged within a frame.
+  Each block keeps the positive part of its element's tangent stiffness: the tension term of a
+  yarn, never a negative compression term, and the strain limit's exact Hessian, which is positive
+  past the limit (`simulation.md`). With only its Gauss-Newton part, a strip held at its limit
+  fluttered at 4 to 7 mm/s once the compression ratio fell to 0.01 (M2 round 4).
 - Each iteration ends with a rigid-body step per piece. Per vertex, membrane stiffness is far above
   m/h², so Gauss–Seidel alone moves a sheet in its own plane hardly at all (a free fall dropped
   2 mm in 0.5 s instead of 1.2 m).
