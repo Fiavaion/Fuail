@@ -234,3 +234,27 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in bod
     check("poncho", p, s.sim.mesh.positions.size(),
           {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.008});
 }
+
+TEST_CASE("FR-SIM-11: the automatic choice falls back to the CPU solver with the reason") {
+    UuidSource ids(37);
+    pattern::Project project;
+    project.pieces.push_back(scene::rectangle(ids, "Sheet", 0.0, 0.0, 100.0, 100.0));
+    const scene::Scene s = scene::make_scene(project, draft_h());
+    const sim::SolverSelection none =
+        sim::select_solver(pattern::SolverChoice::automatic, wgpu::Device{}, s.sim);
+    REQUIRE(none.solver != nullptr);
+    CHECK_FALSE(none.gpu);
+    CHECK(none.notice.key == "sim.solver.no_gpu");
+    CHECK(none.solver->stats().threads > 0); // the CPU solver
+    if (device() == nullptr) {
+        return;
+    }
+    const sim::SolverSelection chosen =
+        sim::select_solver(pattern::SolverChoice::cpu, *device(), s.sim);
+    CHECK_FALSE(chosen.gpu);
+    CHECK(chosen.notice.empty());
+    const sim::SolverSelection automatic =
+        sim::select_solver(pattern::SolverChoice::automatic, *device(), s.sim);
+    CHECK(automatic.gpu);
+    CHECK(automatic.notice.empty());
+}
