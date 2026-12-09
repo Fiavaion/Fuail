@@ -316,13 +316,16 @@ struct Simulation {
 //
 // Bending: each hinge of edge e between triangles of rest areas A1 and A2 gets
 // k = 3 |e|² / (A1 + A2) * beta(psi), where psi is the angle from the warp of the edge's in-plane
-// normal and beta(psi) = (3 Bw + Bf) / 12 + ((Bw - Bf) / 4 + b4) cos 2psi + b4 cos 4psi, with
-// b4 = (Bw + Bf - 2 Bb) / 4 (zero when the bias is interpolated). On the mesher's grain-aligned
-// equilateral lattice the hinges along the grain get Bf / 3 and the diagonals (9 Bw - Bf) / 24,
-// which makes the discrete energy of a cylindrical bend along the warp or the weft converge to the
-// plate energy 0.5 B kappa² per area under refinement (the dihedral of a flat triangle pair on a
-// curved surface is h K_mm - |e|² K_tt / 4h, not the centroid distance times the curvature); on
-// irregular regions the cos 4psi term carries the bias. beta is kept above a twentieth of the
+// normal and beta(psi) = (3 Bw + Bf) / 12 + ((Bw - Bf) / 6 + b4) cos 2psi +
+// ((Bf - Bw) / 12 + b4) cos 4psi, with b4 = (Bw + Bf - 2 Bb) / 4 (zero when the bias is
+// interpolated). On the mesher's grain-aligned equilateral lattice the hinges along the grain get
+// Bf / 3 and the diagonals (9 Bw - Bf) / 24, which makes the discrete energy of a cylindrical bend
+// along the warp or the weft converge to the plate energy 0.5 B kappa² per area under refinement
+// (the dihedral of a flat triangle pair on a curved surface is h K_mm - |e|² K_tt / 4h, not the
+// centroid distance times the curvature). A hinge across the grain (a seam or outline edge along
+// the weft) gets Bw / 3: with the earlier (3 Bw - Bf) / 6 a cantilever's root hinge was too soft
+// whenever Bf > Bw (cotton jersey warp, 15% short at 10 mm). On irregular regions the cos 4psi
+// term carries the bias. beta is kept above a twentieth of the
 // smaller of Bw and Bf. A hinge between a frozen piece and a free one counts only the free
 // triangle's area, since the frozen side cannot bend (Spike A2: the clamp hinge carries half a
 // cell).

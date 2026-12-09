@@ -99,7 +99,8 @@ double hinge_beta(const fabric::Parameters& f, double du, double dv) {
     const double cos2psi = -cos2a;                   // psi = a + 90 degrees
     const double cos4psi = 2.0 * cos2a * cos2a - 1.0;
     const double b4 = 0.25 * (bw + bf - 2.0 * bb);
-    const double beta = (3.0 * bw + bf) / 12.0 + (0.25 * (bw - bf) + b4) * cos2psi + b4 * cos4psi;
+    const double beta = (3.0 * bw + bf) / 12.0 + ((bw - bf) / 6.0 + b4) * cos2psi +
+                        ((bf - bw) / 12.0 + b4) * cos4psi;
     return std::max(beta, beta_floor * std::min(bw, bf)) * un_m;
 }
 
