@@ -136,8 +136,7 @@ component enters the build:
 
 Python packages used by dev tools under `tools/`. They are installed into a local virtual
 environment, never linked by a CMake target and never shipped (PRD D21). They are not in
-`third_party/dependencies.json`, except SciPy, which is listed there with `"use": "dev-tool"` and
-its user's folder as `path`. Licences were read from each wheel's own metadata and licence files
+`third_party/dependencies.json`. Licences were read from each wheel's own metadata and licence files
 (2026-12-06); SciPy's and NumPy's project licences were also read from `LICENSE.txt` in their
 repositories at the pinned tags (2026-12-09).
 
