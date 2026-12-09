@@ -1,0 +1,793 @@
+{
+  "assignments": {
+    "5044d45f-2f12-4ab6-bba9-ea8f291013dd": "70c5c0dc-17a6-4322-af3c-67071d7eb376",
+    "6b10de24-ed25-49c4-80a4-dff5d14583d1": "70c5c0dc-17a6-4322-af3c-67071d7eb376",
+    "e1391d3b-ee81-4202-8ea5-4a346e6fb232": "70c5c0dc-17a6-4322-af3c-67071d7eb376",
+    "f3d95f0f-d771-44d9-87fa-4ce058e577f7": "70c5c0dc-17a6-4322-af3c-67071d7eb376"
+  },
+  "backgrounds": [],
+  "fabrics": [
+    {
+      "id": "70c5c0dc-17a6-4322-af3c-67071d7eb376",
+      "name": "Cotton single jersey",
+      "parameters": {
+        "air_drag": 0.02,
+        "bend_stiffening": 0.0,
+        "bending_warp_un_m": 2.0,
+        "bending_weft_un_m": 3.0,
+        "compression_ratio": 0.1,
+        "damping": 0.1,
+        "density_g_m2": 160.0,
+        "friction_body": 0.4,
+        "friction_cloth": 0.3,
+        "shear_n_m": 20.0,
+        "strain_limit_percent": 60.0,
+        "stretch_warp_n_m": 600.0,
+        "stretch_weft_n_m": 150.0,
+        "thickness_mm": 0.5
+      },
+      "provenance": {
+        "status": "provisional"
+      }
+    }
+  ],
+  "pieces": [
+    {
+      "darts": [],
+      "grainline": {
+        "end": [
+          0.0,
+          150.0
+        ],
+        "start": [
+          0.0,
+          50.0
+        ]
+      },
+      "holes": [],
+      "id": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
+      "internals": [],
+      "name": "Front",
+      "notches": [],
+      "outline": [
+        {
+          "id": "8a654e40-2914-40c7-ab8a-4e41ceb0a528",
+          "p": [
+            -270.0,
+            0.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "id": "a1d674ac-2e6e-46d1-812b-b3d26d1e71ee",
+          "p": [
+            270.0,
+            0.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            228.0,
+            405.0
+          ],
+          "h2": [
+            210.0,
+            495.0
+          ],
+          "id": "5d3e07a5-4f30-4b53-95b0-a709b287b150",
+          "p": [
+            250.0,
+            405.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "4fd75f5a-49bc-450e-a58d-2069dafb2fc7",
+          "p": [
+            210.0,
+            605.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            95.0,
+            530.0
+          ],
+          "h2": [
+            -95.0,
+            530.0
+          ],
+          "id": "2aacf3e2-8ce4-4365-a6f5-342790903d49",
+          "p": [
+            95.0,
+            650.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "f736a0a2-bb9c-451f-b28b-91f70dd8b98c",
+          "p": [
+            -95.0,
+            650.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            -210.0,
+            495.0
+          ],
+          "h2": [
+            -228.0,
+            405.0
+          ],
+          "id": "134a6be5-f4c4-4c36-98dd-7264716446d7",
+          "p": [
+            -210.0,
+            605.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "9776a28c-2b2c-421b-9694-c507428dcf7d",
+          "p": [
+            -250.0,
+            405.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        }
+      ],
+      "points": [],
+      "quantity": 1
+    },
+    {
+      "darts": [],
+      "grainline": {
+        "end": [
+          0.0,
+          150.0
+        ],
+        "start": [
+          0.0,
+          50.0
+        ]
+      },
+      "holes": [],
+      "id": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
+      "internals": [],
+      "name": "Back",
+      "notches": [],
+      "outline": [
+        {
+          "id": "0402c2b0-0a86-47c7-90f7-7c3a7abb1ad5",
+          "p": [
+            -270.0,
+            0.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "id": "498deda1-13e5-4b6b-8997-f1a9c33c38ab",
+          "p": [
+            270.0,
+            0.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            228.0,
+            405.0
+          ],
+          "h2": [
+            210.0,
+            495.0
+          ],
+          "id": "65c04f95-971c-42c8-981d-465986ecb7d7",
+          "p": [
+            250.0,
+            405.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "8a5fd9c0-f3c9-46a2-8b72-83dd191e43c0",
+          "p": [
+            210.0,
+            605.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            95.0,
+            616.6667
+          ],
+          "h2": [
+            -95.0,
+            616.6667
+          ],
+          "id": "b6095ec1-52a9-477a-be09-67f84e3e675b",
+          "p": [
+            95.0,
+            650.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "6de6bd60-b56b-4091-ab02-75d09b9e92d5",
+          "p": [
+            -95.0,
+            650.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            -210.0,
+            495.0
+          ],
+          "h2": [
+            -228.0,
+            405.0
+          ],
+          "id": "8579b017-19b3-4370-bbd8-2a6e337e289c",
+          "p": [
+            -210.0,
+            605.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "f837f961-8373-490d-b11c-2861f2821914",
+          "p": [
+            -250.0,
+            405.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        }
+      ],
+      "points": [],
+      "quantity": 1
+    },
+    {
+      "darts": [],
+      "grainline": {
+        "end": [
+          0.0,
+          150.0
+        ],
+        "start": [
+          0.0,
+          50.0
+        ]
+      },
+      "holes": [],
+      "id": "e1391d3b-ee81-4202-8ea5-4a346e6fb232",
+      "internals": [],
+      "name": "Left sleeve",
+      "notches": [],
+      "outline": [
+        {
+          "id": "d0cf99af-5e3d-48e1-b50a-9ca16bb80cb8",
+          "p": [
+            -200.0,
+            0.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "id": "116985c0-d7b3-46e9-b57f-3df630ba9917",
+          "p": [
+            200.0,
+            0.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            161.25,
+            120.3
+          ],
+          "h2": [
+            96.75,
+            121.0
+          ],
+          "id": "df08d934-d783-449d-b670-d31a5d029b48",
+          "p": [
+            215.0,
+            120.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "h1": [
+            -96.75,
+            121.0
+          ],
+          "h2": [
+            -161.25,
+            120.3
+          ],
+          "id": "bbd7f285-aaa2-438b-bab1-8edea3004b3f",
+          "p": [
+            0.0,
+            121.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "f490351c-61d5-42bf-8b7d-513d91002c4c",
+          "p": [
+            -215.0,
+            120.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        }
+      ],
+      "points": [],
+      "quantity": 1
+    },
+    {
+      "darts": [],
+      "grainline": {
+        "end": [
+          0.0,
+          150.0
+        ],
+        "start": [
+          0.0,
+          50.0
+        ]
+      },
+      "holes": [],
+      "id": "6b10de24-ed25-49c4-80a4-dff5d14583d1",
+      "internals": [],
+      "name": "Right sleeve",
+      "notches": [],
+      "outline": [
+        {
+          "id": "4d7975a2-3bfe-475b-9997-cd82284ad428",
+          "p": [
+            -200.0,
+            0.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "id": "9ad5d26b-dcf1-4239-a0eb-db364c01e6e6",
+          "p": [
+            200.0,
+            0.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            161.25,
+            120.3
+          ],
+          "h2": [
+            96.75,
+            121.0
+          ],
+          "id": "79c15957-130d-42fd-b9a3-5e26cbfc4148",
+          "p": [
+            215.0,
+            120.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "h1": [
+            -96.75,
+            121.0
+          ],
+          "h2": [
+            -161.25,
+            120.3
+          ],
+          "id": "b946bd56-1296-4270-b21f-0f704d3e4d97",
+          "p": [
+            0.0,
+            121.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "f92da5ff-f0da-4c66-9402-2da84086aea2",
+          "p": [
+            -215.0,
+            120.0
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        }
+      ],
+      "points": [],
+      "quantity": 1
+    }
+  ],
+  "pins": [],
+  "scene": {
+    "body": {
+      "source": "default"
+    },
+    "frozen": [],
+    "placements": [
+      {
+        "piece": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
+        "position_mm": [
+          0.0,
+          475.0,
+          220.0
+        ],
+        "rotation_deg": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "wrap_radius_mm": 200.0
+      },
+      {
+        "piece": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
+        "position_mm": [
+          0.0,
+          475.0,
+          -180.0
+        ],
+        "rotation_deg": [
+          0.0,
+          180.0,
+          0.0
+        ],
+        "wrap_radius_mm": 200.0
+      },
+      {
+        "piece": "e1391d3b-ee81-4202-8ea5-4a346e6fb232",
+        "position_mm": [
+          385.4368,
+          523.8618,
+          43.5375
+        ],
+        "rotation_deg": [
+          -46.3476,
+          75.7524,
+          0.0
+        ],
+        "wrap_radius_mm": 68.4366
+      },
+      {
+        "piece": "6b10de24-ed25-49c4-80a4-dff5d14583d1",
+        "position_mm": [
+          -385.4368,
+          523.8618,
+          43.5375
+        ],
+        "rotation_deg": [
+          -46.3476,
+          -75.7524,
+          0.0
+        ],
+        "wrap_radius_mm": 68.4366
+      }
+    ],
+    "simulation": {
+      "overrides": {},
+      "quality": "normal",
+      "solver": "auto"
+    }
+  },
+  "schema": 3,
+  "seams": [
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "4fd75f5a-49bc-450e-a58d-2069dafb2fc7",
+            "fraction": 0.0
+          },
+          "piece": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
+          "reversed": false,
+          "to": {
+            "edge": "4fd75f5a-49bc-450e-a58d-2069dafb2fc7",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "6de6bd60-b56b-4091-ab02-75d09b9e92d5",
+            "fraction": 0.0
+          },
+          "piece": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
+          "reversed": true,
+          "to": {
+            "edge": "6de6bd60-b56b-4091-ab02-75d09b9e92d5",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "98fad529-61a1-40fd-81b9-b3f5327230fa",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "8a5fd9c0-f3c9-46a2-8b72-83dd191e43c0",
+            "fraction": 0.0
+          },
+          "piece": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
+          "reversed": false,
+          "to": {
+            "edge": "8a5fd9c0-f3c9-46a2-8b72-83dd191e43c0",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "f736a0a2-bb9c-451f-b28b-91f70dd8b98c",
+            "fraction": 0.0
+          },
+          "piece": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
+          "reversed": true,
+          "to": {
+            "edge": "f736a0a2-bb9c-451f-b28b-91f70dd8b98c",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "2a8c0988-0213-41d4-a50c-bd4389a99606",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "a1d674ac-2e6e-46d1-812b-b3d26d1e71ee",
+            "fraction": 0.0
+          },
+          "piece": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
+          "reversed": false,
+          "to": {
+            "edge": "a1d674ac-2e6e-46d1-812b-b3d26d1e71ee",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "f837f961-8373-490d-b11c-2861f2821914",
+            "fraction": 0.0
+          },
+          "piece": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
+          "reversed": true,
+          "to": {
+            "edge": "f837f961-8373-490d-b11c-2861f2821914",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "a5849741-2068-47dc-9815-0836042c8a57",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "498deda1-13e5-4b6b-8997-f1a9c33c38ab",
+            "fraction": 0.0
+          },
+          "piece": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
+          "reversed": false,
+          "to": {
+            "edge": "498deda1-13e5-4b6b-8997-f1a9c33c38ab",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "9776a28c-2b2c-421b-9694-c507428dcf7d",
+            "fraction": 0.0
+          },
+          "piece": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
+          "reversed": true,
+          "to": {
+            "edge": "9776a28c-2b2c-421b-9694-c507428dcf7d",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "b1b0c69b-2724-4ca6-b78b-91758b096402",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "5d3e07a5-4f30-4b53-95b0-a709b287b150",
+            "fraction": 0.0
+          },
+          "piece": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
+          "reversed": false,
+          "to": {
+            "edge": "5d3e07a5-4f30-4b53-95b0-a709b287b150",
+            "fraction": 1.0
+          }
+        },
+        {
+          "from": {
+            "edge": "8579b017-19b3-4370-bbd8-2a6e337e289c",
+            "fraction": 0.0
+          },
+          "piece": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
+          "reversed": false,
+          "to": {
+            "edge": "8579b017-19b3-4370-bbd8-2a6e337e289c",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "df08d934-d783-449d-b670-d31a5d029b48",
+            "fraction": 0.0
+          },
+          "piece": "e1391d3b-ee81-4202-8ea5-4a346e6fb232",
+          "reversed": true,
+          "to": {
+            "edge": "bbd7f285-aaa2-438b-bab1-8edea3004b3f",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "bf3da64e-bc63-4c15-b38b-7e5b71a67284",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "65c04f95-971c-42c8-981d-465986ecb7d7",
+            "fraction": 0.0
+          },
+          "piece": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
+          "reversed": false,
+          "to": {
+            "edge": "65c04f95-971c-42c8-981d-465986ecb7d7",
+            "fraction": 1.0
+          }
+        },
+        {
+          "from": {
+            "edge": "134a6be5-f4c4-4c36-98dd-7264716446d7",
+            "fraction": 0.0
+          },
+          "piece": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
+          "reversed": false,
+          "to": {
+            "edge": "134a6be5-f4c4-4c36-98dd-7264716446d7",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "79c15957-130d-42fd-b9a3-5e26cbfc4148",
+            "fraction": 0.0
+          },
+          "piece": "6b10de24-ed25-49c4-80a4-dff5d14583d1",
+          "reversed": true,
+          "to": {
+            "edge": "b946bd56-1296-4270-b21f-0f704d3e4d97",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "f827e912-1e9c-4a83-9671-7383ca3ebffa",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "116985c0-d7b3-46e9-b57f-3df630ba9917",
+            "fraction": 0.0
+          },
+          "piece": "e1391d3b-ee81-4202-8ea5-4a346e6fb232",
+          "reversed": false,
+          "to": {
+            "edge": "116985c0-d7b3-46e9-b57f-3df630ba9917",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "f490351c-61d5-42bf-8b7d-513d91002c4c",
+            "fraction": 0.0
+          },
+          "piece": "e1391d3b-ee81-4202-8ea5-4a346e6fb232",
+          "reversed": true,
+          "to": {
+            "edge": "f490351c-61d5-42bf-8b7d-513d91002c4c",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "ecc01ad3-ed17-47ac-9606-72c5bc4be261",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "9ad5d26b-dcf1-4239-a0eb-db364c01e6e6",
+            "fraction": 0.0
+          },
+          "piece": "6b10de24-ed25-49c4-80a4-dff5d14583d1",
+          "reversed": false,
+          "to": {
+            "edge": "9ad5d26b-dcf1-4239-a0eb-db364c01e6e6",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "f92da5ff-f0da-4c66-9402-2da84086aea2",
+            "fraction": 0.0
+          },
+          "piece": "6b10de24-ed25-49c4-80a4-dff5d14583d1",
+          "reversed": true,
+          "to": {
+            "edge": "f92da5ff-f0da-4c66-9402-2da84086aea2",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "07f37fa1-73da-4084-b4f6-dc8be1b3f8b8",
+      "welded": true
+    }
+  ],
+  "tacks": [],
+  "units": "mm"
+}

@@ -1,0 +1,804 @@
+{
+  "assignments": {
+    "387998f8-e20c-4c9d-bd0a-29e0bb1736a1": "9e354097-2bad-4340-b453-04255af67f71",
+    "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7": "9e354097-2bad-4340-b453-04255af67f71",
+    "da0f7ec1-e240-416d-a064-3d3c0081b8f7": "9e354097-2bad-4340-b453-04255af67f71",
+    "f5a804b0-d6eb-4abd-97ca-2574e20e84a9": "9e354097-2bad-4340-b453-04255af67f71"
+  },
+  "backgrounds": [],
+  "fabrics": [
+    {
+      "id": "9e354097-2bad-4340-b453-04255af67f71",
+      "name": "Satin",
+      "parameters": {
+        "air_drag": 0.02,
+        "bend_stiffening": 0.0,
+        "bending_warp_un_m": 2.0,
+        "bending_weft_un_m": 1.5,
+        "compression_ratio": 0.1,
+        "damping": 0.1,
+        "density_g_m2": 90.0,
+        "friction_body": 0.2,
+        "friction_cloth": 0.15,
+        "shear_n_m": 15.0,
+        "strain_limit_percent": 10.0,
+        "stretch_warp_n_m": 4000.0,
+        "stretch_weft_n_m": 3500.0,
+        "thickness_mm": 0.15
+      },
+      "provenance": {
+        "status": "provisional"
+      }
+    }
+  ],
+  "pieces": [
+    {
+      "darts": [],
+      "grainline": {
+        "end": [
+          0.0,
+          254.0
+        ],
+        "start": [
+          0.0,
+          154.0
+        ]
+      },
+      "holes": [],
+      "id": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
+      "internals": [],
+      "name": "Left",
+      "notches": [],
+      "outline": [
+        {
+          "id": "22b654cb-1f58-4a6a-abbe-d0d05f05357d",
+          "p": [
+            94.7523,
+            94.7523
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            169.055,
+            586.135
+          ],
+          "h2": [
+            -169.055,
+            586.135
+          ],
+          "id": "68175332-82fe-4e27-90c1-60a20de9c1a2",
+          "p": [
+            377.595,
+            377.595
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "d712105f-1aa2-4a89-8d72-b3ce950cc032",
+          "p": [
+            -377.595,
+            377.595
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            -42.4221,
+            147.0826
+          ],
+          "h2": [
+            42.4221,
+            147.0826
+          ],
+          "id": "08403552-6a6a-4c14-b550-b0a9ce53ae19",
+          "p": [
+            -94.7523,
+            94.7523
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        }
+      ],
+      "points": [],
+      "quantity": 1
+    },
+    {
+      "darts": [],
+      "grainline": {
+        "end": [
+          0.0,
+          254.0
+        ],
+        "start": [
+          0.0,
+          154.0
+        ]
+      },
+      "holes": [],
+      "id": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
+      "internals": [],
+      "name": "Front",
+      "notches": [],
+      "outline": [
+        {
+          "id": "87e499a1-5b3c-4816-a24b-fa048a3e2583",
+          "p": [
+            94.7523,
+            94.7523
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            169.055,
+            586.135
+          ],
+          "h2": [
+            -169.055,
+            586.135
+          ],
+          "id": "7ef2ac57-f402-4021-bfde-3eb648102186",
+          "p": [
+            377.595,
+            377.595
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "87aff393-feaf-486e-b52f-c36ff954da67",
+          "p": [
+            -377.595,
+            377.595
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            -42.4221,
+            147.0826
+          ],
+          "h2": [
+            42.4221,
+            147.0826
+          ],
+          "id": "9299ac23-54d8-4b7b-9056-12c35740eceb",
+          "p": [
+            -94.7523,
+            94.7523
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        }
+      ],
+      "points": [],
+      "quantity": 1
+    },
+    {
+      "darts": [],
+      "grainline": {
+        "end": [
+          0.0,
+          254.0
+        ],
+        "start": [
+          0.0,
+          154.0
+        ]
+      },
+      "holes": [],
+      "id": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
+      "internals": [],
+      "name": "Right",
+      "notches": [],
+      "outline": [
+        {
+          "id": "d57dd223-2611-48c0-af12-0773b8e4cd38",
+          "p": [
+            94.7523,
+            94.7523
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            169.055,
+            586.135
+          ],
+          "h2": [
+            -169.055,
+            586.135
+          ],
+          "id": "0f185adb-ced1-4a33-a218-ec8c574ccd3d",
+          "p": [
+            377.595,
+            377.595
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "c307bfbd-e532-45dd-b236-ab3ae1a6cb12",
+          "p": [
+            -377.595,
+            377.595
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            -42.4221,
+            147.0826
+          ],
+          "h2": [
+            42.4221,
+            147.0826
+          ],
+          "id": "b95b622f-0528-4a28-90ed-522b6bd2b781",
+          "p": [
+            -94.7523,
+            94.7523
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        }
+      ],
+      "points": [],
+      "quantity": 1
+    },
+    {
+      "darts": [],
+      "grainline": {
+        "end": [
+          0.0,
+          254.0
+        ],
+        "start": [
+          0.0,
+          154.0
+        ]
+      },
+      "holes": [],
+      "id": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
+      "internals": [],
+      "name": "Back",
+      "notches": [],
+      "outline": [
+        {
+          "id": "cd4475be-74ef-442e-8e41-c21af5849aa1",
+          "p": [
+            94.7523,
+            94.7523
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            169.055,
+            586.135
+          ],
+          "h2": [
+            -169.055,
+            586.135
+          ],
+          "id": "b4df17df-12d6-4215-bade-fa95a6409296",
+          "p": [
+            377.595,
+            377.595
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        },
+        {
+          "id": "c4971f06-2b5e-4820-8c8b-bc5dfc464586",
+          "p": [
+            -377.595,
+            377.595
+          ],
+          "seam_allowance": 10.0,
+          "segment": "line"
+        },
+        {
+          "h1": [
+            -42.4221,
+            147.0826
+          ],
+          "h2": [
+            42.4221,
+            147.0826
+          ],
+          "id": "ea3698a6-bce1-428e-9b10-733b2d2aa247",
+          "p": [
+            -94.7523,
+            94.7523
+          ],
+          "seam_allowance": 10.0,
+          "segment": "cubic"
+        }
+      ],
+      "points": [],
+      "quantity": 1
+    }
+  ],
+  "pins": [],
+  "scene": {
+    "body": {
+      "source": "default"
+    },
+    "frozen": [],
+    "placements": [
+      {
+        "piece": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
+        "position_mm": [
+          320.8261,
+          137.9229,
+          49.0
+        ],
+        "rotation_deg": [
+          0.0,
+          -90.0,
+          -130.0
+        ]
+      },
+      {
+        "piece": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
+        "position_mm": [
+          0.0,
+          137.9229,
+          369.8261
+        ],
+        "rotation_deg": [
+          50.0,
+          0.0,
+          180.0
+        ]
+      },
+      {
+        "piece": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
+        "position_mm": [
+          -320.8261,
+          137.9229,
+          49.0
+        ],
+        "rotation_deg": [
+          0.0,
+          90.0,
+          130.0
+        ]
+      },
+      {
+        "piece": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
+        "position_mm": [
+          0.0,
+          137.9229,
+          -271.8261
+        ],
+        "rotation_deg": [
+          -130.0,
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "simulation": {
+      "overrides": {},
+      "quality": "normal",
+      "solver": "auto"
+    }
+  },
+  "schema": 3,
+  "seams": [
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "22b654cb-1f58-4a6a-abbe-d0d05f05357d",
+            "fraction": 0.0
+          },
+          "piece": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
+          "reversed": false,
+          "to": {
+            "edge": "22b654cb-1f58-4a6a-abbe-d0d05f05357d",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "87aff393-feaf-486e-b52f-c36ff954da67",
+            "fraction": 0.0
+          },
+          "piece": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
+          "reversed": true,
+          "to": {
+            "edge": "87aff393-feaf-486e-b52f-c36ff954da67",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "2e9c1017-617e-40f4-a04d-4a99f91b74f2",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "87e499a1-5b3c-4816-a24b-fa048a3e2583",
+            "fraction": 0.0
+          },
+          "piece": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
+          "reversed": false,
+          "to": {
+            "edge": "87e499a1-5b3c-4816-a24b-fa048a3e2583",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "c307bfbd-e532-45dd-b236-ab3ae1a6cb12",
+            "fraction": 0.0
+          },
+          "piece": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
+          "reversed": true,
+          "to": {
+            "edge": "c307bfbd-e532-45dd-b236-ab3ae1a6cb12",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "d666b770-3ec0-40fa-bec3-2d829500decf",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "d57dd223-2611-48c0-af12-0773b8e4cd38",
+            "fraction": 0.0
+          },
+          "piece": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
+          "reversed": false,
+          "to": {
+            "edge": "d57dd223-2611-48c0-af12-0773b8e4cd38",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "c4971f06-2b5e-4820-8c8b-bc5dfc464586",
+            "fraction": 0.0
+          },
+          "piece": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
+          "reversed": true,
+          "to": {
+            "edge": "c4971f06-2b5e-4820-8c8b-bc5dfc464586",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "8b20231c-2a16-467a-806b-c96817a79d3d",
+      "welded": true
+    },
+    {
+      "a": [
+        {
+          "from": {
+            "edge": "cd4475be-74ef-442e-8e41-c21af5849aa1",
+            "fraction": 0.0
+          },
+          "piece": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
+          "reversed": false,
+          "to": {
+            "edge": "cd4475be-74ef-442e-8e41-c21af5849aa1",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "b": [
+        {
+          "from": {
+            "edge": "d712105f-1aa2-4a89-8d72-b3ce950cc032",
+            "fraction": 0.0
+          },
+          "piece": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
+          "reversed": true,
+          "to": {
+            "edge": "d712105f-1aa2-4a89-8d72-b3ce950cc032",
+            "fraction": 1.0
+          }
+        }
+      ],
+      "id": "b6e06e53-8acc-4559-818e-2183625ebcee",
+      "welded": true
+    }
+  ],
+  "tacks": [
+    {
+      "a": {
+        "piece": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
+        "point_mm": [
+          -73.7314,
+          111.9232
+        ]
+      },
+      "b": {
+        "body_mm": [
+          120.1617,
+          340.0,
+          -18.3226
+        ]
+      },
+      "id": "65b4e680-e38d-4968-bbce-aba883a19f36"
+    },
+    {
+      "a": {
+        "piece": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
+        "point_mm": [
+          -25.5932,
+          131.547
+        ]
+      },
+      "b": {
+        "body_mm": [
+          147.9492,
+          340.0,
+          24.1227
+        ]
+      },
+      "id": "90dcb824-a759-45ff-afaf-e814d93487c8"
+    },
+    {
+      "a": {
+        "piece": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
+        "point_mm": [
+          25.5932,
+          131.547
+        ]
+      },
+      "b": {
+        "body_mm": [
+          147.2841,
+          340.0,
+          73.7945
+        ]
+      },
+      "id": "f54ec984-6b06-4671-86a7-604a2aa2b0d6"
+    },
+    {
+      "a": {
+        "piece": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
+        "point_mm": [
+          73.7314,
+          111.9232
+        ]
+      },
+      "b": {
+        "body_mm": [
+          122.8837,
+          340.0,
+          117.9044
+        ]
+      },
+      "id": "67015db0-2122-40f4-a238-7dc56bddfa5a"
+    },
+    {
+      "a": {
+        "piece": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
+        "point_mm": [
+          -73.7314,
+          111.9232
+        ]
+      },
+      "b": {
+        "body_mm": [
+          75.8894,
+          340.0,
+          141.0522
+        ]
+      },
+      "id": "129b6e65-d590-40f3-9c18-b8f3f83878ef"
+    },
+    {
+      "a": {
+        "piece": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
+        "point_mm": [
+          -25.5932,
+          131.547
+        ]
+      },
+      "b": {
+        "body_mm": [
+          25.7695,
+          340.0,
+          148.4553
+        ]
+      },
+      "id": "76ed583b-466d-49b3-88c9-adec66304738"
+    },
+    {
+      "a": {
+        "piece": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
+        "point_mm": [
+          25.5932,
+          131.547
+        ]
+      },
+      "b": {
+        "body_mm": [
+          -24.2431,
+          340.0,
+          148.3847
+        ]
+      },
+      "id": "5dcd9b9e-e0e5-41d5-b0fa-ead95a6aaee7"
+    },
+    {
+      "a": {
+        "piece": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
+        "point_mm": [
+          73.7314,
+          111.9232
+        ]
+      },
+      "b": {
+        "body_mm": [
+          -74.4396,
+          340.0,
+          141.535
+        ]
+      },
+      "id": "2345f1e3-aa4e-4d3c-9480-c6bb740affac"
+    },
+    {
+      "a": {
+        "piece": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
+        "point_mm": [
+          -73.7314,
+          111.9232
+        ]
+      },
+      "b": {
+        "body_mm": [
+          -121.8632,
+          340.0,
+          119.0419
+        ]
+      },
+      "id": "5c0873a5-d0ea-4694-8fcd-c14cdfc7f086"
+    },
+    {
+      "a": {
+        "piece": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
+        "point_mm": [
+          -25.5932,
+          131.547
+        ]
+      },
+      "b": {
+        "body_mm": [
+          -146.9181,
+          340.0,
+          75.2769
+        ]
+      },
+      "id": "95be346c-ec0a-4c18-8cd6-e679ad72a24c"
+    },
+    {
+      "a": {
+        "piece": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
+        "point_mm": [
+          25.5932,
+          131.547
+        ]
+      },
+      "b": {
+        "body_mm": [
+          -148.2399,
+          340.0,
+          25.6229
+        ]
+      },
+      "id": "6e31b9b8-360c-434b-84ab-e42b7ae640de"
+    },
+    {
+      "a": {
+        "piece": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
+        "point_mm": [
+          73.7314,
+          111.9232
+        ]
+      },
+      "b": {
+        "body_mm": [
+          -121.1385,
+          340.0,
+          -17.1476
+        ]
+      },
+      "id": "8613fbde-508c-48b0-b240-c9e822539830"
+    },
+    {
+      "a": {
+        "piece": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
+        "point_mm": [
+          -73.7314,
+          111.9232
+        ]
+      },
+      "b": {
+        "body_mm": [
+          -75.4774,
+          340.0,
+          -43.158
+        ]
+      },
+      "id": "f6a20017-0231-46b7-81fc-dd7c02e8dec7"
+    },
+    {
+      "a": {
+        "piece": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
+        "point_mm": [
+          -25.5932,
+          131.547
+        ]
+      },
+      "b": {
+        "body_mm": [
+          -25.5738,
+          340.0,
+          -50.9236
+        ]
+      },
+      "id": "f265503c-1786-484a-b3ce-7a1a4bdd9207"
+    },
+    {
+      "a": {
+        "piece": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
+        "point_mm": [
+          25.5932,
+          131.547
+        ]
+      },
+      "b": {
+        "body_mm": [
+          24.0583,
+          340.0,
+          -50.7281
+        ]
+      },
+      "id": "b585e262-95d6-4f68-b4be-33699d3d2ab8"
+    },
+    {
+      "a": {
+        "piece": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
+        "point_mm": [
+          73.7314,
+          111.9232
+        ]
+      },
+      "b": {
+        "body_mm": [
+          74.0154,
+          340.0,
+          -43.6026
+        ]
+      },
+      "id": "953849a4-31d2-490c-95a9-d7c4b8121f6c"
+    }
+  ],
+  "units": "mm"
+}
