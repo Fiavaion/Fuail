@@ -55,11 +55,13 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
 
 M2 (from the spikes):
 - [ ] Stretch defaults per fabric class from the hang test (5000 N/m is provisional)
-- [ ] Compression and buckling (round 4, before C11): calico pinned at two top corners settles
+- [x] Compression and buckling (round 4, before C11): calico pinned at two top corners settles
       flat (1.4 mm top-edge sag, 12 mm out of plane at 15 s) where real cloth sags and folds
       diagonally from the pins. The provisional compression ratio 0.1 of 4000 N/m resists far
       more than the 0.4 N/m self-weight load; gathers (C11) and garment folds need buckling.
       Tune compression per class and check a symmetric flat start can buckle
+      (2026-12-09: per-class ratios in `fabric.md`; a start flat in gravity's plane cannot buckle
+      at any ratio, so the folding scenes start tilted; C11 and the pinned-sheet scene pass)
 - [ ] Garment panel reads "0 frames a second" while paused; show the last rate or none
 - [ ] Delete `tools/spike_a/` when `fuail-sim-gpu` lands (TECHNICAL_DEBT TD-001)
 - [ ] Seam tags ("1A", "1B") sit at fixed side starts and overlap each other in crowded layouts
