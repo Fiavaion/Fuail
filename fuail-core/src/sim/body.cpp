@@ -318,6 +318,7 @@ std::optional<DistanceGrid> build_distance_grid(const BodyMesh& body, Message& e
         std::clamp(std::thread::hardware_concurrency(), 1U, static_cast<unsigned>(nz));
     const auto run = [&](const auto& job) {
         std::vector<std::thread> workers;
+        workers.reserve(threads);
         for (unsigned t = 0; t < threads; ++t) {
             workers.emplace_back([&, t] { job(nz * t / threads, nz * (t + 1) / threads); });
         }
@@ -403,9 +404,12 @@ std::optional<DistanceGrid> build_distance_grid(const BodyMesh& body, Message& e
         const bool face = i == 0 || j == 0 || k == 0 || i + 1 == nx || j + 1 == ny || k + 1 == nz;
         for (const Neighbour& n : before) {
             if (face) {
-                const auto ni = static_cast<std::ptrdiff_t>(i) + direction * n.dx;
-                const auto nj = static_cast<std::ptrdiff_t>(j) + direction * n.dy;
-                const auto nk = static_cast<std::ptrdiff_t>(k) + direction * n.dz;
+                const auto ni =
+                    static_cast<std::ptrdiff_t>(i) + static_cast<std::ptrdiff_t>(direction) * n.dx;
+                const auto nj =
+                    static_cast<std::ptrdiff_t>(j) + static_cast<std::ptrdiff_t>(direction) * n.dy;
+                const auto nk =
+                    static_cast<std::ptrdiff_t>(k) + static_cast<std::ptrdiff_t>(direction) * n.dz;
                 if (ni < 0 || nj < 0 || nk < 0 || ni >= static_cast<std::ptrdiff_t>(nx) ||
                     nj >= static_cast<std::ptrdiff_t>(ny) ||
                     nk >= static_cast<std::ptrdiff_t>(nz)) {
@@ -466,8 +470,11 @@ std::optional<ColliderSet> body_colliders(const BodyMesh& body, Message& error) 
 BodyMesh rest_body_mesh(const avatar::BodyModel& model) {
     BodyMesh mesh;
     const std::vector<float> values = model.default_values();
-    const avatar::Shape shape = model.shape(values).value(); // the defaults always fit
-    for (const avatar::Vec3& v : shape.vertices) {
+    const std::optional<avatar::Shape> shape = model.shape(values);
+    if (!shape) {
+        return mesh; // empty: build_distance_grid refuses it with sim.error.body_empty
+    }
+    for (const avatar::Vec3& v : shape->vertices) {
         mesh.positions.push_back({v.x, v.y, v.z});
     }
     mesh.triangles.assign(model.triangles().begin(), model.triangles().end());

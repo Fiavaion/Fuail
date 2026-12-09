@@ -253,7 +253,7 @@ struct ColliderSet {
 [[nodiscard]] std::optional<ColliderSet> body_colliders(const BodyMesh& body, Message& error);
 
 // The built-in body (D11) at its default parameters in its rest pose. The body's own frame is the
-// world frame.
+// world frame. Empty (refused by build_distance_grid) if the model cannot shape its defaults.
 [[nodiscard]] BodyMesh rest_body_mesh(const avatar::BodyModel& model);
 
 // How one frame is integrated (FR-SIM-02): implicit Euler in `substeps` steps, each minimised by
