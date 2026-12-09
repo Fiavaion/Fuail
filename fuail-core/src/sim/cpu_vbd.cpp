@@ -176,6 +176,21 @@ private:
     bool stop_ = false;
 };
 
+// The thread count for threads = 0 (docs/formats/simulation.md): one per vertices_per_thread
+// vertices, at most half the hardware threads (about one per core, leaving the SMT siblings to the
+// app and the rest of the machine) and at most 8. Measured at the Normal setting on an 8-core,
+// 16-thread laptop: 114 vertices ran as fast on 4 threads as on 8, 270 and more fastest on 8; all
+// 16 ran 1.3 to 10 times slower than 8, since a descheduled worker holds up every barrier.
+constexpr unsigned vertices_per_thread = 32;
+constexpr unsigned most_threads = 8;
+
+unsigned default_threads(std::size_t vertices) {
+    const unsigned cores = std::max(1U, std::thread::hardware_concurrency() / 2);
+    const auto wanted =
+        static_cast<unsigned>(std::min<std::size_t>(vertices / vertices_per_thread, most_threads));
+    return std::clamp(wanted, 1U, std::min(cores, most_threads));
+}
+
 // The share of [0, n) that worker t of `count` handles.
 std::pair<std::size_t, std::size_t> chunk(std::size_t n, unsigned t, unsigned count) {
     return {n * t / count, n * (t + 1) / count};
@@ -268,8 +283,7 @@ public:
         simulated_ = 0.0;
         unsigned threads = options_.threads;
         if (threads == 0) {
-            const unsigned hw = std::max(1U, std::thread::hardware_concurrency());
-            threads = std::clamp(static_cast<unsigned>(n / 2048), 1U, std::min(hw, 8U));
+            threads = default_threads(n);
         }
         if (!workers_ || workers_->count() != threads) {
             workers_ = std::make_unique<Workers>(threads);

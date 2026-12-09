@@ -114,8 +114,17 @@ sewing pairs form one node: the node first moves all its vertices together, then
 substep starts each piece from x + h v, or from x + h v / 2, x + h v / 4 or x when x + h v has the
 higher incremental potential (cloth driven against its pins or strain limit), and Chebyshev
 acceleration stops for the rest of a substep once an iteration's largest move grows. Each colour is
-split over the worker threads in fixed ranges, so results are bit-identical run to run and for any
-thread count.
+split over the worker threads in fixed ranges; the start choice and the rigid step run on every
+worker, but each of their sums (a body's energy, its mass and centre, each row of its 6 x 6 system)
+is added up in one fixed order, as on one thread. So results are bit-identical run to run and for
+any thread count.
+
+**Thread count.** `CpuSolverOptions::threads` sets it; 0, the default, takes one thread per 32
+vertices, at most half the machine's hardware threads (about one per core, leaving the SMT siblings
+to the app and the rest of the machine) and at most 8. So the count may depend on the mesh and the
+machine, never the result. On an 8-core, 16-thread laptop at the Normal setting, 114 vertices ran
+as fast on 4 threads as on 8, 270 and more ran fastest on 8, and all 16 ran 1.3 to 10 times slower
+than 8. The `FR-SIM-11` benchmarks in `tests/scenes/bench_test.cpp` measure it.
 
 ## Quality presets (FR-SIM-08) and overrides (FR-SIM-02)
 
