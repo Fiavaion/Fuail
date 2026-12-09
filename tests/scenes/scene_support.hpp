@@ -52,6 +52,10 @@ struct Scene {
     }
 };
 
+// The built-in body in its rest pose as colliders (FR-SIM-03), built once per run; the build time
+// is printed.
+const fuail::sim::ColliderSet& default_body();
+
 // Meshes the project at h, builds it and makes a CPU solver with this many threads.
 Scene make_scene(fuail::pattern::Project project, double h_mm, unsigned threads = 1);
 
@@ -166,5 +170,8 @@ double max_principal_stretch(const Scene& s, std::size_t piece);
 
 // The widest gap between the two vertices of any sewing pair, m.
 double max_pair_gap(const Scene& s);
+
+// The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
+double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 
 } // namespace scene

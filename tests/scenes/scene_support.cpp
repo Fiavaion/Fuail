@@ -2,13 +2,19 @@
 
 #include "elements.hpp"
 
+#include <fuail/core/avatar.hpp>
+
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <string>
 #include <utility>
 
 using namespace fuail;
@@ -69,6 +75,26 @@ void cut_all_from(UuidSource& ids, pattern::Project& project, const fabric::Para
     for (const pattern::Piece& p : project.pieces) {
         project.assignments[p.id] = f.id;
     }
+}
+
+const sim::ColliderSet& default_body() {
+    static const sim::ColliderSet colliders = [] {
+        std::string error;
+        const auto model = avatar::BodyModel::load(FUAIL_AVATAR_FILE, error);
+        REQUIRE_MESSAGE(model.has_value(), error);
+        const sim::BodyMesh mesh = sim::rest_body_mesh(*model);
+        const auto start = std::chrono::steady_clock::now();
+        Message message;
+        auto body = sim::body_colliders(mesh, message);
+        const double seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        REQUIRE_MESSAGE(body.has_value(), message.key);
+        const sim::DistanceGrid& g = *body->body;
+        std::printf("body grid: %u x %u x %u samples at %.0f mm, built in %.2f s\n", g.size[0],
+                    g.size[1], g.size[2], g.spacing * 1e3, seconds);
+        return std::move(*body);
+    }();
+    return colliders;
 }
 
 void place(pattern::Project& project, const Uuid& piece, pattern::Point3 position_mm,
@@ -285,6 +311,26 @@ double max_pair_gap(const Scene& s) {
                                          static_cast<double>(x[p.a].z) - x[p.b].z));
     }
     return most;
+}
+
+double min_distance(const Scene& s, const sim::ColliderSet& colliders) {
+    double least = std::numeric_limits<double>::infinity();
+    for (const sim::Vec3f& p : s.positions()) {
+        const sim::Vec3d x{p.x, p.y, p.z};
+        for (const sim::Plane& plane : colliders.planes) {
+            least = std::min(least, plane.normal.x * x.x + plane.normal.y * x.y +
+                                        plane.normal.z * x.z - plane.offset);
+        }
+        for (const sim::Sphere& sphere : colliders.spheres) {
+            least = std::min(least, std::hypot(x.x - sphere.centre.x, x.y - sphere.centre.y,
+                                               x.z - sphere.centre.z) -
+                                        sphere.radius);
+        }
+        if (colliders.body) {
+            least = std::min(least, sim::signed_distance(*colliders.body, x));
+        }
+    }
+    return least;
 }
 
 } // namespace scene
