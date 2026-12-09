@@ -889,9 +889,10 @@ private:
         const double full = body_energy(b, h);
         place(0.0);
         const double still = body_energy(b, h);
-        for (double alpha = 1.0; alpha > 0.2; alpha *= 0.5) {
+        double alpha = 1.0;
+        for (int attempt = 0; attempt < 3; ++attempt, alpha *= 0.5) {
             place(alpha);
-            if ((alpha == 1.0 ? full : body_energy(b, h)) <= still) {
+            if ((attempt == 0 ? full : body_energy(b, h)) <= still) {
                 return;
             }
         }
