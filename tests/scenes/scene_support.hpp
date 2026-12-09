@@ -93,14 +93,17 @@ template <typename Item, typename Watch>
 std::vector<double> run_all_to_rest(std::vector<Item>& items, const fuail::sim::StepSettings& step,
                                     double max_seconds, double rest_speed, Watch watch) {
     std::vector<double> settled(items.size(), 0.0);
-    std::vector<std::jthread> threads;
+    // std::thread, not std::jthread: Apple's libc++ has no jthread.
+    std::vector<std::thread> threads;
     for (std::size_t i = 0; i < items.size(); ++i) {
         threads.emplace_back([&, i] {
             settled[i] = run_to_rest(items[i].scene, step, max_seconds, rest_speed,
                                      [&] { return watch(items[i]); });
         });
     }
-    threads.clear(); // joins
+    for (std::thread& t : threads) {
+        t.join();
+    }
     return settled;
 }
 

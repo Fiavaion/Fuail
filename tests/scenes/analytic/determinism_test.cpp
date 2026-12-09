@@ -87,9 +87,12 @@ TEST_CASE("NFR-QUAL-03: CPU solver positions hash the same run to run and on any
     // The three runs are independent and run side by side; each solver has its own threads.
     std::array<scene::Scene, 3> runs{drape(4), drape(4), drape(1)};
     {
-        std::vector<std::jthread> threads;
+        std::vector<std::thread> threads; // Apple's libc++ has no std::jthread
         for (scene::Scene& s : runs) {
             threads.emplace_back([&s] { run(s); });
+        }
+        for (std::thread& t : threads) {
+            t.join();
         }
     }
     std::array<std::uint64_t, 3> hashes{};
