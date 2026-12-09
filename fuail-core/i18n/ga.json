@@ -324,7 +324,7 @@
   "cli.option.weld": "Ceangail na píosaí sa chomhad OBJ le chéile feadh a n-uaimeanna agus a ndairteanna (export-obj agus simulate amháin).",
   "cli.options": "Roghanna:",
   "cli.saved": "Sábháladh {path} ({commands} ordú rite).",
-  "cli.simulate.no_body": "Nóta: crochtar an ball éadaigh gan chorp; ní ionsamhlaítear teagmháil leis an gcorp fós.",
+  "cli.simulate.clearance": "An pointe den bhall éadaigh is gaire don chorp: {distance} mm (laistigh den chorp faoi bhun 0).",
   "cli.simulate.progress": "  fráma {frame} as {frames}: {seconds} s d'am an éadaigh, an pointe is tapúla {speed} mm/s",
   "cli.simulate.quality.draft": "dréacht",
   "cli.simulate.quality.fine": "mín",

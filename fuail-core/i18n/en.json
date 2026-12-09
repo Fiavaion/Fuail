@@ -324,7 +324,7 @@
   "cli.option.weld": "Join the pieces in the OBJ file along their seams and darts (export-obj and simulate only).",
   "cli.options": "Options:",
   "cli.saved": "Saved {path} ({commands} commands run).",
-  "cli.simulate.no_body": "Note: the garment is draped without a body; body contact is not simulated yet.",
+  "cli.simulate.clearance": "Closest point of the garment to the body: {distance} mm (below 0 is inside the body).",
   "cli.simulate.progress": "  frame {frame} of {frames}: {seconds} s of cloth time, fastest point {speed} mm/s",
   "cli.simulate.quality.draft": "draft",
   "cli.simulate.quality.fine": "fine",

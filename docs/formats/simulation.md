@@ -155,9 +155,10 @@ fuail-cli simulate <project.fuail> [--frames N] [--quality draft|normal|fine] [-
 ```
 
 Opens the project, meshes it at `simulation_settings`' particle distance, builds it and steps N
-frames (default 90) of 1/30 s on the CPU solver with the project's settings; `--quality` replaces
-the project's quality for this run. `solver: auto` also runs on the CPU until the GPU solver
-lands. It prints progress once per simulated second and a summary (frames, simulated seconds,
-wall time, fastest vertex at the end). `--export-obj` writes the draped garment with the OBJ
-exporter (`obj-export.md`) in world axes; it refuses to replace a file without `--force`. Body
-contact is not wired yet: the body is left out, with a one-line notice.
+frames (default 90) of 1/30 s on the CPU solver with the project's settings, on the project's
+body (`scene_colliders`, above); `--quality` replaces the project's quality for this run.
+`solver: auto` also runs on the CPU until the GPU solver lands. It prints progress once per
+simulated second, a summary (frames, simulated seconds, wall time, fastest vertex at the end) and
+the least signed distance of any garment point to the body, mm (below 0, a point is inside the
+body). `--export-obj` writes the draped garment with the OBJ exporter (`obj-export.md`) in world
+axes; it refuses to replace a file without `--force`.
