@@ -15,8 +15,7 @@ target_link_libraries(fuail-scene-tests PRIVATE fuail::core doctest::doctest_wit
     nlohmann_json::nlohmann_json)
 target_include_directories(fuail-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-scene-tests PRIVATE
-    FUAIL_ORACLE_DIR="${PROJECT_SOURCE_DIR}/tests/golden/oracle"
-    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar")
+    FUAIL_ORACLE_DIR="${PROJECT_SOURCE_DIR}/tests/golden/oracle")
 fuail_first_party_options(fuail-scene-tests)
 # doctest always includes <ciso646> under Clang, and libstdc++ 15 / libc++ flag that header with a
 # #warning in C++20; -Werror would turn it into an error. Test target only.

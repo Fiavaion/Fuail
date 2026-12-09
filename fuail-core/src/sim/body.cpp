@@ -15,6 +15,7 @@
 #include "elements.hpp"
 
 #include <fuail/core/avatar.hpp>
+#include <fuail/core/obj.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <algorithm>
@@ -26,6 +27,8 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -479,6 +482,32 @@ BodyMesh rest_body_mesh(const avatar::BodyModel& model) {
     }
     mesh.triangles.assign(model.triangles().begin(), model.triangles().end());
     return mesh;
+}
+
+std::optional<ColliderSet>
+scene_colliders(const pattern::Body& body,
+                const std::map<std::string, std::vector<std::uint8_t>>& files, Message& error) {
+    if (body.source == pattern::BodySource::builtin) {
+        std::string reason;
+        const std::optional<avatar::BodyModel> model = avatar::BodyModel::builtin(reason);
+        if (!model) {
+            error = Message{"sim.error.body_builtin", {}};
+            return std::nullopt;
+        }
+        return body_colliders(rest_body_mesh(*model), error);
+    }
+    const auto found = files.find(body.file);
+    if (found == files.end()) {
+        error = Message{"container.error.missing_file", {{"name", body.file}}};
+        return std::nullopt;
+    }
+    const std::vector<std::uint8_t>& bytes = found->second;
+    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const std::optional<BodyMesh> mesh = io::import_obj_mesh(text, body.scale, error);
+    if (!mesh) {
+        return std::nullopt;
+    }
+    return body_colliders(*mesh, error);
 }
 
 } // namespace fuail::sim

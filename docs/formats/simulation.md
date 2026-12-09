@@ -81,6 +81,22 @@ metres. Each gives a signed distance φ and unit gradient g at a vertex x:
   `body_colliders(mesh)` builds a `ColliderSet` from a mesh; `rest_body_mesh(model)` gives the
   default body (the avatar at default parameters, rest pose), body frame = world frame.
 
+**The project's body** (`scene.body`, `project.md`) becomes colliders through one function,
+`scene_colliders(body, files)`, which the CLI and the app both call:
+
+- `default`: the built-in body, `assets/avatar/body.fuavatar`, compiled into `fuail-core` at build
+  time (`avatar::BodyModel::builtin`), so an installed app needs no path to it and it loads from a
+  read-only install (NFR-PLAT-05); evaluated at its default parameters in its rest pose. Its frame
+  (+Y up, +Z its front, +X its left, origin at the hips, neck at about y = 0.76 m) is the world
+  frame (ADR 0005).
+- `mesh`: the container entry named by `file`, read by `io::import_obj_mesh` with every
+  coordinate times `scale`; its own frame is the world frame too.
+
+The grid is built once per simulation: about 1.4 s for the built-in body (244 × 375 × 103
+samples) on the development PC. Errors: `sim.error.body_builtin` (the compiled-in body cannot be
+read), `container.error.missing_file`, the importer's `obj.error.*`, and the grid's
+`sim.error.body_*`.
+
 With t the vertex's thickness (`VertexParams::thickness`, the fabric's thickness) and
 k_c = `StepSettings::contact_stiffness` (default 10 000 N/m per vertex), each collider adds
 

@@ -16,9 +16,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -255,6 +257,18 @@ struct ColliderSet {
 // The built-in body (D11) at its default parameters in its rest pose. The body's own frame is the
 // world frame. Empty (refused by build_distance_grid) if the model cannot shape its defaults.
 [[nodiscard]] BodyMesh rest_body_mesh(const avatar::BodyModel& model);
+
+// The colliders for a project's body (scene.body, ADR 0005), the one place the CLI and the app
+// turn it into a ColliderSet: for BodySource::builtin the built-in body compiled into the library
+// (avatar::BodyModel::builtin) in its rest pose; for BodySource::mesh the container entry named by
+// body.file, read as OBJ (io::import_obj_mesh) and scaled by body.scale. `files` are the
+// container's other entries (pattern::ProjectFile::files). The body's own frame is the world
+// frame. On failure returns nullopt and sets `error`: "sim.error.body_builtin" if the built-in
+// body cannot be read, "container.error.missing_file" if the entry is absent, an "obj.error.*" key
+// from the import, or a "sim.error.body_*" key from build_distance_grid.
+[[nodiscard]] std::optional<ColliderSet>
+scene_colliders(const pattern::Body& body,
+                const std::map<std::string, std::vector<std::uint8_t>>& files, Message& error);
 
 // How one frame is integrated (FR-SIM-02): implicit Euler in `substeps` steps, each minimised by
 // `iterations` Gauss-Seidel sweeps over the vertex colouring, started from where the velocity

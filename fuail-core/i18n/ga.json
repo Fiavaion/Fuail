@@ -453,6 +453,7 @@
   "project.error.unknown_field": "Tá iontráil i gcomhad an tionscadail ag {path} nach n-aithníonn an leagan seo.",
   "project.error.winding": "Téann imlíne nó poll ag {path} timpeall an bealach mícheart.",
   "project.error.wrong_type": "Tá cineál mícheart luacha i gcomhad an tionscadail ag {path}.",
+  "sim.error.body_builtin": "Níorbh fhéidir an corp ionsuite a léamh. Suiteáil Fuáil arís.",
   "sim.error.body_empty": "Níl aon aghaidh ar an gcorp le héadach a leagan air.",
   "sim.error.body_invalid": "Tá mogalra an choirp damáistithe: ainmníonn aghaidh pointe atá ar iarraidh, nó níl pointe ina uimhir.",
   "sim.error.body_too_large": "Tá an corp rómhór le héadach a leagan air. Seiceáil go bhfuil scála aonaid chomhad an choirp ceart.",

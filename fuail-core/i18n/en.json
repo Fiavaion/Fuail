@@ -453,6 +453,7 @@
   "project.error.unknown_field": "The project file has an entry this version does not recognise at {path}.",
   "project.error.winding": "An outline or hole at {path} runs the wrong way round.",
   "project.error.wrong_type": "The project file has the wrong kind of value at {path}.",
+  "sim.error.body_builtin": "The built-in body could not be read. Reinstall Fuáil.",
   "sim.error.body_empty": "The body has no faces to drape on.",
   "sim.error.body_invalid": "The body mesh is damaged: a face names a missing point, or a point is not a number.",
   "sim.error.body_too_large": "The body is too large to drape on. Check that the body file's unit scale is right.",
