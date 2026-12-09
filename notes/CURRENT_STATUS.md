@@ -1,14 +1,27 @@
 # Current Status
 
 **Last updated:** 2026-12-09
-**Phase / focus:** M2 drape core, round 2 of 4 (`docs/milestones/m2-drape-core.md`), on
+**Phase / focus:** M2 drape core, round 4 of 4 (`docs/milestones/m2-drape-core.md`), on
 `m2/drape-core`. The owner asked on 2026-12-08 for M2 to M6 to be built in one run without
 stopping at each gate (`docs/milestones/roadmap.md`). D5: VBD with quality presets (ADR 0004,
 amended 2026-12-09). PRD r7 (owner, 2026-12-09): NFR-QUAL-01 runs a fabric only at particle
-distances up to its bending length / 1.2.
+distances up to its bending length / 1.2. **Windows first** (owner, 2026-12-09): macOS work is
+parked until the Windows 11 app works (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
 
-**Build:** Windows CTest 217/217 non-scene plus 14/14 scenes at `02f6673` + `bba2a6b` (local,
-2026-12-09); CI at `40f42e6` re-running after the macOS `std::jthread` fix (LESSON-BUILD-011).
+**Build:** Windows CTest 272/272 at `ba91017` + the GPU seam commit `b2fd2ad` (local,
+2026-12-09, 378 s with `-j 6`); lint 49 translation units clean. CI at `b2fd2ad`: Windows, lint
+and policy green; macOS 270/272 (TD-002).
+
+## M2 rounds 2 and 3 in one paragraph
+Body contact against a 5 mm distance grid with lagged IPC friction (C7); the built-in body is
+embedded at build time; OBJ body import; body tacks. Static oracle in `tools/oracle/` agrees with
+the CPU solver within nm on 5 scenes (C3). `fuail-cli simulate` meshes, drapes and exports an OBJ
+that Blender 5.1 opens at the right scale with layout UVs (C12). CPU solver 3 to 4x faster, same
+bits (thread count from measurements; spin-then-sleep barrier). GPU VBD solver (`fuail-sim-gpu`,
+WGSL, float32 with two-part positions for contact) behind `select_solver` with CPU fallback;
+parity within each scene's tolerance on D3D12 (C5). The app has a lit 3D Garment window: play,
+pause, reset, quality, grab, pin, freeze, 3D placement, keyboard access, en/ga, 100/200% (C13,
+C9); it drapes on the GPU when one is suitable.
 
 ## M2 round 1 in one paragraph
 CPU VBD solver behind `ISolver` (`sim.hpp`, `src/sim/`): orthotropic membrane, hinge bending,
@@ -39,18 +52,21 @@ names; corner drags sew the short way; typed start after end refused; NFR-PERF-0
 sewn garment.
 
 ## What's broken
-- No body contact, GPU solver or 3D viewport yet (rounds 2 and 3), so the app's 3D view is still
-  empty. Implicit Euler over-damps swinging motion (pendulum keeps 65% after 3 periods at Normal).
-- The solver and the project carry duplicate set-up types until `m2/cli` merges.
+- macOS (TD-002, parked): the oracle mesh differs on Apple clang; GPU friction slides too far on
+  Metal.
+- The cloth cannot buckle yet (compression too stiff): being fixed in round 4.
+- NFR-PERF-01 (an M3 criterion): the GPU solver takes 115 ms a frame at 31k vertices with the
+  body against a 33 ms target. Options that change the algorithm are the owner's call.
+- The app steps the solver on the UI thread; implicit Euler over-damps swinging motion.
 - The `ga` strings are machine-drafted and need a fluent reviewer.
 - Smaller items are in `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. **Round 2** (running): body contact (`m2/contact`), oracle minimiser (`m2/oracle`), project
-   build + `fuail-cli simulate` (`m2/cli`); then wire `scene.body` and body tacks, and the
-   oracle's sphere scene.
-2. **Round 3:** GPU solver with parity scenes (C5); the app's lit 3D viewport and simulation tools.
-3. **Round 4:** T-shirt and circle skirt samples, gathered seam, Draft/Normal tuning, one review, gate.
+1. **Round 4** (running): buckling and the gathered seam (`m2/gather`, C11); T-shirt and circle
+   skirt samples with golden scenes and settle timing (`m2/samples`, C10).
+2. Merge, regenerate the garment goldens after the compression retune, one review pass, the
+   Windows gate, and drive the app end to end on the samples.
+3. PR `m2/drape-core` to `main`; then M3 (`docs/milestones/roadmap.md`), Windows first.
 
 ## Blockers
 - **T1 access** (lab desktop, 12 GB) for every timing criterion; this laptop's numbers are indicative.
