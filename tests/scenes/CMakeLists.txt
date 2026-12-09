@@ -5,7 +5,8 @@ add_executable(fuail-scene-tests
     analytic/hang_test.cpp
     analytic/weld_test.cpp
     analytic/determinism_test.cpp
-    analytic/constraints_test.cpp)
+    analytic/constraints_test.cpp
+    analytic/rigid_test.cpp)
 target_link_libraries(fuail-scene-tests PRIVATE fuail::core doctest::doctest_with_main)
 target_include_directories(fuail-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 fuail_first_party_options(fuail-scene-tests)

@@ -7,6 +7,10 @@
 // swinging from a pin) only by the inertia term, so from the previous position a pinned calico
 // sheet barely moved, while carrying the velocity forward keeps the motion it has.
 //
+// Each iteration starts with a body step: every connected piece of cloth without a frozen vertex
+// takes the rigid motion that best lowers the incremental potential. Vertex by vertex, motion in a
+// membrane's own plane (falling or swinging upright) is all but locked; the body step carries it.
+//
 // Vertices joined by sewing pairs are solved together as one node: a node first moves all its
 // vertices by the step that minimises the energy for a common translation (the sewing springs do
 // not change under it), then solves each vertex in turn. A zero-length sewing spring is far stiffer
@@ -143,6 +147,15 @@ struct PointSpring {
     V target{};
 };
 
+// A connected piece of cloth: its vertices and the elements whose energy it carries.
+struct Body {
+    std::uint32_t first_vertex = 0;
+    std::uint32_t last_vertex = 0;
+    std::uint32_t first_element = 0;
+    std::uint32_t last_element = 0;
+    bool movable = true; // false when it holds a frozen vertex
+};
+
 struct LocalPlane {
     V normal{};
     float offset = 0.0F;
@@ -249,6 +262,12 @@ public:
                 bool accelerate = settings.chebyshev_rho > 0.0F;
                 float last_change = 0.0F;
                 for (int it = 0; it < settings.iterations; ++it) {
+                    if (t == 0) {
+                        for (std::uint32_t b = 0; b < bodies_.size(); ++b) {
+                            body_step(b, h);
+                        }
+                    }
+                    w.sync();
                     for (std::size_t c = 0; c < colours; ++c) {
                         const auto [c0, c1] =
                             chunk(colour_offset_[c + 1] - colour_offset_[c], t, count);
@@ -528,6 +547,73 @@ private:
         for (std::uint32_t node = 0; node < nodes; ++node) {
             colour_nodes_[fill[colour[node]]++] = node;
         }
+
+        // Bodies: the connected sets of cloth (triangles and sewing). Each moves rigidly in a body
+        // step unless it holds a frozen vertex.
+        std::iota(parent.begin(), parent.end(), 0U);
+        const auto join = [&](std::uint32_t a, std::uint32_t b) {
+            a = root(a);
+            b = root(b);
+            parent[std::max(a, b)] = std::min(a, b);
+        };
+        for (const auto& t : mesh_.triangles) {
+            join(t[0], t[1]);
+            join(t[0], t[2]);
+        }
+        for (const SewingPair& p : constraints_.sewing) {
+            join(p.a, p.b);
+        }
+        std::vector<std::uint32_t> body_of(n, no_index);
+        std::vector<std::vector<std::uint32_t>> body_members;
+        for (std::uint32_t v = 0; v < n; ++v) {
+            const std::uint32_t r = root(v);
+            if (body_of[r] == no_index) {
+                body_of[r] = static_cast<std::uint32_t>(body_members.size());
+                body_members.emplace_back();
+            }
+            body_of[v] = body_of[r];
+            body_members[body_of[v]].push_back(v);
+        }
+        bodies_.clear();
+        body_vertices_.clear();
+        body_elements_.clear();
+        for (const auto& m : body_members) {
+            Body b;
+            b.first_vertex = static_cast<std::uint32_t>(body_vertices_.size());
+            b.movable =
+                std::none_of(m.begin(), m.end(), [&](std::uint32_t v) { return frozen_[v] != 0; });
+            body_vertices_.insert(body_vertices_.end(), m.begin(), m.end());
+            b.last_vertex = static_cast<std::uint32_t>(body_vertices_.size());
+            bodies_.push_back(b);
+        }
+        // Every element once, under the body of its first vertex; a spring under each body it
+        // touches.
+        std::vector<std::vector<Incidence>> owned(bodies_.size());
+        for (std::uint32_t t = 0; t < mesh_.triangles.size(); ++t) {
+            owned[body_of[mesh_.triangles[t][0]]].push_back({t, 0, Kind::triangle});
+        }
+        for (std::uint32_t h = 0; h < mesh_.hinges.size(); ++h) {
+            owned[body_of[mesh_.hinges[h].v[0]]].push_back({h, 0, Kind::hinge});
+        }
+        for (std::uint32_t p = 0; p < constraints_.sewing.size(); ++p) {
+            owned[body_of[constraints_.sewing[p].a]].push_back({p, 0, Kind::sewing});
+        }
+        for (std::uint32_t sp = 0; sp < springs_.size(); ++sp) {
+            for (std::size_t b = 0; b < bodies_.size(); ++b) {
+                for (std::uint32_t l = 0; l < springs_[sp].count; ++l) {
+                    if (body_of[terms_[springs_[sp].first + l].vertex] == b) {
+                        owned[b].push_back({sp, 0, Kind::spring});
+                        break;
+                    }
+                }
+            }
+        }
+        for (std::size_t b = 0; b < bodies_.size(); ++b) {
+            bodies_[b].first_element = static_cast<std::uint32_t>(body_elements_.size());
+            body_elements_.insert(body_elements_.end(), owned[b].begin(), owned[b].end());
+            bodies_[b].last_element = static_cast<std::uint32_t>(body_elements_.size());
+        }
+        body_of_ = std::move(body_of);
     }
 
     [[nodiscard]] float hinge_scale(const Hinge& h) const {
@@ -714,6 +800,219 @@ private:
         }
     }
 
+    // The incremental potential of one body, without damping: its vertices' inertia and plane
+    // contact, and every element it carries.
+    [[nodiscard]] double body_energy(const Body& b, float h) const {
+        double e = 0.0;
+        for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
+            const std::uint32_t i = body_vertices_[k];
+            const V r = x_[i] - y_[i];
+            e += 0.5 * static_cast<double>(params_.vertices[i].mass / (h * h)) *
+                 static_cast<double>(detail::dot(r, r));
+            for (const LocalPlane& p : planes_) {
+                e += detail::plane_energy(p.normal, p.offset, params_.vertices[i].thickness,
+                                          colliders_.contact_stiffness, x_[i]);
+            }
+        }
+        for (std::uint32_t k = b.first_element; k < b.last_element; ++k) {
+            const Incidence& inc = body_elements_[k];
+            switch (inc.kind) {
+            case Kind::triangle: {
+                const auto& t = mesh_.triangles[inc.element];
+                const TriangleParams& tp = params_.triangles[inc.element];
+                const std::array<V, 3> x{x_[t[0]], x_[t[1]], x_[t[2]]};
+                e += detail::membrane_energy(tp, x) + detail::strain_limit_energy(tp, x);
+                break;
+            }
+            case Kind::hinge: {
+                const Hinge& hg = mesh_.hinges[inc.element];
+                const std::array<V, 4> x{x_[hg.v[0]], x_[hg.v[1]], x_[hg.v[2]], x_[hg.v[3]]};
+                e += static_cast<double>(hinge_scale(hg)) *
+                     detail::hinge_energy(params_.hinges[inc.element], x);
+                break;
+            }
+            case Kind::sewing: {
+                const SewingPair& p = constraints_.sewing[inc.element];
+                e +=
+                    detail::spring_energy(closed_[inc.element] != 0 ? constraints_.closed_stiffness
+                                                                    : constraints_.sewing_stiffness,
+                                          x_[p.a] - x_[p.b]);
+                break;
+            }
+            case Kind::spring:
+                e += detail::spring_energy(springs_[inc.element].stiffness,
+                                           spring_residual(springs_[inc.element]));
+                break;
+            }
+        }
+        return e;
+    }
+
+    [[nodiscard]] V spring_residual(const PointSpring& s) const {
+        V residual = V{} - s.target;
+        for (std::uint32_t l = 0; l < s.count; ++l) {
+            const Term& term = terms_[s.first + l];
+            residual = residual + term.coefficient * x_[term.vertex];
+        }
+        return residual;
+    }
+
+    // Moves a whole body by the rigid motion (translation t, small rotation w about its centre of
+    // mass c: dx_i = t + w x (x_i - c)) that minimises the incremental potential, with a
+    // backtracking line search. Gauss-Seidel corrects a vertex against its neighbours, and a
+    // membrane is thousands of times stiffer than a vertex's inertia over a step, so vertex by
+    // vertex a sheet barely translates or turns in its own plane: a falling upright sheet fell
+    // 2 mm in 0.5 s, a pinned one swung at 2 cm/s. Elastic energy does not change under rigid
+    // motion, so only inertia, plane contact and the pins and tacks enter this 6 x 6 solve.
+    void body_step(std::uint32_t index, float h) {
+        const Body& b = bodies_[index];
+        if (!b.movable) {
+            return;
+        }
+        using D3 = detail::V3<double>;
+        const auto to_d = [](V a) { return D3{a.x, a.y, a.z}; };
+        double mass = 0.0;
+        D3 c{};
+        for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
+            const std::uint32_t i = body_vertices_[k];
+            const double m = params_.vertices[i].mass;
+            c = c + m * to_d(x_[i]);
+            mass += m;
+        }
+        if (!(mass > 0.0)) {
+            return;
+        }
+        c = (1.0 / mass) * c;
+        // Gradient g (6) and Hessian A (6 x 6) in (t, w). A point term with weight s, arm q
+        // (dx = s t + w x q), gradient f and Hessian a I + e n n^T adds J^T f and J^T H J.
+        std::array<double, 6> g{};
+        std::array<std::array<double, 6>, 6> a{};
+        const auto add = [&](double s, D3 q, D3 f, double iso, double nk, D3 n) {
+            const D3 qf = detail::cross(q, f);
+            g[0] += s * f.x;
+            g[1] += s * f.y;
+            g[2] += s * f.z;
+            g[3] += qf.x;
+            g[4] += qf.y;
+            g[5] += qf.z;
+            // Columns of J: for t_k, s e_k; for w_k, e_k x q.
+            std::array<D3, 6> col{D3{s, 0, 0},
+                                  D3{0, s, 0},
+                                  D3{0, 0, s},
+                                  detail::cross(D3{1, 0, 0}, q),
+                                  detail::cross(D3{0, 1, 0}, q),
+                                  detail::cross(D3{0, 0, 1}, q)};
+            for (std::size_t r = 0; r < 6; ++r) {
+                const D3 hr = iso * col[r] + (nk * detail::dot(n, col[r])) * n;
+                for (std::size_t k = 0; k < 6; ++k) {
+                    a[r][k] += detail::dot(hr, col[k]);
+                }
+            }
+        };
+        for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
+            const std::uint32_t i = body_vertices_[k];
+            const double m = params_.vertices[i].mass / (static_cast<double>(h) * h);
+            const D3 q = to_d(x_[i]) - c;
+            add(1.0, q, m * (to_d(x_[i]) - to_d(y_[i])), m, 0.0, D3{});
+            for (const LocalPlane& p : planes_) {
+                const double depth =
+                    params_.vertices[i].thickness - (detail::dot(p.normal, x_[i]) - p.offset);
+                if (depth > 0.0) {
+                    const D3 n = to_d(p.normal);
+                    const double kc = colliders_.contact_stiffness;
+                    add(1.0, q, (-kc * depth) * n, 0.0, kc, n);
+                }
+            }
+        }
+        for (std::uint32_t k = b.first_element; k < b.last_element; ++k) {
+            const Incidence& inc = body_elements_[k];
+            if (inc.kind != Kind::spring) {
+                continue;
+            }
+            const PointSpring& sp = springs_[inc.element];
+            double s = 0.0;
+            D3 q{};
+            for (std::uint32_t l = 0; l < sp.count; ++l) {
+                const Term& term = terms_[sp.first + l];
+                if (body_of_[term.vertex] == index) {
+                    s += term.coefficient;
+                    q = q + static_cast<double>(term.coefficient) * (to_d(x_[term.vertex]) - c);
+                }
+            }
+            // A spring is a stiffness k on its residual R: gradient k R, Hessian k I on dR = J dq.
+            const double ks = sp.stiffness;
+            const D3 f = ks * to_d(spring_residual(sp));
+            // J = [s I, -[q]x]: the point helper takes the arm q and the weight s.
+            add(s, q, f, ks, 0.0, D3{});
+        }
+        std::array<double, 6> d{};
+        if (!solve6(a, g, d)) {
+            return;
+        }
+        const D3 t{-d[0], -d[1], -d[2]};
+        const D3 w{-d[3], -d[4], -d[5]};
+        body_start_.resize(b.last_vertex - b.first_vertex);
+        for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
+            body_start_[k - b.first_vertex] = x_[body_vertices_[k]];
+        }
+        const double before = body_energy(b, h);
+        double alpha = 1.0;
+        for (int attempt = 0; attempt < 8; ++attempt, alpha *= 0.5) {
+            for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
+                const V start = body_start_[k - b.first_vertex];
+                const D3 q = to_d(start) - c;
+                const D3 move = alpha * (t + detail::cross(w, q));
+                x_[body_vertices_[k]] =
+                    start + V{static_cast<float>(move.x), static_cast<float>(move.y),
+                              static_cast<float>(move.z)};
+            }
+            if (body_energy(b, h) <= before) {
+                return;
+            }
+        }
+        for (std::uint32_t k = b.first_vertex; k < b.last_vertex; ++k) {
+            x_[body_vertices_[k]] = body_start_[k - b.first_vertex];
+        }
+    }
+
+    // Solves a d = g for a symmetric positive definite 6 x 6 matrix by Gaussian elimination with
+    // partial pivoting. False when it is singular.
+    static bool solve6(std::array<std::array<double, 6>, 6> a, std::array<double, 6> g,
+                       std::array<double, 6>& d) {
+        double scale = 0.0;
+        for (std::size_t r = 0; r < 6; ++r) {
+            scale = std::max(scale, std::abs(a[r][r]));
+        }
+        for (std::size_t col = 0; col < 6; ++col) {
+            std::size_t pivot = col;
+            for (std::size_t r = col + 1; r < 6; ++r) {
+                if (std::abs(a[r][col]) > std::abs(a[pivot][col])) {
+                    pivot = r;
+                }
+            }
+            if (!(std::abs(a[pivot][col]) > 1e-12 * scale)) {
+                return false;
+            }
+            std::swap(a[pivot], a[col]);
+            std::swap(g[pivot], g[col]);
+            for (std::size_t r = col + 1; r < 6; ++r) {
+                const double f = a[r][col] / a[col][col];
+                for (std::size_t k = col; k < 6; ++k) {
+                    a[r][k] -= f * a[col][k];
+                }
+                g[r] -= f * g[col];
+            }
+        }
+        for (std::size_t r = 6; r-- > 0;) {
+            double sum = g[r];
+            for (std::size_t k = r + 1; k < 6; ++k) {
+                sum -= a[r][k] * d[k];
+            }
+            d[r] = sum / a[r][r];
+        }
+        return true;
+    }
+
     void solve_node(std::uint32_t node, float h, float air) {
         const std::uint32_t first = node_offset_[node];
         const std::uint32_t last = node_offset_[node + 1];
@@ -776,6 +1075,11 @@ private:
     std::vector<std::uint32_t> colour_nodes_;
 
     std::vector<V> x_, v_, x_prev_, y_, km1_, km2_;
+    std::vector<Body> bodies_;
+    std::vector<std::uint32_t> body_vertices_;
+    std::vector<Incidence> body_elements_;
+    std::vector<std::uint32_t> body_of_;
+    std::vector<V> body_start_;         // scratch for the body step's line search
     std::vector<float> largest_change_; // per worker, for the Chebyshev guard
     double simulated_ = 0.0;
     double last_step_ms_ = 0.0;
