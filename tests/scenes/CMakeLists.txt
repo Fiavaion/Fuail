@@ -1,0 +1,18 @@
+# Headless solver scenes on the CPU solver (D22, PRD §8): analytic checks in analytic/.
+add_executable(fuail-scene-tests
+    scene_support.cpp
+    analytic/cantilever_test.cpp
+    analytic/hang_test.cpp
+    analytic/weld_test.cpp
+    analytic/determinism_test.cpp
+    analytic/constraints_test.cpp
+    analytic/rigid_test.cpp)
+target_link_libraries(fuail-scene-tests PRIVATE fuail::core doctest::doctest_with_main)
+target_include_directories(fuail-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
+fuail_first_party_options(fuail-scene-tests)
+# doctest always includes <ciso646> under Clang, and libstdc++ 15 / libc++ flag that header with a
+# #warning in C++20; -Werror would turn it into an error. Test target only.
+target_compile_options(fuail-scene-tests PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
+
+include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
+doctest_discover_tests(fuail-scene-tests PROPERTIES LABELS scene)

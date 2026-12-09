@@ -1,0 +1,337 @@
+// Cloth simulation (D5, D6, ADR 0004; PRD §6.2 and §6.3). The solver works in SI and in float32,
+// in a garment-local frame whose origin is the centre of the starting garment's bounding box, and
+// reports world positions (Spike A2: float32 one metre from the origin is too coarse for a stiff
+// membrane). build_simulation() is the only place pattern millimetres and the fabric's display
+// units become SI (D10). User data reaches the solver through pattern geometry, never through
+// mesh vertex indices (D8): pins and tacks are bound to the triangle that contains their pattern
+// point when the simulation is built. Units and presets: docs/formats/simulation.md.
+#pragma once
+
+#include <fuail/core/fabric.hpp>
+#include <fuail/core/mesh.hpp>
+#include <fuail/core/message.hpp>
+#include <fuail/core/pattern.hpp>
+#include <fuail/core/uuid.hpp>
+
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <span>
+#include <variant>
+#include <vector>
+
+namespace fuail::sim {
+
+struct Vec3f {
+    float x = 0.0F;
+    float y = 0.0F;
+    float z = 0.0F;
+
+    friend bool operator==(const Vec3f&, const Vec3f&) = default;
+};
+
+struct Vec3d {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+
+    friend bool operator==(const Vec3d&, const Vec3d&) = default;
+};
+
+inline constexpr std::uint32_t no_index = std::numeric_limits<std::uint32_t>::max();
+
+// A bending element on an interior edge (v[2], v[3]); v[0] and v[1] are the vertices opposite it.
+// A hinge across a welded seam or a dart (FR-SEW-05) takes its edge from one side and names the
+// two sewing pairs (indices into ConstraintSet::sewing) that join that edge to the other side; it
+// bends only once both pairs have closed. Hinges inside a piece name no pairs.
+struct Hinge {
+    std::array<std::uint32_t, 4> v{};
+    std::array<std::uint32_t, 2> seam_pairs{no_index, no_index};
+
+    friend bool operator==(const Hinge&, const Hinge&) = default;
+};
+
+// The simulation mesh: derived and disposable (D8). Vertices are grouped by piece, in the order
+// of ProjectMesh::pieces.
+struct SimMesh {
+    Vec3d origin{};                 // world position of the garment-local frame's origin, m
+    std::vector<Vec3f> positions{}; // starting positions, garment-local, m
+    std::vector<std::array<std::uint32_t, 3>> triangles{};
+    std::vector<Hinge> hinges{};
+    std::vector<Uuid> pieces{};                         // in ProjectMesh order
+    std::vector<std::uint32_t> piece_vertex_offset{};   // piece i owns [offset[i], offset[i + 1])
+    std::vector<std::uint32_t> piece_triangle_offset{}; // likewise for triangles
+    std::vector<pattern::Vec2> pattern_mm{};            // each vertex's place in its pattern piece
+};
+
+// One triangle's material (D6), in SI. `rest` holds the rows of the inverse rest-shape matrix in
+// the piece's grain frame (u warp, v weft, m): the deformation gradient is
+// F = sum_i x_i (b_i,u, b_i,v), with b_1 = (rest[0], rest[1]), b_2 = (rest[2], rest[3]) and
+// b_0 = -(b_1 + b_2).
+struct TriangleParams {
+    std::array<float, 4> rest{};
+    float area = 0.0F;            // rest area, m²
+    float stretch_warp = 0.0F;    // N/m
+    float stretch_weft = 0.0F;    // N/m
+    float shear = 0.0F;           // N/m
+    float compression = 1.0F;     // share of the stretch stiffness kept in compression, 0 to 1
+    float strain_limit = 0.0F;    // largest principal stretch before the limit acts (1.1 = 10%)
+    float limit_stiffness = 0.0F; // N/m, of the strain-limit energy (FR-SIM-09)
+    float damping = 0.0F;         // Rayleigh stiffness-proportional damping, s
+    float drag = 0.0F;            // air drag coefficient on the normal velocity, dimensionless
+
+    friend bool operator==(const TriangleParams&, const TriangleParams&) = default;
+};
+
+// One hinge's bending: energy 0.5 k (d² + 0.5 s d⁴) with d = angle - rest_angle, so the moment
+// k (d + s d³) grows by a factor 1 + s at a one-radian fold (bend-angle stiffening).
+struct HingeParams {
+    float stiffness = 0.0F;  // k, N·m per radian²
+    float stiffening = 0.0F; // s, 0 to 1
+    float rest_angle = 0.0F; // radians; 0 is flat
+    float damping = 0.0F;    // Rayleigh, s
+
+    friend bool operator==(const HingeParams&, const HingeParams&) = default;
+};
+
+struct VertexParams {
+    float mass = 0.0F;      // lumped mass, kg
+    float thickness = 0.0F; // collision offset, m
+
+    friend bool operator==(const VertexParams&, const VertexParams&) = default;
+};
+
+// Plain arrays, one entry per triangle, hinge and vertex of the SimMesh, so a painted map (M4)
+// patches values without a rebuild.
+struct ElementParams {
+    std::vector<TriangleParams> triangles{};
+    std::vector<HingeParams> hinges{};
+    std::vector<VertexParams> vertices{};
+
+    friend bool operator==(const ElementParams&, const ElementParams&) = default;
+};
+
+struct TrianglePatch {
+    std::uint32_t index = 0;
+    TriangleParams params{};
+};
+struct HingePatch {
+    std::uint32_t index = 0;
+    HingeParams params{};
+};
+struct VertexPatch {
+    std::uint32_t index = 0;
+    VertexParams params{};
+};
+using ElementParamPatch = std::variant<TrianglePatch, HingePatch, VertexPatch>;
+
+// Two vertices sewn together by a zero-rest-length spring (FR-SEW-05). A welded pair stiffens
+// once it has closed to within closed_distance_m, and stays stiff.
+struct SewingPair {
+    std::uint32_t a = 0;
+    std::uint32_t b = 0;
+    bool welded = false;
+
+    friend bool operator==(const SewingPair&, const SewingPair&) = default;
+};
+
+inline constexpr float closed_distance_m = 1e-4F;
+
+// A point of the cloth: barycentric weights in one triangle.
+struct BaryPoint {
+    std::uint32_t triangle = 0;
+    std::array<float, 3> weights{};
+
+    friend bool operator==(const BaryPoint&, const BaryPoint&) = default;
+};
+
+// Holds a cloth point to a world point (FR-SEW-09).
+struct Pin {
+    BaryPoint at{};
+    Vec3d target{}; // world, m
+
+    friend bool operator==(const Pin&, const Pin&) = default;
+};
+
+// Joins two cloth points (FR-SEW-09).
+struct Tack {
+    BaryPoint a{};
+    BaryPoint b{};
+
+    friend bool operator==(const Tack&, const Tack&) = default;
+};
+
+struct ConstraintSet {
+    // Changing the order of `sewing` needs a rebuild: welded hinges name their pairs by index.
+    std::vector<SewingPair> sewing{};
+    std::vector<Pin> pins{};
+    std::vector<Tack> tacks{};
+    std::vector<std::uint8_t> frozen{}; // per vertex, 1 = held still (FR-SIM-06); empty = none
+    float sewing_stiffness = 1e3F;      // N/m, while draping
+    float closed_stiffness = 1e5F;      // N/m, a welded pair once closed
+    float pin_stiffness = 1e5F;         // N/m
+    float tack_stiffness = 1e4F;        // N/m
+
+    friend bool operator==(const ConstraintSet&, const ConstraintSet&) = default;
+};
+
+// An infinite plane, world frame: points x with dot(normal, x) >= offset are outside. `normal`
+// has unit length.
+struct Plane {
+    Vec3f normal{0.0F, 1.0F, 0.0F};
+    double offset = 0.0; // m
+
+    friend bool operator==(const Plane&, const Plane&) = default;
+};
+
+// What the cloth collides with: a penalty energy on every vertex closer to a collider than its
+// thickness. No friction yet.
+struct ColliderSet {
+    std::vector<Plane> planes{};
+    float contact_stiffness = 1e3F; // N/m
+
+    friend bool operator==(const ColliderSet&, const ColliderSet&) = default;
+};
+
+// How one frame is integrated (FR-SIM-02): implicit Euler in `substeps` steps, each minimised by
+// `iterations` Gauss-Seidel sweeps over the vertex colouring, started from where the velocity
+// carries the cloth, with Chebyshev acceleration (Spike A2) when chebyshev_rho > 0.
+struct StepSettings {
+    int substeps = 10;
+    int iterations = 20;
+    float chebyshev_rho = 0.9F;
+    Vec3f gravity{0.0F, -9.81F, 0.0F}; // m/s², world (+Y up)
+    float global_damping = 2.0F;       // mass-proportional, 1/s
+    float air_damping = 1.0F;          // multiplies every fabric's air drag; 0 is a vacuum
+
+    friend bool operator==(const StepSettings&, const StepSettings&) = default;
+};
+
+// Simulation quality presets (FR-SIM-08). Fine is the accurate setting of ADR 0004 (10 substeps
+// x 20 iterations) and the one the virtual swatch tests use, with Chebyshev rho 0.9 rather than
+// 0.95: at 0.95 a 20 mm mesh of satin diverged within two frames.
+// Draft and Normal are provisional starting values, to be tuned for interactive draping in M2
+// round 4.
+enum class Quality : std::uint8_t { draft, normal, fine };
+
+struct QualityPreset {
+    double particle_distance_mm = 10.0;
+    StepSettings step{};
+};
+
+[[nodiscard]] QualityPreset quality_preset(Quality quality);
+
+struct SolverStats {
+    std::uint32_t vertices = 0;
+    std::uint32_t colours = 0;
+    std::uint32_t threads = 0;
+    double last_step_ms = 0.0;  // wall time of the last step()
+    float max_speed_m_s = 0.0F; // fastest free vertex at the end of the last step
+    double simulated_s = 0.0;   // simulated time since build()
+};
+
+// The solver interface of PRD §6.3. Positions passed in and out are world positions, m.
+class ISolver {
+public:
+    // Starts from the mesh's positions at rest. The sizes of params and constraints must match
+    // the mesh.
+    virtual void build(const SimMesh& mesh, const ElementParams& params,
+                       const ConstraintSet& constraints) = 0;
+    virtual void updateParams(std::span<const ElementParamPatch> patches) = 0; // live paint
+    // Pins, tacks, frozen vertices and stiffnesses; the sewing list must keep build()'s order.
+    virtual void updateConstraints(const ConstraintSet& constraints) = 0;
+    virtual void setColliders(const ColliderSet& colliders) = 0;
+    virtual void step(float dt, const StepSettings& settings) = 0; // one frame of dt seconds
+    virtual void readPositions(std::span<Vec3f> out) = 0;
+    virtual void writePositions(std::span<const Vec3f> positions) = 0; // drag, state transfer
+    [[nodiscard]] virtual SolverStats stats() const = 0;
+    virtual ~ISolver() = default;
+};
+
+// The deterministic CPU solver (NFR-QUAL-03, FR-SIM-11). Each colour is split over a fixed number
+// of threads in fixed vertex ranges, and a vertex's update reads only vertices of other colours,
+// so the result does not depend on thread timing or on the thread count. threads = 0 picks a
+// count from the machine and the mesh size.
+struct CpuSolverOptions {
+    unsigned threads = 0;
+};
+
+[[nodiscard]] std::unique_ptr<ISolver> make_cpu_solver(const CpuSolverOptions& options = {});
+
+// Where a piece starts (ADR 0005), in world millimetres and degrees, +Y up, +Z the body's front.
+// Placement is about the piece's own origin, the centre of its outline's bounding box: the pattern
+// point (u, v) relative to it is the point (u, v, 0), the right side facing +Z. With a wrap radius
+// R the plane is first bent round a vertical cylinder, (x, z) = (R sin(u/R), R cos(u/R) - R), so
+// the sides curve back to -Z. Then it is rotated by rotation_deg about X, then Y, then Z (fixed
+// axes), then translated by position_mm.
+struct Placement {
+    std::array<double, 3> position_mm{};
+    std::array<double, 3> rotation_deg{};
+    std::optional<double> wrap_radius_mm{};
+};
+
+struct PieceSetup {
+    Uuid piece{};
+    fabric::Parameters fabric{};
+    std::optional<pattern::Grainline> grainline{}; // the warp; without one the warp is pattern +x
+    Placement placement{};
+    bool frozen = false; // FR-SIM-06
+};
+
+// A pattern-space point on a piece (D8).
+struct ClothPoint {
+    Uuid piece{};
+    pattern::Vec2 point_mm{};
+};
+
+// A pin holds its point at world_mm, or where the point starts when there is none.
+struct PinSetup {
+    ClothPoint at{};
+    std::optional<std::array<double, 3>> world_mm{};
+};
+
+struct TackSetup {
+    ClothPoint a{};
+    ClothPoint b{};
+};
+
+struct BuildInput {
+    std::vector<PieceSetup> pieces{}; // exactly one per meshed piece, in any order
+    std::vector<Uuid> welded{};       // seams sewn welded (FR-SEW-05); darts are always welded
+    std::vector<PinSetup> pins{};
+    std::vector<TackSetup> tacks{};
+};
+
+struct Simulation {
+    SimMesh mesh{};
+    ElementParams params{};
+    ConstraintSet constraints{};
+};
+
+// Turns the meshed pattern into solver input: places every piece, converts to SI, samples each
+// fabric onto the triangles and hinges (the property sampler), sews every seam and dart vertex
+// pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles.
+//
+// Bending: each hinge of edge e between triangles of rest areas A1 and A2 gets
+// k = 3 |e|² / (A1 + A2) * beta(psi), where psi is the angle from the warp of the edge's in-plane
+// normal and beta(psi) = (3 Bw + Bf) / 12 + ((Bw - Bf) / 6 + b4) cos 2psi +
+// ((Bf - Bw) / 12 + b4) cos 4psi, with b4 = (Bw + Bf - 2 Bb) / 4 (zero when the bias is
+// interpolated). On the mesher's grain-aligned equilateral lattice the hinges along the grain get
+// Bf / 3 and the diagonals (9 Bw - Bf) / 24, which makes the discrete energy of a cylindrical bend
+// along the warp or the weft converge to the plate energy 0.5 B kappa² per area under refinement
+// (the dihedral of a flat triangle pair on a curved surface is h K_mm - |e|² K_tt / 4h, not the
+// centroid distance times the curvature). A hinge across the grain (a seam or outline edge along
+// the weft) gets Bw / 3: with the earlier (3 Bw - Bf) / 6 a cantilever's root hinge was too soft
+// whenever Bf > Bw (cotton jersey warp, 15% short at 10 mm). On irregular regions the cos 4psi
+// term carries the bias. beta is kept above a twentieth of the
+// smaller of Bw and Bf. A hinge between a frozen piece and a free one counts only the free
+// triangle's area, since the frozen side cannot bend (Spike A2: the clamp hinge carries half a
+// cell).
+//
+// On failure returns nullopt and sets `error` to a "sim.error.*" string-table key with its values.
+[[nodiscard]] std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh,
+                                                         const BuildInput& input, Message& error);
+
+} // namespace fuail::sim

@@ -1,0 +1,82 @@
+# Simulation set-up and solver conventions
+
+How `fuail::sim` (`fuail-core/include/fuail/core/sim.hpp`) turns a meshed pattern into solver
+input, and the conventions the CPU solver follows (D5, D6, D10; ADR 0004, ADR 0005). This is an
+in-memory interface, not a file format; it is written down here because the simulation cache, the
+GPU solver and the virtual swatch tests all depend on the same conventions.
+
+## Units and frames
+
+- `BuildInput` is in pattern units: millimetres, degrees, and the fabric's own units (g/m², N/m,
+  µN·m, mm). `build_simulation` is the only place they are converted to SI (D10).
+- World frame: metres, +Y up, +Z the body's front.
+- The solver works in a **garment-local frame**: `SimMesh::origin` (double, world) is the centre
+  of the garment's starting bounding box, and every position is relative to it, so precision does
+  not depend on where the garment is in the world. `readPositions` and `writePositions` take and
+  give world positions. The CPU solver keeps its state in double precision: in float32, position
+  rounding alone kept a settled cantilever moving at 0.1 mm/s.
+
+## Placement (ADR 0005)
+
+Each piece is placed about its own centre, the centre of the bounding box of its meshed outline.
+A pattern point (u, v) relative to that centre becomes (u, v, 0), right side facing +Z. With a wrap
+radius R it is first rolled round a vertical cylinder: x = R sin(u / R), z = R cos(u / R) - R.
+Then the rotation is applied, about the fixed X, then Y, then Z axes (degrees), then the
+translation (mm).
+
+The meshed outline's bounding box approximates the curved outline's. When the pattern module
+gains its own placement function, `build_simulation` will use it.
+
+## Material model (D6)
+
+Per triangle, in the grain frame given by the piece's grainline (warp along it; weft at +90°;
+without a grainline the warp is pattern +x):
+
+- **Membrane**: area × (½ k_warp (|f_u| - 1)² + ½ k_weft (|f_v| - 1)² + ½ k_shear (f_u · f_v)²),
+  with f_u and f_v the deformed warp and weft directions. A yarn shorter than at rest keeps the
+  fabric's compression ratio of its stiffness.
+- **Strain limit** (FR-SIM-09): area × ½ k_limit (σ - (1 + limit))² while the largest principal
+  stretch σ is past the limit; k_limit is 100 times the stiffer yarn.
+- **Bending** per interior edge: ½ k (d² + ½ s d⁴), d the dihedral angle less its rest angle, s
+  the fabric's bend stiffening, k = 3 |e|² / (A₁ + A₂) × β(ψ). β interpolates the warp, weft and
+  (optional) bias rigidities by the angle ψ of the edge's normal from the warp, chosen so the
+  discrete energy converges to the plate energy under refinement (unit tests on 3 to 20 mm meshes).
+  On a grain-aligned lattice the explicit bias value has no effect; it acts on irregular regions.
+- **Mass**: areal density × area, a third of each triangle to each corner.
+- **Damping**: strain-rate Rayleigh damping, β = damping × 0.01 s, on the membrane and the hinges
+  (rigid motion is not damped); mass-proportional global damping in 1/s (`StepSettings`); and
+  quadratic air drag ½ ρ C A |vₙ| vₙ with ρ = 1.2 kg/m³, C the fabric's air drag times
+  `StepSettings::air_damping`.
+
+## Constraints
+
+- **Sewing**: each pair of matched seam vertices is a zero-length spring, 1000 N/m while open.
+  A pair on a welded seam (and every dart) latches closed below 0.1 mm and then holds at
+  100 000 N/m; the bending hinges across a welded seam act only once their pairs have closed.
+- **Pins** (100 000 N/m) hold a pattern point to a world point, by default where it starts.
+  **Tacks** (10 000 N/m) join two pattern points. Both are bound to a triangle by barycentric
+  weights, never by vertex index (D8).
+- **Frozen** pieces do not move at all.
+- **Planes**: penalty contact, 1000 N/m, at each vertex's thickness from the plane. No friction yet.
+
+## Solver (CPU, NFR-QUAL-03)
+
+Implicit Euler per substep, minimised by Vertex Block Descent: Gauss-Seidel over a greedy
+colouring, each vertex taking one Newton step with a backtracking line search on its share of the
+incremental potential. Each iteration first moves every connected piece of cloth that holds no
+frozen vertex by the rigid motion (6 degrees of freedom) that best lowers the incremental
+potential, which vertex by vertex is all but locked in a membrane's own plane. Vertices joined by
+sewing pairs form one node: the node first moves all its vertices together, then each in turn. Each
+substep starts each piece from x + h v, or from x + h v / 2, x + h v / 4 or x when x + h v has the
+higher incremental potential (cloth driven against its pins or strain limit), and Chebyshev
+acceleration stops for the rest of a substep once an iteration's largest move grows. Each colour is
+split over the worker threads in fixed ranges, so results are bit-identical run to run and for any
+thread count.
+
+## Quality presets (FR-SIM-08)
+
+| Preset | Particle distance | Substeps × iterations | Chebyshev ρ | Status |
+|---|---|---|---|---|
+| Draft | 20 mm | 3 × 8 | 0.9 | provisional, tuned in M2 round 4 |
+| Normal | 10 mm | 5 × 10 | 0.9 | provisional, tuned in M2 round 4 |
+| Fine | 5 mm | 10 × 20 | 0.9 | the virtual swatch tests' setting |
