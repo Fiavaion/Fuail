@@ -51,6 +51,7 @@ struct OracleScene {
     std::string description{};
     fuail::pattern::Project project{};
     double h_mm = 10.0;
+    unsigned threads = 1; // the solver's; the result does not depend on it (NFR-QUAL-03)
     std::vector<Sphere> spheres{};
 };
 
@@ -82,6 +83,7 @@ OracleScene hanging_sheet(const char* fabric_id) {
     o.name = std::string("hanging_sheet_") + fabric_id;
     o.description = "200 x 200 mm sheet hanging in a vertical plane from pins at its two top "
                     "corners, warp vertical";
+    o.threads = 4; // the largest scenes, so the comparison's run time stays near the cantilevers'
     pattern::Project& project = o.project;
     project.pieces.push_back(scene::rectangle(ids, "Sheet", 0.0, 0.0, 200.0, 200.0));
     project.pieces[0].grainline = pattern::Grainline{{100.0, 0.0}, {100.0, 200.0}};
@@ -158,7 +160,7 @@ std::vector<OracleScene> compared_scenes() {
 }
 
 scene::Scene build(const OracleScene& o) {
-    return scene::make_scene(o.project, o.h_mm);
+    return scene::make_scene(o.project, o.h_mm, o.threads);
 }
 
 std::vector<Vec3d> world_start(const scene::Scene& s) {
