@@ -94,10 +94,11 @@ converge the hanging sheet in 500 iterations, so satin, whose shear rule gives 0
 | Firm on grain, mobile on the bias | satin | 0.01 (floor) | 40 / 35 |
 | Knit | cotton jersey | 0.03 | 18 / 4.5 |
 
-The earlier shared value, 0.1 (400 to 500 N/m for the firm wovens), held cloth up in its own
-plane: a calico sheet pinned 15 mm inward at its two top corners sagged 14.6 mm instead of
-32.9 mm, and a 300 mm edge gathered onto 150 mm kept moving at up to 135 mm/s after 5 s where at
-0.01 it settles under 7 mm/s (`tests/scenes/analytic/buckle_test.cpp`, `gather_test.cpp`). A piece with no fabric assigned is cut from
+The earlier shared value, 0.1 (400 to 500 N/m for the firm wovens), held cloth in its own
+plane and kept it moving: a 300 mm calico edge gathered onto 150 mm still moved at 104 mm/s after
+5 s, against the 50 mm/s that criterion C11 allows, and a calico sheet hung from inward pins was
+still moving at 8 mm/s at 10 s, where at 0.01 it has settled into folds
+(`tests/scenes/analytic/gather_test.cpp`, `buckle_test.cpp`). A piece with no fabric assigned is cut from
 `calico` (`fuail::fabric::default_fabric()`, ADR 0003). Ids use underscores because string-table
 keys allow no hyphens.
 

@@ -7,13 +7,14 @@
 // plane gravity acts in gets no force out of it.
 //
 // Thresholds:
-// - top-edge sag at least 20 mm. An inextensible top edge 300 mm long over a 270 mm span hangs
-//   about 58 mm (catenary, sqrt(3/8 x 300 x 30)); with the earlier compression ratio of 0.1 the
-//   compressed cloth held it at 14.6 mm, so 20 mm shows the cloth giving in compression;
-// - out-of-plane offset from the vertical plane through the pins (world z = 0) at least 10 mm to
-//   each side: folds, not a lean. That is nearly 30 times calico's thickness;
-// - fastest vertex under 2 mm/s at 10 s: settled into the folds (it creeps on slowly as the sag
-//   deepens, under 1 mm/s by 12 s).
+// - out-of-plane offset from the vertical plane through the pins (world z = 0) at least 20 mm to
+//   each side: folds, not a lean. That is nearly 60 times calico's thickness; a sheet that does
+//   not buckle stays in that plane;
+// - top-edge sag at least 10 mm: the edge hangs between the pins (an inextensible edge 300 mm long
+//   over a 270 mm span hangs about 58 mm as a catenary, sqrt(3/8 x 300 x 30); the folds take up
+//   most of the slack);
+// - fastest vertex under 1 mm/s at 10 s: settled into the folds. With the earlier compression
+//   ratio of 0.1 the same sheet was still moving at 8 mm/s at 10 s.
 #include "../scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
@@ -73,8 +74,8 @@ TEST_CASE("D6, FR-SEW-09: calico pinned at its two top corners sags and folds") 
     std::printf("pinned calico: top edge sags %.2f mm; out of plane %.2f mm to the front, %.2f mm "
                 "to the back; fastest vertex at 10 s %.3f mm/s\n",
                 sag * 1e3, front * 1e3, back * 1e3, fastest * 1e3);
-    CHECK(sag >= 20e-3);
-    CHECK(front >= 10e-3);
-    CHECK(back >= 10e-3);
-    CHECK(fastest < 2e-3);
+    CHECK(sag >= 10e-3);
+    CHECK(front >= 20e-3);
+    CHECK(back >= 20e-3);
+    CHECK(fastest < 1e-3);
 }
