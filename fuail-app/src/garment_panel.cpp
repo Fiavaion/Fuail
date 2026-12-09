@@ -1,0 +1,659 @@
+#include "garment_panel.hpp"
+
+#include "solver.hpp"
+#include "widgets.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <imgui.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace fuail::app {
+
+namespace {
+
+using editor::ClothHit;
+using editor::DrapeState;
+using editor::Vec3d;
+
+// Colours are linear and gamma-encoded by the renderer; the background is written as is. The
+// body is a light, warm grey like a dress form; the garment a mid blue on its right side and a
+// paler grey-blue on its wrong side, so both read against the body and the background.
+constexpr render::Colour background{0.32, 0.33, 0.35, 1.0};
+constexpr render::Colour body_colour{0.62, 0.58, 0.52, 1.0};
+constexpr render::Colour cloth_right_side{0.09, 0.22, 0.52, 1.0};
+constexpr render::Colour cloth_wrong_side{0.42, 0.46, 0.52, 1.0};
+constexpr float key_strength = 0.75F;
+constexpr float fill_strength = 0.3F;
+constexpr float ambient = 0.22F;
+
+// Pins and the grab: white discs ringed in black, readable on cloth, body and background alike.
+constexpr ImU32 marker_fill = IM_COL32(255, 255, 255, 255);
+constexpr ImU32 marker_ring = IM_COL32(0, 0, 0, 255);
+// The keyboard focus frame and aim: the theme's focus colour is too dim on the grey (3:1 needed).
+constexpr ImU32 focus_colour = IM_COL32(255, 214, 10, 255);
+
+constexpr double orbit_step_rad = 0.2618; // 15 degrees a key press
+constexpr double orbit_per_pixel = 0.008; // radians, per pixel at 100%
+constexpr double pan_step = 0.05;         // of the view's height a key press
+constexpr double zoom_step = 1.15;
+constexpr double grab_step_m = 0.01; // 10 mm a key press
+constexpr float min_view_lines = 12.0F;
+
+Vec3d add(Vec3d a, Vec3d b, double s) {
+    return {a.x + s * b.x, a.y + s * b.y, a.z + s * b.z};
+}
+
+double dot(Vec3d a, Vec3d b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+render::Point3f to_render(Vec3d v) {
+    return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
+}
+
+std::vector<render::Point3f> to_render(const std::vector<sim::Vec3f>& positions) {
+    std::vector<render::Point3f> out(positions.size());
+    std::transform(positions.begin(), positions.end(), out.begin(),
+                   [](const sim::Vec3f& p) { return render::Point3f{p.x, p.y, p.z}; });
+    return out;
+}
+
+std::string text(const i18n::Translator& tr, const char* key) {
+    return std::string(tr.get(key));
+}
+
+std::string fixed(double value, int decimals) {
+    std::array<char, 32> buffer{};
+    std::snprintf(buffer.data(), buffer.size(), "%.*f", decimals, value);
+    return buffer.data();
+}
+
+// Each quality and its string-table key, in menu order.
+constexpr std::array<std::pair<pattern::Quality, const char*>, 3> qualities{
+    {{pattern::Quality::draft, "app.drape.quality_draft"},
+     {pattern::Quality::normal, "app.drape.quality_normal"},
+     {pattern::Quality::fine, "app.drape.quality_fine"}}};
+
+constexpr std::array<std::pair<pattern::SolverChoice, const char*>, 2> solvers{
+    {{pattern::SolverChoice::automatic, "app.drape.solver_auto"},
+     {pattern::SolverChoice::cpu, "app.drape.solver_cpu_only"}}};
+
+constexpr std::array<std::pair<GarmentPanel::MouseTool, const char*>, 3> mouse_tools{
+    {{GarmentPanel::MouseTool::grab, "app.drape.tool_grab"},
+     {GarmentPanel::MouseTool::pin, "app.drape.tool_pin"},
+     {GarmentPanel::MouseTool::freeze, "app.drape.tool_freeze"}}};
+
+// Puts the next item on the same line when `width` more fits, so controls wrap in a narrow panel
+// and at 200% (NFR-UX-03).
+void flow(float width) {
+    // After an item the cursor is at the start of the next line, so this is the line's end.
+    const float line_end = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= line_end) {
+        ImGui::SameLine();
+    }
+}
+
+float button_width(const std::string& label) {
+    return ImGui::CalcTextSize(label.c_str(), nullptr, true).x +
+           2.0F * ImGui::GetStyle().FramePadding.x;
+}
+
+} // namespace
+
+// --- per frame ---------------------------------------------------------------------------------
+
+void GarmentPanel::update(const editor::Editor& editor) {
+    drape_.sync(editor.project(), editor.files());
+    if (drape_.state() == DrapeState::playing) {
+        drape_.advance();
+        const double dt = ImGui::GetIO().DeltaTime;
+        if (dt > 0.0) {
+            frame_rate_ = frame_rate_ == 0.0 ? 1.0 / dt : 0.9 * frame_rate_ + 0.1 / dt;
+        }
+    } else {
+        frame_rate_ = 0.0;
+    }
+}
+
+void GarmentPanel::toggle_play(const editor::Editor& editor, const render::Gpu& gpu) {
+    if (drape_.state() == DrapeState::playing) {
+        drape_.pause();
+        return;
+    }
+    drape_.sync(editor.project(), editor.files());
+    drape_.play(
+        [&gpu](const pattern::Project& project) { return make_solver_for(project, gpu.device()); });
+}
+
+void GarmentPanel::global_shortcuts(const editor::Editor& editor, const render::Gpu& gpu) {
+    if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
+        if (ImGui::GetIO().KeyShift) {
+            reset();
+        } else {
+            toggle_play(editor, gpu);
+        }
+    }
+}
+
+void GarmentPanel::sync_renderer(const render::Gpu& gpu) {
+    if (!renderer_ready_) {
+        std::string error;
+        renderer_ready_ = renderer_.init(gpu, error);
+        renderer_failed_ = !renderer_ready_;
+        if (!renderer_ready_) {
+            return;
+        }
+        renderer_.set_colours(render::Layer::body, body_colour, body_colour);
+        renderer_.set_colours(render::Layer::garment, cloth_right_side, cloth_wrong_side);
+        garment_revision_ = drape_.revision() - 1;
+        body_revision_ = drape_.body_revision() - 1;
+    }
+    if (body_revision_ != drape_.body_revision()) {
+        body_revision_ = drape_.body_revision();
+        const sim::BodyMesh& body = drape_.body();
+        renderer_.set_mesh(gpu, render::Layer::body, to_render(body.positions), body.triangles);
+        if (!framed_ && !body.positions.empty()) {
+            Vec3d lo{1e9, 1e9, 1e9};
+            Vec3d hi{-1e9, -1e9, -1e9};
+            for (const sim::Vec3f& p : body.positions) {
+                lo = {std::min(lo.x, double{p.x}), std::min(lo.y, double{p.y}),
+                      std::min(lo.z, double{p.z})};
+                hi = {std::max(hi.x, double{p.x}), std::max(hi.y, double{p.y}),
+                      std::max(hi.z, double{p.z})};
+            }
+            camera_.frame(lo, hi);
+            framed_ = true;
+        }
+    }
+    if (garment_revision_ != drape_.revision()) {
+        garment_revision_ = drape_.revision();
+        renderer_.set_mesh(gpu, render::Layer::garment, to_render(drape_.positions()),
+                           drape_.triangles());
+    } else {
+        renderer_.update_positions(gpu, render::Layer::garment, to_render(drape_.positions()));
+    }
+}
+
+// --- the panel ---------------------------------------------------------------------------------
+
+void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
+                        const render::Gpu& gpu) {
+    focused_ = ImGui::IsWindowFocused();
+
+    // Controls: play or pause, reset, quality, and what the mouse does on the cloth.
+    const bool playing = drape_.state() == DrapeState::playing;
+    const std::string play = text(tr, playing ? "app.drape.pause" : "app.drape.play") + "###play";
+    if (ImGui::Button(play.c_str())) {
+        toggle_play(editor, gpu);
+    }
+    item_tooltip(text(tr, "app.drape.play_tip"));
+    const std::string reset_label = text(tr, "app.drape.reset") + "###reset";
+    flow(button_width(reset_label));
+    ImGui::BeginDisabled(drape_.state() == DrapeState::stopped);
+    if (ImGui::Button(reset_label.c_str())) {
+        reset();
+    }
+    ImGui::EndDisabled();
+    item_tooltip(text(tr, "app.drape.reset_tip"));
+
+    const pattern::Simulation& sim = editor.project().scene.simulation;
+    const std::string quality_label = text(tr, "app.drape.quality");
+    std::string current;
+    float widest = 0.0F;
+    for (const auto& [q, key] : qualities) {
+        widest = std::max(widest, ImGui::CalcTextSize(text(tr, key).c_str()).x);
+        if (q == sim.quality) {
+            current = text(tr, key);
+        }
+    }
+    const float combo = widest + ImGui::GetFrameHeight() + 2.0F * ImGui::GetStyle().FramePadding.x;
+    flow(ImGui::CalcTextSize(quality_label.c_str()).x + ImGui::GetStyle().ItemSpacing.x + combo);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(quality_label.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(combo);
+    if (ImGui::BeginCombo("###quality", current.c_str())) {
+        for (const auto& [q, key] : qualities) {
+            if (ImGui::Selectable(text(tr, key).c_str(), q == sim.quality)) {
+                editor.set_simulation(q, sim.solver);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    item_tooltip(text(tr, "app.drape.quality_tip"));
+
+    for (const auto& [t, key] : mouse_tools) {
+        const std::string label = text(tr, key) + "###tool" + key;
+        flow(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+             ImGui::CalcTextSize(label.c_str(), nullptr, true).x);
+        if (ImGui::RadioButton(label.c_str(), tool_ == t)) {
+            tool_ = t;
+        }
+    }
+    status(editor, tr);
+    advanced(editor, tr);
+
+    // The view fills the rest of the panel above one line of keyboard help.
+    const std::string hint = text(tr, drape_.grabbing() ? "app.drape.hint_grab" : "app.drape.hint");
+    const float wrap = ImGui::GetContentRegionAvail().x;
+    const float reserve = ImGui::CalcTextSize(hint.c_str(), nullptr, false, wrap).y +
+                          2.0F * ImGui::GetStyle().ItemSpacing.y;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImVec2 size = ImGui::GetContentRegionAvail();
+    // At 200% in a short window the view keeps a usable height and the panel scrolls instead.
+    size.y = std::max(size.y - reserve, min_view_lines * ImGui::GetFontSize());
+    if (size.x > 1.0F && size.y > 1.0F) {
+        view_x_ = origin.x;
+        view_y_ = origin.y;
+        view_w_ = size.x;
+        view_h_ = size.y;
+        const float aspect = size.x / size.y;
+        // ImGui's flag type is a plain int, so the bitwise OR is on signed values by design.
+        // NOLINTNEXTLINE(bugprone-signed-bitwise)
+        const int buttons = ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+                            ImGuiButtonFlags_MouseButtonMiddle;
+        ImGui::InvisibleButton("###garment_view", size, buttons);
+        view_input(editor, aspect);
+        if (focused_ && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl) {
+            keys(editor, gpu);
+        }
+
+        const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
+        const auto pixels = [](float extent) {
+            return static_cast<std::uint32_t>(std::max(0.0F, std::round(extent)));
+        };
+        target_.resize(gpu, pixels(size.x * scale.x), pixels(size.y * scale.y));
+        sync_renderer(gpu);
+        if (target_.valid() && renderer_ready_) {
+            render::SceneView view;
+            view.view_projection = camera_.view_projection(aspect);
+            // Lights move with the camera, so the side in view is always lit: the key from
+            // above left and in front, the fill from the right.
+            const Vec3d back = add({}, camera_.forward(), -1.0);
+            const auto towards = [&](double r, double u, double b) {
+                Vec3d d = add(add(add({}, camera_.right(), r), camera_.up(), u), back, b);
+                const double n = std::sqrt(dot(d, d));
+                return to_render({d.x / n, d.y / n, d.z / n});
+            };
+            view.key = {towards(-0.45, 0.6, 0.65), key_strength};
+            view.fill = {towards(0.7, -0.1, 0.5), fill_strength};
+            view.ambient = ambient;
+            view.background = background;
+            renderer_.draw(gpu, target_, view);
+            // The WebGPU backend takes a WGPUTextureView as the texture ID.
+            const auto texture = reinterpret_cast<std::uintptr_t>(target_.view().Get());
+            ImGui::GetWindowDrawList()->AddImage(ImTextureRef(static_cast<ImTextureID>(texture)),
+                                                 origin, {origin.x + size.x, origin.y + size.y});
+        }
+        overlay(tr, aspect);
+    }
+    ImGui::TextWrapped("%s", hint.c_str());
+}
+
+void GarmentPanel::status(const editor::Editor& editor, const i18n::Translator& tr) const {
+    const DrapeState state = drape_.state();
+    if (state == DrapeState::stopped) {
+        wrapped(text(tr, "app.drape.ready"));
+    } else {
+        const std::optional<sim::SolverStats> stats = drape_.stats();
+        wrapped(
+            tr.format("app.drape.status",
+                      {{"state", tr.get(state == DrapeState::playing ? "app.drape.state_playing"
+                                                                     : "app.drape.state_paused")},
+                       {"seconds", fixed(stats ? stats->simulated_s : 0.0, 1)},
+                       {"rate", fixed(frame_rate_, 0)},
+                       {"ms", fixed(stats ? stats->last_step_ms : 0.0, 0)},
+                       {"solver", tr.get(drape_.solver_name_key())}}));
+    }
+    std::string frozen;
+    for (const Uuid& id : editor.project().scene.frozen) {
+        if (const pattern::Piece* piece = pattern::find_piece(editor.project(), id)) {
+            frozen += (frozen.empty() ? "" : ", ") + piece->name;
+        }
+    }
+    if (!frozen.empty()) {
+        wrapped(tr.format("app.drape.frozen", {{"pieces", frozen}}));
+    }
+    if (const std::optional<Message>& note = drape_.solver_note()) {
+        wrapped(tr.format(*note));
+    }
+    if (drape_.stale()) {
+        problem(text(tr, "app.drape.stale"));
+    }
+    if (const std::optional<Message>& error = drape_.error()) {
+        problem(tr.format("app.status.problem", {{"message", tr.format(*error)}}));
+    }
+    if (renderer_failed_) {
+        problem(text(tr, "app.drape.no_view"));
+    }
+}
+
+void GarmentPanel::advanced(editor::Editor& editor, const i18n::Translator& tr) const {
+    if (!ImGui::CollapsingHeader((text(tr, "app.drape.advanced") + "###advanced").c_str())) {
+        return;
+    }
+    const sim::QualityPreset& preset = drape_.preset();
+    wrapped(
+        tr.format("app.drape.adv_distance", {{"distance", fixed(preset.particle_distance_mm, 1)}}));
+    wrapped(
+        tr.format("app.drape.adv_steps", {{"substeps", std::to_string(preset.step.substeps)},
+                                          {"iterations", std::to_string(preset.step.iterations)}}));
+    wrapped(
+        tr.format("app.drape.adv_points", {{"count", std::to_string(drape_.positions().size())}}));
+    if (const std::optional<sim::SolverStats> stats = drape_.stats()) {
+        wrapped(tr.format("app.drape.adv_solver", {{"solver", tr.get(drape_.solver_name_key())},
+                                                   {"threads", std::to_string(stats->threads)}}));
+    }
+    wrapped(text(tr, "app.drape.solver_choice"));
+    const pattern::Simulation& sim = editor.project().scene.simulation;
+    for (const auto& [choice, key] : solvers) {
+        if (ImGui::RadioButton((text(tr, key) + "###solver" + key).c_str(), sim.solver == choice)) {
+            editor.set_simulation(sim.quality, choice);
+        }
+    }
+}
+
+void GarmentPanel::menu_items(editor::Editor& editor, const i18n::Translator& tr,
+                              const render::Gpu& gpu) {
+    const bool playing = drape_.state() == DrapeState::playing;
+    if (ImGui::MenuItem(
+            (text(tr, playing ? "app.drape.pause" : "app.drape.play") + "###play").c_str(), "F5")) {
+        toggle_play(editor, gpu);
+    }
+    if (ImGui::MenuItem((text(tr, "app.drape.reset") + "###reset").c_str(),
+                        tr.format("app.key.shift", {{"key", "F5"}}).c_str(), false,
+                        drape_.state() != DrapeState::stopped)) {
+        reset();
+    }
+    ImGui::Separator();
+    const pattern::Simulation& sim = editor.project().scene.simulation;
+    if (ImGui::BeginMenu((text(tr, "app.drape.quality") + "###quality").c_str())) {
+        for (const auto& [q, key] : qualities) {
+            if (ImGui::MenuItem((text(tr, key) + "###" + key).c_str(), nullptr, sim.quality == q)) {
+                editor.set_simulation(q, sim.solver);
+            }
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu((text(tr, "app.drape.solver_choice") + "###solver").c_str())) {
+        for (const auto& [choice, key] : solvers) {
+            if (ImGui::MenuItem((text(tr, key) + "###" + key).c_str(), nullptr,
+                                sim.solver == choice)) {
+                editor.set_simulation(sim.quality, choice);
+            }
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu((text(tr, "app.drape.tool") + "###mouse_tool").c_str())) {
+        for (const auto& [t, key] : mouse_tools) {
+            if (ImGui::MenuItem((text(tr, key) + "###" + key).c_str(), nullptr, tool_ == t)) {
+                tool_ = t;
+            }
+        }
+        ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    // At the middle of the view, as the keys act when the pointer is elsewhere.
+    const std::optional<ClothHit> middle = under(0.0, 0.0);
+    if (ImGui::MenuItem(
+            (text(tr, drape_.grabbing() ? "app.drape.let_go" : "app.drape.grab_middle") + "###grab")
+                .c_str(),
+            "G", false, drape_.grabbing() || (middle && drape_.stats()))) {
+        if (drape_.grabbing()) {
+            drape_.release_grab();
+        } else if (middle) {
+            drape_.grab(*middle);
+        }
+    }
+    if (ImGui::MenuItem((text(tr, "app.drape.pin_middle") + "###pin").c_str(), "P", false,
+                        middle.has_value()) &&
+        middle) {
+        pin(editor, *middle);
+    }
+    if (ImGui::MenuItem((text(tr, "app.drape.freeze_middle") + "###freeze").c_str(), "F", false,
+                        middle.has_value()) &&
+        middle) {
+        toggle_freeze(editor, *middle);
+    }
+    if (ImGui::MenuItem((text(tr, "app.drape.whole_body") + "###frame").c_str(),
+                        text(tr, "app.key.home").c_str())) {
+        framed_ = false;
+        body_revision_ = drape_.body_revision() - 1;
+    }
+    if (ImGui::BeginMenu((text(tr, "app.drape.keys") + "###keys").c_str())) {
+        constexpr float width_in_lines = 24.0F;
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * width_in_lines);
+        ImGui::TextUnformatted(text(tr, "app.drape.keys_list").c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndMenu();
+    }
+}
+
+// --- input -------------------------------------------------------------------------------------
+
+std::optional<ClothHit> GarmentPanel::under(double x, double y) const {
+    if (view_w_ <= 0.0F || view_h_ <= 0.0F) {
+        return std::nullopt;
+    }
+    return drape_.pick(camera_.ray(x, y, view_w_ / view_h_));
+}
+
+std::optional<ClothHit> GarmentPanel::aimed() const {
+    return hovered_ ? under(mouse_x_, mouse_y_) : under(0.0, 0.0);
+}
+
+void GarmentPanel::pin(editor::Editor& editor, const ClothHit& hit) {
+    // Held where it is now (D8: the pattern point, never a mesh vertex).
+    const pattern::Point3 world{1e3 * hit.world.x, 1e3 * hit.world.y, 1e3 * hit.world.z};
+    editor.add_pin(hit.point, world);
+}
+
+void GarmentPanel::toggle_freeze(editor::Editor& editor, const ClothHit& hit) {
+    const std::vector<Uuid>& frozen = editor.project().scene.frozen;
+    const bool is_frozen = std::find(frozen.begin(), frozen.end(), hit.point.piece) != frozen.end();
+    editor.freeze_piece(hit.point.piece, !is_frozen);
+}
+
+void GarmentPanel::nudge_grab(double right, double up, double forward) {
+    if (const std::optional<Vec3d> target = drape_.grab_target()) {
+        Vec3d t = add(*target, camera_.right(), right * grab_step_m);
+        t = add(t, camera_.up(), up * grab_step_m);
+        t = add(t, camera_.forward(), forward * grab_step_m);
+        drape_.move_grab(t);
+    }
+}
+
+void GarmentPanel::view_input(editor::Editor& editor, float aspect) {
+    const ImGuiIO& io = ImGui::GetIO();
+    hovered_ = ImGui::IsItemHovered();
+    mouse_x_ = 2.0 * (io.MousePos.x - view_x_) / view_w_ - 1.0;
+    mouse_y_ = 1.0 - 2.0 * (io.MousePos.y - view_y_) / view_h_;
+
+    if (hovered_ && io.MouseWheel != 0.0F) {
+        camera_.zoom(std::pow(1.0 / zoom_step, static_cast<double>(io.MouseWheel)));
+    }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        orbiting_ = true;
+        if (const std::optional<ClothHit> hit = under(mouse_x_, mouse_y_)) {
+            switch (tool_) {
+            case MouseTool::grab:
+                if (drape_.state() != DrapeState::stopped) {
+                    drape_.grab(*hit);
+                    orbiting_ = false;
+                }
+                break;
+            case MouseTool::pin:
+                pin(editor, *hit);
+                orbiting_ = false;
+                break;
+            case MouseTool::freeze:
+                toggle_freeze(editor, *hit);
+                orbiting_ = false;
+                break;
+            }
+        }
+    }
+    if (drape_.grabbing() && ImGui::IsMouseDown(ImGuiMouseButton_Left) && !orbiting_) {
+        // The target moves in the plane facing the view through where it is now.
+        const std::optional<Vec3d> target = drape_.grab_target();
+        const editor::Ray ray = camera_.ray(mouse_x_, mouse_y_, aspect);
+        const Vec3d f = camera_.forward();
+        const double along = dot(ray.direction, f);
+        if (target && along > 1e-6) {
+            const Vec3d to{target->x - ray.origin.x, target->y - ray.origin.y,
+                           target->z - ray.origin.z};
+            drape_.move_grab(add(ray.origin, ray.direction, dot(to, f) / along));
+        }
+    }
+    if (!orbiting_ && drape_.grabbing() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        drape_.release_grab();
+    }
+    const bool left_orbit = orbiting_ && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        orbiting_ = false;
+    }
+    if (ImGui::IsItemActive() && (left_orbit || ImGui::IsMouseDown(ImGuiMouseButton_Right))) {
+        camera_.orbit(-io.MouseDelta.x * orbit_per_pixel, io.MouseDelta.y * orbit_per_pixel);
+    }
+    if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        camera_.pan(-io.MouseDelta.x / view_h_, io.MouseDelta.y / view_h_);
+    }
+}
+
+void GarmentPanel::keys(editor::Editor& editor, const render::Gpu& gpu) {
+    const bool shift = ImGui::GetIO().KeyShift;
+    if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+        toggle_play(editor, gpu);
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
+        reset();
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_G, false)) {
+        if (drape_.grabbing()) {
+            drape_.release_grab();
+        } else if (const std::optional<ClothHit> hit = aimed()) {
+            drape_.grab(*hit);
+        }
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        drape_.release_grab();
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+        if (const std::optional<ClothHit> hit = aimed()) {
+            pin(editor, *hit);
+        }
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+        if (const std::optional<ClothHit> hit = aimed()) {
+            toggle_freeze(editor, *hit);
+        }
+    }
+    const std::array<std::pair<ImGuiKey, std::array<double, 2>>, 4> arrows{
+        {{ImGuiKey_LeftArrow, {-1.0, 0.0}},
+         {ImGuiKey_RightArrow, {1.0, 0.0}},
+         {ImGuiKey_UpArrow, {0.0, 1.0}},
+         {ImGuiKey_DownArrow, {0.0, -1.0}}}};
+    for (const auto& [key, d] : arrows) {
+        if (!ImGui::IsKeyPressed(key, true)) {
+            continue;
+        }
+        if (drape_.grabbing()) {
+            nudge_grab(d[0], d[1], 0.0);
+        } else if (shift) {
+            camera_.pan(d[0] * pan_step, d[1] * pan_step);
+        } else {
+            camera_.orbit(-d[0] * orbit_step_rad, -d[1] * orbit_step_rad);
+        }
+    }
+    if (drape_.grabbing()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_PageUp, true)) {
+            nudge_grab(0.0, 0.0, -1.0);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_PageDown, true)) {
+            nudge_grab(0.0, 0.0, 1.0);
+        }
+    }
+    for (const ImGuiKey key : {ImGuiKey_Equal, ImGuiKey_KeypadAdd}) {
+        if (ImGui::IsKeyPressed(key, true)) {
+            camera_.zoom(1.0 / zoom_step);
+        }
+    }
+    for (const ImGuiKey key : {ImGuiKey_Minus, ImGuiKey_KeypadSubtract}) {
+        if (ImGui::IsKeyPressed(key, true)) {
+            camera_.zoom(zoom_step);
+        }
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) {
+        framed_ = false;
+        body_revision_ = drape_.body_revision() - 1;
+    }
+}
+
+// --- overlay -----------------------------------------------------------------------------------
+
+void GarmentPanel::overlay(const i18n::Translator& tr, float aspect) const {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 lo(view_x_, view_y_);
+    const ImVec2 hi(view_x_ + view_w_, view_y_ + view_h_);
+    dl->PushClipRect(lo, hi, true);
+    const float unit = ImGui::GetFontSize() / 16.0F;
+    const auto screen = [&](Vec3d p) -> std::optional<ImVec2> {
+        const auto ndc = camera_.project(p, aspect);
+        if (!ndc) {
+            return std::nullopt;
+        }
+        return ImVec2(view_x_ + static_cast<float>(0.5 * ((*ndc)[0] + 1.0)) * view_w_,
+                      view_y_ + static_cast<float>(0.5 * (1.0 - (*ndc)[1])) * view_h_);
+    };
+    const auto marker = [&](ImVec2 at, float radius) {
+        dl->AddCircleFilled(at, radius + 1.5F * unit, marker_ring);
+        dl->AddCircleFilled(at, radius, marker_fill);
+    };
+    for (const Vec3d& p : drape_.pin_points()) {
+        if (const auto at = screen(p)) {
+            marker(*at, 4.0F * unit);
+        }
+    }
+    if (const std::optional<sim::BaryPoint> grabbed = drape_.grabbed()) {
+        const auto from = screen(drape_.point(*grabbed));
+        const std::optional<Vec3d> target = drape_.grab_target();
+        const auto to = target ? screen(*target) : std::nullopt;
+        if (from && to) {
+            dl->AddLine(*from, *to, marker_ring, 3.5F * unit);
+            dl->AddLine(*from, *to, marker_fill, 1.5F * unit);
+            marker(*to, 5.0F * unit);
+        }
+    }
+    if (drape_.positions().empty() && drape_.state() == DrapeState::stopped) {
+        const std::string empty = text(tr, "app.drape.empty");
+        const float margin = ImGui::GetFontSize();
+        const float wrap = std::max(view_w_ - 2.0F * margin, margin);
+        const ImVec2 size = ImGui::CalcTextSize(empty.c_str(), nullptr, false, wrap);
+        const ImVec2 at(std::floor(view_x_ + 0.5F * (view_w_ - size.x)), view_y_ + margin);
+        dl->AddRectFilled({at.x - 0.5F * margin, at.y - 0.25F * margin},
+                          {at.x + size.x + 0.5F * margin, at.y + size.y + 0.25F * margin},
+                          IM_COL32(0, 0, 0, 200));
+        dl->AddText(nullptr, 0.0F, at, IM_COL32(255, 255, 255, 255), empty.c_str(), nullptr, wrap);
+    }
+    if (focused_) {
+        // The keyboard aim at the middle of the view, and the focus frame (3:1 or more).
+        const ImVec2 c(view_x_ + 0.5F * view_w_, view_y_ + 0.5F * view_h_);
+        const float arm = 8.0F * unit;
+        for (const auto [thickness, colour] :
+             {std::pair{4.0F * unit, marker_ring}, std::pair{2.0F * unit, focus_colour}}) {
+            dl->AddLine({c.x - arm, c.y}, {c.x + arm, c.y}, colour, thickness);
+            dl->AddLine({c.x, c.y - arm}, {c.x, c.y + arm}, colour, thickness);
+        }
+        const float w = 2.0F * unit;
+        dl->AddRect({lo.x + 0.5F * w, lo.y + 0.5F * w}, {hi.x - 0.5F * w, hi.y - 0.5F * w},
+                    focus_colour, 0.0F, w);
+    }
+    dl->PopClipRect();
+}
+
+} // namespace fuail::app

@@ -277,6 +277,20 @@ public:
     bool assign_fabric(const Uuid& fabric);
     bool unassign_fabric();
 
+    // --- draping (ADR 0005; FR-SIM-06, FR-SIM-08, FR-SIM-11) ---------------------------------
+    // The container's other entries, such as a body mesh (scene.body).
+    [[nodiscard]] const std::map<std::string, std::vector<std::uint8_t>>& files() const {
+        return files_;
+    }
+    // Where placement.piece starts in 3D (piece.place).
+    bool place_piece(const pattern::Placement& placement);
+    // Holds a piece still while draping, or lets it go (piece.freeze).
+    bool freeze_piece(const Uuid& piece, bool frozen);
+    // Pins a cloth point, to `world_mm` when given, otherwise where it starts (pin.add).
+    bool add_pin(const pattern::ClothPoint& at, const std::optional<pattern::Point3>& world_mm);
+    // The quality preset and the solver, keeping the advanced overrides (scene.set_simulation).
+    bool set_simulation(pattern::Quality quality, pattern::SolverChoice solver);
+
     // --- feedback -------------------------------------------------------------------------
     // The last refusal or failure, cleared by the next successful edit or tool change.
     [[nodiscard]] const std::optional<Message>& status() const { return status_; }

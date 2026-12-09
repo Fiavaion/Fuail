@@ -243,6 +243,9 @@ TEST_CASE("FR-SIM-03, ADR 0005: the scene's body becomes colliders") {
     CHECK(builtin->spheres.empty());
     CHECK(signed_distance(*builtin->body, {0.0, 0.5, 0.05}) < 0.0); // the chest
     CHECK(signed_distance(*builtin->body, {0.0, 1.2, 0.0}) > 0.15); // above the head
+    const auto builtin_mesh = scene_body_mesh(Body{}, files, error);
+    REQUIRE_MESSAGE(builtin_mesh.has_value(), error.key);
+    CHECK_FALSE(builtin_mesh->triangles.empty());
 
     // A mesh: the container entry, as OBJ, scaled into metres. A sphere written in millimetres.
     const BodyMesh sphere = icosphere(3);
@@ -262,6 +265,12 @@ TEST_CASE("FR-SIM-03, ADR 0005: the scene's body becomes colliders") {
     mesh.scale = 0.001;
     const auto ball = scene_colliders(mesh, files, error);
     REQUIRE_MESSAGE(ball.has_value(), error.key);
+    // The same mesh, for drawing (the app's 3D view): the OBJ's triangles, in metres.
+    const auto drawn = scene_body_mesh(mesh, files, error);
+    REQUIRE_MESSAGE(drawn.has_value(), error.key);
+    CHECK(drawn->triangles == sphere.triangles);
+    REQUIRE(drawn->positions.size() == sphere.positions.size());
+    CHECK(std::abs(drawn->positions[0].y - sphere.positions[0].y) < 1e-5F);
     for (const Vec3d p : points({0.09, 0.1, 0.11})) {
         CHECK(std::abs(signed_distance(*ball->body, p) - analytic(p)) < 1e-3);
     }

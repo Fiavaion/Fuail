@@ -1,0 +1,81 @@
+// The Garment panel: the lit 3D view of the garment on the body (PRD §2, FR-VIS-01 basic), with
+// play, pause and reset, the quality preset and solver (FR-SIM-08, FR-SIM-11), and grab, pin and
+// freeze on the cloth (FR-SIM-06), each from the mouse, the keyboard and the Drape menu
+// (NFR-UX-03).
+#pragma once
+
+#include "editor/camera.hpp"
+#include "editor/drape.hpp"
+#include "editor/editor.hpp"
+
+#include <fuail/core/i18n.hpp>
+#include <fuail/render/gpu.hpp>
+#include <fuail/render/scene.hpp>
+#include <fuail/render/target.hpp>
+
+#include <cstdint>
+#include <optional>
+
+namespace fuail::app {
+
+class GarmentPanel {
+public:
+    // What a left click or drag on the cloth does.
+    enum class MouseTool : std::uint8_t { grab, pin, freeze };
+
+    // Once a frame, before any panel draws: follows the project and runs a frame of the drape.
+    void update(const editor::Editor& editor);
+    // Draws the panel's contents into the current window and renders the 3D view.
+    void draw(editor::Editor& editor, const i18n::Translator& tr, const render::Gpu& gpu);
+    // The Drape menu's items, inside an open menu.
+    void menu_items(editor::Editor& editor, const i18n::Translator& tr, const render::Gpu& gpu);
+    // F5 and Shift+F5, wherever the focus is.
+    void global_shortcuts(const editor::Editor& editor, const render::Gpu& gpu);
+
+    void toggle_play(const editor::Editor& editor, const render::Gpu& gpu);
+    void reset() { drape_.reset(); }
+
+    // As of the last frame drawn: the 3D view has the keyboard focus, so letter keys are its own.
+    [[nodiscard]] bool focused() const { return focused_; }
+    // The panel is behind another tab this frame.
+    void hidden() { focused_ = false; }
+
+private:
+    void sync_renderer(const render::Gpu& gpu);
+    void view_input(editor::Editor& editor, float aspect);
+    void keys(editor::Editor& editor, const render::Gpu& gpu);
+    void overlay(const i18n::Translator& tr, float aspect) const;
+    void status(const editor::Editor& editor, const i18n::Translator& tr) const;
+    void advanced(editor::Editor& editor, const i18n::Translator& tr) const;
+    // Where the keys act: the cloth under the pointer when it is over the view, otherwise the
+    // cloth in the middle of the view.
+    [[nodiscard]] std::optional<editor::ClothHit> aimed() const;
+    [[nodiscard]] std::optional<editor::ClothHit> under(double x, double y) const;
+    static void pin(editor::Editor& editor, const editor::ClothHit& hit);
+    static void toggle_freeze(editor::Editor& editor, const editor::ClothHit& hit);
+    void nudge_grab(double right, double up, double forward);
+
+    editor::Drape drape_;
+    editor::OrbitCamera camera_;
+    render::SceneRenderer renderer_;
+    render::RenderTarget target_;
+    bool renderer_ready_ = false;
+    bool renderer_failed_ = false;
+    std::uint32_t garment_revision_ = 0;
+    std::uint32_t body_revision_ = 0;
+    bool framed_ = false;
+    MouseTool tool_ = MouseTool::grab;
+    bool focused_ = false;
+    bool hovered_ = false;
+    bool orbiting_ = false;
+    double frame_rate_ = 0.0; // drape frames a second, smoothed
+    // The view's rectangle on screen, as of the last frame drawn.
+    float view_x_ = 0.0F;
+    float view_y_ = 0.0F;
+    float view_w_ = 0.0F;
+    float view_h_ = 0.0F;
+    double mouse_x_ = 0.0; // the pointer, -1 to 1 across the view
+    double mouse_y_ = 0.0;
+};
+
+} // namespace fuail::app

@@ -1442,4 +1442,69 @@ const char* Editor::hint() const {
     return "app.hint.select";
 }
 
+// --- draping -----------------------------------------------------------------------------------
+
+namespace {
+
+json point3(const pattern::Point3& p) {
+    return json::array({p.x, p.y, p.z});
+}
+
+} // namespace
+
+bool Editor::place_piece(const pattern::Placement& placement) {
+    json args{{"piece", placement.piece.to_string()},
+              {"position_mm", point3(placement.position_mm)},
+              {"rotation_deg", point3(placement.rotation_deg)}};
+    if (placement.wrap_radius_mm) {
+        args["wrap_radius_mm"] = *placement.wrap_radius_mm;
+    }
+    return run("piece.place", args.dump());
+}
+
+bool Editor::freeze_piece(const Uuid& piece, bool frozen) {
+    return run("piece.freeze", json{{"piece", piece.to_string()}, {"frozen", frozen}}.dump());
+}
+
+bool Editor::add_pin(const pattern::ClothPoint& at,
+                     const std::optional<pattern::Point3>& world_mm) {
+    json args{{"id", ids_.next().to_string()},
+              {"at",
+               {{"piece", at.piece.to_string()},
+                {"point_mm", json::array({at.point_mm.x, at.point_mm.y})}}}};
+    if (world_mm) {
+        args["world_mm"] = point3(*world_mm);
+    }
+    return run("pin.add", args.dump());
+}
+
+bool Editor::set_simulation(pattern::Quality quality, pattern::SolverChoice solver) {
+    const auto quality_name = [quality] {
+        switch (quality) {
+        case pattern::Quality::draft:
+            return "draft";
+        case pattern::Quality::normal:
+            return "normal";
+        case pattern::Quality::fine:
+            return "fine";
+        }
+        return "normal";
+    };
+    json args{{"quality", quality_name()},
+              {"solver", solver == pattern::SolverChoice::cpu ? "cpu" : "auto"}};
+    const pattern::SimulationOverrides& o = project().scene.simulation.overrides;
+    const auto keep = [&args](const char* name, const auto& value) {
+        if (value) {
+            args[name] = *value;
+        }
+    };
+    keep("particle_distance_mm", o.particle_distance_mm);
+    keep("substeps", o.substeps);
+    keep("iterations", o.iterations);
+    keep("gravity_m_s2", o.gravity_m_s2);
+    keep("air_damping", o.air_damping);
+    keep("global_damping", o.global_damping);
+    return run("scene.set_simulation", args.dump());
+}
+
 } // namespace fuail::app::editor

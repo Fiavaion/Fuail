@@ -83,7 +83,8 @@ metres. Each gives a signed distance φ and unit gradient g at a vertex x:
   default body (the avatar at default parameters, rest pose), body frame = world frame.
 
 **The project's body** (`scene.body`, `project.md`) becomes colliders through one function,
-`scene_colliders(body, files)`, which the CLI and the app both call:
+`scene_colliders(body, files)`, which the CLI and the app both call; the app draws the same mesh
+from `scene_body_mesh(body, files)`, which `scene_colliders` builds its grid from:
 
 - `default`: the built-in body, `assets/avatar/body.fuavatar`, compiled into `fuail-core` at build
   time (`avatar::BodyModel::builtin`), so an installed app needs no path to it and it loads from a

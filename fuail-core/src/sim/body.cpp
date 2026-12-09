@@ -484,8 +484,8 @@ BodyMesh rest_body_mesh(const avatar::BodyModel& model) {
     return mesh;
 }
 
-std::optional<ColliderSet>
-scene_colliders(const pattern::Body& body,
+std::optional<BodyMesh>
+scene_body_mesh(const pattern::Body& body,
                 const std::map<std::string, std::vector<std::uint8_t>>& files, Message& error) {
     if (body.source == pattern::BodySource::builtin) {
         std::string reason;
@@ -494,7 +494,7 @@ scene_colliders(const pattern::Body& body,
             error = Message{"sim.error.body_builtin", {}};
             return std::nullopt;
         }
-        return body_colliders(rest_body_mesh(*model), error);
+        return rest_body_mesh(*model);
     }
     const auto found = files.find(body.file);
     if (found == files.end()) {
@@ -503,7 +503,13 @@ scene_colliders(const pattern::Body& body,
     }
     const std::vector<std::uint8_t>& bytes = found->second;
     const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    const std::optional<BodyMesh> mesh = io::import_obj_mesh(text, body.scale, error);
+    return io::import_obj_mesh(text, body.scale, error);
+}
+
+std::optional<ColliderSet>
+scene_colliders(const pattern::Body& body,
+                const std::map<std::string, std::vector<std::uint8_t>>& files, Message& error) {
+    const std::optional<BodyMesh> mesh = scene_body_mesh(body, files, error);
     if (!mesh) {
         return std::nullopt;
     }
