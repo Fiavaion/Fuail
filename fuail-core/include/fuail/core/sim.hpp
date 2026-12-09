@@ -7,7 +7,6 @@
 // point when the simulation is built. Units and presets: docs/formats/simulation.md.
 #pragma once
 
-#include <fuail/core/fabric.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
@@ -279,14 +278,16 @@ struct StepSettings {
 // 0.95: at 0.95 a 20 mm mesh of satin diverged within two frames.
 // Draft and Normal are provisional starting values, to be tuned for interactive draping in M2
 // round 4.
-enum class Quality : std::uint8_t { draft, normal, fine };
-
 struct QualityPreset {
     double particle_distance_mm = 10.0;
     StepSettings step{};
 };
 
-[[nodiscard]] QualityPreset quality_preset(Quality quality);
+[[nodiscard]] QualityPreset quality_preset(pattern::Quality quality);
+
+// A project's simulation settings (FR-SIM-02): the preset of settings.quality with each override
+// the settings give in its place. Gravity points down -Y.
+[[nodiscard]] QualityPreset simulation_settings(const pattern::Simulation& settings);
 
 struct SolverStats {
     std::uint32_t vertices = 0;
@@ -325,59 +326,22 @@ struct CpuSolverOptions {
 
 [[nodiscard]] std::unique_ptr<ISolver> make_cpu_solver(const CpuSolverOptions& options = {});
 
-// Where a piece starts (ADR 0005), in world millimetres and degrees, +Y up, +Z the body's front.
-// Placement is about the piece's own origin, the centre of its outline's bounding box: the pattern
-// point (u, v) relative to it is the point (u, v, 0), the right side facing +Z. With a wrap radius
-// R the plane is first bent round a vertical cylinder, (x, z) = (R sin(u/R), R cos(u/R) - R), so
-// the sides curve back to -Z. Then it is rotated by rotation_deg about X, then Y, then Z (fixed
-// axes), then translated by position_mm.
-struct Placement {
-    std::array<double, 3> position_mm{};
-    std::array<double, 3> rotation_deg{};
-    std::optional<double> wrap_radius_mm{};
-};
-
-struct PieceSetup {
-    Uuid piece{};
-    fabric::Parameters fabric{};
-    std::optional<pattern::Grainline> grainline{}; // the warp; without one the warp is pattern +x
-    Placement placement{};
-    bool frozen = false; // FR-SIM-06
-};
-
-// A pattern-space point on a piece (D8).
-struct ClothPoint {
-    Uuid piece{};
-    pattern::Vec2 point_mm{};
-};
-
-// A pin holds its point at world_mm, or where the point starts when there is none.
-struct PinSetup {
-    ClothPoint at{};
-    std::optional<std::array<double, 3>> world_mm{};
-};
-
-struct TackSetup {
-    ClothPoint a{};
-    ClothPoint b{};
-};
-
-struct BuildInput {
-    std::vector<PieceSetup> pieces{}; // exactly one per meshed piece, in any order
-    std::vector<Uuid> welded{};       // seams sewn welded (FR-SEW-05); darts are always welded
-    std::vector<PinSetup> pins{};
-    std::vector<TackSetup> tacks{};
-};
-
-struct Simulation {
+// A built simulation: the mesh, its element parameters and its constraints, ready for
+// ISolver::build. Derived from the project and disposable (D8).
+struct Model {
     SimMesh mesh{};
     ElementParams params{};
     ConstraintSet constraints{};
 };
 
-// Turns the meshed pattern into solver input: places every piece, converts to SI, samples each
+// Turns a project and its mesh (mesh_project's, for this project) into solver input. Everything
+// comes from the project (ADR 0005): each piece's fabric through the assignments (the default
+// fabric when it has none), its warp from its grainline (pattern +x without one), where it starts
+// from its placement (flat at the origin without one; pattern::place_point), and the frozen
+// pieces, welded seams, pins and tacks. It places every piece, converts to SI, samples each
 // fabric onto the triangles and hinges (the property sampler), sews every seam and dart vertex
 // pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles.
+// Tacks to the body are refused with "sim.error.body_tack" until body contact is wired.
 //
 // Bending: each hinge of edge e between triangles of rest areas A1 and A2 gets
 // k = 3 |e|² / (A1 + A2) * beta(psi), where psi is the angle from the warp of the edge's in-plane
@@ -396,7 +360,7 @@ struct Simulation {
 // cell).
 //
 // On failure returns nullopt and sets `error` to a "sim.error.*" string-table key with its values.
-[[nodiscard]] std::optional<Simulation> build_simulation(const mesh::ProjectMesh& mesh,
-                                                         const BuildInput& input, Message& error);
+[[nodiscard]] std::optional<Model> build_simulation(const pattern::Project& project,
+                                                    const mesh::ProjectMesh& mesh, Message& error);
 
 } // namespace fuail::sim

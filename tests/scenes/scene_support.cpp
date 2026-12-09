@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <utility>
 
@@ -43,7 +44,7 @@ std::vector<sim::Vec3f> Scene::positions() const {
     return out;
 }
 
-Scene make_scene(pattern::Project project, double h_mm, sim::BuildInput input, unsigned threads) {
+Scene make_scene(pattern::Project project, double h_mm, unsigned threads) {
     Scene s;
     s.project = std::move(project);
     Message error;
@@ -51,12 +52,28 @@ Scene make_scene(pattern::Project project, double h_mm, sim::BuildInput input, u
         mesh::mesh_project(s.project, {.particle_distance_mm = h_mm, .flatness_mm = 0.05}, error);
     REQUIRE_MESSAGE(mesh.has_value(), error.key);
     s.mesh = std::move(*mesh);
-    auto sim = sim::build_simulation(s.mesh, input, error);
+    auto sim = sim::build_simulation(s.project, s.mesh, error);
     REQUIRE_MESSAGE(sim.has_value(), error.key);
     s.sim = std::move(*sim);
     s.solver = sim::make_cpu_solver({.threads = threads});
     s.solver->build(s.sim.mesh, s.sim.params, s.sim.constraints);
     return s;
+}
+
+void cut_all_from(UuidSource& ids, pattern::Project& project, const fabric::Parameters& fabric) {
+    pattern::ProjectFabric f;
+    f.id = ids.next();
+    f.fabric.name = "Test fabric";
+    f.fabric.parameters = fabric;
+    project.fabrics.push_back(f);
+    for (const pattern::Piece& p : project.pieces) {
+        project.assignments[p.id] = f.id;
+    }
+}
+
+void place(pattern::Project& project, const Uuid& piece, pattern::Point3 position_mm,
+           pattern::Point3 rotation_deg) {
+    project.scene.placements.push_back({piece, position_mm, rotation_deg, std::nullopt});
 }
 
 double bending_length(double rigidity_n_m, double density_kg_m2) {
@@ -153,30 +170,21 @@ Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h
     for (pattern::Piece& p : project.pieces) {
         p.grainline = grain;
     }
-    sim::BuildInput input;
     project.seams.push_back(edge_seam(ids, project.pieces[0], 1, project.pieces[1], 3));
-    input.welded.push_back(project.seams.back().id);
+    project.seams.back().welded = true;
     if (split != Split::none) {
         project.seams.push_back(edge_seam(ids, project.pieces[1], 1, project.pieces[2], 3));
-        if (split == Split::welded) {
-            input.welded.push_back(project.seams.back().id);
-        }
+        project.seams.back().welded = split == Split::welded;
     }
-    for (std::size_t i = 0; i < project.pieces.size(); ++i) {
-        sim::PieceSetup setup;
-        setup.piece = project.pieces[i].id;
-        setup.fabric = fabric;
-        setup.grainline = grain;
+    cut_all_from(ids, project, fabric);
+    for (const pattern::Piece& p : project.pieces) {
         // The pattern plane laid horizontal at y = 0, pattern +y towards -z, each piece about its
         // own centre.
-        const pattern::Vec2 centre =
-            0.5 * (project.pieces[i].outline[0].position + project.pieces[i].outline[2].position);
-        setup.placement.rotation_deg = {-90.0, 0.0, 0.0};
-        setup.placement.position_mm = {centre.x, 0.0, -centre.y};
-        setup.frozen = i == 0;
-        input.pieces.push_back(setup);
+        const pattern::Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
+        place(project, p.id, {centre.x, 0.0, -centre.y}, {-90.0, 0.0, 0.0});
     }
-    c.scene = make_scene(std::move(project), h_mm, std::move(input));
+    project.scene.frozen.push_back(project.pieces[0].id);
+    c.scene = make_scene(std::move(project), h_mm);
     const std::size_t last = c.scene.project.pieces.size() - 1;
     c.tip = c.scene.vertices(last, [&](pattern::Vec2 q) { return std::abs(q.x - length) < 1e-6; });
     return c;
@@ -202,23 +210,17 @@ Hang make_hang(const fabric::Parameters& fabric, bool weft, double h_mm, double 
     // The strip hangs along -y: the warp for a warp test, the weft for a weft test.
     const pattern::Grainline grain = weft ? pattern::Grainline{{0.0, 0.0}, {1.0, 0.0}}
                                           : pattern::Grainline{{0.0, 0.0}, {0.0, 1.0}};
-    sim::BuildInput input;
     project.seams.push_back(edge_seam(ids, project.pieces[0], 0, project.pieces[1], 2));
-    input.welded.push_back(project.seams.back().id);
-    for (std::size_t i = 0; i < project.pieces.size(); ++i) {
-        project.pieces[i].grainline = grain;
-        sim::PieceSetup setup;
-        setup.piece = project.pieces[i].id;
-        setup.fabric = fabric;
-        setup.grainline = grain;
+    project.seams.back().welded = true;
+    cut_all_from(ids, project, fabric);
+    for (pattern::Piece& p : project.pieces) {
+        p.grainline = grain;
         // The pattern plane is the world's x-y plane, each piece where it lies in the pattern.
-        const pattern::Vec2 centre =
-            0.5 * (project.pieces[i].outline[0].position + project.pieces[i].outline[2].position);
-        setup.placement.position_mm = {centre.x, centre.y, 0.0};
-        setup.frozen = i == 0;
-        input.pieces.push_back(setup);
+        const pattern::Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
+        place(project, p.id, {centre.x, centre.y, 0.0});
     }
-    hang.scene = make_scene(std::move(project), h_mm, std::move(input));
+    project.scene.frozen.push_back(project.pieces[0].id);
+    hang.scene = make_scene(std::move(project), h_mm);
     hang.bottom =
         hang.scene.vertices(1, [&](pattern::Vec2 q) { return std::abs(q.y + length) < 1e-6; });
     std::sort(hang.bottom.begin(), hang.bottom.end(), [&](std::uint32_t a, std::uint32_t b) {

@@ -3,7 +3,6 @@
 // same on a second run, and the same again on one thread instead of four.
 #include "../scene_support.hpp"
 
-#include <fuail/core/fabric.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 #include <fuail/core/uuid.hpp>
@@ -17,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <numbers>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -45,23 +45,16 @@ scene::Scene drape(unsigned threads) {
     project.pieces.push_back(scene::rectangle(ids, "Left", 0.0, 0.0, 200.0, 300.0));
     project.pieces.push_back(scene::rectangle(ids, "Right", 200.0, 0.0, 400.0, 300.0));
     project.seams.push_back(scene::edge_seam(ids, project.pieces[0], 1, project.pieces[1], 3));
-    sim::BuildInput input;
-    input.welded.push_back(project.seams.back().id);
+    project.seams.back().welded = true;
     for (const pattern::Piece& p : project.pieces) {
-        sim::PieceSetup setup;
-        setup.piece = p.id;
-        setup.fabric = fabric::default_fabric().parameters;
         const pattern::Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
         // Hung upright, a little apart, so the seam has to close as it falls.
-        setup.placement.position_mm = {centre.x + (centre.x < 200.0 ? -5.0 : 5.0), 400.0 + centre.y,
-                                       0.0};
-        input.pieces.push_back(setup);
+        scene::place(project, p.id,
+                     {centre.x + (centre.x < 200.0 ? -5.0 : 5.0), 400.0 + centre.y, 0.0});
     }
-    sim::PinSetup pin;
-    pin.at = {project.pieces[0].id, {0.0, 300.0}};
-    input.pins.push_back(pin);
-    const sim::QualityPreset normal = sim::quality_preset(sim::Quality::normal);
-    scene::Scene s = scene::make_scene(project, normal.particle_distance_mm, input, threads);
+    project.pins.push_back({ids.next(), {project.pieces[0].id, {0.0, 300.0}}, std::nullopt});
+    const sim::QualityPreset normal = sim::quality_preset(pattern::Quality::normal);
+    scene::Scene s = scene::make_scene(project, normal.particle_distance_mm, threads);
     sim::ColliderSet colliders;
     const double tilt = 20.0 * std::numbers::pi / 180.0;
     sim::Plane plane;
@@ -75,7 +68,7 @@ scene::Scene drape(unsigned threads) {
 // 60 frames at the Normal setting.
 void run(scene::Scene& s) {
     const fuail::sim::StepSettings step =
-        fuail::sim::quality_preset(fuail::sim::Quality::normal).step;
+        fuail::sim::quality_preset(fuail::pattern::Quality::normal).step;
     for (int f = 0; f < 60; ++f) {
         s.solver->step(1.0F / 30.0F, step);
     }
@@ -87,9 +80,12 @@ TEST_CASE("NFR-QUAL-03: CPU solver positions hash the same run to run and on any
     // The three runs are independent and run side by side; each solver has its own threads.
     std::array<scene::Scene, 3> runs{drape(4), drape(4), drape(1)};
     {
-        std::vector<std::jthread> threads;
+        std::vector<std::thread> threads; // Apple's libc++ has no std::jthread
         for (scene::Scene& s : runs) {
             threads.emplace_back([&s] { run(s); });
+        }
+        for (std::thread& t : threads) {
+            t.join();
         }
     }
     std::array<std::uint64_t, 3> hashes{};

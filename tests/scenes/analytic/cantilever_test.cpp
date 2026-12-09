@@ -24,7 +24,7 @@ void check_preset(const char* id) {
     const fuail::fabric::Preset* preset = fuail::fabric::find_preset(id);
     REQUIRE(preset != nullptr);
     const fuail::sim::StepSettings fine =
-        fuail::sim::quality_preset(fuail::sim::Quality::fine).step;
+        fuail::sim::quality_preset(fuail::pattern::Quality::fine).step;
     std::vector<std::string> names;
     std::vector<double> spacing; // particle distance, mm
     std::vector<scene::Cantilever> runs;

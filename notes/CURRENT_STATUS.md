@@ -1,14 +1,25 @@
 # Current Status
 
-**Last updated:** 2026-12-08
-**Phase / focus:** M2 drape core, round 1 of 4 (`docs/milestones/m2-drape-core.md`), on
-`m2/drape-core`. M2 prep is merged (PR #14). The owner asked on 2026-12-08 for M2 to M6 to be
-built in one run without stopping at each gate (`docs/milestones/roadmap.md`). D5 decided the
-same day: VBD with quality presets (ADR 0004); static oracle from a SciPy minimiser; Spike E
-(NeDO, a learned solver) as a development-only spike for the owner.
+**Last updated:** 2026-12-09
+**Phase / focus:** M2 drape core, round 2 of 4 (`docs/milestones/m2-drape-core.md`), on
+`m2/drape-core`. The owner asked on 2026-12-08 for M2 to M6 to be built in one run without
+stopping at each gate (`docs/milestones/roadmap.md`). D5: VBD with quality presets (ADR 0004,
+amended 2026-12-09). PRD r7 (owner, 2026-12-09): NFR-QUAL-01 runs a fabric only at particle
+distances up to its bending length / 1.2.
 
-**Build:** CTest 199/199 on Windows at `c2b7d5c`; clang-tidy passes on 36 translation units.
-CI on PR #14: see the latest run (Windows, macOS, Linux lint, policy, DCO).
+**Build:** Windows CTest 217/217 non-scene plus 14/14 scenes at `02f6673` + `bba2a6b` (local,
+2026-12-09); CI at `40f42e6` re-running after the macOS `std::jthread` fix (LESSON-BUILD-011).
+
+## M2 round 1 in one paragraph
+CPU VBD solver behind `ISolver` (`sim.hpp`, `src/sim/`): orthotropic membrane, hinge bending,
+strain-rate damping, strain limit, sewing springs, welded seams, pins, tacks, frozen pieces.
+Double-precision CPU state; energy-chosen substep start; per-vertex line search; a rigid step per
+piece; guarded Chebyshev (ADR 0004). Scenes pass: cantilever (C1, PRD r7 scope), hang (C2),
+determinism (C4), weld (C6), strain limit (C8), pins/tacks/frozen (C9), free fall, pendulum,
+over-constrained pins. Scene suite about 160 s on this laptop. Schema 3 (ADR 0005) and the M2
+prep app fixes (UTF-16 arguments, seam click-select, label placement, native dialogs) are in.
+Spike E (`docs/spikes/spike-e-nedo.md`): NeDO not adopted (licence of the weights, no settling
+at our stiffness, 2.6x over the speed gate, not deterministic); keep watching.
 
 ## M2 prep in one paragraph
 Seams, fabrics and fabric assignments are in `project.json` schema 2 (ADR 0003; schema-1 files
@@ -28,21 +39,21 @@ names; corner drags sew the short way; typed start after end refused; NFR-PERF-0
 sewn garment.
 
 ## What's broken
-- There is no cloth solver yet (D5 waits for T1 timings), so the 3D view is empty and OBJ
-  export writes the flat layout.
+- No body contact, GPU solver or 3D viewport yet (rounds 2 and 3), so the app's 3D view is still
+  empty. Implicit Euler over-damps swinging motion (pendulum keeps 65% after 3 periods at Normal).
+- The solver and the project carry duplicate set-up types until `m2/cli` merges.
 - The `ga` strings are machine-drafted and need a fluent reviewer.
-- Smaller items are in `notes/TODOs.md` (app command line on Windows, seam click-select, label
-  placement, NFR-QUAL-05 timing under heavy load).
+- Smaller items are in `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. **Round 1** (running): CPU solver core (`m2/sim`), project data schema 3 (`m2/data`),
-   M2 prep app fixes (`m2/appfix`); merge into `m2/drape-core`.
-2. **Round 2:** body contact (SDF, friction), static oracle, `fuail-cli simulate`, Spike E.
-3. **Rounds 3 and 4:** GPU solver and the app's 3D viewport; samples, gathered seam, gate.
+1. **Round 2** (running): body contact (`m2/contact`), oracle minimiser (`m2/oracle`), project
+   build + `fuail-cli simulate` (`m2/cli`); then wire `scene.body` and body tacks, and the
+   oracle's sphere scene.
+2. **Round 3:** GPU solver with parity scenes (C5); the app's lit 3D viewport and simulation tools.
+3. **Round 4:** T-shirt and circle skirt samples, gathered seam, Draft/Normal tuning, one review, gate.
 
 ## Blockers
 - **T1 access** (lab desktop, 12 GB) for every timing criterion; this laptop's numbers are indicative.
-- **Spike B ground truth** (decide by M2) and the dev-only licence notes in `THIRD_PARTY.md` §3.
 - **Branch protection on `main`** is not set.
 - Open PRD §10 questions: Q3, Q4a, Q6 to Q8, Q10. None block M2 prep.
 

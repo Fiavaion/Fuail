@@ -20,7 +20,7 @@ namespace {
 
 const fuail::sim::StepSettings& fine() {
     static const fuail::sim::StepSettings step =
-        fuail::sim::quality_preset(fuail::sim::Quality::fine).step;
+        fuail::sim::quality_preset(fuail::pattern::Quality::fine).step;
     return step;
 }
 
