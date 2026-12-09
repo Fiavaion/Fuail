@@ -10,10 +10,11 @@ GPU solver and the virtual swatch tests all depend on the same conventions.
 - `BuildInput` is in pattern units: millimetres, degrees, and the fabric's own units (g/m², N/m,
   µN·m, mm). `build_simulation` is the only place they are converted to SI (D10).
 - World frame: metres, +Y up, +Z the body's front.
-- The solver works in float32 in a **garment-local frame**: `SimMesh::origin` (double, world)
-  is the centre of the garment's starting bounding box, and every position is relative to it, so
-  float precision does not depend on where the garment is in the world. `readPositions` and
-  `writePositions` take and give world positions.
+- The solver works in a **garment-local frame**: `SimMesh::origin` (double, world) is the centre
+  of the garment's starting bounding box, and every position is relative to it, so precision does
+  not depend on where the garment is in the world. `readPositions` and `writePositions` take and
+  give world positions. The CPU solver keeps its state in double precision: in float32, position
+  rounding alone kept a settled cantilever moving at 0.1 mm/s.
 
 ## Placement (ADR 0005)
 
@@ -62,7 +63,10 @@ without a grainline the warp is pattern +x):
 
 Implicit Euler per substep, minimised by Vertex Block Descent: Gauss-Seidel over a greedy
 colouring, each vertex taking one Newton step with a backtracking line search on its share of the
-incremental potential. Vertices joined by sewing pairs form one node: the node first moves all its
+incremental potential. Each iteration first moves every connected piece of cloth that holds no
+frozen vertex by the rigid motion (6 degrees of freedom) that best lowers the incremental potential,
+which vertex by vertex is all but locked in a membrane's own plane. Vertices joined by sewing pairs
+form one node: the node first moves all its
 vertices together, then each in turn. Each substep starts from x + h v, and Chebyshev acceleration
 stops for the rest of a substep once an iteration's largest move grows. Each colour is split over
 the worker threads in fixed ranges, so results are bit-identical run to run and for any thread

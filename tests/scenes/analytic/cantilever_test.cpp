@@ -24,11 +24,13 @@ void check_preset(const char* id) {
     const fuail::sim::StepSettings fine =
         fuail::sim::quality_preset(fuail::sim::Quality::fine).step;
     std::vector<std::string> names;
+    std::vector<double> spacing; // particle distance, mm
     std::vector<scene::Cantilever> runs;
     for (const bool weft : {false, true}) {
         for (const double h : {5.0, 10.0, 20.0}) {
             names.push_back(std::string(id) + (weft ? " weft " : " warp ") +
                             std::to_string(static_cast<int>(h)) + " mm");
+            spacing.push_back(h);
             runs.push_back(scene::make_cantilever(preset->fabric.parameters, weft, h));
         }
     }
@@ -41,9 +43,10 @@ void check_preset(const char* id) {
         const double fitted = scene::elastica_bending_length(c.overhang_m, drop);
         const double error = fitted / c.bending_length_m - 1.0;
         std::printf("cantilever %-28s overhang %5.1f mm  drop %6.2f mm  c %5.2f / %5.2f mm  "
-                    "error %+6.2f%%  settled %5.1f s\n",
+                    "c/h %4.2f  error %+6.2f%%  settled %5.1f s\n",
                     where.c_str(), c.overhang_m * 1e3, drop * 1e3, fitted * 1e3,
-                    c.bending_length_m * 1e3, 100.0 * error, settled[i]);
+                    c.bending_length_m * 1e3, c.bending_length_m * 1e3 / spacing[i], 100.0 * error,
+                    settled[i]);
         CHECK_MESSAGE(settled[i] > 0.0, where << " did not come to rest");
         CHECK_MESSAGE(std::abs(error) < 0.10, where << ": bending length error " << error);
     }
