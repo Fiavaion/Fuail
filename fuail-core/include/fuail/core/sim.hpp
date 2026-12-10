@@ -459,4 +459,14 @@ struct Model {
 [[nodiscard]] std::optional<Model> build_simulation(const pattern::Project& project,
                                                     const mesh::ProjectMesh& mesh, Message& error);
 
+// The force (N, world axes) the colliders must supply at each vertex for the cloth of `model` to
+// rest at `positions` (world, m): minus gravity and every elastic force there (membrane, strain
+// limit, bending, seams, pins, tacks and elastics), as the CPU solver computes them; seams already
+// within the solver's closing distance count as closed. Zero at frozen vertices. Whatever holds
+// the cloth (penalty or the contact bounds of ADR 0008), this is its reaction once the cloth is at
+// rest; while it moves, inertia and damping are left out. The pressure overlay reads it
+// (FR-VIS-03).
+[[nodiscard]] std::vector<Vec3d>
+static_support(const Model& model, std::span<const Vec3f> positions, const StepSettings& step);
+
 } // namespace fuail::sim

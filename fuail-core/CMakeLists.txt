@@ -57,6 +57,7 @@ target_compile_definitions(miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME)
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/avatar/measure.cpp
+    src/fit/maps.cpp
     src/fabric/fabric.cpp
     src/fabric/library.cpp
     src/fabric/presets.cpp

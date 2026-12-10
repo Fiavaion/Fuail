@@ -620,6 +620,27 @@ public:
         }
     }
 
+    // The force the colliders must supply at each vertex for the cloth to rest where it is:
+    // minus gravity and every elastic force there (static_support in sim.hpp). Seams already
+    // within the closing distance count as closed, as a drape that brought them there would.
+    [[nodiscard]] std::vector<Vec3d> support(Vec3f gravity) {
+        x_prev_ = x_;
+        latch_closed();
+        const V g = to_v(gravity);
+        std::vector<Vec3d> out(x_.size());
+        for (std::uint32_t i = 0; i < x_.size(); ++i) {
+            if (frozen_[i] != 0) {
+                continue;
+            }
+            B elastic_block;
+            B damping;
+            elastic(i, true, 1.0, elastic_block, damping);
+            const V f = elastic_block.gradient - static_cast<double>(params_.vertices[i].mass) * g;
+            out[i] = {f.x, f.y, f.z};
+        }
+        return out;
+    }
+
     [[nodiscard]] SolverStats stats() const override {
         SolverStats s;
         s.vertices = static_cast<std::uint32_t>(x_.size());
@@ -987,9 +1008,21 @@ private:
         return d;
     }
 
-    // Adds every element's gradient and Hessian block at vertex i, the elastic part to `out` and
-    // the damping and air drag to `damping`; sewing springs only when asked.
+    // Adds every element's gradient and Hessian block at vertex i, the elastic part and the
+    // contact to `out` and the damping and air drag to `damping`; sewing springs only when asked.
     void accumulate(std::uint32_t i, bool with_sewing, double h, B& out, B& damping) const {
+        elastic(i, with_sewing, h, out, damping);
+        const V dx = x_[i] - x_prev_[i];
+        const double thickness = params_.vertices[i].thickness;
+        for_each_contact(x_[i], thickness, [&](double phi, V g) {
+            detail::contact_block(phi, g, thickness, contact_stiffness_, out);
+        });
+        detail::friction_block(mu_lambda_[i], friction_normal_[i], dx, friction_eps_, out);
+        pair_terms(i, &out);
+    }
+
+    // accumulate() without the contact: the elements' blocks at vertex i.
+    void elastic(std::uint32_t i, bool with_sewing, double h, B& out, B& damping) const {
         const V dx = x_[i] - x_prev_[i];
         for (std::uint32_t k = topo_.incidence_offset[i]; k < topo_.incidence_offset[i + 1]; ++k) {
             const Incidence& inc = topo_.incidence[k];
@@ -1046,12 +1079,6 @@ private:
             }
             }
         }
-        const double thickness = params_.vertices[i].thickness;
-        for_each_contact(x_[i], thickness, [&](double phi, V g) {
-            detail::contact_block(phi, g, thickness, contact_stiffness_, out);
-        });
-        detail::friction_block(mu_lambda_[i], friction_normal_[i], dx, friction_eps_, out);
-        pair_terms(i, &out);
     }
 
     // The vertex's own inertia term of the incremental potential.
@@ -1597,6 +1624,14 @@ private:
 
 std::unique_ptr<ISolver> make_cpu_solver(const CpuSolverOptions& options) {
     return std::make_unique<CpuSolver>(options);
+}
+
+std::vector<Vec3d> static_support(const Model& model, std::span<const Vec3f> positions,
+                                  const StepSettings& step) {
+    CpuSolver solver(CpuSolverOptions{.threads = 1});
+    solver.build(model.mesh, model.params, model.constraints);
+    solver.writePositions(positions);
+    return solver.support(step.gravity);
 }
 
 } // namespace fuail::sim
