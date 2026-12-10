@@ -239,6 +239,18 @@ TEST_CASE("C18, FR-AVA-07: an OBJ body is imported and moved by the gizmo's nudg
     REQUIRE(e.redo());
     REQUIRE(e.use_builtin_body());
     CHECK(e.project().scene.body.source == pattern::BodySource::builtin);
+
+    // A mesh the body no longer uses is not saved, but stays for undo.
+    const std::string saved = work_file("unused_body.fuail");
+    REQUIRE_FALSE(e.save(saved));
+    CHECK(e.files().contains("bodies/form.obj"));
+    Editor reopened;
+    REQUIRE_FALSE(reopened.open(saved));
+    CHECK_FALSE(reopened.files().contains("bodies/form.obj"));
+    REQUIRE(e.undo());
+    REQUIRE_FALSE(e.save(saved));
+    REQUIRE_FALSE(reopened.open(saved));
+    CHECK(reopened.files().contains("bodies/form.obj"));
 }
 
 TEST_CASE("C18, D17: every control, measurement and arrangement point has its words in en and ga") {
