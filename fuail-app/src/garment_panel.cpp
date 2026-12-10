@@ -259,8 +259,13 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
         const int buttons = ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
                             ImGuiButtonFlags_MouseButtonMiddle;
         ImGui::InvisibleButton("###garment_view", size, buttons);
+        // The view is where the keyboard lands when the panel takes focus. Its keys (Space, the
+        // arrows) are ImGui's navigation keys too, so they act only while the view itself has
+        // the focus: on a button, Space presses the button, and the arrows move between widgets.
+        ImGui::SetItemDefaultFocus();
+        const bool view_focused = ImGui::IsItemFocused();
         view_input(editor, aspect);
-        if (focused_ && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl) {
+        if (view_focused && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl) {
             keys(editor, gpu);
         }
 
