@@ -47,15 +47,6 @@ std::string read_text(const std::filesystem::path& path) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-pattern::Project load_sample(const std::string& name) {
-    const std::string text =
-        read_text(std::filesystem::path(FUAIL_SAMPLES_DIR) / name / "project.json");
-    Message error;
-    std::optional<pattern::Project> project = pattern::from_json(text, error);
-    REQUIRE_MESSAGE(project.has_value(), error.key);
-    return std::move(*project);
-}
-
 std::filesystem::path golden_path(const std::string& name) {
     return std::filesystem::path(FUAIL_GARMENT_GOLDEN_DIR) / (name + ".json");
 }
@@ -68,18 +59,6 @@ struct Drape {
     std::vector<sim::Vec3f> settled{};
 };
 
-// The fastest any vertex moved between two snapshots `frames` frames apart, m/s.
-double window_speed(const std::vector<sim::Vec3f>& from, const std::vector<sim::Vec3f>& to,
-                    int frames) {
-    double most = 0.0;
-    for (std::size_t v = 0; v < to.size(); ++v) {
-        most = std::max(most, std::hypot(static_cast<double>(to[v].x) - from[v].x,
-                                         static_cast<double>(to[v].y) - from[v].y,
-                                         static_cast<double>(to[v].z) - from[v].z));
-    }
-    return most / (frames * static_cast<double>(frame_s));
-}
-
 // Builds the sample at its own quality's particle distance and steps it at that quality until
 // settled, at most max_frames frames. Settled: no vertex has moved faster than rest_speed over the
 // last 10 frames, its displacement across them over their 1/3 s. The solver's instantaneous
@@ -88,7 +67,7 @@ double window_speed(const std::vector<sim::Vec3f>& from, const std::vector<sim::
 // in a row come in under 5 mm/s.
 Drape drape(const std::string& name, int max_frames) {
     Drape d;
-    pattern::Project project = load_sample(name);
+    pattern::Project project = scene::load_sample(name);
     const sim::QualityPreset preset = sim::simulation_settings(project.scene.simulation);
     REQUIRE(project.scene.simulation.quality == pattern::Quality::normal);
     d.scene = scene::make_scene(std::move(project), preset.particle_distance_mm, 0);
@@ -102,7 +81,9 @@ Drape drape(const std::string& name, int max_frames) {
         d.scene.solver->step(frame_s, preset.step);
         std::vector<sim::Vec3f> x = d.scene.positions();
         const bool calm =
-            f >= calm_frames && window_speed(ring[f % calm_frames], x, calm_frames) < rest_speed;
+            f >= calm_frames &&
+            scene::window_speed(ring[f % calm_frames], x,
+                                calm_frames * static_cast<double>(frame_s)) < rest_speed;
         ring[f % calm_frames] = std::move(x);
         if (calm) {
             d.frames = f;
@@ -271,7 +252,7 @@ TEST_CASE("FR-AVA-06: the T-shirt's pieces start clear of the body at their arra
     };
     const char* const points[] = {"front_bodice", "back_bodice", "upper_arm_l", "upper_arm_r"};
     for (const std::map<std::string, double>& size : sizes) {
-        pattern::Project project = load_sample("t_shirt");
+        pattern::Project project = scene::load_sample("t_shirt");
         const std::optional<pattern::BodyFit> fitted = pattern::fit_builtin_body(size);
         REQUIRE(fitted.has_value());
         project.scene.body.parameters = fitted->parameters;
