@@ -1,17 +1,22 @@
-// The GPU cloth solver (D3, D5, ADR 0004): uploads the model in the layouts vbd.wgsl reads and
-// records each frame as one compute pass. The topology (colouring, nodes, bodies) is the CPU
-// solver's (topology.hpp), so both sweep the vertices in the same order.
+// The GPU cloth solver (D3, D5, ADR 0004, ADR 0008): uploads the model in the layouts vbd.wgsl
+// reads and records each frame as one compute pass (split only to copy a moving body's next
+// substep in). The topology (colouring, nodes, bodies) is the CPU solver's (topology.hpp), and the
+// cloth's edges, seams and the body's pseudo-normals are collision.hpp's, so both solvers sweep
+// the vertices in the same order and see the same contact geometry.
 //
-// Buffers, all bound to every entry point (9 bindings, 6 of them storage: within WebGPU's default
-// of 8 per stage on D3D12, Metal and Vulkan):
-//   Globals (uniform): step settings, counts and the base of each table in Topo;
-//   Loop (uniform, two dynamic offsets): one 256-byte slot per colour (its node range) and per
-//     iteration (its index and Chebyshev omega);
-//   State: seven vec4 per vertex (x, x_prev, v, y, x(k-1), x(k-2), friction);
+// Buffers, all bound to every entry point (11 bindings, 8 of them storage: WebGPU's default limit
+// per stage on D3D12, Metal and Vulkan):
+//   Globals (uniform): step settings, counts and the base of each table;
+//   Loop (uniform, two dynamic offsets): one 256-byte slot per colour (its node range), per
+//     iteration (its index and Chebyshev omega), for the end and the start of a substep, and per
+//     spread pass of a detection;
+//   State: vec4 arrays per vertex (vbd.wgsl, S);
 //   Topo: every table as u32 words, f32 values as bits;
-//   Colliders (planes, spheres), Grid (the body's distances), Work (per-chunk partial sums and
-//   per-body rigid state), Flags (atomics: frame speed, Chebyshev guard, closed sewing pairs).
-#include "body.hpp"
+//   Colliders: planes, spheres and the body this substep;
+//   Contact atomics, Contact work, Records (vbd.wgsl, A, K, R);
+//   Work (per-chunk partial sums, per-body rigid state, the common move), Flags (atomics: frame
+//   speed, contact counters, Chebyshev guard, closed sewing pairs).
+#include "collision.hpp"
 #include "embedded_shader.hpp"
 #include "topology.hpp"
 
@@ -44,10 +49,25 @@ constexpr std::uint32_t partials_per_chunk = 27; // the rigid step's gradient an
 constexpr std::uint32_t body_state_floats = 12;  // vbd.wgsl, W
 constexpr std::uint32_t changes_capacity = pattern::max_iterations; // Chebyshev guard slots
 constexpr double min_friction_speed = 1e-6;                         // m/s, as the CPU solver
+// Contact (vbd.wgsl): Flags words before the Chebyshev guard, and the counters read back.
+constexpr std::uint32_t flag_counters = 24;
+constexpr std::uint32_t f_overflow = 8;
+constexpr std::uint32_t f_detections = 9;
+constexpr std::uint32_t f_pairs = 4;       // vertex-triangle, edge-edge, vertex-body, body-vertex
+constexpr std::uint32_t list_entries = 64; // per vertex, vbd.wgsl LIST (ADR 0008)
+constexpr std::uint32_t spread_passes = 4; // vbd.wgsl, SPREAD_PASSES
+constexpr std::uint32_t record_words = 6;  // vbd.wgsl, R
+constexpr std::uint32_t records_per_vertex =
+    1024; // at most: one binding holds them (see make_contact_buffers)
+constexpr std::uint32_t kept_per_vertex = 16;
+constexpr std::uint32_t stride_groups = 256; // grid-stride passes: at most this many workgroups
+constexpr std::uint32_t scan_block = 256;    // buckets per workgroup of the offsets' scan
+constexpr double body_depth = 0.02;          // m, vbd.wgsl DEPTH_BODY (ProximitySettings)
+constexpr float unbounded = 3.0e38F;         // vbd.wgsl, BIG
 // Record sizes in Topo, words (vbd.wgsl).
 constexpr std::uint32_t triangle_words = 16;
 constexpr std::uint32_t hinge_words = 10;
-constexpr std::uint32_t vertex_words = 8;
+constexpr std::uint32_t vertex_words = 10;
 constexpr std::uint32_t body_words = 8;
 constexpr std::uint32_t chunk_words = 4;
 // Element indices in incidence entries keep 27 bits, body items 29.
@@ -63,17 +83,26 @@ struct Globals {
     std::array<std::uint32_t, 4> tb1{};
     std::array<std::uint32_t, 4> tb2{};
     std::array<std::uint32_t, 4> tb3{};
-    std::array<float, 4> grid_o{};
-    std::array<std::uint32_t, 4> grid_n{};
+    std::array<std::uint32_t, 4> tb4{};
     std::array<std::uint32_t, 4> work{};
+    std::array<float, 4> ct{};
+    std::array<std::uint32_t, 4> cf{};
+    std::array<std::uint32_t, 4> cb{};
+    std::array<std::uint32_t, 4> tables{};
+    std::array<std::uint32_t, 4> ka{};
+    std::array<std::uint32_t, 4> kk0{};
+    std::array<std::uint32_t, 4> kk1{};
+    std::array<std::uint32_t, 4> kr{};
 };
-static_assert(sizeof(Globals) == 192 && std::is_trivially_copyable_v<Globals>);
+static_assert(sizeof(Globals) == 304 && std::is_trivially_copyable_v<Globals>);
 
 using Vec4 = std::array<float, 4>;
 
 // vbd.wgsl, S: x, x at the substep start and the two Chebyshev positions are each two arrays
-// (h on a 2^-20 m grid, and the rest l), then v, y and the lagged friction.
-constexpr std::size_t state_arrays = 11;
+// (h on a 2^-20 m grid, and the rest l), then v, y and the lagged friction; for contact x as
+// committed and at the last detection (two arrays each), the reference move and bound, and the
+// predicted move and query radius.
+constexpr std::size_t state_arrays = 17;
 
 // A garment-local coordinate as vbd.wgsl's Pos: h on the 2^-20 m grid, l the rest.
 std::array<float, 2> split_position(double v) {
@@ -107,6 +136,20 @@ std::uint32_t groups(std::size_t count) {
     return u32((count + workgroup - 1) / workgroup);
 }
 
+// Workgroups of a grid-stride pass over `count` items.
+std::uint32_t strided(std::size_t count) {
+    return std::min(groups(count), stride_groups);
+}
+
+// The smallest power of two of at least twice `items`, and at least 64: a hash table's size.
+std::uint32_t table_size(std::size_t items) {
+    std::uint32_t size = 64;
+    while (size < 2 * items) {
+        size *= 2;
+    }
+    return size;
+}
+
 double chebyshev_omega(int k, double rho, double previous) {
     if (k == 1) {
         return 1.0;
@@ -128,6 +171,7 @@ struct Packed {
     std::array<std::uint32_t, 4> tb1{};
     std::array<std::uint32_t, 4> tb2{};
     std::array<std::uint32_t, 4> tb3{};
+    std::array<std::uint32_t, 4> tb4{}; // edges, triangle ownership, edge and triangle counts
     std::uint32_t chunks = 0;
     bool any_movable = false;
 };
@@ -164,10 +208,12 @@ void put_vertex_params(std::uint32_t* w, const VertexParams& v) {
     w[0] = bits(v.mass);
     w[1] = bits(v.thickness);
     w[2] = bits(v.friction);
+    w[3] = bits(v.friction_cloth);
 }
 
 Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSet& constraints,
-            const std::vector<std::uint8_t>& frozen, const detail::Topology& topo) {
+            const std::vector<std::uint8_t>& frozen, const detail::Topology& topo,
+            const detail::ClothTopology& cloth) {
     Packed p;
     std::vector<std::uint32_t>& w = p.words;
     const auto at = [&w] { return u32(w.size()); };
@@ -191,13 +237,35 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
         r[5] = hg.seam_pairs[1];
         put_hinge_params(r + 6, params.hinges[h]);
     }
+    // Per vertex: its node's colour, its piece's layer and its seam (ADR 0008).
+    std::vector<std::uint32_t> colour(n, 0);
+    for (std::uint32_t c = 0; c + 1 < topo.colour_offset.size(); ++c) {
+        for (std::uint32_t k = topo.colour_offset[c]; k < topo.colour_offset[c + 1]; ++k) {
+            const std::uint32_t node = topo.colour_nodes[k];
+            for (std::uint32_t j = topo.node_offset[node]; j < topo.node_offset[node + 1]; ++j) {
+                colour[topo.node_vertices[j]] = c;
+            }
+        }
+    }
+    std::vector<std::uint32_t> layer(n, 0);
+    for (std::size_t piece = 0;
+         piece < mesh.layers.size() && piece + 1 < mesh.piece_vertex_offset.size(); ++piece) {
+        for (std::uint32_t i = mesh.piece_vertex_offset[piece];
+             i < mesh.piece_vertex_offset[piece + 1]; ++i) {
+            layer[i] = mesh.layers[piece];
+        }
+    }
+    const std::vector<std::uint32_t> seam = detail::seam_ids(n, constraints.sewing, cloth);
     p.tb0[2] = at();
     for (std::size_t i = 0; i < n; ++i) {
         std::uint32_t* r = grow(vertex_words);
         put_vertex_params(r, params.vertices[i]);
-        r[3] = frozen[i] != 0 ? 1U : 0U;
-        r[4] = topo.body_of[i];
-        r[5] = topo.node_of[i];
+        r[4] = frozen[i] != 0 ? 1U : 0U;
+        r[5] = topo.body_of[i];
+        r[6] = topo.node_of[i];
+        r[7] = colour[i];
+        r[8] = layer[i];
+        r[9] = seam[i];
     }
     p.tb0[3] = at();
     for (const SewingPair& s : constraints.sewing) {
@@ -274,10 +342,68 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
         w.insert(w.end(), r.begin(), r.end());
     }
     p.chunks = u32(chunks.size());
+    // The cloth's edges, and per triangle which of its edges (bit k) and corners (bit 3 + k) it
+    // owns (collision.hpp, ClothTopology).
+    p.tb4[0] = at();
+    for (const auto& e : cloth.edges) {
+        w.insert(w.end(), {e[0], e[1]});
+    }
+    p.tb4[1] = at();
+    for (std::uint32_t f = 0; f < mesh.triangles.size(); ++f) {
+        std::uint32_t own = 0;
+        for (std::uint32_t k = 0; k < 3; ++k) {
+            own |= cloth.edge_owner[cloth.triangle_edges[f][k]] == f ? 1U << k : 0U;
+            own |= cloth.vertex_owner[mesh.triangles[f][k]] == f ? 1U << (3 + k) : 0U;
+        }
+        w.push_back(own);
+    }
+    p.tb4[2] = u32(cloth.edges.size());
+    p.tb4[3] = u32(mesh.triangles.size());
     if (w.empty()) {
         w.push_back(0);
     }
     return p;
+}
+
+// The body in the solver's frame: its triangles' pseudo-normals and where it is.
+struct BodyState {
+    detail::Obstacle obstacle{};
+    std::vector<Vec3d> now{};    // where the body is now, garment-local
+    std::vector<Vec3d> target{}; // where it is at the end of the next step
+    double mean_edge = 0.0;      // m
+
+    [[nodiscard]] bool empty() const { return obstacle.empty(); }
+    [[nodiscard]] bool moving() const { return now != target; }
+};
+
+// The body as vbd.wgsl reads it from Colliders after the planes and spheres: per vertex its end
+// position (h, then l), its move over the substep and its pseudo-normal; per triangle its normal;
+// per triangle its three edges' pseudo-normals.
+void put_body(std::vector<Vec4>& c, const detail::Obstacle& o) {
+    const std::size_t nv = o.end.size();
+    const std::size_t nt = o.triangles.size();
+    const std::size_t first = c.size();
+    c.resize(first + 4 * nv + 4 * nt, Vec4{});
+    const auto f = [](double v) { return static_cast<float>(v); };
+    for (std::size_t j = 0; j < nv; ++j) {
+        const auto x = split_position(o.end[j].x);
+        const auto y = split_position(o.end[j].y);
+        const auto z = split_position(o.end[j].z);
+        c[first + j] = {x[0], y[0], z[0], 0.0F};
+        c[first + nv + j] = {x[1], y[1], z[1], 0.0F};
+        const detail::Vd m = o.end[j] - o.start[j];
+        c[first + 2 * nv + j] = {f(m.x), f(m.y), f(m.z), 0.0F};
+        const detail::Vd n = o.vertex_normal[j];
+        c[first + 3 * nv + j] = {f(n.x), f(n.y), f(n.z), 0.0F};
+    }
+    for (std::size_t t = 0; t < nt; ++t) {
+        const detail::Vd n = o.face_normal[t];
+        c[first + 4 * nv + t] = {f(n.x), f(n.y), f(n.z), 0.0F};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const detail::Vd e = o.edge_normal[t][k];
+            c[first + 4 * nv + nt + 3 * t + k] = {f(e.x), f(e.y), f(e.z), 0.0F};
+        }
+    }
 }
 
 class GpuSolver final : public ISolver {
@@ -305,7 +431,8 @@ public:
             throw std::runtime_error(error);
         }
         globals_buffer_ = make_buffer(sizeof(Globals), wgpu::BufferUsage::Uniform, "fuail globals");
-        speed_readback_ = make_buffer(4, wgpu::BufferUsage::MapRead, "fuail speed readback");
+        counters_readback_ =
+            make_buffer(flag_counters * 4, wgpu::BufferUsage::MapRead, "fuail counters readback");
     }
 
     void build(const SimMesh& mesh, const ElementParams& params,
@@ -326,18 +453,32 @@ public:
         for (std::size_t i = 0; i < n; ++i) {
             const Vec3f& p = mesh.positions[i];
             const Vec3d x{p.x, p.y, p.z};
-            for (const std::size_t first : {0U, 2U, 6U, 8U}) { // x, x_prev, x(k-1), x(k-2)
+            // x, x_prev, x(k-1), x(k-2), x as committed and at the last detection.
+            for (const std::size_t first : {0U, 2U, 6U, 8U, 11U, 13U}) {
                 put_position(state, n, first, i, x);
             }
-            state[5 * n + i] = {p.x, p.y, p.z, 0.0F}; // y
+            state[5 * n + i] = {p.x, p.y, p.z, 0.0F};          // y
+            state[15 * n + i] = {0.0F, 0.0F, 0.0F, unbounded}; // no bound before a detection
         }
         state_ = make_buffer(std::max<std::size_t>(state.size(), 1) * sizeof(Vec4),
                              wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, "fuail state",
                              state.data());
         positions_readback_ = make_buffer(std::max<std::size_t>(2 * n, 1) * sizeof(Vec4),
                                           wgpu::BufferUsage::MapRead, "fuail position readback");
+        cloth_ = detail::build_cloth_topology(mesh_);
+        mean_edge_ = 0.0;
+        for (const auto& e : cloth_.edges) {
+            const Vec3f& a = mesh_.positions[e[0]];
+            const Vec3f& b = mesh_.positions[e[1]];
+            mean_edge_ += std::hypot(static_cast<double>(b.x) - a.x, static_cast<double>(b.y) - a.y,
+                                     static_cast<double>(b.z) - a.z);
+        }
+        if (!cloth_.edges.empty()) {
+            mean_edge_ /= static_cast<double>(cloth_.edges.size());
+        }
         simulated_ = 0.0;
         max_speed_ = 0.0;
+        set_body();
         upload_colliders();
         flags_ = nullptr; // a new mesh's seams all start open
         updateConstraints(constraints);
@@ -363,7 +504,7 @@ public:
                     } else {
                         params_.vertices.at(p.index) = p.params;
                         first = packed_.tb0[2] + vertex_words * p.index;
-                        count = 3;
+                        count = 4;
                         put_vertex_params(&packed_.words[first], p.params);
                     }
                     queue_.WriteBuffer(topo_, std::uint64_t{first} * 4, &packed_.words[first],
@@ -386,7 +527,7 @@ public:
             frozen = constraints.frozen;
         }
         topo_cpu_ = detail::build_topology(mesh_, constraints_, frozen);
-        packed_ = pack(mesh_, params_, constraints_, frozen, topo_cpu_);
+        packed_ = pack(mesh_, params_, constraints_, frozen, topo_cpu_, cloth_);
         if (packed_.words.size() * 4 > limits_.maxStorageBufferBindingSize ||
             packed_.chunks > limits_.maxComputeWorkgroupsPerDimension) {
             throw std::invalid_argument("sim: the mesh is too large for the GPU solver");
@@ -394,15 +535,17 @@ public:
         topo_ = make_buffer(packed_.words.size() * 4, wgpu::BufferUsage::Storage, "fuail topology",
                             packed_.words.data());
         colours_ = u32(topo_cpu_.colour_offset.size() - 1);
-        const std::size_t work = std::size_t{packed_.chunks} * partials_per_chunk +
-                                 topo_cpu_.bodies.size() * body_state_floats;
-        work_ = make_buffer(std::max<std::size_t>(work, 1) * 4, wgpu::BufferUsage::Storage,
-                            "fuail work");
+        // W: the rigid step's partials and body states, then the common move and its partials.
+        const std::size_t rigid = std::size_t{packed_.chunks} * partials_per_chunk +
+                                  topo_cpu_.bodies.size() * body_state_floats;
+        globals_.work[3] = u32(rigid);
+        work_ = make_buffer((rigid + 4 + 4 * std::size_t{groups(n_)}) * 4,
+                            wgpu::BufferUsage::Storage, "fuail work");
         // New seams start open, as in the CPU solver; latch() closes those already shut.
         pairs_ = u32(constraints_.sewing.size());
         if (!same_seams) {
             flags_ =
-                make_buffer((1 + std::size_t{changes_capacity} + pairs_) * 4,
+                make_buffer((flag_counters + std::size_t{changes_capacity} + pairs_) * 4,
                             wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, "fuail flags");
         }
         loop_iterations_ = -1; // the loop slots are rewritten on the next step
@@ -418,26 +561,9 @@ public:
     }
 
     void setColliders(const ColliderSet& colliders) override {
-        // Until the GPU solver has the proximity contact of ADR 0008 (M3 round 2), it collides
-        // with the body's distance grid, built here from the body mesh.
-        if (!colliders.body) {
-            grid_cpu_ = nullptr;
-        } else if (colliders.body != grid_mesh_) {
-            Message error;
-            auto grid = build_distance_grid(*colliders.body, error);
-            if (!grid) {
-                throw std::invalid_argument("sim: the body mesh is malformed");
-            }
-            if (grid->distance.size() * 4 > limits_.maxStorageBufferBindingSize) {
-                throw std::invalid_argument(
-                    "sim: the body's distance grid is too large for the GPU");
-            }
-            grid_cpu_ = std::make_shared<const DistanceGrid>(std::move(*grid));
-        }
-        grid_mesh_ = colliders.body;
         colliders_ = colliders;
+        set_body();
         upload_colliders();
-        bind_group_ = nullptr;
     }
 
     void step(float dt, const StepSettings& settings) override {
@@ -457,22 +583,67 @@ public:
                 std::max(static_cast<double>(settings.friction_speed), min_friction_speed) * h),
             settings.air_damping};
         globals_.colliders[3] = static_cast<std::uint32_t>(iterations);
+        // Contact (ADR 0008), as the CPU solver's step.
+        const bool self = settings.self_collision && !mesh_.triangles.empty();
+        const bool contact = self || !body_.empty();
+        double thickest = 0.0;
+        for (const VertexParams& v : params_.vertices) {
+            thickest = std::max(thickest, static_cast<double>(v.thickness));
+        }
+        const double query_base =
+            std::max(2.0 * std::max(thickest, static_cast<double>(settings.min_contact_distance)),
+                     0.5 * mean_edge_);
+        globals_.ct = {
+            static_cast<float>(query_base), settings.min_contact_distance,
+            static_cast<float>(std::max({mean_edge_, query_base, 1e-3})),
+            static_cast<float>(std::max({body_.mean_edge, 0.5 * (query_base + body_depth), 1e-3}))};
+        globals_.cf = {contact ? 1U : 0U, self ? 1U : 0U, std::max<std::uint32_t>(1, n_ / 100),
+                       static_cast<std::uint32_t>(std::max(0, settings.collision_period))};
         write_globals();
         write_loop(iterations, settings.chebyshev_rho);
         const std::uint32_t zero = 0;
-        queue_.WriteBuffer(flags_, 0, &zero, sizeof zero);
+        queue_.WriteBuffer(flags_, 0, &zero, 4);                // the fastest speed
+        queue_.WriteBuffer(flags_, f_overflow * 4, &zero, 4);   // overflow this step
+        queue_.WriteBuffer(flags_, f_detections * 4, &zero, 4); // detections this step
+        const bool moving = !body_.empty() && body_.moving();
+        if (moving) {
+            upload_moving_body(substeps);
+        } else if (body_region_moving_) {
+            upload_colliders(); // the body has stopped: its region at rest
+        }
 
         const std::uint32_t vgroups = groups(n_);
         const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
-        const wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+        wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
         const auto bodies = u32(topo_cpu_.bodies.size());
+        const std::uint64_t body_offset =
+            (colliders_.planes.size() + colliders_.spheres.size()) * sizeof(Vec4);
         // Every later substep's predict runs in the finish of the one before.
         dispatch(pass, predict_, vgroups, 0, plain_slot());
         for (int sub = 0; sub < substeps; ++sub) {
+            if (moving) {
+                // The body at this substep's start and end.
+                pass.End();
+                encoder.CopyBufferToBuffer(body_stage_,
+                                           static_cast<std::uint64_t>(sub) * body_region_bytes_,
+                                           colliders_buffer_, body_offset, body_region_bytes_);
+                pass = encoder.BeginComputePass();
+            }
+            if (contact) {
+                dispatch(pass, common_partials_, vgroups, 0, plain_slot());
+                detect(pass, start_slot(), self);
+            }
             dispatch(pass, start_energy_, packed_.chunks, 0, plain_slot());
             dispatch(pass, start_choose_, bodies, 0, plain_slot());
+            if (contact) {
+                dispatch(pass, start_clamp_, vgroups, 0, plain_slot());
+            }
             for (int it = 0; it < iterations; ++it) {
                 const auto slot = static_cast<std::uint32_t>(it);
+                if (contact) {
+                    detect(pass, slot, self);
+                    dispatch(pass, lag_pairs_, stride_groups, 0, slot);
+                }
                 // Lags friction for every vertex and gathers the rigid step's system.
                 dispatch(pass, rigid_gather_, packed_.chunks, 0, slot);
                 if (packed_.any_movable) {
@@ -481,10 +652,16 @@ public:
                     dispatch(pass, rigid_apply_, bodies, 0, slot);
                     dispatch(pass, rigid_move_, groups(packed_.tb3[3]), 0, slot);
                 }
+                if (contact) {
+                    dispatch(pass, snapshot_, vgroups, 0, slot);
+                }
                 for (std::uint32_t c = 0; c < colours_; ++c) {
-                    dispatch(pass, colour_,
-                             groups(topo_cpu_.colour_offset[c + 1] - topo_cpu_.colour_offset[c]), c,
-                             slot);
+                    const std::uint32_t nodes =
+                        groups(topo_cpu_.colour_offset[c + 1] - topo_cpu_.colour_offset[c]);
+                    dispatch(pass, colour_, nodes, c, slot);
+                    if (contact) {
+                        dispatch(pass, commit_, nodes, c, slot);
+                    }
                 }
                 // The last iteration's Chebyshev step runs in finish.
                 if (settings.chebyshev_rho > 0.0F && it + 1 < iterations) {
@@ -495,12 +672,14 @@ public:
             dispatch(pass, latch_, groups(pairs_), 0, plain_slot());
         }
         pass.End();
-        encoder.CopyBufferToBuffer(flags_, 0, speed_readback_, 0, 4);
+        encoder.CopyBufferToBuffer(flags_, 0, counters_readback_, 0, flag_counters * 4);
         const wgpu::CommandBuffer commands = encoder.Finish();
         queue_.Submit(1, &commands);
-        std::uint32_t speed_bits = 0;
-        map_read(speed_readback_, 4, &speed_bits);
-        max_speed_ = std::bit_cast<float>(speed_bits);
+        map_read(counters_readback_, flag_counters * 4, counters_.data());
+        max_speed_ = std::bit_cast<float>(counters_[0]);
+        if (moving) {
+            body_.now = body_.target;
+        }
         simulated_ += dt;
         last_step_ms_ =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
@@ -550,10 +729,18 @@ public:
         s.last_step_ms = last_step_ms_;
         s.max_speed_m_s = static_cast<float>(max_speed_);
         s.simulated_s = simulated_;
+        s.vertex_triangle_pairs = counters_[f_pairs];
+        s.edge_edge_pairs = counters_[f_pairs + 1];
+        s.vertex_body_pairs = counters_[f_pairs + 2];
+        s.body_vertex_pairs = counters_[f_pairs + 3];
+        s.detections = counters_[f_detections];
+        s.pair_overflow = counters_[f_overflow];
         return s;
     }
 
 private:
+    static constexpr std::uint32_t bindings = 11;
+
     wgpu::Buffer make_buffer(std::size_t bytes, wgpu::BufferUsage usage, const char* label,
                              const void* data = nullptr) const {
         wgpu::BufferDescriptor descriptor;
@@ -595,7 +782,7 @@ private:
     }
 
     void create_pipelines() {
-        std::array<wgpu::BindGroupLayoutEntry, 9> entries{};
+        std::array<wgpu::BindGroupLayoutEntry, bindings> entries{};
         for (std::uint32_t b = 0; b < entries.size(); ++b) {
             entries[b].binding = b;
             entries[b].visibility = wgpu::ShaderStage::Compute;
@@ -607,10 +794,10 @@ private:
             entries[b].buffer.hasDynamicOffset = true;
             entries[b].buffer.minBindingSize = 16;
         }
-        for (const std::uint32_t b : {3U, 7U, 8U}) {
+        for (const std::uint32_t b : {3U, 6U, 7U, 8U, 9U, 10U}) {
             entries[b].buffer.type = wgpu::BufferBindingType::Storage;
         }
-        for (const std::uint32_t b : {4U, 5U, 6U}) {
+        for (const std::uint32_t b : {4U, 5U}) {
             entries[b].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
         }
         wgpu::BindGroupLayoutDescriptor layout_descriptor;
@@ -641,18 +828,143 @@ private:
         predict_ = pipeline("predict");
         start_energy_ = pipeline("start_energy");
         start_choose_ = pipeline("start_choose");
+        start_clamp_ = pipeline("start_clamp");
         rigid_gather_ = pipeline("rigid_gather");
         rigid_solve_ = pipeline("rigid_solve");
         rigid_energy_ = pipeline("rigid_energy");
         rigid_apply_ = pipeline("rigid_apply");
         rigid_move_ = pipeline("rigid_move");
+        snapshot_ = pipeline("snapshot");
         colour_ = pipeline("colour_solve");
+        commit_ = pipeline("commit");
         chebyshev_ = pipeline("chebyshev");
         finish_ = pipeline("finish");
         latch_ = pipeline("latch");
+        lag_pairs_ = pipeline("lag_pairs");
+        common_partials_ = pipeline("common_partials");
+        plan_ = pipeline("plan");
+        prep_ = pipeline("prep");
+        count_ = pipeline("count");
+        scan_blocks_ = pipeline("scan_blocks");
+        scan_sums_ = pipeline("scan_sums");
+        scan_offsets_ = pipeline("scan_offsets");
+        fill_ = pipeline("fill");
+        near_ = pipeline("near");
+        edges_ = pipeline("edges");
+        spread_ = pipeline("spread");
+        reference_ = pipeline("reference");
+        bound_ = pipeline("bound");
+        keep_ = pipeline("keep");
+        finalize_ = pipeline("finalize");
     }
 
-    // Planes and spheres in the garment-local frame (in double, then float), and the grid.
+    // One proximity detection (ADR 0008), which runs only when plan, at loop slot `slot`, says so.
+    void detect(const wgpu::ComputePassEncoder& pass, std::uint32_t slot, bool self) {
+        const std::size_t items = std::size_t{packed_.tb4[2]} + packed_.tb4[3] + body_tris();
+        const std::uint32_t blocks = std::min(globals_.tables[3], stride_groups);
+        dispatch(pass, plan_, 1, 0, slot);
+        dispatch(pass, prep_, strided(std::max<std::size_t>(n_, items)), 0, slot);
+        dispatch(pass, count_, strided(items), 0, slot);
+        dispatch(pass, scan_blocks_, blocks, 0, slot);
+        dispatch(pass, scan_sums_, 1, 0, slot);
+        dispatch(pass, scan_offsets_, blocks, 0, slot);
+        dispatch(pass, fill_, strided(items), 0, slot);
+        dispatch(pass, near_, strided(std::size_t{n_} + body_vertices()), 0, slot);
+        if (self) {
+            dispatch(pass, edges_, strided(packed_.tb4[2]), 0, slot);
+        }
+        for (std::uint32_t k = 0; k < spread_passes; ++k) {
+            dispatch(pass, spread_, stride_groups, spread_slot(k), slot);
+        }
+        dispatch(pass, reference_, strided(n_), 0, slot);
+        dispatch(pass, bound_, stride_groups, 0, slot);
+        dispatch(pass, keep_, stride_groups, 0, slot);
+        dispatch(pass, finalize_, strided(n_), 0, slot);
+    }
+
+    [[nodiscard]] std::uint32_t body_vertices() const { return u32(body_.obstacle.end.size()); }
+    [[nodiscard]] std::uint32_t body_tris() const { return u32(body_.obstacle.triangles.size()); }
+
+    // The body in the garment-local frame (cpu_vbd.cpp, set_colliders_local): a body with the
+    // triangles it had starts where the last one ended and moves to this one over the next step.
+    void set_body() {
+        if (!colliders_.body) {
+            body_ = BodyState{};
+            return;
+        }
+        const BodyMesh& mesh = *colliders_.body;
+        const Vec3d& o = mesh_.origin;
+        std::vector<Vec3d> local(mesh.positions.size());
+        for (std::size_t k = 0; k < local.size(); ++k) {
+            const Vec3f& p = mesh.positions[k];
+            local[k] = {p.x - o.x, p.y - o.y, p.z - o.z};
+            if (!std::isfinite(local[k].x) || !std::isfinite(local[k].y) ||
+                !std::isfinite(local[k].z)) {
+                throw std::invalid_argument("sim: the body mesh is malformed");
+            }
+        }
+        for (const auto& tri : mesh.triangles) {
+            for (const std::uint32_t v : tri) {
+                if (v >= local.size()) {
+                    throw std::invalid_argument("sim: the body mesh is malformed");
+                }
+            }
+        }
+        const bool same =
+            body_.obstacle.triangles == mesh.triangles && body_.target.size() == local.size();
+        if (!same) {
+            body_.obstacle.set_triangles(mesh.triangles, local.size());
+            body_.now = local;
+        } else {
+            body_.now = body_.target;
+        }
+        body_.target = std::move(local);
+        double sum = 0.0;
+        for (const auto& t : mesh.triangles) {
+            const Vec3d& a = body_.target[t[0]];
+            const Vec3d& b = body_.target[t[1]];
+            sum += std::hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        }
+        body_.mean_edge =
+            mesh.triangles.empty() ? 0.0 : sum / static_cast<double>(mesh.triangles.size());
+    }
+
+    // Places the body at fractions a and b of the way through the step, at the start and the end
+    // of a substep, with its pseudo-normals at the end (cpu_vbd.cpp, move_obstacle).
+    void place_body(double a, double b) {
+        detail::Obstacle& o = body_.obstacle;
+        o.start.resize(body_.target.size());
+        o.end.resize(body_.target.size());
+        for (std::size_t k = 0; k < body_.target.size(); ++k) {
+            const Vec3d& now = body_.now[k];
+            const Vec3d& to = body_.target[k];
+            const detail::Vd from{now.x, now.y, now.z};
+            const detail::Vd d{to.x - now.x, to.y - now.y, to.z - now.z};
+            o.start[k] = from + a * d;
+            o.end[k] = from + b * d;
+        }
+        o.update_normals();
+    }
+
+    // Each substep's body region, staged for step() to copy in before the substep.
+    void upload_moving_body(int substeps) {
+        std::vector<Vec4> regions;
+        for (int sub = 0; sub < substeps; ++sub) {
+            place_body(static_cast<double>(sub) / substeps,
+                       static_cast<double>(sub + 1) / substeps);
+            put_body(regions, body_.obstacle);
+        }
+        body_region_bytes_ = regions.size() / static_cast<std::size_t>(substeps) * sizeof(Vec4);
+        if (!body_stage_ || body_stage_.GetSize() < regions.size() * sizeof(Vec4)) {
+            body_stage_ = make_buffer(regions.size() * sizeof(Vec4), wgpu::BufferUsage::CopySrc,
+                                      "fuail body stage");
+        }
+        queue_.WriteBuffer(body_stage_, 0, regions.data(), regions.size() * sizeof(Vec4));
+        body_region_moving_ = true;
+    }
+
+    // Planes and spheres in the garment-local frame (in double, then float), and the body at
+    // rest at its target; then the contact buffers sized for the cloth and the body.
     void upload_colliders() {
         const Vec3d& o = mesh_.origin;
         std::vector<Vec4> c;
@@ -665,21 +977,75 @@ private:
             c.push_back({static_cast<float>(s.centre.x - o.x), static_cast<float>(s.centre.y - o.y),
                          static_cast<float>(s.centre.z - o.z), static_cast<float>(s.radius)});
         }
+        if (!body_.empty()) {
+            place_body(1.0, 1.0);
+            put_body(c, body_.obstacle);
+        }
+        body_region_moving_ = false;
+        if (c.size() * sizeof(Vec4) > limits_.maxStorageBufferBindingSize) {
+            throw std::invalid_argument("sim: the body mesh is too large for the GPU solver");
+        }
         colliders_buffer_ = make_buffer(std::max<std::size_t>(c.size(), 1) * sizeof(Vec4),
                                         wgpu::BufferUsage::Storage, "fuail colliders", c.data());
         globals_.colliders[0] = u32(colliders_.planes.size());
         globals_.colliders[1] = u32(colliders_.spheres.size());
-        globals_.colliders[2] = grid_cpu_ ? 1U : 0U;
-        if (grid_cpu_) {
-            const DistanceGrid& g = *grid_cpu_;
-            globals_.grid_o = {static_cast<float>(g.origin.x - o.x),
-                               static_cast<float>(g.origin.y - o.y),
-                               static_cast<float>(g.origin.z - o.z), static_cast<float>(g.spacing)};
-            globals_.grid_n = {g.size[0], g.size[1], g.size[2], 0};
-            grid_ = make_buffer(g.distance.size() * 4, wgpu::BufferUsage::Storage, "fuail grid",
-                                g.distance.data());
-        } else {
-            grid_ = make_buffer(4, wgpu::BufferUsage::Storage, "fuail grid");
+        make_contact_buffers();
+        bind_group_ = nullptr;
+    }
+
+    // Contact atomics (A), work (K) and records (R), laid out as vbd.wgsl reads them.
+    void make_contact_buffers() {
+        const std::size_t n = n_;
+        const std::size_t triangles = mesh_.triangles.size();
+        const std::size_t edges = cloth_.edges.size();
+        const std::size_t body_v = body_vertices();
+        const std::size_t body_t = body_tris();
+        const std::size_t items = triangles + edges + body_t;
+        globals_.cb[0] = u32(body_v);
+        globals_.cb[1] = u32(body_t);
+        globals_.tables = {table_size(triangles), table_size(edges), table_size(body_t), 0};
+        const std::size_t buckets =
+            std::size_t{globals_.tables[0]} + globals_.tables[1] + globals_.tables[2];
+        globals_.tables[3] = u32((buckets + scan_block - 1) / scan_block);
+        // A: bounds, spread flags, list lengths, bucket counts.
+        globals_.ka = {0, u32(n), u32(2 * n), u32(3 * n)};
+        const std::size_t a_words = 3 * n + buckets;
+        // K: bucket offsets, block sums, entries, item cells; wrong-side flags, list lengths,
+        // lists, the body's triangles.
+        std::size_t at = 0;
+        const auto take = [&at](std::size_t words) {
+            const std::size_t first = at;
+            at += words;
+            return u32(first);
+        };
+        globals_.kk0[0] = take(buckets + 1);
+        globals_.kk0[1] = take(globals_.tables[3]);
+        globals_.kk0[2] = take(items);
+        globals_.kk0[3] = take(3 * items);
+        globals_.kk1[0] = take(n);
+        globals_.kk1[1] = take(n);
+        globals_.kk1[2] = take(list_entries * n);
+        globals_.kk1[3] = take(3 * body_t);
+        const std::size_t k_words = at;
+        // R: records, kept pairs, their lagged friction; as many records as fit one binding.
+        const std::size_t limit = limits_.maxStorageBufferBindingSize / 4;
+        const std::size_t kept = std::max<std::size_t>(kept_per_vertex * n, 64);
+        if (5 * kept + 6 * 256 > limit || std::max(a_words, k_words) > limit) {
+            throw std::invalid_argument("sim: the mesh is too large for the GPU solver");
+        }
+        const std::size_t records =
+            std::min(std::max<std::size_t>(records_per_vertex * n + body_v, 256),
+                     (limit - 5 * kept) / record_words);
+        globals_.cb[2] = u32(records);
+        globals_.cb[3] = u32(kept);
+        globals_.kr = {0, u32(record_words * records), u32(record_words * records + kept), 0};
+        const std::size_t r_words = record_words * records + 5 * kept;
+        contact_atomics_ = make_buffer(a_words * 4, wgpu::BufferUsage::Storage, "fuail contact");
+        contact_work_ = make_buffer(k_words * 4, wgpu::BufferUsage::Storage, "fuail contact work");
+        records_ = make_buffer(r_words * 4, wgpu::BufferUsage::Storage, "fuail contact records");
+        if (body_t > 0) {
+            queue_.WriteBuffer(contact_work_, std::uint64_t{globals_.kk1[3]} * 4,
+                               body_.obstacle.triangles.data(), body_t * 3 * 4);
         }
     }
 
@@ -690,19 +1056,29 @@ private:
         globals_.tb1 = packed_.tb1;
         globals_.tb2 = packed_.tb2;
         globals_.tb3 = packed_.tb3;
-        globals_.work = {packed_.chunks * partials_per_chunk, 1, 1 + changes_capacity, 0};
+        globals_.tb4 = packed_.tb4;
+        globals_.work[0] = packed_.chunks * partials_per_chunk;
+        globals_.work[1] = flag_counters;
+        globals_.work[2] = flag_counters + changes_capacity;
         queue_.WriteBuffer(globals_buffer_, 0, &globals_, sizeof(Globals));
     }
 
-    // Loop slots: one per colour, then one per iteration, then plain_slot() and record_slot().
+    // Loop slots: one per colour, then one per iteration, then record_slot(), plain_slot(),
+    // start_slot() and one per spread pass.
     [[nodiscard]] std::uint32_t plain_slot() const { return u32(loop_iterations_) + 1; }
     [[nodiscard]] std::uint32_t record_slot() const { return u32(loop_iterations_); }
+    [[nodiscard]] std::uint32_t start_slot() const { return u32(loop_iterations_) + 2; }
+    // Spread pass k's slot, counted from the first slot (a colour slot).
+    [[nodiscard]] std::uint32_t spread_slot(std::uint32_t k) const {
+        return colours_ + u32(loop_iterations_) + 3 + k;
+    }
 
     void write_loop(int iterations, float rho) {
         if (iterations == loop_iterations_ && rho == loop_rho_ && loop_) {
             return;
         }
-        const std::size_t slots = std::size_t{colours_} + static_cast<std::size_t>(iterations) + 2;
+        const std::size_t end = std::size_t{colours_} + static_cast<std::size_t>(iterations);
+        const std::size_t slots = end + 3 + spread_passes;
         std::vector<std::uint8_t> bytes(slots * slot_bytes, 0);
         const auto put = [&bytes](std::size_t slot, std::array<std::uint32_t, 4> v) {
             std::memcpy(bytes.data() + slot * slot_bytes, v.data(), sizeof v);
@@ -723,15 +1099,17 @@ private:
         // last substep (record the fastest speed) or not (predict the next substep).
         std::array<std::uint32_t, 4> last{0, 0, 0, 0};
         if (iterations > 0) {
-            std::memcpy(last.data(),
-                        bytes.data() +
-                            (colours_ + static_cast<std::size_t>(iterations) - 1) * slot_bytes,
-                        sizeof last);
+            std::memcpy(last.data(), bytes.data() + (end - 1) * slot_bytes, sizeof last);
         }
         last[3] = 1;
-        put(colours_ + static_cast<std::size_t>(iterations), last);
+        put(end, last);
         last[3] = 0;
-        put(colours_ + static_cast<std::size_t>(iterations) + 1, last);
+        put(end + 1, last);
+        // The substep start's detection (iteration NONE), and each spread pass's number.
+        put(end + 2, {0xffffffffU, 0, 0, 0});
+        for (std::uint32_t k = 0; k < spread_passes; ++k) {
+            put(end + 3 + k, {k + 1, 0, 0, 0});
+        }
         const std::uint64_t size = bytes.size();
         if (!loop_ || loop_.GetSize() < size) {
             loop_ = make_buffer(bytes.size(), wgpu::BufferUsage::Uniform, "fuail loop");
@@ -743,18 +1121,20 @@ private:
     }
 
     void make_bind_group() {
-        const std::array<std::pair<const wgpu::Buffer*, std::uint64_t>, 9> buffers{{
+        const std::array<std::pair<const wgpu::Buffer*, std::uint64_t>, bindings> buffers{{
             {&globals_buffer_, sizeof(Globals)},
             {&loop_, 16},
             {&loop_, 16},
             {&state_, state_.GetSize()},
             {&topo_, topo_.GetSize()},
             {&colliders_buffer_, colliders_buffer_.GetSize()},
-            {&grid_, grid_.GetSize()},
+            {&contact_atomics_, contact_atomics_.GetSize()},
             {&work_, work_.GetSize()},
             {&flags_, flags_.GetSize()},
+            {&contact_work_, contact_work_.GetSize()},
+            {&records_, records_.GetSize()},
         }};
-        std::array<wgpu::BindGroupEntry, 9> entries{};
+        std::array<wgpu::BindGroupEntry, bindings> entries{};
         for (std::uint32_t b = 0; b < entries.size(); ++b) {
             entries[b].binding = b;
             entries[b].buffer = *buffers[b].first;
@@ -789,26 +1169,34 @@ private:
     wgpu::Instance instance_;
     wgpu::Limits limits_{};
     wgpu::BindGroupLayout layout_;
-    wgpu::ComputePipeline predict_, start_energy_, start_choose_, rigid_gather_, rigid_solve_,
-        rigid_energy_, rigid_apply_, rigid_move_, colour_, chebyshev_, finish_, latch_;
-    wgpu::Buffer globals_buffer_, loop_, state_, topo_, colliders_buffer_, grid_, work_, flags_;
-    wgpu::Buffer positions_readback_, speed_readback_;
+    wgpu::ComputePipeline predict_, start_energy_, start_choose_, start_clamp_, rigid_gather_,
+        rigid_solve_, rigid_energy_, rigid_apply_, rigid_move_, snapshot_, colour_, commit_,
+        chebyshev_, finish_, latch_, lag_pairs_, common_partials_, plan_, prep_, count_,
+        scan_blocks_, scan_sums_, scan_offsets_, fill_, near_, edges_, spread_, reference_, bound_,
+        keep_, finalize_;
+    wgpu::Buffer globals_buffer_, loop_, state_, topo_, colliders_buffer_, contact_atomics_, work_,
+        flags_, contact_work_, records_;
+    wgpu::Buffer positions_readback_, counters_readback_, body_stage_;
     wgpu::BindGroup bind_group_;
 
     SimMesh mesh_;
     ElementParams params_;
     ConstraintSet constraints_;
     ColliderSet colliders_;
-    std::shared_ptr<const BodyMesh> grid_mesh_; // the body grid_cpu_ was built from
-    std::shared_ptr<const DistanceGrid> grid_cpu_;
+    detail::ClothTopology cloth_;
+    BodyState body_;
+    std::size_t body_region_bytes_ = 0;
+    bool body_region_moving_ = false; // the colliders hold a moving step's last substep
     detail::Topology topo_cpu_;
     Packed packed_;
     Globals globals_{};
+    std::array<std::uint32_t, flag_counters> counters_{}; // Flags' first words, the last step
     std::uint32_t n_ = 0;
     std::uint32_t pairs_ = 0;
     std::uint32_t colours_ = 0;
     int loop_iterations_ = -1;
     float loop_rho_ = 0.0F;
+    double mean_edge_ = 0.0; // of the cloth at rest, m
     double simulated_ = 0.0;
     double last_step_ms_ = 0.0;
     double max_speed_ = 0.0;

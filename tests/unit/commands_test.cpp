@@ -1396,6 +1396,11 @@ TEST_CASE("FR-AVA-01, FR-AVA-02, FR-AVA-05, FR-AVA-07, ADR 0007: each body comma
     CHECK(doc.project().scene.body == fitted);
     ok(doc, "body.fit", {{"measurements", {{"height", 1700.0}}}});
     CHECK(doc.project().scene.body.parameters.at("height") != 0.1);
+    // A pose given with the fit is set in the same step (a preset loads as one undo).
+    const std::size_t steps = doc.history().size();
+    ok(doc, "body.fit", {{"measurements", {{"height", 1700.0}}}, {"pose", "relaxed"}});
+    CHECK(doc.project().scene.body.pose == Pose::relaxed);
+    CHECK(doc.history().size() == steps + 1);
 
     // An imported avatar starts untransformed; the gizmo then places it.
     undoable(doc, "body.import", {{"file", "bodies/avatar.glb"}, {"scale", 0.01}});

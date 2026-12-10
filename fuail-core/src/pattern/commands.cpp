@@ -1622,7 +1622,12 @@ std::optional<Message> set_body_parameters(const Call& c) {
 // measurements it aimed at and every parameter it found, both replacing the old ones. The
 // `parameters` given are held at their values; the rest are fitted from their defaults, so the
 // same arguments always give the same body. Measurements the fit cannot meet are kept as targets
-// and shown against the body's own measurements; they are not an error.
+// and shown against the body's own measurements; they are not an error. A `pose`, if given, is
+// set in the same step, so loading a preset (FR-AVA-04) is one undo.
+std::optional<Message> fit_body(const Call& c);
+
+constexpr Choice<Pose> poses[] = {{Pose::a, "a"}, {Pose::t, "t"}, {Pose::relaxed, "relaxed"}};
+
 std::optional<Message> fit_body(const Call& c) {
     const std::map<std::string, double> measurements = c.numbers("measurements");
     const std::optional<BodyFit> fitted =
@@ -1634,11 +1639,12 @@ std::optional<Message> fit_body(const Call& c) {
     Body body = builtin_body(c);
     body.parameters = fitted->parameters;
     body.measurements = measurements;
+    if (c.has("pose")) {
+        body.pose = pick(poses, c.text("pose"));
+    }
     c.project.scene.body = std::move(body);
     return std::nullopt;
 }
-
-constexpr Choice<Pose> poses[] = {{Pose::a, "a"}, {Pose::t, "t"}, {Pose::relaxed, "relaxed"}};
 
 // FR-AVA-05.
 std::optional<Message> set_body_pose(const Call& c) {
@@ -1727,7 +1733,8 @@ std::vector<Command> body_commands() {
            .type = Type::numbers,
            .choices = name_choices(measurement_names),
            .minimum = min_measurement_mm,
-           .maximum = max_measurement_mm}},
+           .maximum = max_measurement_mm},
+          {.name = "pose", .type = Type::choice, .required = false, .choices = names(poses)}},
          fit_body},
         {"body.import",
          {{.name = "file", .type = Type::text},

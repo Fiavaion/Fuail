@@ -1,12 +1,17 @@
-// The GPU cloth solver (D5, ADR 0004, NFR-QUAL-04): the CPU solver's algorithm (cpu_vbd.cpp) in
-// float32, in the garment-local frame. Every energy, gradient and Hessian block repeats
-// elements.hpp and body.hpp line for line. The host (gpu_solver.cpp) records one compute pass per
-// frame; per substep:
-//   start_energy, start_choose,
-//   per iteration: rigid_gather, rigid_solve, rigid_energy, rigid_apply, rigid_move, one
-//                  colour_solve per colour, chebyshev (but after the last iteration),
+// The GPU cloth solver (D5, ADR 0004, ADR 0008, NFR-QUAL-04): the CPU solver's algorithm
+// (cpu_vbd.cpp, collision.cpp) in float32, in the garment-local frame. Every energy, gradient and
+// Hessian block repeats elements.hpp, body.hpp and collision.hpp line for line. The host
+// (gpu_solver.cpp) records one compute pass per frame; per substep:
+//   common_partials, detect, start_energy, start_choose, start_clamp,
+//   per iteration: detect, lag_pairs, rigid_gather, rigid_solve, rigid_energy, rigid_apply,
+//                  rigid_move, snapshot, colour_solve and commit per colour, chebyshev (but after
+//                  the last iteration),
 //   finish (the last Chebyshev step and the next substep's predict), latch;
-// with one predict before the first substep.
+// with one predict before the first substep. "detect" is the proximity detection of ADR 0008:
+// plan, prep, count, scan_blocks, scan_sums, scan_offsets, fill, near, edges, spread (4 passes),
+// reference, bound, keep, finalize. plan decides whether it runs (always at the substep start;
+// in an iteration once enough moves have been clamped), and every later pass of it returns at
+// once when it does not. The contact passes are left out while contact is off.
 // Line searches compare energy differences summed term by term, not two sums: in float32 the
 // difference of two sums over a body or a vertex's elements is lost in their rounding.
 //
@@ -14,9 +19,16 @@
 // it: under its own weight a vertex rests 10 to 50 nm into a collider at the default contact
 // stiffness, less than a float32 step of a position 0.5 m from the origin, and friction is
 // lagged from that depth. Plane and sphere distances are summed exactly from 12-bit halves
-// (exact_add), the body grid's within-cell offset from whole grid steps, so the depth is resolved
-// to about 1e-12 m (planes, spheres) and 5e-10 m (the body grid). Elastic energies use h + l
-// rounded to float32, as before.
+// (exact_add), and contact pairs measure every distance from differences of two-part positions,
+// so the depth is resolved to about 1e-12 m (planes, spheres) and a float32 step of the pair's
+// size (pairs). Elastic energies use h + l rounded to float32, as before.
+//
+// Proximity detection runs on uniform hash grids built by counting sort with atomics. Each
+// triangle, edge and body triangle is filed once, in the cell of its box's centre, and a query
+// widens its box by the largest item's half-size, so it finds every item the CPU solver's box
+// grid finds; the pair tests are the same. Pairs go to a record list and the kept ones to each
+// vertex's list of LIST entries, sorted, so the sums do not depend on the order atomics gave.
+// Records or list entries without room are counted (SolverStats::pair_overflow).
 
 const NONE: u32 = 0xffffffffu;
 const WG: u32 = 64u;
@@ -31,33 +43,55 @@ struct Globals {
     misc: vec4<f32>,      // velocity keep factor, contact stiffness (N/m), friction eps (m), air damping
     sew: vec4<f32>,       // sewing stiffness, closed stiffness (N/m), -, -
     counts: vec4<u32>,    // vertices, sewing pairs, bodies, chunks
-    colliders: vec4<u32>, // planes, spheres, grid (1 when there is one), iterations
+    colliders: vec4<u32>, // planes, spheres, -, iterations
     tb0: vec4<u32>,       // Topo bases: triangles, hinges, vertices, sewing pairs
     tb1: vec4<u32>,       // springs, terms, incidence offsets, incidence entries
     tb2: vec4<u32>,       // node offsets, node vertices, colour nodes, bodies
     tb3: vec4<u32>,       // body vertices, body items, chunks, body vertex count
-    grid_o: vec4<f32>,    // grid origin (garment-local, m), spacing (m)
-    grid_n: vec4<u32>,    // grid samples along x, y, z
-    work: vec4<u32>,      // W: body states; F: changes, closed flags; -
+    tb4: vec4<u32>,       // cloth edges, triangle ownership, edge count, triangle count
+    work: vec4<u32>,      // W: body states; F: changes, closed flags; W: the common move
+    ct: vec4<f32>,        // query base, least contact distance, cloth cell, body cell (m)
+    cf: vec4<u32>,        // contact on, self-collision on, clamps before redetection, period
+    cb: vec4<u32>,        // body vertices, body triangles, record capacity, kept capacity
+    tables: vec4<u32>,    // hash table sizes: cloth triangles, edges, body triangles; blocks
+    ka: vec4<u32>,        // A bases: bounds, spread flags, list counts, bucket counts
+    kk0: vec4<u32>,       // K bases: bucket offsets, block sums, entries, item cells
+    kk1: vec4<u32>,       // K bases: wrong-side flags, list counts, lists, body triangles
+    kr: vec4<u32>,        // R bases: records, kept pairs, their lagged friction; -
 }
 
 @group(0) @binding(0) var<uniform> G: Globals;
-@group(0) @binding(1) var<uniform> Colour: vec4<u32>; // first entry in the colour's node list, count
-@group(0) @binding(2) var<uniform> Iter: vec4<u32>;   // iteration, omega (f32 bits), accelerate, record speed
+// Colour slot: first entry in the colour's node list, count; or a spread pass's number.
+@group(0) @binding(1) var<uniform> Colour: vec4<u32>;
+// Iteration slot: iteration (NONE at the substep start), omega (f32 bits), accelerate, record speed.
+@group(0) @binding(2) var<uniform> Iter: vec4<u32>;
 // Per vertex, n each: x, x at the substep start, v, inertial target y, Chebyshev x(k-1) and
-// x(k-2), and the lagged friction (unit normal, mu * normal force).
+// x(k-2), the lagged friction (unit normal, mu * normal force), and for contact x as committed for
+// contact partners, x at the last detection, the reference move and bound, and the predicted move
+// and query radius.
 @group(0) @binding(3) var<storage, read_write> S: array<vec4<f32>>;
 // The topology and the element parameters (f32 as bits); layouts in gpu_solver.cpp.
 @group(0) @binding(4) var<storage, read> T: array<u32>;
-// Planes (unit normal, offset) then spheres (centre, radius), garment-local.
+// Planes (unit normal, offset), spheres (centre, radius), then the body this substep: per vertex
+// its end position (h, then l), its move over the substep and its pseudo-normal; per triangle its
+// normal, then three per triangle, its edges' pseudo-normals. Garment-local.
 @group(0) @binding(5) var<storage, read> C: array<vec4<f32>>;
-@group(0) @binding(6) var<storage, read> D: array<f32>; // the body's distance grid, x fastest
+// Contact atomics: per vertex its bound (f32 bits) and spread flag and list length; per hash
+// bucket its item count.
+@group(0) @binding(6) var<storage, read_write> A: array<atomic<u32>>;
 // Per chunk, 27 partial sums (rigid step) at 0; per body, 12 floats of state from G.work.x:
-// centre of mass xyz, mass, translation xyz, ok, rotation xyz, -.
+// centre of mass xyz, mass, translation xyz, ok, rotation xyz, -; from G.work.w the cloth's common
+// predicted move, then per vertex workgroup its partial sum.
 @group(0) @binding(7) var<storage, read_write> W: array<f32>;
-// [0] the fastest speed of the frame (f32 bits); from G.work.y the largest move of each iteration
-// (f32 bits, for the Chebyshev guard); from G.work.z a flag per sewing pair, 1 once closed.
+// [0] the fastest speed of the frame (f32 bits); [1, 24) contact counters (F_*); from G.work.y the
+// largest move of each iteration (f32 bits, for the Chebyshev guard); from G.work.z a flag per
+// sewing pair, 1 once closed.
 @group(0) @binding(8) var<storage, read_write> F: array<atomic<u32>>;
+// Contact work: bucket offsets, block sums, entries and item cells of the hash grids; per vertex
+// its wrong-side flag, list length and list; the body's triangles.
+@group(0) @binding(9) var<storage, read_write> K: array<u32>;
+// Contact records (6 words each), the kept ones' record indices and their lagged friction.
+@group(0) @binding(10) var<storage, read_write> R: array<u32>;
 
 // ---- State and topology access ------------------------------------------------------------------
 
@@ -72,7 +106,9 @@ struct Pos {
 
 fn nv() -> u32 { return G.counts.x; }
 // State arrays (n each, in S): 0, 1 x; 2, 3 x at the substep start; 4 v; 5 the inertial target y;
-// 6, 7 and 8, 9 Chebyshev x(k-1) and x(k-2); 10 the lagged friction (unit normal, mu * force).
+// 6, 7 and 8, 9 Chebyshev x(k-1) and x(k-2); 10 the lagged friction (unit normal, mu * force);
+// 11, 12 x committed for contact partners; 13, 14 x at the last detection; 15 the reference move
+// and the bound (m); 16 the predicted move and the query radius (m).
 fn pos(k: u32, i: u32) -> Pos { return Pos(S[k * nv() + i].xyz, S[(k + 1u) * nv() + i].xyz); }
 fn put(k: u32, i: u32, p: Pos) {
     S[k * nv() + i] = vec4<f32>(p.h, 0.0);
@@ -98,17 +134,26 @@ fn km1p(i: u32) -> Pos { return pos(6u, i); }
 fn km2p(i: u32) -> Pos { return pos(8u, i); }
 fn fric(i: u32) -> vec4<f32> { return S[10u * nv() + i]; }
 fn set_x(i: u32, p: Pos) { put(0u, i, normal_form(p)); }
+fn xcp(i: u32) -> Pos { return pos(11u, i); }
+fn xdetp(i: u32) -> Pos { return pos(13u, i); }
+fn refb(i: u32) -> vec4<f32> { return S[15u * nv() + i]; }
+fn predq(i: u32) -> vec4<f32> { return S[16u * nv() + i]; }
 
 fn tf(k: u32) -> f32 { return bitcast<f32>(T[k]); }
 
-// Vertex record: mass, thickness, friction, frozen, body, node.
-fn vbase(i: u32) -> u32 { return G.tb0.z + 8u * i; }
+// Vertex record: mass, thickness, friction against colliders and the body, friction against cloth,
+// frozen, body, node, colour, layer, seam.
+fn vbase(i: u32) -> u32 { return G.tb0.z + 10u * i; }
 fn mass(i: u32) -> f32 { return tf(vbase(i)); }
 fn thickness(i: u32) -> f32 { return tf(vbase(i) + 1u); }
 fn friction_mu(i: u32) -> f32 { return tf(vbase(i) + 2u); }
-fn frozen(i: u32) -> bool { return T[vbase(i) + 3u] != 0u; }
-fn body_of(i: u32) -> u32 { return T[vbase(i) + 4u]; }
-fn node_of(i: u32) -> u32 { return T[vbase(i) + 5u]; }
+fn friction_cloth(i: u32) -> f32 { return tf(vbase(i) + 3u); }
+fn frozen(i: u32) -> bool { return T[vbase(i) + 4u] != 0u; }
+fn body_of(i: u32) -> u32 { return T[vbase(i) + 5u]; }
+fn node_of(i: u32) -> u32 { return T[vbase(i) + 6u]; }
+fn colour_of(i: u32) -> u32 { return T[vbase(i) + 7u]; }
+fn layer_of(i: u32) -> u32 { return T[vbase(i) + 8u]; }
+fn seam_of(i: u32) -> u32 { return T[vbase(i) + 9u]; }
 
 // Triangle record (16 words): v0 v1 v2 drag | rest[4] | area warp weft shear |
 // compression limit limit_stiffness damping.
@@ -286,7 +331,7 @@ fn friction_factor(mu_lambda: f32, n: vec3<f32>, dx: vec3<f32>, eps: f32) -> f32
     return select(mu_lambda / y, mu_lambda * (2.0 / eps - y / (eps * eps)), y < eps);
 }
 
-// ---- Colliders (sim.hpp, body.hpp) --------------------------------------------------------------
+// ---- Colliders (sim.hpp) --------------------------------------------------------------------------
 
 // Contact distances are refined to full precision within this distance of a collider (m).
 const REFINE: f32 = 0.01;
@@ -349,57 +394,7 @@ fn sphere_distance(c: vec3<f32>, r: f32, p: Pos, len: f32) -> f32 {
     return (f32(exact_i) + exact_f) * V28 / (len + r);
 }
 
-// The body grid's signed distance and gradient at p (body.hpp, sample). Inside the grid the
-// offset within the cell comes from whole grid steps, so it keeps p's precision.
-fn grid_sample(p: Pos) -> vec4<f32> {
-    let s = G.grid_o.w;
-    let n = G.grid_n.xyz;
-    let om = G.grid_o.xyz * Q;
-    let ow = floor(om);
-    let rm = p.h * Q - ow;        // whole steps from the origin
-    let rl = p.l * Q - (om - ow); // the rest
-    let sq = s * Q;
-    let at = (rm + rl) / sq;
-    let c = clamp(at, vec3<f32>(0.0), vec3<f32>(n - 1u));
-    let cell = min(vec3<u32>(c), n - 2u);
-    var t = c - vec3<f32>(cell);
-    if (all(at == c) && all(abs(p.h) < vec3<f32>(8.0))) {
-        let fc = vec3<f32>(cell);
-        let sh = halves(sq);
-        t = ((rm - fc * sh.x) + (rl - fc * sh.y)) / sq;
-    }
-    let sy = n.x;
-    let sz = n.x * n.y;
-    let base = cell.x + cell.y * sy + cell.z * sz;
-    let c000 = D[base];
-    let c100 = D[base + 1u];
-    let c010 = D[base + sy];
-    let c110 = D[base + 1u + sy];
-    let c001 = D[base + sz];
-    let c101 = D[base + 1u + sz];
-    let c011 = D[base + sy + sz];
-    let c111 = D[base + 1u + sy + sz];
-    let x00 = c000 + t.x * (c100 - c000);
-    let x10 = c010 + t.x * (c110 - c010);
-    let x01 = c001 + t.x * (c101 - c001);
-    let x11 = c011 + t.x * (c111 - c011);
-    let y0 = x00 + t.y * (x10 - x00);
-    let y1 = x01 + t.y * (x11 - x01);
-    var phi = y0 + t.z * (y1 - y0);
-    let dx0 = (c100 - c000) + t.y * ((c110 - c010) - (c100 - c000));
-    let dx1 = (c101 - c001) + t.y * ((c111 - c011) - (c101 - c001));
-    var g = vec3<f32>((dx0 + t.z * (dx1 - dx0)) / s,
-                      ((x10 - x00) + t.z * ((x11 - x01) - (x10 - x00))) / s, (y1 - y0) / s);
-    let beyond = (at - c) * s;
-    let gap = length(beyond);
-    if (gap > 0.0) {
-        phi += gap;
-        g = (1.0 / gap) * beyond;
-    }
-    return vec4<f32>(g, phi);
-}
-
-fn collider_count() -> u32 { return G.colliders.x + G.colliders.y + G.colliders.z; }
+fn collider_count() -> u32 { return G.colliders.x + G.colliders.y; }
 
 // Collider k's gradient (xyz) and signed distance (w) at q; a huge distance when it cannot touch.
 fn collider(k: u32, q: Pos) -> vec4<f32> {
@@ -414,20 +409,17 @@ fn collider(k: u32, q: Pos) -> vec4<f32> {
         }
         return vec4<f32>(pl.xyz, d);
     }
-    if (k < G.colliders.x + G.colliders.y) {
-        let sp = C[k];
-        let r = x - sp.xyz;
-        let len = length(r);
-        if (!(len > 0.0)) {
-            return vec4<f32>(0.0, 0.0, 0.0, 3.0e38);
-        }
-        var d = len - sp.w;
-        if (near && d < REFINE && len < 1.9 && sp.w < 1.9) {
-            d = sphere_distance(sp.xyz, sp.w, p, len);
-        }
-        return vec4<f32>((1.0 / len) * r, d);
+    let sp = C[k];
+    let r = x - sp.xyz;
+    let len = length(r);
+    if (!(len > 0.0)) {
+        return vec4<f32>(0.0, 0.0, 0.0, 3.0e38);
     }
-    return grid_sample(p);
+    var d = len - sp.w;
+    if (near && d < REFINE && len < 1.9 && sp.w < 1.9) {
+        d = sphere_distance(sp.xyz, sp.w, p, len);
+    }
+    return vec4<f32>((1.0 / len) * r, d);
 }
 
 // Contact and lagged friction energy of vertex i at p.
@@ -443,6 +435,607 @@ fn contact_energy(i: u32, p: Pos) -> f32 {
     }
     let fr = fric(i);
     return e + friction_energy(fr.w, fr.xyz, diff(p, prevp(i)), G.misc.z);
+}
+
+// ---- Contact pairs (ADR 0008, collision.hpp) -------------------------------------------------------
+
+const BIG: f32 = 3.0e38;
+const DEPTH_BODY: f32 = 0.02;  // m (ProximitySettings::depth_obstacle)
+const DEPTH_FACE: f32 = 0.005; // m (depth_obstacle_face)
+const DEPTH_LAYER: f32 = 0.01; // m (depth_layer)
+const GAMMA: f32 = 0.4;        // the bound's share of the nearest distance
+const LIST: u32 = 64u;         // list entries per vertex
+const SPREAD_PASSES: u32 = 4u;
+// Pair kinds (collision.hpp, PairKind).
+const VF: u32 = 0u;
+const EE: u32 = 1u;
+const VB: u32 = 2u;
+const BF: u32 = 3u;
+// Counters in F.
+const F_TRUNC: u32 = 1u;      // moves clamped since the last detection
+const F_RECORDS: u32 = 2u;    // records of this detection
+const F_KEPT: u32 = 3u;       // kept pairs of this detection
+const F_VF: u32 = 4u;         // kept pairs by kind, 4 to 7
+const F_OVERFLOW: u32 = 8u;   // records and list entries without room, this step
+const F_DETECTIONS: u32 = 9u; // detections this step
+const F_DETECT: u32 = 10u;    // 1 while a detection runs
+const F_PREDICTED: u32 = 11u; // 1 when it is the substep start's, with predicted moves
+const F_H: u32 = 12u;         // per grid, the largest item half-size (f32 bits), 12 to 14
+const F_CHANGED: u32 = 15u;   // per spread pass, 1 when it replaced a reference, 15 to 18
+
+fn contact_on() -> bool { return G.cf.x != 0u; }
+
+fn same_node(a: u32, b: u32) -> bool {
+    return node_of(a) == node_of(b) || (seam_of(a) != NONE && seam_of(a) == seam_of(b));
+}
+
+// The body this substep (C, after the planes and spheres).
+fn body_first() -> u32 { return G.colliders.x + G.colliders.y; }
+fn nbv() -> u32 { return G.cb.x; }
+fn nbt() -> u32 { return G.cb.y; }
+fn body_end(j: u32) -> Pos { return Pos(C[body_first() + j].xyz, C[body_first() + nbv() + j].xyz); }
+fn body_motion(j: u32) -> vec3<f32> { return C[body_first() + 2u * nbv() + j].xyz; }
+fn body_vnormal(j: u32) -> vec3<f32> { return C[body_first() + 3u * nbv() + j].xyz; }
+fn body_fnormal(t: u32) -> vec3<f32> { return C[body_first() + 4u * nbv() + t].xyz; }
+fn body_enormal(t: u32, k: u32) -> vec3<f32> {
+    return C[body_first() + 4u * nbv() + nbt() + 3u * t + k].xyz;
+}
+fn body_tri(t: u32) -> vec3<u32> {
+    let b = G.kk1.w + 3u * t;
+    return vec3<u32>(K[b], K[b + 1u], K[b + 2u]);
+}
+// The body's pseudo-normal at feature f of triangle t (collision.hpp, pseudo_normal).
+fn body_pseudo(t: u32, f: u32) -> vec3<f32> {
+    if (f == 0u) {
+        return body_fnormal(t);
+    }
+    if (f <= 3u) {
+        return body_enormal(t, f - 1u);
+    }
+    return body_vnormal(body_tri(t)[f - 4u]);
+}
+
+// Where on a triangle its closest point lies: barycentric weights, and the feature as
+// collision.hpp's Feature (0 face, 1 to 3 edge k - 1, 4 to 6 corner k - 4).
+struct TriPoint {
+    w: vec3<f32>,
+    feature: u32,
+}
+
+const DEGENERATE: u32 = 7u;
+
+fn segment_parameter(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> f32 {
+    let ab = b - a;
+    let len2 = dot(ab, ab);
+    if (len2 > 0.0) {
+        return clamp(dot(p - a, ab) / len2, 0.0, 1.0);
+    }
+    return 0.0;
+}
+
+// The closest point of a degenerate triangle: the nearest of its three edges.
+fn closest_on_edges(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> TriPoint {
+    var corner = array<vec3<f32>, 3>(a, b, c);
+    var best = TriPoint(vec3<f32>(1.0, 0.0, 0.0), 4u);
+    var best_d2 = BIG;
+    for (var k = 0u; k < 3u; k++) {
+        let k1 = (k + 1u) % 3u;
+        let u = corner[k];
+        let w = corner[k1];
+        let s = segment_parameter(p, u, w);
+        let q = u + s * (w - u);
+        let d2 = dot(p - q, p - q);
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            var wt = vec3<f32>(0.0);
+            wt[k] = 1.0 - s;
+            wt[k1] = s;
+            best.w = wt;
+            best.feature = 1u + k;
+            if (s <= 0.0) {
+                best.feature = 4u + k;
+            } else if (s >= 1.0) {
+                best.feature = 4u + k1;
+            }
+        }
+    }
+    return best;
+}
+
+// The point of triangle (a, b, c) closest to p (Ericson 5.1.5), as collision.cpp. FXC inlines
+// every call, so each function with a large body is called from one place where it can be.
+fn closest_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> TriPoint {
+    let t = triangle_region(p, a, b, c);
+    if (t.feature == DEGENERATE) {
+        return closest_on_edges(p, a, b, c);
+    }
+    return t;
+}
+
+// closest_on_triangle's regions, or the feature DEGENERATE.
+fn triangle_region(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> TriPoint {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) {
+        return TriPoint(vec3<f32>(1.0, 0.0, 0.0), 4u);
+    }
+    let bp = p - b;
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) {
+        return TriPoint(vec3<f32>(0.0, 1.0, 0.0), 5u);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+        let den = d1 - d3;
+        if (!(den > 0.0)) {
+            return TriPoint(vec3<f32>(0.0), DEGENERATE);
+        }
+        let v = d1 / den;
+        return TriPoint(vec3<f32>(1.0 - v, v, 0.0), 1u);
+    }
+    let cp = p - c;
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) {
+        return TriPoint(vec3<f32>(0.0, 0.0, 1.0), 6u);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+        let den = d2 - d6;
+        if (!(den > 0.0)) {
+            return TriPoint(vec3<f32>(0.0), DEGENERATE);
+        }
+        let w = d2 / den;
+        return TriPoint(vec3<f32>(1.0 - w, 0.0, w), 3u);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+        let den = (d4 - d3) + (d5 - d6);
+        if (!(den > 0.0)) {
+            return TriPoint(vec3<f32>(0.0), DEGENERATE);
+        }
+        let w = (d4 - d3) / den;
+        return TriPoint(vec3<f32>(0.0, 1.0 - w, w), 2u);
+    }
+    let sum = va + vb + vc;
+    if (!(sum > 0.0 && sum < BIG)) {
+        return TriPoint(vec3<f32>(0.0), DEGENERATE);
+    }
+    let v = vb / sum;
+    let w = vc / sum;
+    return TriPoint(vec3<f32>(1.0 - v - w, v, w), 0u);
+}
+
+// Parameters (s, t) of the closest points of segments p0 p1 and q0 q1 (Ericson 5.1.9), as
+// collision.cpp; segments within float32 rounding of parallel take the middle of their overlap.
+fn closest_on_segments(p0: vec3<f32>, p1: vec3<f32>, q0: vec3<f32>, q1: vec3<f32>) -> vec2<f32> {
+    let d1 = p1 - p0;
+    let d2 = q1 - q0;
+    let r = p0 - q0;
+    let a = dot(d1, d1);
+    let e = dot(d2, d2);
+    let f = dot(d2, r);
+    let tiny = 1e-30;
+    if (a <= tiny && e <= tiny) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    if (a <= tiny) {
+        return vec2<f32>(0.0, clamp(f / e, 0.0, 1.0));
+    }
+    let c = dot(d1, r);
+    if (e <= tiny) {
+        return vec2<f32>(clamp(-c / a, 0.0, 1.0), 0.0);
+    }
+    let b = dot(d1, d2);
+    let denom = a * e - b * b;
+    var s = 0.0;
+    if (denom > 1e-6 * a * e) {
+        s = clamp((b * f - c * e) / denom, 0.0, 1.0);
+    } else {
+        let t0 = clamp(-c / a, 0.0, 1.0);
+        let t1 = clamp((b - c) / a, 0.0, 1.0);
+        s = 0.5 * (t0 + t1);
+    }
+    var t = (b * s + f) / e;
+    if (t < 0.0) {
+        t = 0.0;
+        s = clamp(-c / a, 0.0, 1.0);
+    } else if (t > 1.0) {
+        t = 1.0;
+        s = clamp((b - c) / a, 0.0, 1.0);
+    }
+    return vec2<f32>(s, t);
+}
+
+// Records (6 words): kind | side << 2 | keep << 4 (side 0 unsigned, 1 above, 2 below); the distance
+// at detection (f32 bits, BIG for body pairs); v0 to v3 as in collision.hpp's ContactPair, but a
+// vb pair keeps its body triangle in v1 and a bf pair its body vertex in v3.
+fn rbase(r: u32) -> u32 { return G.kr.x + 6u * r; }
+fn rec_kind(r: u32) -> u32 { return R[rbase(r)] & 3u; }
+fn rec_side_code(r: u32) -> u32 { return (R[rbase(r)] >> 2u) & 3u; }
+fn rec_side(r: u32) -> f32 {
+    let s = rec_side_code(r);
+    return select(select(0.0, 1.0, s == 1u), -1.0, s == 2u);
+}
+fn rec_keep(r: u32) -> bool { return ((R[rbase(r)] >> 4u) & 1u) != 0u; }
+fn rec_dist(r: u32) -> f32 { return bitcast<f32>(R[rbase(r) + 1u]); }
+fn rec_v(r: u32, j: u32) -> u32 { return R[rbase(r) + 2u + j]; }
+// The cloth vertices of a pair of this kind: v0 to v(count - 1).
+fn cloth_count(kind: u32) -> u32 {
+    if (kind == VB) {
+        return 1u;
+    }
+    if (kind == BF) {
+        return 3u;
+    }
+    return 4u;
+}
+fn records() -> u32 { return min(atomicLoad(&F[F_RECORDS]), G.cb.z); }
+fn kept_count() -> u32 { return min(atomicLoad(&F[F_KEPT]), G.cb.w); }
+fn kept_rec(k: u32) -> u32 { return R[G.kr.y + k]; }
+fn lag_of(k: u32) -> vec4<f32> {
+    let b = G.kr.z + 4u * k;
+    return vec4<f32>(bitcast<f32>(R[b]), bitcast<f32>(R[b + 1u]), bitcast<f32>(R[b + 2u]),
+                     bitcast<f32>(R[b + 3u]));
+}
+fn set_lag(k: u32, v: vec4<f32>) {
+    let b = G.kr.z + 4u * k;
+    R[b] = bitcast<u32>(v.x);
+    R[b + 1u] = bitcast<u32>(v.y);
+    R[b + 2u] = bitcast<u32>(v.z);
+    R[b + 3u] = bitcast<u32>(v.w);
+}
+
+fn mean3(a: f32, b: f32, c: f32) -> f32 { return (a + b + c) / 3.0; }
+
+// The pair's contact distance r, depth and friction coefficient (collision.cpp, Detector::detect).
+fn pair_radius(r: u32) -> f32 {
+    let kind = rec_kind(r);
+    let v0 = rec_v(r, 0u);
+    var t = 0.0;
+    if (kind == VF) {
+        t = 0.5 * (thickness(v0) +
+                   mean3(thickness(rec_v(r, 1u)), thickness(rec_v(r, 2u)), thickness(rec_v(r, 3u))));
+    } else if (kind == EE) {
+        let ta = 0.5 * (thickness(v0) + thickness(rec_v(r, 1u)));
+        let tb = 0.5 * (thickness(rec_v(r, 2u)) + thickness(rec_v(r, 3u)));
+        t = 0.5 * (ta + tb);
+    } else if (kind == VB) {
+        t = thickness(v0);
+    } else {
+        t = mean3(thickness(v0), thickness(rec_v(r, 1u)), thickness(rec_v(r, 2u)));
+    }
+    return max(t, G.ct.y);
+}
+
+fn pair_depth(r: u32) -> f32 {
+    let kind = rec_kind(r);
+    if (kind == VB) {
+        return DEPTH_BODY;
+    }
+    if (kind == BF) {
+        return DEPTH_FACE;
+    }
+    return select(0.0, DEPTH_LAYER, kind == VF && rec_side_code(r) != 0u);
+}
+
+fn pair_mu(r: u32) -> f32 {
+    let kind = rec_kind(r);
+    let v0 = rec_v(r, 0u);
+    if (kind == VF) {
+        return 0.5 * (friction_cloth(v0) + mean3(friction_cloth(rec_v(r, 1u)),
+                                                 friction_cloth(rec_v(r, 2u)),
+                                                 friction_cloth(rec_v(r, 3u))));
+    }
+    if (kind == EE) {
+        return 0.25 * (friction_cloth(v0) + friction_cloth(rec_v(r, 1u)) +
+                       friction_cloth(rec_v(r, 2u)) + friction_cloth(rec_v(r, 3u)));
+    }
+    if (kind == VB) {
+        return friction_mu(v0);
+    }
+    return mean3(friction_mu(v0), friction_mu(rec_v(r, 1u)), friction_mu(rec_v(r, 2u)));
+}
+
+// Where pair evaluation reads cloth vertex k: pm_mode 0 at x; 1 staged for vertex pm_own (pm_own
+// at x, or at its trial move when pm_trial; every other vertex as committed for its colour); 2 at
+// the body configuration (cpp).
+var<private> pm_mode: u32;
+var<private> pm_own: u32;
+var<private> pm_trial: bool;
+
+fn pair_pos(k: u32) -> Pos {
+    if (pm_mode == 2u) {
+        return cpp(k);
+    }
+    if (pm_mode == 1u) {
+        if (k != pm_own) {
+            return xcp(k);
+        }
+        if (pm_trial) {
+            return tpp(k);
+        }
+    }
+    return xp(k);
+}
+
+// A pair's geometry (collision.hpp, evaluate), every distance taken from differences of two-part
+// positions about one of the pair's points.
+struct PairGeo {
+    near: bool,
+    d: f32,           // signed for one-sided pairs
+    n: vec3<f32>,     // unit, the direction that increases the distance
+    c: vec4<f32>,     // coefficients of the cloth vertices
+    motion: vec3<f32>, // the body point's move over the substep
+}
+
+fn pair_geo(r: u32) -> PairGeo {
+    var g: PairGeo;
+    g.near = false;
+    g.d = 0.0;
+    g.n = vec3<f32>(0.0, 1.0, 0.0);
+    g.c = vec4<f32>(0.0);
+    g.motion = vec3<f32>(0.0);
+    let kind = rec_kind(r);
+    // The cloth points, and the triangle's corners, relative to the query point: the cloth vertex
+    // v0, or a bf pair's body vertex.
+    let nc = cloth_count(kind);
+    var p: array<Pos, 4>;
+    for (var j = 0u; j < nc; j++) {
+        p[j] = pair_pos(rec_v(r, j));
+    }
+    var origin = p[0];
+    if (kind == BF) {
+        origin = body_end(rec_v(r, 3u));
+    }
+    var q: array<vec3<f32>, 4>;
+    for (var j = 0u; j < nc; j++) {
+        q[j] = diff(p[j], origin);
+    }
+    if (kind == VB) {
+        let v = body_tri(rec_v(r, 1u));
+        for (var j = 0u; j < 3u; j++) {
+            q[j + 1u] = diff(body_end(v[j]), origin);
+        }
+    }
+    var delta = vec3<f32>(0.0);
+    var fallback = vec3<f32>(0.0, 1.0, 0.0);
+    var sgn = 1.0;
+    var one_sided = kind != VF && kind != EE;
+    if (kind == EE) {
+        let st = closest_on_segments(vec3<f32>(0.0), q[1], q[2], q[3]);
+        if (!(st.x > 0.0 && st.x < 1.0 && st.y > 0.0 && st.y < 1.0)) {
+            return g;
+        }
+        delta = st.x * q[1] - (q[2] + st.y * (q[3] - q[2]));
+        g.c = vec4<f32>(1.0 - st.x, st.x, -(1.0 - st.y), -st.y);
+        let n = cross(q[1], q[3] - q[2]);
+        let len = length(n);
+        if (len > 0.0) {
+            fallback = (1.0 / len) * n;
+        }
+    } else {
+        // VF and VB: the triangle q1 q2 q3 against v0; BF: the cloth triangle q0 q1 q2 against
+        // the body vertex.
+        let first = select(1u, 0u, kind == BF);
+        let a = q[first];
+        let b = q[first + 1u];
+        let c = q[first + 2u];
+        let t = closest_on_triangle(vec3<f32>(0.0), a, b, c);
+        var on = t.w.x * a + t.w.y * b + t.w.z * c;
+        if (t.feature == 0u) {
+            // On the face the closest point lies along the face normal. Its offset is taken from
+            // the projection, not from the barycentric sum, whose float32 rounding swamps the
+            // direction of a gap of a few micrometres.
+            var nf = cross(b - a, c - a);
+            if (kind == VB) {
+                nf = body_fnormal(rec_v(r, 1u));
+            }
+            let lf = length(nf);
+            if (lf > 0.0) {
+                nf = (1.0 / lf) * nf;
+                on = dot(a, nf) * nf;
+            }
+        }
+        if (kind == VF) {
+            delta = -on;
+            g.c = vec4<f32>(1.0, -t.w.x, -t.w.y, -t.w.z);
+            let n = cross(b - a, c - a);
+            let len = length(n);
+            if (len > 0.0) {
+                fallback = (1.0 / len) * n;
+            }
+            if (rec_side_code(r) != 0u) {
+                one_sided = true;
+                fallback = rec_side(r) * fallback;
+                sgn = select(-1.0, 1.0, dot(delta, fallback) >= 0.0);
+            }
+        } else if (kind == VB) {
+            let tri = rec_v(r, 1u);
+            let v = body_tri(tri);
+            g.motion = t.w.x * body_motion(v.x) + t.w.y * body_motion(v.y) +
+                       t.w.z * body_motion(v.z);
+            delta = -on;
+            g.c = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+            fallback = body_pseudo(tri, t.feature);
+            sgn = select(-1.0, 1.0, dot(delta, fallback) >= 0.0);
+        } else {
+            if (t.feature != 0u) {
+                return g;
+            }
+            let qv = rec_v(r, 3u);
+            delta = on;
+            g.c = vec4<f32>(t.w, 0.0);
+            g.motion = body_motion(qv);
+            fallback = body_vnormal(qv);
+            sgn = select(-1.0, 1.0, dot(delta, fallback) >= 0.0);
+        }
+    }
+    let len = length(delta);
+    g.d = sgn * len;
+    g.n = select(fallback, (sgn / len) * delta, len > 1e-12);
+    g.near = g.d < pair_radius(r) && (!one_sided || g.d > -pair_depth(r));
+    return g;
+}
+
+// The pair's sliding over the substep: its points' relative displacement.
+fn sliding(r: u32, g: PairGeo) -> vec3<f32> {
+    var u = -g.motion;
+    for (var j = 0u; j < cloth_count(rec_kind(r)); j++) {
+        let k = rec_v(r, j);
+        u += g.c[j] * diff(pair_pos(k), prevp(k));
+    }
+    return u;
+}
+
+fn pair_energy(r: u32, g: PairGeo) -> f32 {
+    if (!g.near) {
+        return 0.0;
+    }
+    let depth = pair_radius(r) - g.d;
+    return 0.5 * G.misc.y * depth * depth;
+}
+
+// A pair's contact and lagged friction energy at the current pm_* positions.
+fn pair_total(r: u32, k: u32) -> f32 {
+    let g = pair_geo(r);
+    let lag = lag_of(k);
+    return pair_energy(r, g) + friction_energy(lag.w, lag.xyz, sliding(r, g), G.misc.z);
+}
+
+// Vertex i's list (kept pair << 2 | slot in the pair).
+fn list_len(i: u32) -> u32 { return K[G.kk1.y + i]; }
+fn list_entry(i: u32, s: u32) -> u32 { return K[G.kk1.z + LIST * i + s]; }
+
+// How many of pair r's cloth vertices are solved at once with vertex i: those of i's colour
+// (cpu_vbd.cpp, concurrent).
+fn concurrent(r: u32, i: u32) -> f32 {
+    var m = 0.0;
+    for (var j = 0u; j < cloth_count(rec_kind(r)); j++) {
+        if (colour_of(rec_v(r, j)) == colour_of(i)) {
+            m += 1.0;
+        }
+    }
+    return m;
+}
+
+// Adds vertex i's pairs to its elastic block (eg, eh), partners as committed for its colour
+// (cpu_vbd.cpp, pair_terms).
+fn add_pairs(i: u32) {
+    if (!contact_on()) {
+        return;
+    }
+    let kc = G.misc.y;
+    pm_mode = 1u;
+    pm_own = i;
+    pm_trial = false;
+    for (var s = 0u; s < list_len(i); s++) {
+        let e = list_entry(i, s);
+        let k = e >> 2u;
+        let r = kept_rec(k);
+        let g = pair_geo(r);
+        let c = g.c[e & 3u];
+        let share = concurrent(r, i);
+        if (g.near) {
+            eg -= (kc * (pair_radius(r) - g.d) * c) * g.n;
+            eh += outer(share * kc * c * c, g.n);
+        }
+        let lag = lag_of(k);
+        if (lag.w > 0.0) {
+            let u = sliding(r, g);
+            let cf = friction_factor(lag.w, lag.xyz, u, G.misc.z);
+            eg += (c * cf) * tangential(lag.xyz, u);
+            eh += diag(share * c * c * cf) - outer(share * c * c * cf, lag.xyz);
+        }
+    }
+}
+
+// The change of vertex i's pair energies under its trial move, pair by pair.
+fn pairs_energy_diff(i: u32) -> f32 {
+    if (!contact_on()) {
+        return 0.0;
+    }
+    pm_mode = 1u;
+    pm_own = i;
+    var e = 0.0;
+    var after = 0.0;
+    // Twice per pair, after the trial move and then before it.
+    for (var s = 0u; s < 2u * list_len(i); s++) {
+        let k = list_entry(i, s >> 1u) >> 2u;
+        pm_trial = (s & 1u) == 0u;
+        let v = pair_total(kept_rec(k), k);
+        if (pm_trial) {
+            after = v;
+        } else {
+            e += after - v;
+        }
+    }
+    return e;
+}
+
+// True when pair r's first vertex in body b is at `slot`, so a body counts each pair once.
+fn first_in_body(r: u32, slot: u32, b: u32) -> bool {
+    for (var j = 0u; j < slot; j++) {
+        if (body_of(rec_v(r, j)) == b) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The energy of the pairs body cfg_body carries through vertex i, at the body configuration
+// (cpu_vbd.cpp, body_pair_energy).
+fn body_pairs_energy(i: u32) -> f32 {
+    if (!contact_on()) {
+        return 0.0;
+    }
+    pm_mode = 2u;
+    var e = 0.0;
+    for (var s = 0u; s < list_len(i); s++) {
+        let entry = list_entry(i, s);
+        let k = entry >> 2u;
+        let r = kept_rec(k);
+        if (first_in_body(r, entry & 3u, cfg_body)) {
+            e += pair_total(r, k);
+        }
+    }
+    return e;
+}
+
+// Keeps vertex i within its bound of where the last detection saw it plus its reference move
+// (cpu_vbd.cpp, clamp).
+fn beyond(i: u32, p: Pos) -> bool {
+    if (!contact_on()) {
+        return false;
+    }
+    let rb = refb(i);
+    return length(diff(p, xdetp(i)) - rb.xyz) > rb.w;
+}
+
+fn clamp_move(i: u32, p: Pos) -> Pos {
+    if (!contact_on()) {
+        return p;
+    }
+    let rb = refb(i);
+    let d = diff(p, xdetp(i)) - rb.xyz;
+    let len = length(d);
+    if (len > rb.w) {
+        return moved(xdetp(i), rb.xyz + (rb.w / len) * d);
+    }
+    return p;
+}
+
+// clamp_move, counting the clamp towards the next detection.
+fn clamp_counted(i: u32, p: Pos) -> Pos {
+    if (beyond(i, p)) {
+        atomicAdd(&F[F_TRUNC], 1u);
+        return clamp_move(i, p);
+    }
+    return p;
 }
 
 // ---- Configurations for the body energies ---------------------------------------------------------
@@ -510,33 +1103,44 @@ fn element_energy(item: u32) -> f32 {
 }
 
 // red[lid][k] = an item's energy at configuration a = 2^-k, less at configuration 0, for k <
-// count; the energy at configuration 0 is evaluated once. A vertex item is its inertia, contact and
-// friction, with the inertia difference in the form 0.5 m/h² s.(2 r + s), which keeps its precision.
+// count; the energy at configuration 0 is evaluated once. A vertex item is its inertia, contact,
+// friction and the contact pairs its body carries through it, with the inertia difference in the
+// form 0.5 m/h² s.(2 r + s), which keeps its precision. In the rigid step a vertex item also sets
+// red[lid][LINE_SEARCH + k] to 1 when configuration k takes it beyond its bound.
 fn item_diffs(item: u32, count: u32, lid: u32) {
-    cfg_a = 0.0;
-    if ((item >> 29u) == 0u) {
-        let i = item & 0x1fffffffu;
-        let p0 = cpp(i);
-        let r = rounded(p0) - yv(i);
-        let c0 = contact_energy(i, p0);
-        let h = G.g_h.w;
-        let m = mass(i) / (h * h);
-        var a = 1.0;
-        for (var k = 0u; k < count; k++) {
-            cfg_a = a;
-            let p1 = cpp(i);
-            let s = diff(p1, p0);
-            red[lid][k] = 0.5 * m * dot(s, 2.0 * r + s) + contact_energy(i, p1) - c0;
+    let vertex = (item >> 29u) == 0u;
+    let i = item & 0x1fffffffu;
+    var m = 0.0;
+    var p0: Pos;
+    var r = vec3<f32>(0.0);
+    var e0 = 0.0;
+    var a = 1.0;
+    // Configuration 0, then a = 1, 1/2, ...: each energy evaluated from one place, as FXC inlines
+    // every call.
+    for (var k = 0u; k <= count; k++) {
+        cfg_a = select(a, 0.0, k == 0u);
+        var e = 0.0;
+        if (vertex) {
+            let p = cpp(i);
+            if (k == 0u) {
+                p0 = p;
+                r = rounded(p0) - yv(i);
+                m = mass(i) / (G.g_h.w * G.g_h.w);
+            }
+            let s = diff(p, p0);
+            e = 0.5 * m * dot(s, 2.0 * r + s) + contact_energy(i, p) + body_pairs_energy(i);
+            if (k > 0u && cfg_mode == 1u && beyond(i, p)) {
+                red[lid][LINE_SEARCH + k - 1u] = 1.0;
+            }
+        } else {
+            e = element_energy(item);
+        }
+        if (k == 0u) {
+            e0 = e;
+        } else {
+            red[lid][k - 1u] = e - e0;
             a *= 0.5;
         }
-        return;
-    }
-    let e0 = element_energy(item);
-    var a = 1.0;
-    for (var k = 0u; k < count; k++) {
-        cfg_a = a;
-        red[lid][k] = element_energy(item) - e0;
-        a *= 0.5;
     }
 }
 
@@ -588,17 +1192,25 @@ fn write_partials(chunk: u32, lid: u32, count: u32) {
 
 // ---- Substep start (cpu_vbd.cpp, choose_start) -----------------------------------------------------
 
-// Vertex i's substep start x_prev and inertial target y. The first substep of a frame runs it as
-// predict; every other substep's runs in the finish of the one before.
+// Vertex i's substep start x_prev, inertial target y and predicted move: its inertial move when
+// that is at least a third of the base query radius, else zero (cpu_vbd.cpp, step). The first
+// substep of a frame runs it as predict; every other substep's runs in the finish of the one
+// before.
 fn predict_vertex(i: u32) {
     let x = xp(i);
     let h = G.g_h.w;
     put(2u, i, x);
     var y = rounded(x);
+    var predicted = vec3<f32>(0.0);
     if (!frozen(i)) {
-        y = y + h * vel(i) + (h * h) * G.g_h.xyz;
+        let step_move = h * vel(i) + (h * h) * G.g_h.xyz;
+        y = y + step_move;
+        if (length(step_move) >= G.ct.x / 3.0) {
+            predicted = step_move;
+        }
     }
     S[5u * nv() + i] = vec4<f32>(y, 0.0);
+    S[16u * nv() + i] = vec4<f32>(predicted, predq(i).w);
 }
 
 @compute @workgroup_size(64)
@@ -730,6 +1342,44 @@ fn lag_contact(i: u32) {
     S[10u * nv() + i] = vec4<f32>(normal, mu * strongest);
 }
 
+// Contact pairs body b carries through vertex i, each once per body, as one point: weight s and
+// arm qp are the sums of the coefficients and of the coefficient-weighted arms of the pair's
+// vertices in the body (cpu_vbd.cpp, rigid_row).
+fn add_body_pairs(i: u32, b: u32, c: vec3<f32>) {
+    if (!contact_on()) {
+        return;
+    }
+    let kc = G.misc.y;
+    pm_mode = 0u;
+    for (var at = 0u; at < list_len(i); at++) {
+        let entry = list_entry(i, at);
+        let k = entry >> 2u;
+        let r = kept_rec(k);
+        if (!first_in_body(r, entry & 3u, b)) {
+            continue;
+        }
+        let g = pair_geo(r);
+        var s = 0.0;
+        var qp = vec3<f32>(0.0);
+        for (var j = 0u; j < cloth_count(rec_kind(r)); j++) {
+            let v = rec_v(r, j);
+            if (body_of(v) == b) {
+                s += g.c[j];
+                qp += g.c[j] * (xv(v) - c);
+            }
+        }
+        if (g.near) {
+            add_point(s, qp, (-kc * (pair_radius(r) - g.d)) * g.n, 0.0, kc, g.n);
+        }
+        let lag = lag_of(k);
+        if (lag.w > 0.0) {
+            let u = sliding(r, g);
+            let cf = friction_factor(lag.w, lag.xyz, u, G.misc.z);
+            add_point(s, qp, cf * tangential(lag.xyz, u), cf, -cf, lag.xyz);
+        }
+    }
+}
+
 // Per chunk: every vertex lags its friction; then each vertex and spring of a movable body adds
 // its share of the rigid step's gradient and Hessian about the body's reference centre.
 @compute @workgroup_size(64)
@@ -769,6 +1419,7 @@ fn rigid_gather(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation
                 let cf = friction_factor(fr.w, fr.xyz, dx, G.misc.z);
                 add_point(1.0, q, cf * tangential(fr.xyz, dx), cf, -cf, fr.xyz);
             }
+            add_body_pairs(e, b, c);
         } else if (movable && kind == 4u) {
             let sb = spbase(e);
             var s = 0.0;
@@ -881,7 +1532,8 @@ fn load_rigid(b: u32) -> bool {
     return W[bs + 7u] != 0.0;
 }
 
-// Per chunk: the change of each item's energy under the rigid motion scaled by 1, 1/2, ..., 1/128.
+// Per chunk: the change of each item's energy under the rigid motion scaled by 1, 1/2, ..., 1/128,
+// and how many vertices each scale takes beyond their bounds.
 @compute @workgroup_size(64)
 fn rigid_energy(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let chunk = wid.x;
@@ -889,23 +1541,23 @@ fn rigid_energy(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation
     let ok = load_rigid(b);
     cfg_mode = 1u;
     cfg_body = b;
-    for (var k = 0u; k < LINE_SEARCH; k++) {
+    for (var k = 0u; k < 2u * LINE_SEARCH; k++) {
         red[lid][k] = 0.0;
     }
     if (ok && lid < chunk_count(chunk)) {
         item_diffs(chunk_item(chunk, lid), LINE_SEARCH, lid);
     }
-    reduce(lid, LINE_SEARCH);
-    write_partials(chunk, lid, LINE_SEARCH);
+    reduce(lid, 2u * LINE_SEARCH);
+    write_partials(chunk, lid, 2u * LINE_SEARCH);
 }
 
-// Per body: records the largest scale of the rigid motion that does not raise its energy (0 for
-// none) in W.
+// Per body: records the largest scale of the rigid motion that does not raise its energy and
+// takes no vertex beyond its bound (0 for none) in W.
 @compute @workgroup_size(64)
 fn rigid_apply(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let b = wid.x;
-    gather_partials(b, lid, LINE_SEARCH);
-    reduce(lid, LINE_SEARCH);
+    gather_partials(b, lid, 2u * LINE_SEARCH);
+    reduce(lid, 2u * LINE_SEARCH);
     if (lid != 0u) {
         return;
     }
@@ -913,7 +1565,7 @@ fn rigid_apply(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_
     var chosen = 0.0;
     var a = 1.0;
     for (var k = 0u; k < LINE_SEARCH; k++) {
-        if (red[0][k] <= 0.0) {
+        if (red[0][k] <= 0.0 && red[0][LINE_SEARCH + k] == 0.0) {
             chosen = a;
             break;
         }
@@ -1107,8 +1759,8 @@ fn spring_residual(s: u32) -> vec3<f32> {
 // Incidence entry: element << 5 | kind << 3 | local; kinds 0 triangle, 1 hinge, 2 sewing, 3 spring.
 fn incidence(k: u32) -> u32 { return T[G.tb1.w + k]; }
 
-// Adds every element's block at vertex i (cpu_vbd.cpp, accumulate): elastic to (eg, eh), damping
-// and drag to (dg, dh); sewing springs only when asked.
+// Adds every element's block at vertex i (cpu_vbd.cpp, accumulate): elastic, contact and contact
+// pairs to (eg, eh), damping and drag to (dg, dh); sewing springs only when asked.
 fn accumulate(i: u32, with_sewing: bool) {
     for (var k = T[G.tb1.z + i]; k < T[G.tb1.z + i + 1u]; k++) {
         let packed = incidence(k);
@@ -1153,6 +1805,7 @@ fn accumulate(i: u32, with_sewing: bool) {
         eg += cf * tangential(fr.xyz, dx);
         eh += diag(cf) - outer(cf, fr.xyz);
     }
+    add_pairs(i);
 }
 
 // The trial move of the line search: mv_s for vertex mv_vertex, or for every vertex of node mv_node.
@@ -1164,87 +1817,107 @@ fn moving(j: u32) -> bool {
     return j == mv_vertex || (mv_node != NONE && node_of(j) == mv_node);
 }
 
-fn tp(j: u32) -> vec3<f32> {
-    if (moving(j)) {
-        return xv(j) + mv_s;
-    }
-    return xv(j);
-}
-
+// A trial position: moved, then held within the vertex's bound (cpu_vbd.cpp, descend).
 fn tpp(j: u32) -> Pos {
     if (moving(j)) {
-        return moved(xp(j), mv_s);
+        return clamp_move(j, moved(xp(j), mv_s));
     }
     return xp(j);
 }
 
+fn tp(j: u32) -> vec3<f32> { return rounded(tpp(j)); }
+
+// Vertex j after the trial move when ve_trial, else as it is.
+var<private> ve_trial: bool;
+
+fn vp(j: u32) -> vec3<f32> {
+    if (ve_trial) {
+        return tp(j);
+    }
+    return xv(j);
+}
+
 // The change of vertex i's share of the incremental potential under the trial move
-// (cpu_vbd.cpp, energy): its inertia, contact and friction, and every element it belongs to.
+// (cpu_vbd.cpp, energy): its inertia, contact, friction and contact pairs, and every element it
+// belongs to.
 fn vertex_energy_diff(i: u32, with_sewing: bool) -> f32 {
     let h = G.g_h.w;
     let x = xv(i);
-    let xt = tp(i);
-    let s = xt - x;
+    let s = diff(tpp(i), xp(i));
     var e = 0.5 * (mass(i) / (h * h)) * dot(s, 2.0 * (x - yv(i)) + s);
+    // Each element's energy after the trial move (ve_trial), then before it.
     for (var k = T[G.tb1.z + i]; k < T[G.tb1.z + i + 1u]; k++) {
         let packed = incidence(k);
         let el = packed >> 5u;
         let kind = (packed >> 3u) & 3u;
-        switch kind {
-            case 0u: {
-                let tb = tbase(el);
-                let a = T[tb];
-                let b = T[tb + 1u];
-                let c = T[tb + 2u];
-                e += triangle_energy(tb, tp(a), tp(b), tp(c)) -
-                     triangle_energy(tb, xv(a), xv(b), xv(c));
-            }
-            case 1u: {
-                let hb = hbase(el);
-                let scale = hinge_scale(hb);
-                if (scale > 0.0) {
-                    let a = T[hb];
-                    let b = T[hb + 1u];
-                    let c = T[hb + 2u];
-                    let d = T[hb + 3u];
-                    e += scale * (hinge_energy(hb, tp(a), tp(b), tp(c), tp(d)) -
-                                  hinge_energy(hb, xv(a), xv(b), xv(c), xv(d)));
+        if (kind == 2u && !with_sewing) {
+            continue;
+        }
+        var after = 0.0;
+        for (var c = 0u; c < 2u; c++) {
+            ve_trial = c == 0u;
+            var v = 0.0;
+            switch kind {
+                case 0u: {
+                    let tb = tbase(el);
+                    v = triangle_energy(tb, vp(T[tb]), vp(T[tb + 1u]), vp(T[tb + 2u]));
                 }
-            }
-            case 2u: {
-                if (with_sewing) {
+                case 1u: {
+                    let hb = hbase(el);
+                    let scale = hinge_scale(hb);
+                    if (scale > 0.0) {
+                        v = hinge_energy(hb, vp(T[hb]), vp(T[hb + 1u]), vp(T[hb + 2u]),
+                                         vp(T[hb + 3u]));
+                    }
+                }
+                case 2u: {
                     let sb = sbase(el);
-                    let r0 = xv(T[sb]) - xv(T[sb + 1u]);
-                    let r1 = tp(T[sb]) - tp(T[sb + 1u]);
-                    e += 0.5 * sewing_stiffness(el) * (dot(r1, r1) - dot(r0, r0));
+                    let r = vp(T[sb]) - vp(T[sb + 1u]);
+                    v = dot(r, r);
+                }
+                default: {
+                    let sb = spbase(el);
+                    var r = -vec3<f32>(tf(sb + 3u), tf(sb + 4u), tf(sb + 5u));
+                    for (var l = 0u; l < T[sb + 1u]; l++) {
+                        r += term_coef(T[sb] + l) * vp(term_vertex(T[sb] + l));
+                    }
+                    v = dot(r, r);
                 }
             }
-            default: {
-                let sb = spbase(el);
-                var r0 = -vec3<f32>(tf(sb + 3u), tf(sb + 4u), tf(sb + 5u));
-                var r1 = r0;
-                for (var l = 0u; l < T[sb + 1u]; l++) {
-                    let j = term_vertex(T[sb] + l);
-                    let coef = term_coef(T[sb] + l);
-                    r0 += coef * xv(j);
-                    r1 += coef * tp(j);
-                }
-                e += 0.5 * tf(sb + 2u) * (dot(r1, r1) - dot(r0, r0));
+            if (ve_trial) {
+                after = v;
+            } else if (kind == 0u) {
+                e += after - v;
+            } else if (kind == 1u) {
+                e += hinge_scale(hbase(el)) * (after - v);
+            } else if (kind == 2u) {
+                e += 0.5 * sewing_stiffness(el) * (after - v);
+            } else {
+                e += 0.5 * tf(spbase(el) + 2u) * (after - v);
             }
         }
     }
-    return e + contact_energy(i, tpp(i)) - contact_energy(i, xp(i));
+    for (var c = 0u; c < 2u; c++) {
+        var p = xp(i);
+        if (c == 0u) {
+            p = tpp(i);
+        }
+        let v = contact_energy(i, p);
+        e += select(-v, v, c == 0u);
+    }
+    return e + pairs_energy_diff(i);
 }
 
 // Moves the node's vertices [first, last) of the node list by a d (cpu_vbd.cpp, descend): d itself
 // when shorter than 10 µm, else the largest a of 1, 1/2, ..., 1/128 that does not raise their
-// energy plus the quadratic model of the damping.
+// energy plus the quadratic model of the damping. Every move is held within the vertex's bound,
+// and each clamp, tried or taken, counts towards the next detection, as on the CPU.
 fn descend(first: u32, last: u32, with_sewing: bool, d: vec3<f32>) {
     let nb = G.tb2.y;
     if (dot(d, d) < WHOLE_STEP2) {
         for (var k = first; k < last; k++) {
             let i = T[nb + k];
-            set_x(i, moved(xp(i), d));
+            set_x(i, clamp_counted(i, moved(xp(i), d)));
         }
         return;
     }
@@ -1254,12 +1927,18 @@ fn descend(first: u32, last: u32, with_sewing: bool, d: vec3<f32>) {
         mv_s = s;
         var after = dot(dg, s) + 0.5 * dot(s, dh * s);
         for (var k = first; k < last; k++) {
+            let i = T[nb + k];
+            if (beyond(i, moved(xp(i), s))) {
+                atomicAdd(&F[F_TRUNC], 1u);
+            }
+        }
+        for (var k = first; k < last; k++) {
             after += vertex_energy_diff(T[nb + k], with_sewing);
         }
         if (after <= 0.0) {
             for (var k = first; k < last; k++) {
                 let i = T[nb + k];
-                set_x(i, moved(xp(i), s));
+                set_x(i, clamp_move(i, moved(xp(i), s)));
             }
             return;
         }
@@ -1282,40 +1961,35 @@ fn solve_node(node: u32) {
     for (var k = first; k < last; k++) {
         any_frozen = any_frozen || frozen(T[nb + k]);
     }
-    // The node's common translation, without its own sewing springs.
-    if (last - first > 1u && !any_frozen) {
+    // Pass 0: the node's common translation, without its own sewing springs; then pass 1 + j: its
+    // vertex j.
+    let whole = last - first > 1u && !any_frozen;
+    for (var pass_k = select(1u, 0u, whole); pass_k <= last - first; pass_k++) {
+        var lo = first;
+        var hi = last;
+        if (pass_k > 0u) {
+            lo = first + pass_k - 1u;
+            hi = lo + 1u;
+            if (frozen(T[nb + lo])) {
+                continue;
+            }
+        }
         var sum_g = vec3<f32>(0.0);
         var sum_h = mat3x3<f32>();
         dg = vec3<f32>(0.0);
         dh = mat3x3<f32>();
-        for (var k = first; k < last; k++) {
+        for (var k = lo; k < hi; k++) {
             let i = T[nb + k];
             inertia(i);
-            accumulate(i, false);
+            accumulate(i, pass_k > 0u);
             sum_g += eg;
             sum_h += eh;
         }
         let d = solve3(sum_h + dh, -(sum_g + dg));
         if (d.w != 0.0) {
-            mv_node = node;
-            mv_vertex = NONE;
-            descend(first, last, false, d.xyz);
-        }
-    }
-    for (var k = first; k < last; k++) {
-        let i = T[nb + k];
-        if (frozen(i)) {
-            continue;
-        }
-        inertia(i);
-        dg = vec3<f32>(0.0);
-        dh = mat3x3<f32>();
-        accumulate(i, true);
-        let d = solve3(eh + dh, -(eg + dg));
-        if (d.w != 0.0) {
-            mv_node = NONE;
-            mv_vertex = i;
-            descend(k, k + 1u, true, d.xyz);
+            mv_node = select(NONE, node, pass_k == 0u);
+            mv_vertex = select(T[nb + lo], NONE, pass_k == 0u);
+            descend(lo, hi, pass_k > 0u, d.xyz);
         }
     }
     // The largest move of the iteration, for the Chebyshev guard: a vertex's position is final for
@@ -1351,7 +2025,7 @@ fn accelerate(i: u32) {
         let back = km2p(i);
         x = moved(back, bitcast<f32>(Iter.y) * diff(x, back));
     }
-    x = normal_form(x);
+    x = normal_form(clamp_counted(i, x));
     put(8u, i, km1p(i));
     put(6u, i, x);
     put(0u, i, x);
@@ -1398,5 +2072,835 @@ fn latch(@builtin(global_invocation_id) id: vec3<u32>) {
     let sb = sbase(p);
     if (T[sb + 2u] != 0u && !closed(p) && length(xv(T[sb]) - xv(T[sb + 1u])) < CLOSED_DISTANCE) {
         atomicStore(&F[G.work.z + p], 1u);
+    }
+}
+
+// ---- Contact in the substep (cpu_vbd.cpp, step) ---------------------------------------------------
+
+// After the substep's start is chosen, every vertex is held within its bound.
+@compute @workgroup_size(64)
+fn start_clamp(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= nv()) {
+        return;
+    }
+    let x = normal_form(clamp_counted(i, xp(i)));
+    put(0u, i, x);
+    put(6u, i, x);
+}
+
+// Contact partners read the positions committed when their colour started: all of them before the
+// colours of an iteration (snapshot), and each colour's own once it is solved (commit).
+@compute @workgroup_size(64)
+fn snapshot(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < nv()) {
+        put(11u, id.x, xp(id.x));
+    }
+}
+
+@compute @workgroup_size(64)
+fn commit(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= Colour.y) {
+        return;
+    }
+    let node = T[G.tb2.z + Colour.x + id.x];
+    for (var k = T[G.tb2.x + node]; k < T[G.tb2.x + node + 1u]; k++) {
+        let i = T[G.tb2.y + k];
+        put(11u, i, xp(i));
+    }
+}
+
+// Each kept pair's friction for this iteration, from its normal force k_c (r - d) at x
+// (cpu_vbd.cpp, lag_pair).
+@compute @workgroup_size(64)
+fn lag_pairs(@builtin(global_invocation_id) id: vec3<u32>,
+             @builtin(num_workgroups) groups: vec3<u32>) {
+    pm_mode = 0u;
+    for (var k = id.x; k < kept_count(); k += groups.x * WG) {
+        let r = kept_rec(k);
+        let g = pair_geo(r);
+        let mu = pair_mu(r);
+        var mu_lambda = 0.0;
+        if (g.near && mu > 0.0) {
+            mu_lambda = mu * G.misc.y * (pair_radius(r) - g.d);
+        }
+        set_lag(k, vec4<f32>(g.n, mu_lambda));
+    }
+}
+
+// ---- Proximity detection (collision.cpp, Detector) --------------------------------------------------
+
+var<workgroup> wg_u: u32;
+var<workgroup> wsum: array<u32, 64>;
+
+// Whether a detection runs now, uniform across the workgroup. Every detection pass starts with it.
+fn detecting(lid: u32) -> bool {
+    if (lid == 0u) {
+        wg_u = atomicLoad(&F[F_DETECT]);
+    }
+    return workgroupUniformLoad(&wg_u) != 0u;
+}
+
+// The exclusive prefix sum of v over the workgroup, in lid order. Call from uniform control flow.
+fn workgroup_scan(lid: u32, v: u32) -> u32 {
+    wsum[lid] = v;
+    for (var stride = 1u; stride < WG; stride *= 2u) {
+        workgroupBarrier();
+        var add = 0u;
+        if (lid >= stride) {
+            add = wsum[lid - stride];
+        }
+        workgroupBarrier();
+        wsum[lid] += add;
+    }
+    workgroupBarrier();
+    return wsum[lid] - v;
+}
+
+// The cloth's mean predicted move (W, from G.work.w).
+fn common_move() -> vec3<f32> { return vec3<f32>(W[G.work.w], W[G.work.w + 1u], W[G.work.w + 2u]); }
+
+// Per vertex workgroup, the sum of its predicted moves, for common_move().
+@compute @workgroup_size(64)
+fn common_partials(@builtin(global_invocation_id) id: vec3<u32>,
+                   @builtin(workgroup_id) wid: vec3<u32>,
+                   @builtin(local_invocation_index) lid: u32) {
+    var p = vec3<f32>(0.0);
+    if (id.x < nv()) {
+        p = predq(id.x).xyz;
+    }
+    red[lid][0] = p.x;
+    red[lid][1] = p.y;
+    red[lid][2] = p.z;
+    reduce(lid, 3u);
+    if (lid < 3u) {
+        W[G.work.w + 4u + 4u * wid.x + lid] = red[0][lid];
+    }
+}
+
+// Decides whether a detection runs now: always at the substep start (Iter.x NONE, with predicted
+// moves), else once a hundredth of the vertices have been clamped or on the collision period.
+// Starts its counters; at the substep start, sums the common move.
+@compute @workgroup_size(64)
+fn plan(@builtin(local_invocation_index) lid: u32) {
+    let start = Iter.x == NONE;
+    if (lid == 0u) {
+        var go = start;
+        if (!start) {
+            go = atomicLoad(&F[F_TRUNC]) >= G.cf.z ||
+                 (Iter.x > 0u && G.cf.w > 0u && Iter.x % G.cf.w == 0u);
+        }
+        wg_u = select(0u, 1u, go);
+    }
+    if (workgroupUniformLoad(&wg_u) == 0u) {
+        if (lid == 0u) {
+            atomicStore(&F[F_DETECT], 0u);
+        }
+        return;
+    }
+    if (start) {
+        let groups = (nv() + WG - 1u) / WG;
+        var sum = vec3<f32>(0.0);
+        for (var g = lid; g < groups; g += WG) {
+            let b = G.work.w + 4u + 4u * g;
+            sum += vec3<f32>(W[b], W[b + 1u], W[b + 2u]);
+        }
+        red[lid][0] = sum.x;
+        red[lid][1] = sum.y;
+        red[lid][2] = sum.z;
+        reduce(lid, 3u);
+        if (lid < 3u && nv() > 0u) {
+            W[G.work.w + lid] = red[0][lid] / f32(nv());
+        }
+    }
+    if (lid == 0u) {
+        atomicStore(&F[F_DETECT], 1u);
+        atomicStore(&F[F_PREDICTED], select(0u, 1u, start));
+        for (var k = F_TRUNC; k < F_OVERFLOW; k++) {
+            atomicStore(&F[k], 0u);
+        }
+        for (var k = F_H; k < F_CHANGED + SPREAD_PASSES; k++) {
+            atomicStore(&F[k], 0u);
+        }
+        atomicAdd(&F[F_DETECTIONS], 1u);
+    }
+}
+
+// Grid items: cloth triangles, then cloth edges, then body triangles; grid kind 0, 1, 2.
+fn nt() -> u32 { return G.tb4.w; }
+fn ne() -> u32 { return G.tb4.z; }
+fn items() -> u32 { return nt() + ne() + nbt(); }
+fn item_kind(t: u32) -> u32 {
+    if (t < nt()) {
+        return 0u;
+    }
+    if (t < nt() + ne()) {
+        return 1u;
+    }
+    return 2u;
+}
+fn edge_v(e: u32) -> vec2<u32> { return vec2<u32>(T[G.tb4.x + 2u * e], T[G.tb4.x + 2u * e + 1u]); }
+fn tri_v(f: u32) -> vec3<u32> {
+    let tb = tbase(f);
+    return vec3<u32>(T[tb], T[tb + 1u], T[tb + 2u]);
+}
+
+// Vertex j's query radius: at the substep start's prep, from its predicted move; else as prep
+// stored it.
+fn query_of(j: u32, in_prep: bool) -> f32 {
+    if (in_prep && atomicLoad(&F[F_PREDICTED]) != 0u) {
+        return G.ct.x + 3.0 * length(predq(j).xyz - common_move());
+    }
+    return predq(j).w;
+}
+
+// Item t's box centre (xyz) and half-size (w, the largest over the axes, plus the query radius of
+// a cloth item: collision.cpp inflates each cloth box by it).
+fn item_extent(t: u32, in_prep: bool) -> vec4<f32> {
+    var lo = vec3<f32>(BIG);
+    var hi = vec3<f32>(-BIG);
+    var inflate = 0.0;
+    let kind = item_kind(t);
+    if (kind == 0u) {
+        let v = tri_v(t);
+        for (var k = 0u; k < 3u; k++) {
+            let p = xv(v[k]);
+            lo = min(lo, p);
+            hi = max(hi, p);
+            inflate = max(inflate, query_of(v[k], in_prep));
+        }
+    } else if (kind == 1u) {
+        let v = edge_v(t - nt());
+        for (var k = 0u; k < 2u; k++) {
+            let p = xv(v[k]);
+            lo = min(lo, p);
+            hi = max(hi, p);
+            inflate = max(inflate, query_of(v[k], in_prep));
+        }
+    } else {
+        let v = body_tri(t - nt() - ne());
+        for (var k = 0u; k < 3u; k++) {
+            let p = rounded(body_end(v[k]));
+            lo = min(lo, p);
+            hi = max(hi, p);
+        }
+    }
+    let half = 0.5 * (hi - lo);
+    return vec4<f32>(lo + half, max(half.x, max(half.y, half.z)) + inflate);
+}
+
+// Grid kind k: its largest item half-size, cell size, and first bucket.
+fn grid_half(kind: u32) -> f32 { return bitcast<f32>(atomicLoad(&F[F_H + kind])); }
+fn cell_size(kind: u32) -> f32 {
+    return max(select(G.ct.z, G.ct.w, kind == 2u), grid_half(kind));
+}
+fn table_first(kind: u32) -> u32 {
+    if (kind == 0u) {
+        return 0u;
+    }
+    if (kind == 1u) {
+        return G.tables.x;
+    }
+    return G.tables.x + G.tables.y;
+}
+fn table_size(kind: u32) -> u32 {
+    if (kind == 0u) {
+        return G.tables.x;
+    }
+    if (kind == 1u) {
+        return G.tables.y;
+    }
+    return G.tables.z;
+}
+fn total_buckets() -> u32 { return G.tables.x + G.tables.y + G.tables.z; }
+fn cell_of(p: vec3<f32>, cell: f32) -> vec3<i32> { return vec3<i32>(floor(p / cell)); }
+// collision.hpp, HashGrid::hash.
+fn bucket(c: vec3<i32>, kind: u32) -> u32 {
+    let h = (u32(c.x) * 73856093u) ^ (u32(c.y) * 19349663u) ^ (u32(c.z) * 83492791u);
+    return table_first(kind) + (h & (table_size(kind) - 1u));
+}
+fn item_cell(t: u32) -> vec3<i32> {
+    let b = G.kk0.w + 3u * t;
+    return vec3<i32>(bitcast<i32>(K[b]), bitcast<i32>(K[b + 1u]), bitcast<i32>(K[b + 2u]));
+}
+fn bucket_begin(b: u32) -> u32 { return K[G.kk0.x + b]; }
+fn entry(k: u32) -> u32 { return K[G.kk0.z + k]; }
+// The cells a query of half-size `reach` round the box [lo, hi] must visit in grid `kind`: every
+// item whose own box, widened by the query, overlaps it has its centre in one of them.
+fn cells_lo(lo: vec3<f32>, reach: f32, kind: u32) -> vec3<i32> {
+    return cell_of(lo - vec3<f32>((reach + grid_half(kind)) * 1.0001 + 1e-7), cell_size(kind));
+}
+fn cells_hi(hi: vec3<f32>, reach: f32, kind: u32) -> vec3<i32> {
+    return cell_of(hi + vec3<f32>((reach + grid_half(kind)) * 1.0001 + 1e-7), cell_size(kind));
+}
+
+// Starts a detection: each vertex's query radius (at the substep start), its position as the
+// detection sees it, its flags and list; each item's half-size into its grid's largest.
+@compute @workgroup_size(64)
+fn prep(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+        @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    let stride = groups.x * WG;
+    for (var i = id.x; i < nv(); i += stride) {
+        S[16u * nv() + i].w = query_of(i, true);
+        put(13u, i, xp(i));
+        K[G.kk1.x + i] = 0u;
+        atomicStore(&A[G.ka.y + i], 0u);
+        atomicStore(&A[G.ka.z + i], 0u);
+    }
+    for (var t = id.x; t < items(); t += stride) {
+        atomicMax(&F[F_H + item_kind(t)], bitcast<u32>(item_extent(t, true).w));
+    }
+}
+
+// Counting sort, 1: each item's cell, and its bucket's count.
+@compute @workgroup_size(64)
+fn count(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+         @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var t = id.x; t < items(); t += groups.x * WG) {
+        let kind = item_kind(t);
+        let c = cell_of(item_extent(t, false).xyz, cell_size(kind));
+        let b = G.kk0.w + 3u * t;
+        K[b] = bitcast<u32>(c.x);
+        K[b + 1u] = bitcast<u32>(c.y);
+        K[b + 2u] = bitcast<u32>(c.z);
+        atomicAdd(&A[G.ka.w + bucket(c, kind)], 1u);
+    }
+}
+
+// Counting sort, 2 to 4: bucket offsets by an exclusive scan of the counts, blocks of 256 buckets.
+@compute @workgroup_size(64)
+fn scan_blocks(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+               @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var block = wid.x; block < G.tables.w; block += groups.x) {
+        var sum = 0u;
+        for (var k = 0u; k < 4u; k++) {
+            let b = 256u * block + 4u * lid + k;
+            if (b < total_buckets()) {
+                sum += atomicLoad(&A[G.ka.w + b]);
+            }
+        }
+        let before = workgroup_scan(lid, sum);
+        if (lid == WG - 1u) {
+            K[G.kk0.y + block] = before + sum;
+        }
+        workgroupBarrier();
+    }
+}
+
+@compute @workgroup_size(64)
+fn scan_sums(@builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    let blocks = G.tables.w;
+    let per = (blocks + WG - 1u) / WG;
+    let first = min(lid * per, blocks);
+    let last = min(first + per, blocks);
+    var sum = 0u;
+    for (var k = first; k < last; k++) {
+        sum += K[G.kk0.y + k];
+    }
+    var run = workgroup_scan(lid, sum);
+    for (var k = first; k < last; k++) {
+        let v = K[G.kk0.y + k];
+        K[G.kk0.y + k] = run;
+        run += v;
+    }
+}
+
+@compute @workgroup_size(64)
+fn scan_offsets(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+                @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var block = wid.x; block < G.tables.w; block += groups.x) {
+        var counts = vec4<u32>(0u);
+        for (var k = 0u; k < 4u; k++) {
+            let b = 256u * block + 4u * lid + k;
+            if (b < total_buckets()) {
+                counts[k] = atomicLoad(&A[G.ka.w + b]);
+            }
+        }
+        var run = K[G.kk0.y + block] + workgroup_scan(lid, counts.x + counts.y + counts.z + counts.w);
+        for (var k = 0u; k < 4u; k++) {
+            let b = 256u * block + 4u * lid + k;
+            if (b < total_buckets()) {
+                K[G.kk0.x + b] = run;
+                run += counts[k];
+                if (b + 1u == total_buckets()) {
+                    K[G.kk0.x + b + 1u] = run;
+                }
+            }
+        }
+        workgroupBarrier();
+    }
+}
+
+// Counting sort, 5: each item into its bucket. The counts return to zero, ready for the next.
+@compute @workgroup_size(64)
+fn fill(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+        @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var t = id.x; t < items(); t += groups.x * WG) {
+        let b = bucket(item_cell(t), item_kind(t));
+        let slot = bucket_begin(b) + atomicSub(&A[G.ka.w + b], 1u) - 1u;
+        K[G.kk0.z + slot] = t;
+    }
+}
+
+// Appends a record; one without room is counted.
+fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>) {
+    let r = atomicAdd(&F[F_RECORDS], 1u);
+    if (r >= G.cb.z) {
+        atomicAdd(&F[F_OVERFLOW], 1u);
+        return;
+    }
+    let b = rbase(r);
+    R[b] = kind | (side << 2u) | (select(0u, 1u, keep) << 4u);
+    R[b + 1u] = bitcast<u32>(d);
+    R[b + 2u] = v.x;
+    R[b + 3u] = v.y;
+    R[b + 4u] = v.z;
+    R[b + 5u] = v.w;
+}
+
+// Vertex i's vertex-triangle pairs and its wrong-side flag (collision.cpp, Detector::detect).
+fn near_cloth(i: u32) {
+    let x0 = xp(i);
+    let p = rounded(x0);
+    let q = predq(i).w;
+    let lo = cells_lo(p, q, 0u);
+    let hi = cells_hi(p, q, 0u);
+    var nearest = BIG;
+    var nearest_f = NONE;
+    var nearest_side = 1.0;
+    for (var z = lo.z; z <= hi.z; z++) {
+        for (var y = lo.y; y <= hi.y; y++) {
+            for (var x = lo.x; x <= hi.x; x++) {
+                let c = vec3<i32>(x, y, z);
+                let b = bucket(c, 0u);
+                for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
+                    let f = entry(k);
+                    if (any(item_cell(f) != c)) {
+                        continue;
+                    }
+                    let t = tri_v(f);
+                    if (same_node(i, t.x) || same_node(i, t.y) || same_node(i, t.z)) {
+                        continue;
+                    }
+                    let a = diff(xp(t.x), x0);
+                    let bb = diff(xp(t.y), x0);
+                    let cc = diff(xp(t.z), x0);
+                    let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
+                    let on = tp.w.x * a + tp.w.y * bb + tp.w.z * cc;
+                    let d = length(on);
+                    let tq = max(predq(t.x).w, max(predq(t.y).w, predq(t.z).w));
+                    if (!(d < q + tq)) {
+                        continue;
+                    }
+                    // Ownership bits (gpu_solver.cpp): edge k is bit k, corner k bit 3 + k.
+                    let own = T[G.tb4.y + f];
+                    let feature = tp.feature;
+                    let keep = feature == 0u || (feature <= 3u && ((own >> (feature - 1u)) & 1u) != 0u) ||
+                               (feature >= 4u && ((own >> (feature - 1u)) & 1u) != 0u);
+                    var side = 0u;
+                    if (layer_of(i) != layer_of(t.x)) {
+                        // One-sided between layers (ADR 0008).
+                        side = select(2u, 1u, layer_of(i) > layer_of(t.x));
+                        if (d < nearest || (d == nearest && f < nearest_f)) {
+                            nearest = d;
+                            nearest_f = f;
+                            nearest_side = select(-1.0, 1.0, side == 1u) *
+                                           dot(-on, cross(bb - a, cc - a));
+                        }
+                    }
+                    put_record(VF, side, keep, d, vec4<u32>(i, t.x, t.y, t.z));
+                }
+            }
+        }
+    }
+    // A vertex on the wrong side of the nearest other layer must be free to cross back.
+    if (nearest_side < 0.0) {
+        K[G.kk1.x + i] = 1u;
+    }
+}
+
+// Vertex i's nearest body triangle within reach.
+fn near_body(i: u32) {
+    let x0 = xp(i);
+    let p = rounded(x0);
+    var reach = predq(i).w + DEPTH_BODY;
+    if (atomicLoad(&F[F_PREDICTED]) != 0u) {
+        reach += 3.0 * length(predq(i).xyz);
+    }
+    let lo = cells_lo(p, reach, 2u);
+    let hi = cells_hi(p, reach, 2u);
+    var best = BIG;
+    var best_f = NONE;
+    let first = nt() + ne();
+    for (var z = lo.z; z <= hi.z; z++) {
+        for (var y = lo.y; y <= hi.y; y++) {
+            for (var x = lo.x; x <= hi.x; x++) {
+                let c = vec3<i32>(x, y, z);
+                let b = bucket(c, 2u);
+                for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
+                    let t = entry(k);
+                    if (any(item_cell(t) != c)) {
+                        continue;
+                    }
+                    let f = t - first;
+                    let v = body_tri(f);
+                    let a = diff(body_end(v.x), x0);
+                    let bb = diff(body_end(v.y), x0);
+                    let cc = diff(body_end(v.z), x0);
+                    let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
+                    let d = length(tp.w.x * a + tp.w.y * bb + tp.w.z * cc);
+                    if (d < best || (d == best && f < best_f)) {
+                        best = d;
+                        best_f = f;
+                    }
+                }
+            }
+        }
+    }
+    if (best_f != NONE && best < reach) {
+        put_record(VB, 0u, true, BIG, vec4<u32>(i, best_f, NONE, NONE));
+    }
+}
+
+// Body vertex j through the nearest cloth triangle.
+fn near_face(j: u32) {
+    let q0 = body_end(j);
+    let p = rounded(q0);
+    let normal = body_vnormal(j);
+    let lo = cells_lo(p, DEPTH_FACE, 0u);
+    let hi = cells_hi(p, DEPTH_FACE, 0u);
+    var best = BIG;
+    var best_f = NONE;
+    var best_signed = 0.0;
+    for (var z = lo.z; z <= hi.z; z++) {
+        for (var y = lo.y; y <= hi.y; y++) {
+            for (var x = lo.x; x <= hi.x; x++) {
+                let c = vec3<i32>(x, y, z);
+                let b = bucket(c, 0u);
+                for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
+                    let f = entry(k);
+                    if (any(item_cell(f) != c)) {
+                        continue;
+                    }
+                    let t = tri_v(f);
+                    let a = diff(xp(t.x), q0);
+                    let bb = diff(xp(t.y), q0);
+                    let cc = diff(xp(t.z), q0);
+                    let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
+                    let on = tp.w.x * a + tp.w.y * bb + tp.w.z * cc;
+                    let d = length(on);
+                    if (d < best || (d == best && f < best_f)) {
+                        best = d;
+                        best_f = f;
+                        best_signed = select(-d, d, dot(on, normal) >= 0.0);
+                    }
+                }
+            }
+        }
+    }
+    if (best_f == NONE) {
+        return;
+    }
+    let t = tri_v(best_f);
+    let tq = max(predq(t.x).w, max(predq(t.y).w, predq(t.z).w));
+    if (best_signed > -DEPTH_FACE && best_signed < tq) {
+        put_record(BF, 0u, true, BIG, vec4<u32>(t.x, t.y, t.z, j));
+    }
+}
+
+// Vertex-triangle and vertex-body pairs per cloth vertex, then body vertex-triangle pairs.
+@compute @workgroup_size(64)
+fn near(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+        @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var t = id.x; t < nv() + nbv(); t += groups.x * WG) {
+        if (t >= nv()) {
+            near_face(t - nv());
+            continue;
+        }
+        if (G.cf.y != 0u) {
+            near_cloth(t);
+        }
+        if (nbt() > 0u) {
+            near_body(t);
+        }
+    }
+}
+
+// Edge-edge pairs, each once, from its lower-numbered edge, once every vertex's side is known.
+@compute @workgroup_size(64)
+fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+         @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var e1 = id.x; e1 < ne(); e1 += groups.x * WG) {
+        let a = edge_v(e1);
+        let x0 = xp(a.x);
+        let pa = rounded(x0);
+        let pb = xv(a.y);
+        let q1 = max(predq(a.x).w, predq(a.y).w);
+        let lo = cells_lo(min(pa, pb), q1, 1u);
+        let hi = cells_hi(max(pa, pb), q1, 1u);
+        let wrong_a = K[G.kk1.x + a.x] != 0u || K[G.kk1.x + a.y] != 0u;
+        for (var z = lo.z; z <= hi.z; z++) {
+            for (var y = lo.y; y <= hi.y; y++) {
+                for (var x = lo.x; x <= hi.x; x++) {
+                    let c = vec3<i32>(x, y, z);
+                    let b = bucket(c, 1u);
+                    for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
+                        let t = entry(k);
+                        if (any(item_cell(t) != c)) {
+                            continue;
+                        }
+                        let e2 = t - nt();
+                        if (e2 <= e1) {
+                            continue;
+                        }
+                        let o = edge_v(e2);
+                        if (same_node(a.x, o.x) || same_node(a.x, o.y) || same_node(a.y, o.x) ||
+                            same_node(a.y, o.y)) {
+                            continue;
+                        }
+                        if (layer_of(a.x) != layer_of(o.x) &&
+                            (wrong_a || K[G.kk1.x + o.x] != 0u || K[G.kk1.x + o.y] != 0u)) {
+                            continue;
+                        }
+                        let bb = diff(xp(a.y), x0);
+                        let cc = diff(xp(o.x), x0);
+                        let dd = diff(xp(o.y), x0);
+                        let st = closest_on_segments(vec3<f32>(0.0), bb, cc, dd);
+                        let d = length(st.x * bb - (cc + st.y * (dd - cc)));
+                        let q2 = max(predq(o.x).w, predq(o.y).w);
+                        if (!(d < q1 + q2)) {
+                            continue;
+                        }
+                        let keep = st.x > 0.0 && st.x < 1.0 && st.y > 0.0 && st.y < 1.0;
+                        put_record(EE, 0u, keep, d, vec4<u32>(a.x, a.y, o.x, o.y));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The record's distance as it limits the bounds: BIG for a body pair, and for a pair with another
+// layer whose vertex is on the wrong side of it.
+fn rec_limit(r: u32) -> f32 {
+    if (rec_kind(r) == VF && rec_side_code(r) != 0u && K[G.kk1.x + rec_v(r, 0u)] != 0u) {
+        return BIG;
+    }
+    return rec_dist(r);
+}
+
+// Vertex v's reference move in spread pass `k` (1 to SPREAD_PASSES), or as the reference pass
+// fixed it (pass 0).
+fn reference_of(v: u32, pass_k: u32) -> vec3<f32> {
+    if (pass_k == 0u) {
+        return refb(v).xyz;
+    }
+    let flag = atomicLoad(&A[G.ka.y + v]);
+    if (flag != 0u && flag < pass_k) {
+        return common_move();
+    }
+    return predq(v).xyz;
+}
+
+// The largest difference between the reference moves of the record's two sides.
+fn rec_spread(r: u32, pass_k: u32) -> f32 {
+    let split = select(2u, 1u, rec_kind(r) == VF);
+    var most = 0.0;
+    for (var a = 0u; a < split; a++) {
+        let ra = reference_of(rec_v(r, a), pass_k);
+        for (var b = split; b < 4u; b++) {
+            most = max(most, length(ra - reference_of(rec_v(r, b), pass_k)));
+        }
+    }
+    return most;
+}
+
+// Predictions that would close a record's gap by half or more are replaced by the common move for
+// every vertex of the record (collision.cpp, finish). Pass k reads the replacements of the passes
+// before it, so the result does not depend on the order of the threads; after SPREAD_PASSES
+// passes that still replace, every vertex takes the common move.
+@compute @workgroup_size(64)
+fn spread(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+          @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    let pass_k = Colour.x;
+    if (atomicLoad(&F[F_PREDICTED]) == 0u ||
+        (pass_k > 1u && atomicLoad(&F[F_CHANGED + pass_k - 2u]) == 0u)) {
+        return;
+    }
+    for (var r = id.x; r < records(); r += groups.x * WG) {
+        let d = rec_limit(r);
+        if (!(d < BIG) || !(rec_spread(r, pass_k) > 0.5 * d)) {
+            continue;
+        }
+        for (var j = 0u; j < 4u; j++) {
+            let v = rec_v(r, j);
+            if (atomicLoad(&A[G.ka.y + v]) == 0u) {
+                atomicStore(&A[G.ka.y + v], pass_k);
+                atomicStore(&F[F_CHANGED + pass_k - 1u], 1u);
+            }
+        }
+    }
+}
+
+// Each vertex's reference move, and its bound's start: its query radius.
+@compute @workgroup_size(64)
+fn reference(@builtin(global_invocation_id) id: vec3<u32>,
+             @builtin(num_workgroups) groups: vec3<u32>,
+             @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    let predicted = atomicLoad(&F[F_PREDICTED]) != 0u;
+    let all = atomicLoad(&F[F_CHANGED + SPREAD_PASSES - 1u]) != 0u;
+    for (var i = id.x; i < nv(); i += groups.x * WG) {
+        var r = vec3<f32>(0.0);
+        if (predicted) {
+            r = select(predq(i).xyz, common_move(), all || atomicLoad(&A[G.ka.y + i]) != 0u);
+        }
+        S[15u * nv() + i] = vec4<f32>(r, BIG);
+        atomicStore(&A[G.ka.x + i], bitcast<u32>(predq(i).w));
+    }
+}
+
+// Each vertex of a pair moves at most gamma (distance - spread) from its reference.
+@compute @workgroup_size(64)
+fn bound(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+         @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var r = id.x; r < records(); r += groups.x * WG) {
+        let d = rec_limit(r);
+        if (!(d < BIG)) {
+            continue;
+        }
+        let slack = bitcast<u32>(max(d - rec_spread(r, 0u), 0.0));
+        for (var j = 0u; j < 4u; j++) {
+            atomicMin(&A[G.ka.x + rec_v(r, j)], slack);
+        }
+    }
+}
+
+fn bound_now(v: u32) -> f32 { return GAMMA * bitcast<f32>(atomicLoad(&A[G.ka.x + v])); }
+
+// Keeps the pairs that can close to their contact distance within the bounds, and lists each in
+// its cloth vertices' lists.
+@compute @workgroup_size(64)
+fn keep(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+        @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var r = id.x; r < records(); r += groups.x * WG) {
+        if (!rec_keep(r)) {
+            continue;
+        }
+        let kind = rec_kind(r);
+        let d = rec_limit(r);
+        if (d < BIG) {
+            let split = select(2u, 1u, kind == VF);
+            var side_a = 0.0;
+            var side_b = 0.0;
+            for (var j = 0u; j < 4u; j++) {
+                if (j < split) {
+                    side_a = max(side_a, bound_now(rec_v(r, j)));
+                } else {
+                    side_b = max(side_b, bound_now(rec_v(r, j)));
+                }
+            }
+            if (!(d - rec_spread(r, 0u) - side_a - side_b < pair_radius(r))) {
+                continue;
+            }
+        }
+        let k = atomicAdd(&F[F_KEPT], 1u);
+        if (k >= G.cb.w) {
+            atomicAdd(&F[F_OVERFLOW], 1u);
+            continue;
+        }
+        R[G.kr.y + k] = r;
+        set_lag(k, vec4<f32>(0.0));
+        atomicAdd(&F[F_VF + kind], 1u);
+        for (var j = 0u; j < cloth_count(kind); j++) {
+            let v = rec_v(r, j);
+            let s = atomicAdd(&A[G.ka.z + v], 1u);
+            if (s < LIST) {
+                K[G.kk1.z + LIST * v + s] = (k << 2u) | j;
+            } else {
+                    atomicAdd(&F[F_OVERFLOW], 1u);
+            }
+        }
+    }
+}
+
+// Whether list entry e comes before f: by its pair's kind and vertices, then its slot.
+fn entry_before(e: u32, f: u32) -> bool {
+    let a = kept_rec(e >> 2u);
+    let b = kept_rec(f >> 2u);
+    for (var w = 0u; w < 6u; w++) {
+        if (w == 1u) {
+            continue; // the distance
+        }
+        var x = R[rbase(a) + w];
+        var y = R[rbase(b) + w];
+        if (w == 0u) {
+            x = x & 3u;
+            y = y & 3u;
+        }
+        if (x != y) {
+            return x < y;
+        }
+    }
+    return (e & 3u) < (f & 3u);
+}
+
+// Each vertex's bound, and its list in a fixed order.
+@compute @workgroup_size(64)
+fn finalize(@builtin(global_invocation_id) id: vec3<u32>,
+            @builtin(num_workgroups) groups: vec3<u32>,
+            @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var i = id.x; i < nv(); i += groups.x * WG) {
+        S[15u * nv() + i].w = bound_now(i);
+        let n = min(atomicLoad(&A[G.ka.z + i]), LIST);
+        K[G.kk1.y + i] = n;
+        let first = G.kk1.z + LIST * i;
+        for (var s = 1u; s < n; s++) {
+            let e = K[first + s];
+            var t = s;
+            while (t > 0u && entry_before(e, K[first + t - 1u])) {
+                K[first + t] = K[first + t - 1u];
+                t--;
+            }
+            K[first + t] = e;
+        }
     }
 }

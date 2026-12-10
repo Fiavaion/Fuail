@@ -44,10 +44,10 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdio>
 #include <functional>
 #include <limits>
 #include <mutex>
-#include <numeric>
 #include <stdexcept>
 #include <thread>
 #include <variant>
@@ -925,7 +925,7 @@ private:
         rigid_.assign(topo_.bodies.size(), RigidMotion{});
         vertex_terms_.assign(most_vertices, 0.0);
         element_terms_.assign(most_elements, 0.0);
-        build_seams();
+        seam_ = detail::seam_ids(x_.size(), constraints_.sewing, cloth_topo_);
         vertex_colour_.assign(x_.size(), 0);
         for (std::uint32_t c = 0; c + 1 < topo_.colour_offset.size(); ++c) {
             for (std::uint32_t k = topo_.colour_offset[c]; k < topo_.colour_offset[c + 1]; ++k) {
@@ -934,44 +934,6 @@ private:
                      ++j) {
                     vertex_colour_[topo_.node_vertices[j]] = c;
                 }
-            }
-        }
-    }
-
-    // Each sewn vertex's seam: the connected sets of sewn vertices, joined by sewing and by mesh
-    // edges with both ends sewn, so a seam line and the line sewn to it are one seam. Vertices of
-    // one seam meet along it and do not collide (ADR 0008).
-    void build_seams() {
-        const std::size_t n = x_.size();
-        std::vector<std::uint32_t> parent(n);
-        std::iota(parent.begin(), parent.end(), 0U);
-        const auto root = [&](std::uint32_t v) {
-            while (parent[v] != v) {
-                parent[v] = parent[parent[v]];
-                v = parent[v];
-            }
-            return v;
-        };
-        const auto join = [&](std::uint32_t a, std::uint32_t b) {
-            const std::uint32_t ra = root(a);
-            const std::uint32_t rb = root(b);
-            parent[std::max(ra, rb)] = std::min(ra, rb);
-        };
-        std::vector<std::uint8_t> sewn(n, 0);
-        for (const SewingPair& p : constraints_.sewing) {
-            sewn[p.a] = 1;
-            sewn[p.b] = 1;
-            join(p.a, p.b);
-        }
-        for (const auto& e : cloth_topo_.edges) {
-            if (sewn[e[0]] != 0 && sewn[e[1]] != 0) {
-                join(e[0], e[1]);
-            }
-        }
-        seam_.assign(n, no_index);
-        for (std::uint32_t v = 0; v < n; ++v) {
-            if (sewn[v] != 0) {
-                seam_[v] = root(v);
             }
         }
     }

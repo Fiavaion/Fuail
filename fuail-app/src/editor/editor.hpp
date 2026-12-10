@@ -293,10 +293,13 @@ public:
     bool set_simulation(pattern::Quality quality, pattern::SolverChoice solver);
 
     // --- the body (FR-AVA-01 to 07; ADR 0007; logic in body.cpp) -----------------------------
-    // Each is one undoable command, except load_body_preset, which is two when the pose changes.
-    bool set_body_parameter(const std::string& name, double value);      // body.set_parameters
-    bool fit_body(const std::map<std::string, double>& measurements_mm); // body.fit
-    bool set_body_pose(pattern::Pose pose);                              // body.set_pose
+    // Each is one undoable command.
+    bool set_body_parameter(const std::string& name, double value); // body.set_parameters
+    // body.fit; `parameters` held at their values (all of them: a fit found beforehand, applied
+    // at once).
+    bool fit_body(const std::map<std::string, double>& measurements_mm,
+                  const std::map<std::string, double>& parameters = {});
+    bool set_body_pose(pattern::Pose pose); // body.set_pose
     // Drapes on the built-in body again, as it was before the import.
     bool use_builtin_body();
     // The preset's shape and measurements (body.fit holding every parameter), then its pose.

@@ -222,6 +222,25 @@ TEST_CASE("FR-APP-06, FR-SIM-03: the sample circle skirt settles on the built-in
     check_sample(circle_skirt);
 }
 
+// Detection is the bulk of a frame while the garment falls into place (NFR-PERF-01). Its speed-ups
+// must not change what it finds (NFR-QUAL-03, FR-SIM-04): the T-shirt's first frames on four
+// threads hash to the value stored here, which was recorded before them. Float results differ
+// between compilers (contraction into fused multiply-adds), so the stored value is the MSVC x64
+// build's.
+#if defined(_MSC_VER) && defined(_M_X64)
+TEST_CASE("NFR-QUAL-03, FR-SIM-04: the sample T-shirt's first 3 frames on 4 threads hash to the "
+          "stored value") {
+    pattern::Project project = scene::load_sample(t_shirt.name);
+    const sim::QualityPreset preset = sim::simulation_settings(project.scene.simulation);
+    scene::Scene s = scene::make_scene(std::move(project), preset.particle_distance_mm, 4);
+    s.solver->setColliders(scene::default_body());
+    for (int f = 0; f < 3; ++f) {
+        s.solver->step(frame_s, preset.step);
+    }
+    CHECK(scene::hash(s.positions()) == 0x839d65ccfe27c3f1ULL);
+}
+#endif
+
 // Writes tests/golden/garments/<sample>.json from this build's drape. Run only to regenerate them
 // (tests/golden/garments/README.md), with doctest's --no-skip.
 TEST_CASE("FR-APP-06: write the sample garment goldens" * doctest::skip()) {

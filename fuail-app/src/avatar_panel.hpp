@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstddef>
+#include <future>
 #include <map>
 #include <optional>
 #include <string>
@@ -61,8 +62,10 @@ private:
     std::array<NumberBuffer, pattern::measurement_names.size()> targets_{};
     std::optional<std::map<std::string, double>> targets_of_; // the stored targets shown
     editor::Unit targets_unit_ = editor::Unit::mm;
-    std::optional<std::map<std::string, double>> fit_request_;
-    bool fit_shown_ = false;
+    // A fit runs on a worker thread (it takes a second or two); its parameters are then applied
+    // as one body.fit with all of them held, which is immediate.
+    std::future<std::optional<pattern::BodyFit>> fit_job_;
+    std::map<std::string, double> fit_measurements_;
     std::optional<pattern::Body> fitted_; // the body the last fit made
 
     std::string dragging_parameter_; // the slider being dragged, and its value so far

@@ -306,8 +306,15 @@ std::optional<Message> Editor::open(const std::string& path) {
 }
 
 std::optional<Message> Editor::save(const std::string& path) {
+    // An avatar mesh the body no longer uses stays in memory, for undo, but is not written.
+    std::map<std::string, std::vector<std::uint8_t>> written = files_;
+    const pattern::Body& body = doc_.project().scene.body;
+    std::erase_if(written, [&](const auto& entry) {
+        return entry.first.starts_with("bodies/") &&
+               (body.source != pattern::BodySource::mesh || entry.first != body.file);
+    });
     Message error;
-    const pattern::ProjectFile file{doc_.project(), files_};
+    const pattern::ProjectFile file{doc_.project(), std::move(written)};
     if (!save_project_file(path, file, error)) {
         return error;
     }

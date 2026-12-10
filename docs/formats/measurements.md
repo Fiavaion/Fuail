@@ -115,9 +115,10 @@ reached and the difference.
 |---|---|---|
 | `measurements` | object | each measurement name to its target, 1 to 3000 mm. Stored as the body's `measurements` |
 | `parameters` | object, optional | parameter names to values held during the fit, each within −1 to 1 and clamped to its own range |
+| `pose` | `a`, `t` or `relaxed`, optional | set in the same step (loading a preset is one undo) |
 
 It stores every parameter of the built-in body (the fitted ones and the held ones) and the
-targets, as one undoable step; the pose is kept. On an imported body it brings the built-in body
+targets, as one undoable step; the pose is kept unless `pose` is given. On an imported body it brings the built-in body
 back, as `body.set_parameters` does.
 
 ## Arrangement points

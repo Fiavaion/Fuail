@@ -17,7 +17,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -99,22 +98,6 @@ sim::ColliderSet with_body(sim::BodyMesh mesh) {
     return colliders;
 }
 
-// Two 400 x 400 mm calico sheets laid flat over a ball of radius 150 mm: the lower 30 mm above
-// its top, the upper `gap_mm` above the lower. Meshed at Draft.
-scene::Scene two_sheets(double gap_mm, unsigned threads) {
-    UuidSource ids(67);
-    pattern::Project project;
-    project.pieces.push_back(piece(ids, "Lower", 400.0, 400.0));
-    project.pieces.push_back(piece(ids, "Upper", 400.0, 400.0));
-    lay_flat(project, 0, {0.0, 180.0, 0.0});
-    lay_flat(project, 1, {0.0, 180.0 + gap_mm, 0.0});
-    scene::Scene s = scene::make_scene(project, draft_h(), threads);
-    sim::ColliderSet colliders;
-    colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
-    s.solver->setColliders(colliders);
-    return s;
-}
-
 // Where p lies against piece `index`'s surface at positions x: its distance to the nearest
 // triangle, m, and the height of p above that nearest point, m.
 struct Gap {
@@ -142,22 +125,6 @@ Gap surface_gap(const scene::Scene& s, std::size_t index, sim::Vec3f p,
         }
     }
     return gap;
-}
-
-// FNV-1a over the bytes of every position.
-std::uint64_t hash(const std::vector<sim::Vec3f>& x) {
-    std::uint64_t h = 1469598103934665603ULL;
-    for (const sim::Vec3f& p : x) {
-        for (const float c : {p.x, p.y, p.z}) {
-            std::uint32_t bits = 0;
-            std::memcpy(&bits, &c, sizeof bits);
-            for (int b = 0; b < 4; ++b) {
-                h ^= (bits >> (8 * b)) & 0xFFU;
-                h *= 1099511628211ULL;
-            }
-        }
-    }
-    return h;
 }
 
 constexpr float frame = 1.0F / 30.0F;
@@ -199,36 +166,9 @@ TEST_CASE("ADR 0008: contact bounds do not slow a sheet in free fall") {
 
 TEST_CASE("FR-SIM-04: a satin strip folded back over itself falls onto itself without passing "
           "through itself (M3 C8)") {
-    UuidSource ids(71);
-    pattern::Project project;
-    project.pieces.push_back(piece(ids, "Strip", 500.0, 100.0));
-    const fabric::Preset* satin = fabric::find_preset("satin");
-    REQUIRE(satin != nullptr);
-    scene::cut_all_from(ids, project, satin->fabric.parameters);
-    scene::Scene s = scene::make_scene(project, 10.0);
-    // Along its length u: 230 mm flat 1 mm above the floor, a fold of radius 15 mm, and the rest
-    // back over the first part 30 mm above it.
-    constexpr double flat = 0.23;
-    constexpr double radius = 0.015;
-    constexpr double floor_gap = 0.001;
-    std::vector<sim::Vec3f> folded(s.sim.mesh.positions.size());
-    std::vector<std::uint8_t> top(folded.size(), 0);
-    for (std::size_t i = 0; i < folded.size(); ++i) {
-        const double u = 1e-3 * s.sim.mesh.pattern_mm[i].x;
-        const double v = 1e-3 * s.sim.mesh.pattern_mm[i].y;
-        double x = u;
-        double y = floor_gap;
-        if (u > flat + std::numbers::pi * radius) {
-            x = flat - (u - flat - std::numbers::pi * radius);
-            y = floor_gap + 2.0 * radius;
-            top[i] = 1;
-        } else if (u > flat) {
-            const double a = (u - flat) / radius;
-            x = flat + radius * std::sin(a);
-            y = floor_gap + radius * (1.0 - std::cos(a));
-        }
-        folded[i] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(v)};
-    }
+    scene::Scene s = scene::satin_strip();
+    std::vector<std::uint8_t> top;
+    const std::vector<sim::Vec3f> folded = scene::folded_strip(s, top);
     s.solver->writePositions(folded);
     REQUIRE(scene::crossings(s.sim.mesh, folded) == 0U);
     sim::ColliderSet floor;
@@ -262,7 +202,7 @@ TEST_CASE("FR-SIM-04: a satin strip folded back over itself falls onto itself wi
 
 TEST_CASE("FR-SIM-04: two sheets dropped on a ball drape one over the other without crossing "
           "(M3 C8)") {
-    scene::Scene s = two_sheets(30.0, 1);
+    scene::Scene s = scene::two_sheets(30.0, 1);
     std::size_t worst = 0;
     std::uint32_t most_pairs = 0;
     for (int f = 0; f < 90; ++f) {
@@ -287,12 +227,12 @@ TEST_CASE("NFR-QUAL-03: two sheets in contact hash the same on two runs of four 
           "(M3 C16)") {
     std::uint64_t h[2] = {0, 0};
     for (auto& value : h) {
-        scene::Scene s = two_sheets(30.0, 4);
+        scene::Scene s = scene::two_sheets(30.0, 4);
         for (int f = 0; f < 30; ++f) {
             s.solver->step(frame, normal_step());
         }
         REQUIRE(s.solver->stats().vertex_triangle_pairs > 0U);
-        value = hash(s.positions());
+        value = scene::hash(s.positions());
     }
     CHECK(h[0] == h[1]);
 }
@@ -300,7 +240,7 @@ TEST_CASE("NFR-QUAL-03: two sheets in contact hash the same on two runs of four 
 TEST_CASE("FR-SIM-05, FR-SEW-10: a higher layer started 6 mm under a lower one is pushed out over "
           "it (M3 C13)") {
     // Piece 0 is layer 1 by its placement, and starts below piece 1, layer 0.
-    pattern::Project project = two_sheets(6.0, 1).project;
+    pattern::Project project = scene::two_sheets(6.0, 1).project;
     for (pattern::Placement& placement : project.scene.placements) {
         placement.layer = placement.piece == project.pieces[0].id ? 1 : 0;
     }
