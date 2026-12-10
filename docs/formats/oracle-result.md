@@ -81,6 +81,8 @@ Newton's files (version 1 layout) instead carry `rest_uv`, `pinned_vertices` and
 ## `oracle`
 
 `method`; `gradient_tolerance_N`, the largest gradient component allowed on a free vertex;
+`step_tolerance_m`, the remaining Newton step that also counts as converged (a yarn at its rest
+length can make Newton cycle just above the gradient tolerance);
 `newton_iterations`; `final_energy_J`; `max_free_gradient_N` and `gradient_norm_N` at the result;
 `remaining_newton_step_max_m`, the largest move one more Newton step would make, an estimate of
 how far the result is from the exact minimum; `max_vertex_weight_N` for scale; `wall_time_s`;

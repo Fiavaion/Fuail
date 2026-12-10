@@ -39,7 +39,7 @@ FORMAT_VERSION = 2
 # Per-scene tolerance on the solver's rest shape against the minimum (mean and max vertex
 # distance, m), with its justification. See docs/formats/oracle-result.md.
 JUSTIFICATION = (
-    "The minimiser's result is within its remaining Newton step (under 1e-10 m) of the exact "
+    "The minimiser's result is within its remaining Newton step (under 1e-9 m) of the exact "
     "minimum. The solver reports float32 positions, which resolve about 1.5e-8 m at 0.2 m from "
     "the origin, and is run to rest at Fine until the watched mean distance changes by under 1% "
     "over 5 s; it then sat 1 to 3 nm (mean) and under 10 nm (max) from the minimum on Windows "
@@ -63,6 +63,12 @@ SPHERE_JUSTIFICATION = (
 TOLERANCES["sheet_on_sphere_denim"] = {"mean_vertex_distance_m": 1e-7, "max_vertex_distance_m": 1e-6, "justification": SPHERE_JUSTIFICATION}
 
 GRADIENT_TOLERANCE = 1e-5  # largest gradient component on a free vertex, of the largest vertex weight
+# Or done when one more Newton step would move no vertex further than this (m): 1% of the scenes'
+# mean tolerance. A yarn near its rest length switches between full and compression stiffness, so
+# Newton can cycle there with the gradient just above its tolerance while the step that remains is
+# a fraction of a nanometre (hanging_sheet_satin, compression ratio 0.01, 2026-12-10: gradient
+# 2.2 times its tolerance after 500 iterations, remaining step 1.6e-10 m).
+STEP_TOLERANCE = 1e-9
 CHECK_TOLERANCE = 1e-5  # relative: the solver's parameters are float32
 
 
@@ -157,8 +163,8 @@ def minimise(model, x_start):
     start = time.perf_counter()
     x = x_start.copy()
     e, g = evaluate(x)
-    iterations, damping = 0, 0.0
-    while np.abs(g).max() > tolerance and iterations < 500:
+    iterations, damping, newton_step = 0, 0.0, np.inf
+    while np.abs(g).max() > tolerance and newton_step > STEP_TOLERANCE and iterations < 500:
         iterations += 1
         h = hessian(x)
         diag = np.abs(h.diagonal()).max()
@@ -167,6 +173,8 @@ def minimise(model, x_start):
         while not accepted:
             lhs = h + damping * diag * scipy.sparse.identity(h.shape[0], format="csr")
             p = scipy.sparse.linalg.spsolve(lhs.tocsc(), -gf)
+            if damping == 0.0:
+                newton_step = float(np.abs(p).max())
             if np.all(np.isfinite(p)) and p @ gf < 0.0:
                 t = 1.0
                 for _ in range(30):
@@ -191,6 +199,7 @@ def minimise(model, x_start):
     return x, {
         "method": "Newton's method; sparse Hessian from coloured central differences of the exact gradient, Levenberg damping when indefinite, backtracking line search (SciPy SuperLU)",
         "gradient_tolerance_N": tolerance,
+        "step_tolerance_m": STEP_TOLERANCE,
         "newton_iterations": iterations,
         "final_energy_J": float(e),
         "max_free_gradient_N": float(np.abs(g).max()),
@@ -250,8 +259,8 @@ def main(argv=None):
         record["moved_from_start_mean_m"] = float(moved.mean())
         record["moved_from_start_max_m"] = float(moved.max())
         print(f"  minimised from {record['start']}: energy {record['final_energy_J']:.9e} J, max free gradient {record['max_free_gradient_N']:.2e} N (largest vertex weight {record['max_vertex_weight_N']:.2e} N), remaining Newton step {record['remaining_newton_step_max_m']:.1e} m, moved {record['moved_from_start_mean_m']:.2e} m mean and {record['moved_from_start_max_m']:.2e} m max from the start, {record['wall_time_s']:.1f} s")
-        if record["max_free_gradient_N"] > record["gradient_tolerance_N"]:
-            print("  did not reach the gradient tolerance; no reference written")
+        if record["max_free_gradient_N"] > record["gradient_tolerance_N"] and record["remaining_newton_step_max_m"] > STEP_TOLERANCE:
+            print("  reached neither the gradient nor the step tolerance; no reference written")
             status = 1
             continue
         if name not in TOLERANCES:
