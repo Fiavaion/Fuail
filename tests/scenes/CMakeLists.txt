@@ -1,6 +1,6 @@
 # Headless solver scenes on the CPU solver (D22, PRD §8): analytic checks in analytic/, and body
-# contact (contact_test.cpp), the sample garments (samples_test.cpp) and the layer test
-# (layer_test.cpp).
+# contact (contact_test.cpp), the sample garments (samples_test.cpp, pleat_test.cpp,
+# pushed_in_test.cpp) and the layer test (layer_test.cpp).
 add_executable(fuail-scene-tests
     scene_support.cpp
     analytic/cantilever_test.cpp
@@ -19,6 +19,8 @@ add_executable(fuail-scene-tests
     live_test.cpp
     samples_test.cpp
     layer_test.cpp
+    pleat_test.cpp
+    pushed_in_test.cpp
     bench_test.cpp
     oracle/oracle_test.cpp)
 target_link_libraries(fuail-scene-tests PRIVATE fuail::core doctest::doctest_with_main

@@ -11,12 +11,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -360,40 +364,7 @@ double min_distance(const Scene& s, const sim::ColliderSet& colliders) {
     return least;
 }
 
-Slope slope(double mu, double degrees) {
-    UuidSource ids(23);
-    pattern::Project project;
-    project.pieces.push_back(rectangle(ids, "Strip", 0.0, 0.0, 100.0, 40.0));
-    fabric::Parameters cloth = fabric::default_fabric().parameters;
-    cloth.friction_body = mu;
-    cut_all_from(ids, project, cloth);
-    const double a = degrees * std::numbers::pi / 180.0;
-    const sim::Vec3d normal{std::sin(a), std::cos(a), 0.0};
-    // Face up (X by -90), then tilted with the plane (Z by -degrees), resting at its thickness.
-    const double t = cloth.thickness_mm;
-    place(project, project.pieces[0].id, {t * normal.x, t * normal.y, 0.0}, {-90.0, 0.0, -degrees});
-    Slope s{make_scene(project, sim::quality_preset(pattern::Quality::normal).particle_distance_mm),
-            {},
-            {std::cos(a), -std::sin(a), 0.0}};
-    s.colliders.planes.push_back(
-        {{static_cast<float>(normal.x), static_cast<float>(normal.y), 0.0F}, 0.0});
-    s.scene.solver->setColliders(s.colliders);
-    return s;
-}
-
-double travelled(const Slope& s, const std::vector<sim::Vec3f>& x) {
-    double sum = 0.0;
-    for (const sim::Vec3f& p : x) {
-        sum += p.x * s.downhill.x + p.y * s.downhill.y;
-    }
-    return sum / static_cast<double>(x.size());
-}
-
 namespace {
-
-sim::Vec3d to_d(sim::Vec3f p) {
-    return {p.x, p.y, p.z};
-}
 
 sim::Vec3d sub(sim::Vec3d a, sim::Vec3d b) {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
@@ -427,11 +398,37 @@ bool crosses(sim::Vec3d p, sim::Vec3d q, sim::Vec3d a, sim::Vec3d b, sim::Vec3d 
     return u > eps && v > eps && u + v < 1.0 - eps && t > eps && t < 1.0 - eps;
 }
 
+std::string read_text(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE_MESSAGE(in.good(), path.string());
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
 } // namespace
 
-std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& xf) {
+std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& xf,
+                      std::span<const sim::SewingPair> sewing) {
+    // Sewn vertices are one point of the cloth (ADR 0008): each vertex's representative.
+    std::vector<std::uint32_t> node(xf.size());
+    for (std::uint32_t v = 0; v < node.size(); ++v) {
+        node[v] = v;
+    }
+    const auto root = [&](std::uint32_t v) {
+        while (node[v] != v) {
+            node[v] = node[node[v]];
+            v = node[v];
+        }
+        return v;
+    };
+    for (const sim::SewingPair& p : sewing) {
+        node[root(p.a)] = root(p.b);
+    }
+    for (std::uint32_t v = 0; v < node.size(); ++v) {
+        node[v] = root(v);
+    }
     std::vector<sim::Vec3d> x(xf.size());
-    std::transform(xf.begin(), xf.end(), x.begin(), to_d);
+    std::transform(xf.begin(), xf.end(), x.begin(),
+                   [](sim::Vec3f p) { return sim::Vec3d{p.x, p.y, p.z}; });
     std::set<std::pair<std::uint32_t, std::uint32_t>> edges;
     for (const auto& t : mesh.triangles) {
         for (int k = 0; k < 3; ++k) {
@@ -467,14 +464,65 @@ std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& x
                 continue;
             }
             const auto& t = mesh.triangles[k];
-            if (std::find(t.begin(), t.end(), a) != t.end() ||
-                std::find(t.begin(), t.end(), b) != t.end()) {
+            const auto shares = [&](std::uint32_t v) {
+                return node[t[0]] == node[v] || node[t[1]] == node[v] || node[t[2]] == node[v];
+            };
+            if (shares(a) || shares(b)) {
                 continue;
             }
             count += crosses(p, q, x[t[0]], x[t[1]], x[t[2]]) ? 1 : 0;
         }
     }
     return count;
+}
+
+pattern::Project load_sample(const std::string& name) {
+    const std::string text =
+        read_text(std::filesystem::path(FUAIL_SAMPLES_DIR) / name / "project.json");
+    Message error;
+    std::optional<pattern::Project> project = pattern::from_json(text, error);
+    REQUIRE_MESSAGE(project.has_value(), error.key);
+    return std::move(*project);
+}
+
+double window_speed(const std::vector<sim::Vec3f>& from, const std::vector<sim::Vec3f>& to,
+                    double seconds) {
+    double most = 0.0;
+    for (std::size_t v = 0; v < to.size(); ++v) {
+        most = std::max(most, std::hypot(static_cast<double>(to[v].x) - from[v].x,
+                                         static_cast<double>(to[v].y) - from[v].y,
+                                         static_cast<double>(to[v].z) - from[v].z));
+    }
+    return most / seconds;
+}
+
+Slope slope(double mu, double degrees) {
+    UuidSource ids(23);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Strip", 0.0, 0.0, 100.0, 40.0));
+    fabric::Parameters cloth = fabric::default_fabric().parameters;
+    cloth.friction_body = mu;
+    cut_all_from(ids, project, cloth);
+    const double a = degrees * std::numbers::pi / 180.0;
+    const sim::Vec3d normal{std::sin(a), std::cos(a), 0.0};
+    // Face up (X by -90), then tilted with the plane (Z by -degrees), resting at its thickness.
+    const double t = cloth.thickness_mm;
+    place(project, project.pieces[0].id, {t * normal.x, t * normal.y, 0.0}, {-90.0, 0.0, -degrees});
+    Slope s{make_scene(project, sim::quality_preset(pattern::Quality::normal).particle_distance_mm),
+            {},
+            {std::cos(a), -std::sin(a), 0.0}};
+    s.colliders.planes.push_back(
+        {{static_cast<float>(normal.x), static_cast<float>(normal.y), 0.0F}, 0.0});
+    s.scene.solver->setColliders(s.colliders);
+    return s;
+}
+
+double travelled(const Slope& s, const std::vector<sim::Vec3f>& x) {
+    double sum = 0.0;
+    for (const sim::Vec3f& p : x) {
+        sum += p.x * s.downhill.x + p.y * s.downhill.y;
+    }
+    return sum / static_cast<double>(x.size());
 }
 
 Scene two_sheets(double gap_mm, unsigned threads) {

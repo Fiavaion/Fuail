@@ -1,7 +1,7 @@
 // Cloth-cloth and self-collision (FR-SIM-04, FR-SIM-05, FR-SEW-10; ADR 0008; M3 criteria C8, C13,
 // C14, C16), headless on the CPU solver (D22). Cloth that folds onto itself or lands on other
-// cloth never passes through it: an exact count of cloth edges crossing cloth triangles stays at
-// zero at every frame.
+// cloth never passes through it: an exact count of cloth edges crossing cloth triangles
+// (scene::crossings) stays at zero at every frame.
 #include "collision.hpp"
 #include "scene_support.hpp"
 

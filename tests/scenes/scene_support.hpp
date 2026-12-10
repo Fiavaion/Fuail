@@ -11,8 +11,10 @@
 #include <fuail/core/uuid.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -186,6 +188,22 @@ double max_pair_gap(const Scene& s);
 // The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
 double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 
+// The exact test of FR-SIM-04 (M3 C8): the number of (cloth edge, cloth triangle) pairs sharing no
+// vertex where the edge passes through the inside of the triangle (Möller-Trumbore), not a touch
+// at an edge or a corner. Zero means the cloth does not pass through itself or other cloth. As in
+// contact (ADR 0008), the two vertices of a sewing pair count as one vertex: a closed seam is one
+// line of cloth, and the triangles on either side of it meet there.
+std::size_t crossings(const fuail::sim::SimMesh& mesh, const std::vector<fuail::sim::Vec3f>& x,
+                      std::span<const fuail::sim::SewingPair> sewing = {});
+
+// The sample project fuail-app/samples/<name>/project.json (FR-APP-06).
+fuail::pattern::Project load_sample(const std::string& name);
+
+// The fastest any vertex moved between two snapshots `seconds` apart, m/s: how the sample scenes
+// read "settled" (M2 C10: no vertex faster than 5 mm/s over 10 frames).
+double window_speed(const std::vector<fuail::sim::Vec3f>& from,
+                    const std::vector<fuail::sim::Vec3f>& to, double seconds);
+
 // The friction slope (FR-SIM-03, M2 criterion C7): a 100 x 40 mm calico strip with cloth-body
 // friction mu, resting at its thickness on a plane through the origin tilted by `degrees` about Z,
 // so that it would slide towards +X. Meshed at Normal; the plane is set on the CPU solver.
@@ -198,10 +216,6 @@ Slope slope(double mu, double degrees);
 
 // How far the strip's centre is down the slope at positions x, m.
 double travelled(const Slope& s, const std::vector<fuail::sim::Vec3f>& x);
-
-// The number of (cloth edge, cloth triangle) pairs sharing no vertex where the edge passes through
-// the triangle, at positions x. Zero means the cloth does not pass through itself or other cloth.
-std::size_t crossings(const fuail::sim::SimMesh& mesh, const std::vector<fuail::sim::Vec3f>& x);
 
 // Two 400 x 400 mm calico sheets laid flat over a ball of radius 150 mm (two_sheets_ball, set on
 // the CPU solver): the lower 30 mm above its top, the upper `gap_mm` above the lower. Meshed at

@@ -766,6 +766,210 @@ def lined_jacket():
                    placements)
 
 
+# --- Knife-pleated skirt -------------------------------------------------------------------------
+# 24 knife pleats, all folding the same way round the body (to its right, seen from the front),
+# hanging from the waist with a little flare. Laid flat, each pleat is one repeat of the pleated
+# band: a face that shows, then the depth that folds under it and the depth that folds back. A
+# piece can only start flat (or rolled round a cylinder), so to start with every pleat already
+# folded and pressed each layer is a piece of its own: per pleat a face, an under layer and a back
+# layer, sewn edge to edge into one closed band by welded seams. The seam between a face and the
+# under layer of the next pleat is the pleat's outer fold and the one between that under layer and
+# its back layer the inner fold; both carry a fold angle and strength (FR-SEW-06, the pressed
+# crease of FR-SEW-07 across a seam). The back layer joins the next face flat. Each layer is on its
+# own layer index (FR-SEW-10): faces outermost, so a pleat cannot turn inside out. The top of every
+# layer is tacked to the waist line where it starts, as the stitching through a waistband holds a
+# pleated skirt (FR-SEW-09).
+#
+# At the start the faces form a pyramid frustum round the body: their tops a polygon round the
+# waist (24 sides, each a pleat's outer fold to the next), their hems the same sides moved out by
+# the flare, so every layer is a flat trapezoid. The under and back layers lie inside the face
+# they fold under, parallel to it.
+PLEAT = {
+    "count": 24,
+    "waist_y": 340.0,          # the body's waist (as SKIRT)
+    "centre_z": 49.0,
+    "waist_offset": 10.0,      # the faces' tops lie this far outside the waist outline
+    "back_bridge": 30.0,       # and up to this much more at the back, across the small of the back
+    "drop": 360.0,             # the waist to the hem, straight down
+    "depth_ratio": 0.5,        # each fold's depth, as a share of the face's width at that height
+    "layer_gap": 1.5,          # between stacked layers at the start
+    "lap": 5.0,                # the back layer runs this far past the outer fold before the face
+    # The pressed folds' rest angle, degrees (180 lies flat). Contact holds the layers flat on
+    # each other; the rest angle only presses them together. Nearer 180 the hinge angle, which the
+    # solver reads in (-180, 180], flips past 180 when contact presses a fold flat, and the folds
+    # never settle (at 150 and 170 the fastest point still moved at 280 to 520 mm/s after 10 s).
+    "fold_angle": 120.0,
+    "fold_strength": 2.0,
+    # How far out from its waist side every side of the hem lies, mm: enough to clear the seat,
+    # hips and thighs of the built-in body down to the hem (measured from its rest-pose mesh, with
+    # about 7 mm to spare inside the innermost layer). The same for every side: where the waist is
+    # nearly straight, as across the front, neighbouring sides are nearly parallel, and different
+    # flares would put the hem corner where their hem lines meet far along the side.
+    "flare": 100.0,
+}
+
+
+def interpolate(table, angle):
+    angle %= 360.0
+    for (a0, v0), (a1, v1) in zip(table, table[1:]):
+        if a0 <= angle <= a1:
+            return v0 + (v1 - v0) * (angle - a0) / (a1 - a0)
+    return table[-1][1]
+
+
+def pleat_waist():
+    """The polygon the faces' tops start on: count points evenly round the waist outline pushed
+    out by the offset (more at the back), going round with the pleats (from +X towards -Z), mm."""
+    pl = PLEAT
+    pts = []
+    for k in range(361):
+        t = math.radians(k)
+        d = (interpolate(WAIST, k) + pl["waist_offset"] +
+             pl["back_bridge"] * max(0.0, -math.sin(t)) ** 2)
+        pts.append((d * math.cos(t), pl["centre_z"] + d * math.sin(t)))
+    pts.reverse()  # decreasing angle: the direction the pleats run
+    lengths = [math.dist(p, q) for p, q in zip(pts, pts[1:])]
+    total = sum(lengths)
+    out = []
+    for i in range(pl["count"]):
+        goal = total * i / pl["count"]
+        for (p, q), length in zip(zip(pts, pts[1:]), lengths):
+            if goal <= length:
+                out.append(tuple(p[j] + (q[j] - p[j]) * goal / length for j in range(2)))
+                break
+            goal -= length
+    return out
+
+
+def trapezoid(ids, name, top, bottom, height, grain_x):
+    """A strip with its hem along y = 0 and its top at y = height: x from bottom[0] to bottom[1]
+    along the hem and from top[0] to top[1] along the top, anticlockwise from the hem's left end.
+    Edges: 0 hem, 1 right, 2 top, 3 left."""
+    outline = [
+        line(ids, f"{name}/hem", (bottom[0], 0.0)),
+        line(ids, f"{name}/right", (bottom[1], 0.0)),
+        line(ids, f"{name}/top", (top[1], height)),
+        line(ids, f"{name}/left", (top[0], height)),
+    ]
+    return piece(ids, name, outline, grain=((grain_x, 0.25 * height), (grain_x, 0.75 * height)))
+
+
+def pleated_skirt():
+    ids = Ids("pleated-skirt")
+    pl = PLEAT
+    n, rho, gap, lap = pl["count"], pl["depth_ratio"], pl["layer_gap"], pl["lap"]
+    top = [(x, pl["waist_y"], z) for x, z in pleat_waist()]
+    # Side i runs from top[i] to top[i + 1] along t, its outward normal (t x up) horizontal.
+    sides = []
+    for i in range(n):
+        a, b = top[i], top[(i + 1) % n]
+        length = math.dist(a, b)
+        t = tuple((b[k] - a[k]) / length for k in range(3))
+        out = (-t[2], 0.0, t[0])
+        sides.append({"a": a, "t": t, "out": out, "width": length, "flare": pl["flare"]})
+    # The hem's corners: where the hem lines of neighbouring sides meet, as the hem's distance
+    # along each side's own direction from its top-left corner.
+    def hem_corner(i):  # between side i - 1 and side i
+        s0, s1 = sides[(i - 1) % n], sides[i]
+        # Points p (horizontal) with (p - a) . out = flare on both lines.
+        a0 = (s0["a"][0] + s0["flare"] * s0["out"][0], s0["a"][2] + s0["flare"] * s0["out"][2])
+        a1 = (s1["a"][0] + s1["flare"] * s1["out"][0], s1["a"][2] + s1["flare"] * s1["out"][2])
+        d0, d1 = (s0["t"][0], s0["t"][2]), (s1["t"][0], s1["t"][2])
+        det = d0[0] * (-d1[1]) - d0[1] * (-d1[0])
+        rx, rz = a1[0] - a0[0], a1[1] - a0[1]
+        u = (rx * (-d1[1]) - rz * (-d1[0])) / det
+        return (a0[0] + u * d0[0], a0[1] + u * d0[1])
+
+    corners = [hem_corner(i) for i in range(n)]
+    for i, s in enumerate(sides):
+        def along(p, s=s):
+            return (p[0] - s["a"][0]) * s["t"][0] + (p[1] - s["a"][2]) * s["t"][2]
+        s["hem"] = (along(corners[i]), along(corners[(i + 1) % n]))
+        s["slant"] = math.hypot(pl["drop"], s["flare"])
+        # Down the face from its top to its hem, and the face's outer normal.
+        s["down"] = tuple((s["flare"] * s["out"][k] - (pl["drop"] if k == 1 else 0.0)) / s["slant"]
+                          for k in range(3))
+        s["normal"] = tuple((s["flare"] * (1.0 if k == 1 else 0.0) + pl["drop"] * s["out"][k]) /
+                            s["slant"] for k in range(3))
+
+    pieces, placements, tacks, layout = [], [], [], [0.0, 0.0]
+
+    def strip(name, i, top_span, hem_span, depth, reverse, layer):
+        """A layer lying on side i, `depth` inside its face: from top_span along the top and
+        hem_span along the hem (distances along the side from its top-left corner). `reverse`
+        draws it with its x running against the side, its right side towards the body."""
+        s = sides[i]
+        sign = -1.0 if reverse else 1.0
+        tx = sorted(sign * u for u in top_span)
+        hx = sorted(sign * u for u in hem_span)
+        # Placed in the 2D layout: rows of six pleats, each strip beside the last.
+        shift = layout[0] - min(tx[0], hx[0])
+        p = trapezoid(ids, name, [x + shift for x in tx], [x + shift for x in hx], s["slant"],
+                      shift + 0.25 * (tx[0] + tx[1] + hx[0] + hx[1]))
+        for node in p["outline"]:
+            node["p"][1] = num(node["p"][1] + layout[1])
+        p["grainline"]["start"][1] = num(p["grainline"]["start"][1] + layout[1])
+        p["grainline"]["end"][1] = num(p["grainline"]["end"][1] + layout[1])
+        layout[0] += max(tx[1], hx[1]) - min(tx[0], hx[0]) + 10.0
+        (x0, y0), (x1, y1) = outline_bounds(p)
+
+        def world(x, y):  # a point of the strip's pattern, mm
+            u = sign * (x - shift)
+            h = y - layout[1]
+            return tuple(s["a"][k] + u * s["t"][k] + (s["slant"] - h) * s["down"][k] -
+                         depth * s["normal"][k] for k in range(3))
+
+        x_axis = tuple(sign * c for c in s["t"])
+        y_axis = tuple(-c for c in s["down"])
+        placements.append(dict(placement(p, world(0.5 * (x0 + x1), 0.5 * (y0 + y1)),
+                                         euler_xyz(x_axis, y_axis, cross(x_axis, y_axis))),
+                               layer=layer))
+        # The top is held where it starts, 2 mm below the edge: one tack on a narrow strip, two
+        # on a wider one.
+        top_y = y1 - 2.0
+        lo, hi = min(n_["p"][0] for n_ in p["outline"][2:]), max(n_["p"][0] for n_ in p["outline"][2:])
+        count = 2 if hi - lo > 30.0 else 1
+        for j in range(count):
+            x = lo + (hi - lo) * (j + 0.5) / count
+            tacks.append({"id": ids(f"tack/{name}/{j}"),
+                          "a": {"piece": p["id"], "point_mm": point((x, top_y))},
+                          "b": {"body_mm": lifted(world(x, top_y))}})
+        pieces.append(p)
+        return p
+
+    # Pleat k: its back layer (under side k - 1, from its fold depth past the outer fold by the
+    # lap), its face (side k, from the lap to the next outer fold) and the next pleat's under
+    # layer (under side k, folded back from that fold). Laid out in that order, the strips are the
+    # pleated band unfolded.
+    band = []
+    for k in range(n):
+        prev, s = sides[(k - 1) % n], sides[k]
+        if k % 6 == 0 and k > 0:
+            layout[0], layout[1] = 0.0, layout[1] - 500.0
+        dp_top, dp_hem = rho * prev["width"], rho * (prev["hem"][1] - prev["hem"][0])
+        back = strip(f"Pleat {k + 1} back", (k - 1) % n,
+                     (prev["width"] - dp_top, prev["width"] + lap),
+                     (prev["hem"][1] - dp_hem, prev["hem"][1] + lap), 2.0 * gap, False, 0)
+        face = strip(f"Pleat {k + 1} face", k, (lap, s["width"]), (s["hem"][0] + lap, s["hem"][1]),
+                     0.0, False, 2)
+        ds_top, ds_hem = rho * s["width"], rho * (s["hem"][1] - s["hem"][0])
+        under = strip(f"Pleat {(k + 1) % n + 1} under", k, (s["width"] - ds_top, s["width"]),
+                      (s["hem"][1] - ds_hem, s["hem"][1]), gap, True, 1)
+        band += [back, face, under]
+    # Each strip is sewn to the next; the band closes, the last under layer to the first back.
+    seams = []
+    for j in range(len(band)):
+        a, b = band[j], band[(j + 1) % len(band)]
+        sm = seam(ids, f"{a['name']}/{b['name']}", [run(a, 1, 1)], [run(b, 3, 3, True)])
+        if a["name"].endswith("face"):  # the outer fold, towards the face's wrong side
+            sm.update(fold_angle_deg=pl["fold_angle"], fold_strength=pl["fold_strength"])
+        elif a["name"].endswith("under"):  # the inner fold, back the other way
+            sm.update(fold_angle_deg=-pl["fold_angle"], fold_strength=pl["fold_strength"])
+        seams.append(sm)
+    wool = fabric(ids, "wool_suiting")
+    return project(pieces, seams, [wool], {p["id"]: wool["id"] for p in pieces}, placements, tacks)
+
+
 def write_container(path, text):
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         info = zipfile.ZipInfo("project.json", date_time=(1980, 1, 1, 0, 0, 0))
@@ -778,7 +982,7 @@ def main():
     parser.add_argument("--fuail", type=Path, help="also write each sample as <dir>/<name>.fuail")
     args = parser.parse_args()
     for name, make in (("t_shirt", t_shirt), ("circle_skirt", circle_skirt), ("shirt", shirt),
-                       ("lined_jacket", lined_jacket)):
+                       ("lined_jacket", lined_jacket), ("pleated_skirt", pleated_skirt)):
         text = json.dumps(make(), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
         out = SAMPLES / name / "project.json"
         out.parent.mkdir(parents=True, exist_ok=True)
