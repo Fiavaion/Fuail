@@ -12,6 +12,8 @@
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace fuail;
 using namespace fuail::app::editor;
@@ -291,12 +293,137 @@ TEST_CASE("FR-SEW-04: reverse and delete the selected seam, each undoable") {
     REQUIRE(e.undo());
     CHECK(e.project().seams.size() == 1);
 
-    // Escape clears a seam selection (in the Select tool: in the Sew tool it leaves the tool).
+    // Escape clears a seam selection.
     REQUIRE(e.key_press(Key::letter, {}, 'V'));
     e.select({.kind = SelectionKind::seam, .piece = {}, .item = e.project().seams[0].id});
     REQUIRE(e.selected_seam() != nullptr);
     REQUIRE(e.key_press(Key::escape));
     CHECK(e.selection().kind == SelectionKind::none);
+}
+
+TEST_CASE("FR-SEW-04 NFR-UX-03: clicking a seam selects it and Escape clears the selection") {
+    Editor e = two_pieces();
+    e.click({400.0, 250.0});
+    REQUIRE(e.key_press(Key::enter));
+    e.click({500.0, 250.0});
+    REQUIRE(e.key_press(Key::enter));
+    REQUIRE(e.project().seams.size() == 1);
+    const Uuid seam = e.project().seams[0].id;
+
+    // Sew tool, no seam being made: Escape clears the new seam's selection and keeps the tool.
+    REQUIRE(e.key_press(Key::escape));
+    CHECK(e.selection().kind == SelectionKind::none);
+    CHECK(e.tool() == Tool::sew);
+    // A click on a sewn stretch (8 mm off the line, inside the 12 mm reach) selects its seam and
+    // starts nothing.
+    e.click({408.0, 100.0});
+    REQUIRE(e.selected_seam() != nullptr);
+    CHECK(e.selected_seam()->id == seam);
+    CHECK(e.sew_draft().empty());
+    CHECK(status_key(e).empty());
+    REQUIRE(e.key_press(Key::escape));
+    CHECK(e.selection().kind == SelectionKind::none);
+    CHECK(e.tool() == Tool::sew);
+    // A click on an edge not yet sewn still starts a seam; once one is started, a click on a
+    // sewn stretch adds it to the draft rather than selecting.
+    e.click({200.0, 0.0});
+    CHECK(e.sew_draft().a.size() == 1);
+    e.click({400.0, 100.0});
+    CHECK(e.sew_draft().a.size() == 2);
+    CHECK(e.selection().kind == SelectionKind::none);
+    REQUIRE(e.key_press(Key::escape)); // cancels the draft
+    REQUIRE(e.key_press(Key::escape)); // leaves the Sew tool
+    CHECK(e.tool() == Tool::select);
+
+    // Select tool: a click on a stretch selects the edge under it; a click on one of the dashed
+    // ties between the sides (here across the gap at y = 250) selects the seam.
+    e.click({400.0, 100.0});
+    CHECK(e.selection().kind == SelectionKind::edge);
+    e.click({450.0, 255.0});
+    REQUIRE(e.selected_seam() != nullptr);
+    CHECK(e.selected_seam()->id == seam);
+    REQUIRE(e.key_press(Key::escape));
+    CHECK(e.selection().kind == SelectionKind::none);
+    // Between ties, out of reach: nothing.
+    e.click({450.0, 190.0});
+    CHECK(e.selection().kind == SelectionKind::none);
+
+    // The reach is in screen pixels, from the UI scale: 20 mm off a tie is out of reach at 100%
+    // (12 px at 1 px per mm) and within it at 200% (24 px).
+    e.click({450.0, 270.0});
+    CHECK(e.selection().kind == SelectionKind::none);
+    e.set_hit_radius(24.0);
+    e.click({450.0, 270.0});
+    REQUIRE(e.selected_seam() != nullptr);
+    CHECK(e.selected_seam()->id == seam);
+}
+
+TEST_CASE("FR-SEW-04 NFR-UX-03: a twisted seam's label is never left out, however crowded") {
+    // Four seams round the two pieces; the last is reversed, so it is twisted.
+    Editor e = two_pieces();
+    for (const auto& [a, b] : {std::pair<Vec2, Vec2>{{400.0, 250.0}, {500.0, 250.0}},
+                               {{200.0, 500.0}, {700.0, 500.0}},
+                               {{200.0, 0.0}, {700.0, 0.0}},
+                               {{0.0, 250.0}, {900.0, 250.0}}}) {
+        e.click(a);
+        REQUIRE(e.key_press(Key::enter));
+        e.click(b);
+        REQUIRE(e.key_press(Key::enter));
+        REQUIRE(e.key_press(Key::escape)); // clears the new seam's selection
+    }
+    REQUIRE(e.project().seams.size() == 4);
+    e.select({.kind = SelectionKind::seam, .piece = {}, .item = e.project().seams[3].id});
+    REQUIRE(e.reverse_seam());
+    REQUIRE(measure(e, 3).twisted);
+    REQUIRE(e.key_press(Key::escape));
+
+    // The whole garment fitted into a small canvas, with label sizes as at 200% UI scale (32 px
+    // font): one-line labels, and the twisted seam's three lines.
+    e.view().set_canvas({0.0, 0.0}, {360.0, 220.0});
+    e.view().reset({450.0, 250.0}, 0.35);
+    constexpr double font = 32.0;
+    const Vec2 plain{58.0, 30.0};
+    const Vec2 warning{148.0, 74.0};
+    const auto inside = [&e](const ScreenBox& box) {
+        const Vec2 hi = e.view().canvas_min() + e.view().canvas_size();
+        return box.min.x >= 0.0 && box.min.y >= 0.0 && box.max.x <= hi.x && box.max.y <= hi.y;
+    };
+    // As the canvas places them: the seams' tags first, then the label with a warning, then
+    // the rest. The canvas is too small for every label, so some are left out; not the warning.
+    std::vector<ScreenBox> taken;
+    for (const pattern::Seam& seam : e.project().seams) {
+        for (const auto* side : {&seam.a, &seam.b}) {
+            const Vec2 at = e.view().to_screen(*side_point(e.project(), *side, 0.0));
+            taken.push_back({at - Vec2{24.0, 30.0}, at + Vec2{24.0, 30.0}});
+        }
+    }
+    const std::optional<LabelPlace> twisted =
+        place_seam_label(e.project(), e.project().seams[3], e.view(), warning, font, taken, true);
+    REQUIRE(twisted);
+    CHECK(inside(twisted->box));
+    taken.push_back(twisted->box);
+    int left_out = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::optional<LabelPlace> place = place_seam_label(
+            e.project(), e.project().seams[i], e.view(), plain, font, taken, false);
+        if (place) {
+            CHECK(inside(place->box));
+            taken.push_back(place->box);
+        } else {
+            ++left_out;
+        }
+    }
+    CHECK(left_out > 0);
+
+    // With the whole canvas taken, a label without a warning is left out; one with a warning
+    // still gets a place inside the canvas.
+    const std::vector<ScreenBox> full{{{0.0, 0.0}, {360.0, 220.0}}};
+    CHECK_FALSE(
+        place_seam_label(e.project(), e.project().seams[0], e.view(), plain, font, full, false));
+    const std::optional<LabelPlace> kept =
+        place_seam_label(e.project(), e.project().seams[3], e.view(), warning, font, full, true);
+    REQUIRE(kept);
+    CHECK(inside(kept->box));
 }
 
 TEST_CASE("FR-SEW-03: points along a side follow its runs in sewing order") {

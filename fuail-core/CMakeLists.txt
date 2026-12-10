@@ -1,5 +1,5 @@
-# fuail-core: headless library. Links nothing but nlohmann_json, miniz, pugixml, fast_float and CDT (D2,
-# NFR-ENG-02).
+# fuail-core: headless library. Links nothing but nlohmann_json, miniz, pugixml, fast_float, CDT and the
+# platform's threads (D2, NFR-ENG-02).
 set(generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 configure_file(version.hpp.in ${generated_dir}/include/fuail/core/version.hpp @ONLY)
@@ -36,6 +36,18 @@ foreach(preset IN ITEMS calico poplin denim wool_suiting satin cotton_jersey)
     list(APPEND preset_sources ${preset_cpp})
 endforeach()
 
+# The built-in body (D11, FR-SIM-03), compiled in for the same reason.
+set(avatar_file ${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar)
+set(avatar_cpp ${generated_dir}/builtin_body.cpp)
+add_custom_command(
+    OUTPUT ${avatar_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${avatar_file} -DOUTPUT=${avatar_cpp}
+            -DHEADER=embedded_body.hpp -DNAMESPACE=fuail::avatar::detail
+            -DFUNCTION=builtin_body -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${avatar_file} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    COMMENT "Embedding the built-in body body.fuavatar"
+    VERBATIM)
+
 # miniz, built from its unmodified amalgamated source. Memory only: no stdio, and no clock, so
 # zip entries carry a zero timestamp and saving the same project gives the same bytes.
 add_library(miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
@@ -52,6 +64,7 @@ add_library(fuail-core STATIC
     src/io/dxf_import.cpp
     src/io/import_shared.cpp
     src/io/obj_export.cpp
+    src/io/obj_import.cpp
     src/io/paths.cpp
     src/io/svg_export.cpp
     src/io/svg_import.cpp
@@ -63,13 +76,27 @@ add_library(fuail-core STATIC
     src/pattern/project_json.cpp
     src/pattern/sewing.cpp
     src/pattern/uuid.cpp
+    src/sim/body.cpp
+    src/sim/build.cpp
+    src/sim/cpu_vbd.cpp
+    src/sim/presets.cpp
+    src/sim/topology.cpp
     ${table_sources}
-    ${preset_sources})
+    ${preset_sources}
+    ${avatar_cpp})
 add_library(fuail::core ALIAS fuail-core)
 
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
-    PRIVATE src/i18n src/fabric)
+    PRIVATE src/i18n src/fabric src/avatar)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
-    FastFloat::fast_float CDT::CDT)
+    FastFloat::fast_float CDT::CDT Threads::Threads)
+if(WIN32)
+    # The UTF-16 command line (paths.cpp, utf8_arguments) needs CommandLineToArgvW.
+    target_compile_definitions(fuail-core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(fuail-core PRIVATE shell32)
+endif()
 fuail_first_party_options(fuail-core)
+
+# The GPU solver, in its own library so this one never depends on Dawn (ADR 0004).
+add_subdirectory(src/sim/gpu_vbd)

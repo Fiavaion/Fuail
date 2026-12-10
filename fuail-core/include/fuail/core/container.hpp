@@ -1,5 +1,6 @@
 // The .fuail project container (D13, FR-APP-01): a zip holding project.json and the files it
-// refers to, such as background images (FR-IMP-07). Format: docs/formats/project.md.
+// refers to, such as background images (FR-IMP-07) and a body mesh (FR-SIM-03). Format:
+// docs/formats/project.md.
 #pragma once
 
 #include <fuail/core/message.hpp>
@@ -35,8 +36,8 @@ struct ProjectFile {
 
 // The container's bytes: project.json first, then the files in name order, every entry with
 // the same zero timestamp, so the same project always gives the same bytes. Fails (nullopt and
-// `error`) if the project does not validate, a name is invalid, a background refers to a file
-// that is not included, or a limit is exceeded.
+// `error`) if the project does not validate, a name is invalid, a background or the body refers
+// to a file that is not included, or a limit is exceeded.
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> write_container(const ProjectFile& file,
                                                                        Message& error);
 

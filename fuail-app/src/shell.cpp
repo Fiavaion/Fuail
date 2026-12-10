@@ -2,9 +2,10 @@
 
 #include "widgets.hpp"
 
+#include <fuail/core/product.hpp>
+
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <imgui.h>
@@ -29,11 +30,9 @@ constexpr const char* open_dialog_id = "###open_dialog";
 constexpr const char* save_dialog_id = "###save_dialog";
 constexpr const char* unsaved_dialog_id = "###unsaved_dialog";
 
-// The empty 3D viewport's background: a neutral grey.
-constexpr render::Colour garment_background{0.32, 0.33, 0.35, 1.0};
-
-constexpr float pattern_share = 0.5F;     // of the window width
-constexpr float properties_share = 0.55F; // of the rest
+// The 3D view gets a little over a third of the window, so the body reads at full height.
+constexpr float pattern_share = 0.4F;    // of the window width
+constexpr float properties_share = 0.4F; // of the rest
 
 std::string label(std::string_view text, const char* id) {
     return std::string(text) + id;
@@ -51,8 +50,8 @@ void build_default_layout(ImGuiID dockspace) {
     ImGui::DockBuilderSplitNode(right, ImGuiDir_Left, properties_share, &middle, &far_right);
     ImGui::DockBuilderDockWindow(pattern_id, left);
     ImGui::DockBuilderDockWindow(properties_id, middle);
-    // The Fabric panel shares the right-hand column with the 3D view, which stays empty until
-    // the solver arrives (see Shell::draw for the tab order).
+    // The Fabric panel shares the right-hand column with the 3D view (see Shell::draw for the
+    // tab order).
     ImGui::DockBuilderDockWindow(fabric_id, far_right);
     ImGui::DockBuilderDockWindow(garment_id, far_right);
     ImGui::DockBuilderFinish(dockspace);
@@ -82,8 +81,9 @@ bool Shell::may_close() {
 }
 
 void Shell::draw(const render::Gpu& gpu) {
-    handle_shortcuts();
-    draw_menu_bar();
+    garment_.update(editor_);
+    handle_shortcuts(gpu);
+    draw_menu_bar(gpu);
     const ImGuiID dockspace = ImGui::GetID(dockspace_id);
     const bool first_frame = !layout_built_;
     if (first_frame) {
@@ -98,7 +98,10 @@ void Shell::draw(const render::Gpu& gpu) {
     draw_fabric_panel();
     draw_garment_panel(gpu);
     if (first_frame) {
-        ImGui::SetWindowFocus(fabric_id);
+        ImGui::SetWindowFocus(play_on_start_ ? garment_id : fabric_id);
+        if (play_on_start_) {
+            garment_.toggle_play(editor_, gpu);
+        }
     }
     draw_dialogs();
 }
@@ -168,10 +171,13 @@ void Shell::save() {
 
 // --- menus and shortcuts -----------------------------------------------------------------------
 
-void Shell::handle_shortcuts() {
+void Shell::handle_shortcuts(const render::Gpu& gpu) {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
         return;
+    }
+    if (!io.KeyCtrl && !io.KeyAlt) {
+        garment_.global_shortcuts(editor_, gpu);
     }
     if (io.KeyCtrl && !io.KeyAlt) {
         if (ImGui::IsKeyPressed(ImGuiKey_N, false)) {
@@ -193,10 +199,10 @@ void Shell::handle_shortcuts() {
         }
         return;
     }
-    if (io.KeyAlt) {
-        return;
+    if (io.KeyAlt || garment_.focused()) {
+        return; // the 3D view takes its own letters
     }
-    // Tool and action letters, wherever the focus is (except in a text field).
+    // Tool and action letters, wherever the focus is (except in a text field or the 3D view).
     for (int k = ImGuiKey_A; k <= ImGuiKey_Z; ++k) {
         if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false)) {
             editor_.key_press(editor::Key::letter, {}, static_cast<char>('A' + (k - ImGuiKey_A)));
@@ -204,7 +210,7 @@ void Shell::handle_shortcuts() {
     }
 }
 
-void Shell::draw_menu_bar() {
+void Shell::draw_menu_bar(const render::Gpu& gpu) {
     if (!ImGui::BeginMainMenuBar()) {
         return;
     }
@@ -309,6 +315,10 @@ void Shell::draw_menu_bar() {
         }
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu(label(tr_.get("app.menu.drape"), "###drape").c_str())) {
+        garment_.menu_items(editor_, tr_, gpu);
+        ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu(label(tr_.get("app.menu.language"), "###language").c_str())) {
         for (const auto [language, key] : {std::pair{i18n::Language::en, "language.endonym.en"},
                                            std::pair{i18n::Language::ga, "language.endonym.ga"}}) {
@@ -383,23 +393,20 @@ void Shell::draw_fabric_panel() {
 }
 
 void Shell::draw_garment_panel(const render::Gpu& gpu) {
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0F, 0.0F));
-    if (ImGui::Begin(label(tr_.get("app.panel.garment"), garment_id).c_str())) {
-        const ImVec2 size = ImGui::GetContentRegionAvail();
-        const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
-        const auto pixels = [](float extent) {
-            return static_cast<std::uint32_t>(std::max(0.0F, std::round(extent)));
-        };
-        garment_target_.resize(gpu, pixels(size.x * scale.x), pixels(size.y * scale.y));
-        if (garment_target_.valid()) {
-            render::clear(gpu, garment_target_.view(), garment_background);
-            // The WebGPU backend takes a WGPUTextureView as the texture ID.
-            const auto view = reinterpret_cast<std::uintptr_t>(garment_target_.view().Get());
-            ImGui::Image(ImTextureRef(static_cast<ImTextureID>(view)), size);
-        }
+    // The 3D view handles its own keys, as the pattern canvas does; its buttons are also in the
+    // Drape menu, so the keyboard reaches all of them. The wheel zooms the view, so it does not
+    // scroll the panel.
+    // ImGui's flag type is a plain int, so the bitwise OR is on signed values by design.
+    // NOLINTBEGIN(bugprone-signed-bitwise)
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoScrollWithMouse;
+    // NOLINTEND(bugprone-signed-bitwise)
+    if (ImGui::Begin(label(tr_.get("app.panel.garment"), garment_id).c_str(), nullptr, flags)) {
+        garment_.draw(editor_, tr_, gpu);
+    } else {
+        garment_.hidden();
     }
     ImGui::End();
-    ImGui::PopStyleVar();
 }
 
 // --- dialogs -----------------------------------------------------------------------------------
@@ -454,13 +461,16 @@ void Shell::path_dialog(const char* id, const char* title_key, const char* actio
         return;
     }
     ImGui::TextUnformatted(std::string(tr_.get("app.file.path")).c_str());
-    ImGui::SetNextItemWidth(-FLT_MIN);
     if (focus_path_) {
         ImGui::SetKeyboardFocusHere();
         focus_path_ = false;
     }
-    const bool entered = ImGui::InputText("###path", path_.data(), path_.size(),
-                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    const FileDialog dialog{.kind = saving ? Browse::save_file : Browse::open_file,
+                            .title = std::string(tr_.get(title_key)),
+                            .type_name = std::string(tr_.get("app.file.file_type")),
+                            .extension = std::string(product::identifier)};
+    const bool entered = path_input("###path", path_, std::string(tr_.get("app.file.browse")),
+                                    dialog, ImGuiInputTextFlags_EnterReturnsTrue);
     if (!dialog_error_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, problem_colour);
         ImGui::TextWrapped("%s",

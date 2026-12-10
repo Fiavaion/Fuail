@@ -61,6 +61,9 @@ public:
     // problem in `error`.
     static std::optional<BodyModel> parse(std::span<const std::byte> data, std::string& error);
     static std::optional<BodyModel> load(const std::filesystem::path& path, std::string& error);
+    // The built-in body, assets/avatar/body.fuavatar, compiled into the library so that it loads
+    // from a read-only install and needs no path (NFR-PLAT-05).
+    static std::optional<BodyModel> builtin(std::string& error);
 
     [[nodiscard]] std::size_t vertex_count() const { return base_vertices_.size(); }
     [[nodiscard]] std::span<const std::array<std::uint32_t, 3>> triangles() const {

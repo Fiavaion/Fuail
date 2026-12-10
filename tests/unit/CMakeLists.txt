@@ -1,8 +1,10 @@
 add_executable(fuail-unit-tests avatar_test.cpp commands_test.cpp construction_test.cpp
-    container_test.cpp dxf_test.cpp obj_test.cpp
-    fabric_test.cpp i18n_test.cpp mesh_test.cpp pattern_test.cpp sewing_test.cpp svg_test.cpp)
+    body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
+    fabric_test.cpp i18n_test.cpp mesh_test.cpp pattern_test.cpp sewing_test.cpp sim_test.cpp svg_test.cpp)
 target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json miniz)
+# sim_test.cpp checks the solver's element energies, which are internal to fuail-core.
+target_include_directories(fuail-unit-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-unit-tests PRIVATE
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
     FUAIL_FABRIC_DIR="${PROJECT_SOURCE_DIR}/fuail-core/fabrics"
@@ -22,6 +24,16 @@ target_link_libraries(fuail-render-clear-test PRIVATE fuail::render)
 fuail_first_party_options(fuail-render-clear-test)
 add_test(NAME FR-VIS-05.render_clear_readback COMMAND fuail-render-clear-test)
 set_tests_properties(FR-VIS-05.render_clear_readback PROPERTIES
+    SKIP_RETURN_CODE 77
+    TIMEOUT 60
+    LABELS gpu)
+
+# fuail-render: the lit, double-sided scene pass, offscreen (FR-VIS-01, M2 criterion C13).
+add_executable(fuail-render-scene-test render_scene_test.cpp)
+target_link_libraries(fuail-render-scene-test PRIVATE fuail::render)
+fuail_first_party_options(fuail-render-scene-test)
+add_test(NAME FR-VIS-01.render_scene_double_sided COMMAND fuail-render-scene-test)
+set_tests_properties(FR-VIS-01.render_scene_double_sided PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 60
     LABELS gpu)

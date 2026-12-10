@@ -3,6 +3,7 @@
 
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
+#include <fuail/core/project_json.hpp>
 
 #include <doctest/doctest.h>
 
@@ -94,6 +95,32 @@ TEST_CASE("FR-APP-01: the writer refuses what the reader would reject") {
         CHECK(error.key == "container.error.bad_name");
     }
     CHECK(valid_entry_name("images/caf\xc3\xa9.png")); // UTF-8 names are fine
+}
+
+TEST_CASE("FR-SIM-03, ADR 0005: a mesh body is an entry of the container") {
+    ProjectFile file = sample();
+    file.project.scene.body = {BodySource::mesh, "bodies/form.obj", 0.001};
+    Message error;
+    CHECK_FALSE(write_container(file, error).has_value());
+    CHECK(error.key == "container.error.missing_file");
+    CHECK(error.args ==
+          std::vector<std::pair<std::string, std::string>>{{"name", "bodies/form.obj"}});
+
+    file.files["bodies/form.obj"] = bytes_of("v 0 0 0\n");
+    const std::optional<std::vector<std::uint8_t>> bytes = write_container(file, error);
+    REQUIRE(bytes.has_value());
+    const std::optional<ProjectFile> read = read_container(*bytes, error);
+    REQUIRE(read.has_value());
+    CHECK(*read == file);
+
+    // A container whose project names a body mesh it does not hold is refused on reading too.
+    Message missing;
+    CHECK_FALSE(
+        read_container(
+            raw_zip({{"project.json", to_json(file.project)}, {"images/photo.png", "x"}}), missing)
+            .has_value());
+    CHECK(missing.args ==
+          std::vector<std::pair<std::string, std::string>>{{"name", "bodies/form.obj"}});
 }
 
 TEST_CASE("FR-APP-01: the reader rejects damaged and hostile containers") {

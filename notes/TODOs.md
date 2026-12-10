@@ -39,29 +39,54 @@ M2 prep (`docs/milestones/m2-prep.md`, ADR 0003):
 - [ ] Mesher: a vertex where another internal line crosses a sewn internal line is not paired
       (documented limit in `mesh.hpp`)
 - [x] Slice 4, app: sewing tool and fabric editor
-- [ ] App command line: read arguments as UTF-16 on Windows (CommandLineToArgvW, as fuail-cli
-      does), so --open, --fabric-library and --screenshot accept non-ASCII paths
-- [ ] Sew tool: select a seam by clicking its line on the canvas (now only from Properties)
-- [ ] Seam labels can still sit over a piece name or seam lines in crowded layouts
+- [x] App command line: read arguments as UTF-16 on Windows (CommandLineToArgvW, as fuail-cli
+      does), so --open, --fabric-library and --screenshot accept non-ASCII paths (2026-12-08:
+      one core helper, `utf8_arguments`, used by both binaries)
+- [x] Sew tool: select a seam by clicking its line on the canvas (now only from Properties)
+      (2026-12-08: Sew tool, stretches and ties; select tool, ties)
+- [x] Seam labels can still sit over a piece name or seam lines in crowded layouts (2026-12-08:
+      labels keep clear of piece names, tags and each other, with a leader line when moved far)
 - [ ] Irish strings added in M2 prep (fabric panel, sew tool, CLI) need a fluent reviewer
 - [x] Slice 5, OBJ export (opened in Blender 5.1: 100 mm square in m measures 0.1 m, UVs match)
 - [x] Slice 6, review and gate on Windows and macOS (one review pass: 2 high, 3 medium, 1 low, all fixed)
-- [ ] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
+- [x] Fabric panel: native file dialogs instead of path fields (needs a dependency; later)
+      (2026-12-08: Browse buttons beside the path fields; own Windows and macOS dialogs, no
+      dependency)
 
 M2 (from the spikes):
-- [ ] Oracle ground truth: choose a static minimiser (SciPy dev dependency, needs approval),
-      Newton for contact only, or a later Newton/XPBD (`docs/spikes/spike-b-oracle.md`)
-- [ ] General per-hinge bending mapping for mesher output, checked against plate energy with
-      twist free (no bending-twist coupling) and under grid refinement (Spike A2: the
-      checkerboard grid's error grows from -2.2% to -6.9% as the cell halves)
-- [ ] Virtual cantilever (FR-FAB-05, NFR-QUAL-01): the clamp hinge carries half a cell, or
-      the error is about 2 x particle distance / overhang (Spike A2)
-- [ ] Simulate in a garment-local frame or with float-pair positions: float32 1 m from the
-      origin moves the 2.5 mm cantilever from -1.8% to -7.8% (Spike A2)
 - [ ] Stretch defaults per fabric class from the hang test (5000 N/m is provisional)
-- [ ] Delete `tools/spike_a/` when `ISolver` lands (TECHNICAL_DEBT TD-001)
+- [x] Compression and buckling (round 4, before C11): calico pinned at two top corners settles
+      flat (1.4 mm top-edge sag, 12 mm out of plane at 15 s) where real cloth sags and folds
+      diagonally from the pins. The provisional compression ratio 0.1 of 4000 N/m resists far
+      more than the 0.4 N/m self-weight load; gathers (C11) and garment folds need buckling.
+      Tune compression per class and check a symmetric flat start can buckle
+      (2026-12-09: per-class ratios in `fabric.md`; a start flat in gravity's plane cannot buckle
+      at any ratio, so the folding scenes start tilted; C11 and the pinned-sheet scene pass)
+- [ ] Garment panel reads "0 frames a second" while paused; show the last rate or none
+- [ ] **C10 under 10 s on T1 (owner).** On this laptop at Normal the T-shirt settles in 263
+      frames and the skirt in 374 (C10's reading: no vertex faster than 5 mm/s over 10 frames):
+      135 s and 188 s on the CPU, about 35 s on the GPU (130 ms and 92 ms a frame). Read by the
+      fastest vertex in any one frame, neither settles: a few vertices at a time keep twitching
+      (low jersey bending at a 10 mm mesh; ten times the bending settles the T-shirt)
+- [ ] Seam tags ("1A", "1B") sit at fixed side starts and overlap each other in crowded layouts
+      (seen on the 20-piece garment at 100% and 200%)
+- [ ] The selected piece's edge-length labels are drawn after the seam labels and do not keep
+      clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
+- [ ] The app steps the solver on the UI thread (Draft: 15–38 fps at about 900 points). Move
+      stepping to a worker with a position hand-off before FR-SIM-07 live editing, which needs
+      the same hand-off
+- [ ] Body contact is checked at cloth vertices only, so at 20 mm the body can cut through a
+      triangle between them (skin shows near the shoulders in the M2 poncho render). Add
+      edge/face–body contact or a finer contact sampling with FR-SIM-04's edge–edge work
+      (2026-12-10: the viewport now draws the garment 2 mm nearer the eye, which hides it on
+      screen; exports and the physics still have it)
+- [ ] The 5 mm body grid cannot resolve fingers: the circle skirt's hem rests on the hands with
+      15 vertices up to 0.26 mm inside the body mesh while the grid reads them 0.14 mm outside
+      (2026-12-10). Finer sampling near thin features, or contact against the triangles there
+- [ ] Body tacks are pins (1e4 N/m) to a fixed world point, right for the static M2 body. When
+      the body moves (posing, M6 motion) they must follow the body point each step
 - [ ] Measurement-to-parameter solve (the height parameter is not in mm)
 - [ ] Bone frames (head, tail, roll) in the avatar file for retargeting
 - [ ] Twist bones or dual-quaternion skinning for forearm twist
