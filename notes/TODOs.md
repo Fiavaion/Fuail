@@ -63,6 +63,11 @@ M2 (from the spikes):
       (2026-12-09: per-class ratios in `fabric.md`; a start flat in gravity's plane cannot buckle
       at any ratio, so the folding scenes start tilted; C11 and the pinned-sheet scene pass)
 - [ ] Garment panel reads "0 frames a second" while paused; show the last rate or none
+- [ ] **C10 under 10 s on T1 (owner).** On this laptop at Normal the T-shirt settles in 263
+      frames and the skirt in 374 (C10's reading: no vertex faster than 5 mm/s over 10 frames):
+      135 s and 188 s on the CPU, about 35 s on the GPU (130 ms and 92 ms a frame). Read by the
+      fastest vertex in any one frame, neither settles: a few vertices at a time keep twitching
+      (low jersey bending at a 10 mm mesh; ten times the bending settles the T-shirt)
 - [ ] Seam tags ("1A", "1B") sit at fixed side starts and overlap each other in crowded layouts
       (seen on the 20-piece garment at 100% and 200%)
 - [ ] The selected piece's edge-length labels are drawn after the seam labels and do not keep
@@ -75,7 +80,12 @@ M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
 - [ ] Body contact is checked at cloth vertices only, so at 20 mm the body can cut through a
       triangle between them (skin shows near the shoulders in the M2 poncho render). Add
       edge/face–body contact or a finer contact sampling with FR-SIM-04's edge–edge work
-- [ ] Body tacks are pins (1e5 N/m) to a fixed world point, right for the static M2 body. When
+      (2026-12-10: the viewport now draws the garment 2 mm nearer the eye, which hides it on
+      screen; exports and the physics still have it)
+- [ ] The 5 mm body grid cannot resolve fingers: the circle skirt's hem rests on the hands with
+      15 vertices up to 0.26 mm inside the body mesh while the grid reads them 0.14 mm outside
+      (2026-12-10). Finer sampling near thin features, or contact against the triangles there
+- [ ] Body tacks are pins (1e4 N/m) to a fixed world point, right for the static M2 body. When
       the body moves (posing, M6 motion) they must follow the body point each step
 - [ ] Measurement-to-parameter solve (the height parameter is not in mm)
 - [ ] Bone frames (head, tail, roll) in the avatar file for retargeting
