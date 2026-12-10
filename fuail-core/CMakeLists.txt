@@ -22,7 +22,7 @@ endforeach()
 
 # The fabric presets, compiled in for the same reason (FR-FAB-03).
 set(preset_sources "")
-foreach(preset IN ITEMS calico poplin denim wool_suiting satin cotton_jersey)
+foreach(preset IN ITEMS calico poplin denim wool_suiting satin viscose_lining cotton_jersey)
     set(preset_file ${CMAKE_CURRENT_SOURCE_DIR}/fabrics/${preset}.fufab)
     set(preset_cpp ${generated_dir}/preset_${preset}.cpp)
     add_custom_command(

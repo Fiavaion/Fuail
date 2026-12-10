@@ -180,18 +180,19 @@ Parameters preset_values(double weight, double thickness, double warp, double we
 
 } // namespace
 
-TEST_CASE("FR-FAB-03: the six presets carry the PRD values, provisional, in PRD order") {
+TEST_CASE("FR-FAB-03: the seven presets carry the PRD values, provisional, in PRD order") {
     // Stretch warp and weft, shear, strain limit, compression ratio.
     constexpr std::array<double, 5> firm{5000, 4000, 60, 10, 0.01};
     constexpr std::array<double, 5> slight_give{2500, 2000, 40, 15, 0.015};
     constexpr std::array<double, 5> mobile_bias{4000, 3500, 15, 10, 0.01};
     constexpr std::array<double, 5> knit{600, 150, 20, 60, 0.03};
-    const std::array<Expected, 6> expected{{
+    const std::array<Expected, 7> expected{{
         {"calico", preset_values(150, 0.35, 15, 12, firm, 0.4, 0.3)},
         {"poplin", preset_values(115, 0.20, 6, 4, firm, 0.4, 0.3)},
         {"denim", preset_values(400, 0.80, 120, 70, firm, 0.4, 0.3)},
         {"wool_suiting", preset_values(260, 0.45, 12, 10, slight_give, 0.4, 0.3)},
         {"satin", preset_values(90, 0.15, 2, 1.5, mobile_bias, 0.2, 0.15)},
+        {"viscose_lining", preset_values(80, 0.10, 2, 1.5, firm, 0.2, 0.15)},
         {"cotton_jersey", preset_values(160, 0.50, 2, 3, knit, 0.4, 0.3)},
     }};
     const fuail::i18n::Translator tr;

@@ -640,6 +640,7 @@
   "fabric.preset.denim": "Deinim (tuíl 12 unsa)",
   "fabric.preset.poplin": "Poiplín cadáis",
   "fabric.preset.satin": "Sról",
+  "fabric.preset.viscose_lining": "Líneáil bhioscóis",
   "fabric.preset.wool_suiting": "Olann chulaithe",
   "fabric.provenance.measured": "Tomhaiseadh ar {date} ó shampla {swatch}.",
   "fabric.provenance.provisional": "Sealadach: luachanna tosaigh, nár tomhaiseadh fós ó fhíorshampla.",

@@ -640,6 +640,7 @@
   "fabric.preset.denim": "Denim (12 oz twill)",
   "fabric.preset.poplin": "Cotton poplin",
   "fabric.preset.satin": "Satin",
+  "fabric.preset.viscose_lining": "Viscose lining",
   "fabric.preset.wool_suiting": "Wool suiting",
   "fabric.provenance.measured": "Measured on {date} from swatch {swatch}.",
   "fabric.provenance.provisional": "Provisional: starting values, not yet measured from a real swatch.",
