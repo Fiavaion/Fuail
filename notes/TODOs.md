@@ -92,6 +92,25 @@ M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
 - [ ] Twist bones or dual-quaternion skinning for forearm twist
 - [ ] File-size budget for exposed parameters; closed collider proxy; floor placement
 
+M3 (found while building, 2026-12-10):
+- [ ] The T-shirt placed by arrangement points alone starts clear of the body (C6) but drapes
+      badly: after 1 s the front neckline folds down over the chest, one vertex is 12.7 mm inside
+      the body, and a CPU frame takes 17 s (1.7 s from the hand-made placement). The bodice
+      frames put the piece's centre at bust height, about 55 mm above the hand placement, and
+      their flat wraps (466 and 639 mm) leave the side seams about 270 mm apart. Try a common
+      wrap axis for front and back and an origin at the middle of the span; judge by the drape
+- [ ] Loading a body preset that changes the pose takes two undo steps (`body.fit` then
+      `body.set_pose`): add one command that sets the whole body
+- [ ] The imported-body gizmo is panel fields and nudge buttons; add handles in the 3D view
+      once the drape controller's live-update work has landed
+- [ ] Drop `bodies/*` container entries no body refers to when saving
+- [ ] A measurement fit freezes the window for up to about 1.5 s (no worker thread)
+- [ ] The CPU size-chart fit takes 1.1 to 2.3 s depending on load (C1 asks for under 2 s on
+      the laptop, read from the test's timing line on an idle machine)
+- [ ] Imported avatars: the skinned import's skeleton is discarded (ADR 0007 keeps it for M6),
+      and no exporter writes the body (C7 "export": the body travels in the `.fuail` container;
+      a body exporter belongs with FR-EXP-03 USD in M6)
+
 Later:
 - [ ] Fluent review of `fuail-core/i18n/ga.json`, including the `app.error.*` keys (PRD M6)
 - [ ] Credits screen (FR-APP-07) carries the OFL text for Noto Sans, the Apache-2.0 notices for
