@@ -339,6 +339,7 @@ public:
         simulated_ = 0.0;
         max_speed_ = 0.0;
         upload_colliders();
+        flags_ = nullptr; // a new mesh's seams all start open
         updateConstraints(constraints);
     }
 
@@ -376,6 +377,9 @@ public:
         if (!constraints.frozen.empty() && constraints.frozen.size() != n_) {
             throw std::invalid_argument("sim: frozen flags do not match the mesh");
         }
+        // A welded pair that has closed stays closed while the seams are unchanged (sim.hpp), as
+        // when a pin, a grab or a frozen piece changes: the flags buffer is kept.
+        const bool same_seams = flags_ != nullptr && constraints.sewing == constraints_.sewing;
         constraints_ = constraints;
         std::vector<std::uint8_t> frozen(n_, 0);
         if (!constraints.frozen.empty()) {
@@ -394,11 +398,13 @@ public:
                                  topo_cpu_.bodies.size() * body_state_floats;
         work_ = make_buffer(std::max<std::size_t>(work, 1) * 4, wgpu::BufferUsage::Storage,
                             "fuail work");
-        // Every sewing pair starts open, as in the CPU solver; latch() closes those already shut.
+        // New seams start open, as in the CPU solver; latch() closes those already shut.
         pairs_ = u32(constraints_.sewing.size());
-        flags_ =
-            make_buffer((1 + std::size_t{changes_capacity} + pairs_) * 4,
-                        wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, "fuail flags");
+        if (!same_seams) {
+            flags_ =
+                make_buffer((1 + std::size_t{changes_capacity} + pairs_) * 4,
+                            wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, "fuail flags");
+        }
         loop_iterations_ = -1; // the loop slots are rewritten on the next step
         write_loop(0, 0.0F);
         bind_group_ = nullptr;

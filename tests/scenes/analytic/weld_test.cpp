@@ -82,3 +82,39 @@ TEST_CASE("FR-SEW-05: a welded seam bends like uncut cloth, an unwelded one hing
         CHECK(std::abs(welded / uncut - 1.0) < 0.05);
     }
 }
+
+// sim.hpp: a welded pair that has closed stays stiff. The app updates the constraints on every
+// grab, pin and freeze (fuail-app/src/editor/drape.cpp), so an update that leaves the seams as they
+// were must not reopen them, even where a drag has pulled a pair further apart than
+// closed_distance_m. Two identical settled welded cantilevers have their tip half dragged 1 mm
+// away from the seam; one also gets its unchanged constraints again. Both then drape bit for bit
+// alike.
+TEST_CASE("FR-SEW-05, FR-SIM-06: a closed welded seam stays closed when the constraints are "
+          "updated") {
+    const fuail::fabric::Parameters& calico = fuail::fabric::default_fabric().parameters;
+    const fuail::sim::StepSettings normal =
+        fuail::sim::quality_preset(fuail::pattern::Quality::normal).step;
+    std::vector<scene::Cantilever> runs;
+    for (int k = 0; k < 2; ++k) {
+        runs.push_back(scene::make_cantilever(calico, false, 10.0, scene::Split::welded));
+    }
+    scene::run_all_to_rest(runs, normal, 60.0, 1e-4,
+                           [](const scene::Cantilever& c) { return scene::tip_drop(c); });
+    std::vector<std::vector<fuail::sim::Vec3f>> after;
+    for (std::size_t k = 0; k < runs.size(); ++k) {
+        scene::Scene& s = runs[k].scene;
+        std::vector<fuail::sim::Vec3f> x = s.positions();
+        for (const std::uint32_t v : s.vertices(2, [](fuail::pattern::Vec2) { return true; })) {
+            x[v].x += 1e-3F;
+        }
+        s.solver->writePositions(x);
+        if (k == 1) {
+            s.solver->updateConstraints(s.sim.constraints);
+        }
+        for (int f = 0; f < 30; ++f) {
+            s.solver->step(1.0F / 30.0F, normal);
+        }
+        after.push_back(s.positions());
+    }
+    CHECK(after[0] == after[1]);
+}

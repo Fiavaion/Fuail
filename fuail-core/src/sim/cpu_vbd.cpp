@@ -264,6 +264,7 @@ public:
         }
         largest_change_.assign(threads, 0.0);
         set_colliders_local();
+        constraints_ = ConstraintSet{}; // a new mesh's seams all start open
         updateConstraints(constraints);
     }
 
@@ -289,12 +290,17 @@ public:
         if (!constraints.frozen.empty() && constraints.frozen.size() != n) {
             throw std::invalid_argument("sim: frozen flags do not match the mesh");
         }
+        // A welded pair that has closed stays closed while the seams are unchanged (sim.hpp), as
+        // when a pin, a grab or a frozen piece changes.
+        const bool same_seams = constraints.sewing == constraints_.sewing;
         constraints_ = constraints;
         frozen_.assign(n, 0);
         if (!constraints.frozen.empty()) {
             frozen_ = constraints.frozen;
         }
-        closed_.assign(constraints_.sewing.size(), 0);
+        if (!same_seams) {
+            closed_.assign(constraints_.sewing.size(), 0);
+        }
         latch_closed();
         rebuild_topology();
     }
