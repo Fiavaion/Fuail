@@ -107,8 +107,6 @@ M3 (found while building, 2026-12-10):
       frames put the piece's centre at bust height, about 55 mm above the hand placement, and
       their flat wraps (466 and 639 mm) leave the side seams about 270 mm apart. Try a common
       wrap axis for front and back and an origin at the middle of the span; judge by the drape
-- [ ] The imported-body gizmo is panel fields and nudge buttons; add handles in the 3D view
-      once the drape controller's live-update work has landed
 - [ ] The CPU size-chart fit takes 1.1 to 2.3 s depending on load (C1 asks for under 2 s on
       the laptop, read from the test's timing line on an idle machine)
 - [ ] Imported avatars: the skinned import's skeleton is discarded (ADR 0007 keeps it for M6),

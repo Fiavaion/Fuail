@@ -6,6 +6,7 @@
 #include "editor/editor.hpp"
 
 #include <fuail/core/body_file.hpp>
+#include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/measure.hpp>
 
@@ -281,5 +282,43 @@ TEST_CASE("C18, D17: every control, measurement and arrangement point has its wo
         for (const i18n::Language language : {i18n::Language::en, i18n::Language::ga}) {
             CHECK(tr.table(language).contains(key));
         }
+    }
+}
+
+TEST_CASE("C18, FR-AVA-07: the 3D handles move and turn an imported body; the preview is exact") {
+    pattern::BodyTransform start;
+    start.position_mm = {10.0, 0.0, -20.0};
+    start.rotation_deg = {5.0, 170.0, -3.0};
+    start.scale = 0.9;
+    CHECK(dragged_transform(start, BodyHandle::left_right, 25.0).position_mm.x == 35.0);
+    CHECK(dragged_transform(start, BodyHandle::up_down, -5.0).position_mm.y == -5.0);
+    CHECK(dragged_transform(start, BodyHandle::back_front, 40.0).position_mm.z == 20.0);
+    const pattern::BodyTransform turned = dragged_transform(start, BodyHandle::turn, 30.0);
+    CHECK(turned.rotation_deg.y == doctest::Approx(-160.0)); // kept within -180 to 180
+    CHECK(turned.rotation_deg.x == 5.0);
+    CHECK(turned.position_mm == start.position_mm);
+
+    // A body placed by one transform, previewed at another, lands where that one places it.
+    const auto place = [](pattern::Point3 p, const pattern::BodyTransform& t) {
+        const pattern::Point3 r =
+            pattern::rotate_xyz({t.scale * p.x, t.scale * p.y, t.scale * p.z}, t.rotation_deg);
+        return sim::Vec3f{static_cast<float>(r.x + 0.001 * t.position_mm.x),
+                          static_cast<float>(r.y + 0.001 * t.position_mm.y),
+                          static_cast<float>(r.z + 0.001 * t.position_mm.z)};
+    };
+    const std::vector<pattern::Point3> file{{0.0, 0.0, 0.0}, {0.2, 1.7, 0.1}, {-0.3, 0.9, -0.15}};
+    std::vector<sim::Vec3f> placed;
+    for (const pattern::Point3& p : file) {
+        placed.push_back(place(p, start));
+    }
+    pattern::BodyTransform to = dragged_transform(turned, BodyHandle::up_down, 120.0);
+    to.scale = 1.1;
+    const std::vector<sim::Vec3f> moved = moved_body(placed, start, to);
+    REQUIRE(moved.size() == file.size());
+    for (std::size_t i = 0; i < file.size(); ++i) {
+        const sim::Vec3f want = place(file[i], to);
+        CHECK(moved[i].x == doctest::Approx(want.x).epsilon(1e-5));
+        CHECK(moved[i].y == doctest::Approx(want.y).epsilon(1e-5));
+        CHECK(moved[i].z == doctest::Approx(want.z).epsilon(1e-5));
     }
 }

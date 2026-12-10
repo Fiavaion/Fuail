@@ -2,9 +2,10 @@
 // play, pause and reset, the quality preset and solver (FR-SIM-08, FR-SIM-11), and grab, pin and
 // freeze on the cloth (FR-SIM-06), each from the mouse, the keyboard and the Drape menu
 // (NFR-UX-03), and the stretch and pressure overlays with their legend and a readout of the value
-// at the aimed point (FR-VIS-03).
+// at the aimed point (FR-VIS-03), and handles that move and turn an imported body (FR-AVA-07).
 #pragma once
 
+#include "editor/body.hpp"
 #include "editor/camera.hpp"
 #include "editor/drape.hpp"
 #include "editor/editor.hpp"
@@ -61,6 +62,15 @@ private:
     void sync_overlay(const render::Gpu& gpu);
     void overlay_choice(const i18n::Translator& tr);
     void legend(const i18n::Translator& tr) const;
+    // The handles of an imported body, shown while the drape is stopped: where they meet (world,
+    // m) and the length of the arrows (m).
+    [[nodiscard]] std::optional<std::pair<editor::Vec3d, double>> handles() const;
+    [[nodiscard]] static std::vector<editor::Vec3d>
+    handle_points(editor::BodyHandle handle, editor::Vec3d origin, double length);
+    // The handle within reach of a screen point, if any.
+    [[nodiscard]] std::optional<editor::BodyHandle> handle_at(float x, float y, float aspect) const;
+    void drag_body(editor::Editor& editor, float aspect);
+    void draw_handles(const i18n::Translator& tr, float aspect) const;
     void view_input(editor::Editor& editor, float aspect);
     void keys(editor::Editor& editor, const render::Gpu& gpu);
     void overlay(const i18n::Translator& tr, float aspect) const;
@@ -115,6 +125,19 @@ private:
     std::uint32_t job_revision_ = 0;
     double job_cloth_s_ = 0.0;
     std::uint32_t distance_revision_ = 0;
+    // The imported body's placement as of the last update, and a handle drag in progress: the
+    // body is previewed at `now` and the placement is set once, on release (one undo).
+    struct BodyDrag {
+        editor::BodyHandle handle = editor::BodyHandle::left_right;
+        pattern::BodyTransform start{};
+        pattern::BodyTransform now{};
+        double amount = 0.0; // mm, or degrees for the turn
+        float mouse_x = 0.0F;
+        float mouse_y = 0.0F;
+    };
+    std::optional<pattern::BodyTransform> placed_body_{};
+    std::optional<BodyDrag> body_drag_{};
+    std::optional<editor::BodyHandle> body_hover_{};
 };
 
 } // namespace fuail::app

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <future>
 #include <imgui.h>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,6 +50,22 @@ constexpr float min_view_lines = 12.0F;
 // assembles the garment's forces afresh. Stretch follows every frame.
 constexpr double pressure_interval_s = 0.5;
 constexpr float legend_bar_lines = 10.0F; // the legend's ramp, in font heights
+// The imported body's handles: arrow length as a share of the distance from the eye, the turning
+// ring's radius as a share of that, how near the pointer must come (font heights), and degrees of
+// turn for each font height of horizontal drag.
+constexpr double handle_reach = 0.12;
+constexpr double ring_share = 0.7;
+constexpr float handle_reach_lines = 0.6F;
+constexpr double turn_per_line = 8.0;
+constexpr std::array<editor::BodyHandle, 4> body_handles{
+    editor::BodyHandle::left_right, editor::BodyHandle::up_down, editor::BodyHandle::back_front,
+    editor::BodyHandle::turn};
+constexpr std::array<std::pair<editor::BodyHandle, const char*>, 4> handle_names{{
+    {editor::BodyHandle::left_right, "app.drape.handle_left_right"},
+    {editor::BodyHandle::up_down, "app.drape.handle_up_down"},
+    {editor::BodyHandle::back_front, "app.drape.handle_back_front"},
+    {editor::BodyHandle::turn, "app.drape.handle_turn"},
+}};
 
 Vec3d add(Vec3d a, Vec3d b, double s) {
     return {a.x + s * b.x, a.y + s * b.y, a.z + s * b.z};
@@ -126,6 +143,10 @@ float button_width(const std::string& label) {
 
 void GarmentPanel::update(const editor::Editor& editor) {
     drape_.sync(editor.project(), editor.files());
+    const pattern::Body& body = editor.project().scene.body;
+    placed_body_ = body.source == pattern::BodySource::mesh
+                       ? std::optional(body.transform.value_or(pattern::BodyTransform{}))
+                       : std::nullopt;
     // A CPU drape steps on a worker thread: this shows a finished frame and starts the next.
     drape_.advance();
     const std::optional<sim::SolverStats> stats = drape_.stats();
@@ -196,6 +217,12 @@ void GarmentPanel::sync_renderer(const render::Gpu& gpu) {
             camera_.frame(lo, hi);
             framed_ = true;
         }
+    }
+    if (body_drag_ && !drape_.body().positions.empty()) {
+        renderer_.update_positions(
+            gpu, render::Layer::body,
+            to_render(
+                editor::moved_body(drape_.body().positions, body_drag_->start, body_drag_->now)));
     }
     if (garment_revision_ != drape_.revision()) {
         garment_revision_ = drape_.revision();
@@ -510,7 +537,19 @@ void GarmentPanel::view_input(editor::Editor& editor, float aspect) {
     if (hovered_ && io.MouseWheel != 0.0F) {
         camera_.zoom(std::pow(1.0 / zoom_step, static_cast<double>(io.MouseWheel)));
     }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+    body_hover_ = body_drag_ ? std::optional(body_drag_->handle)
+                  : hovered_ ? handle_at(io.MousePos.x, io.MousePos.y, aspect)
+                             : std::nullopt;
+    if (!body_drag_ && body_hover_ && placed_body_ && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        body_drag_ = BodyDrag{.handle = *body_hover_,
+                              .start = *placed_body_,
+                              .now = *placed_body_,
+                              .mouse_x = io.MousePos.x,
+                              .mouse_y = io.MousePos.y};
+    }
+    if (body_drag_) {
+        drag_body(editor, aspect);
+    } else if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
         orbiting_ = true;
         if (const std::optional<ClothHit> hit = under(mouse_x_, mouse_y_)) {
             switch (tool_) {
@@ -799,6 +838,168 @@ void GarmentPanel::legend(const i18n::Translator& tr) const {
     }
 }
 
+// --- the imported body's handles (FR-AVA-07) ---------------------------------------------------
+
+std::optional<std::pair<Vec3d, double>> GarmentPanel::handles() const {
+    if (!placed_body_ || drape_.state() != DrapeState::stopped || drape_.body().positions.empty()) {
+        return std::nullopt;
+    }
+    constexpr double m_per_mm = 0.001;
+    const Vec3d origin{placed_body_->position_mm.x * m_per_mm,
+                       placed_body_->position_mm.y * m_per_mm,
+                       placed_body_->position_mm.z * m_per_mm};
+    const Vec3d eye = camera_.eye();
+    const Vec3d to{origin.x - eye.x, origin.y - eye.y, origin.z - eye.z};
+    // A fixed share of the distance from the eye, so the handles keep their size on screen.
+    return std::pair{origin, handle_reach * std::sqrt(dot(to, to))};
+}
+
+std::vector<Vec3d> GarmentPanel::handle_points(editor::BodyHandle handle, Vec3d origin,
+                                               double length) {
+    switch (handle) {
+    case editor::BodyHandle::left_right:
+        return {origin, add(origin, {1.0, 0.0, 0.0}, length)};
+    case editor::BodyHandle::up_down:
+        return {origin, add(origin, {0.0, 1.0, 0.0}, length)};
+    case editor::BodyHandle::back_front:
+        return {origin, add(origin, {0.0, 0.0, 1.0}, length)};
+    case editor::BodyHandle::turn:
+        break;
+    }
+    constexpr int sides = 48;
+    std::vector<Vec3d> ring;
+    for (int k = 0; k <= sides; ++k) {
+        const double a = 2.0 * std::numbers::pi * k / sides;
+        ring.push_back(add(origin, {std::cos(a), 0.0, std::sin(a)}, ring_share * length));
+    }
+    return ring;
+}
+
+std::optional<editor::BodyHandle> GarmentPanel::handle_at(float x, float y, float aspect) const {
+    const std::optional<std::pair<Vec3d, double>> at = handles();
+    if (!at) {
+        return std::nullopt;
+    }
+    std::optional<editor::BodyHandle> best;
+    double nearest = handle_reach_lines * ImGui::GetFontSize();
+    for (const editor::BodyHandle h : body_handles) {
+        std::optional<std::array<float, 2>> previous;
+        for (const Vec3d& p : handle_points(h, at->first, at->second)) {
+            const std::optional<std::array<float, 2>> s = to_screen(p, aspect);
+            if (s && previous) {
+                // Distance from (x, y) to the segment previous-s.
+                const double ax = (*previous)[0];
+                const double ay = (*previous)[1];
+                const double dx = (*s)[0] - ax;
+                const double dy = (*s)[1] - ay;
+                const double len2 = dx * dx + dy * dy;
+                const double t =
+                    len2 > 0.0 ? std::clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0.0, 1.0) : 0.0;
+                const double ex = x - (ax + t * dx);
+                const double ey = y - (ay + t * dy);
+                const double d = std::sqrt(ex * ex + ey * ey);
+                if (d < nearest) {
+                    nearest = d;
+                    best = h;
+                }
+            }
+            previous = s;
+        }
+    }
+    return best;
+}
+
+void GarmentPanel::drag_body(editor::Editor& editor, float aspect) {
+    const std::optional<std::pair<Vec3d, double>> at = handles();
+    const auto finish = [&] {
+        body_drag_.reset();
+        body_revision_ = drape_.body_revision() - 1; // the body as built, again
+    };
+    if (!at || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        finish();
+        return;
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const BodyDrag done = *body_drag_;
+        finish();
+        if (!(done.now == done.start)) {
+            editor.set_body_transform(done.now);
+        }
+        return;
+    }
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const double mx = mouse.x - body_drag_->mouse_x;
+    const double my = mouse.y - body_drag_->mouse_y;
+    double amount = 0.0;
+    if (body_drag_->handle == editor::BodyHandle::turn) {
+        amount = mx * turn_per_line / ImGui::GetFontSize();
+    } else {
+        // Along the arrow as it appears on screen.
+        const std::vector<Vec3d> arrow = handle_points(body_drag_->handle, at->first, at->second);
+        const std::optional<std::array<float, 2>> s0 = to_screen(arrow[0], aspect);
+        const std::optional<std::array<float, 2>> s1 = to_screen(arrow[1], aspect);
+        if (s0 && s1) {
+            const double dx = (*s1)[0] - (*s0)[0];
+            const double dy = (*s1)[1] - (*s0)[1];
+            const double len2 = dx * dx + dy * dy;
+            if (len2 > 1.0) {
+                constexpr double mm_per_m = 1000.0;
+                amount = std::round(mm_per_m * at->second * (mx * dx + my * dy) / len2);
+            }
+        }
+    }
+    body_drag_->amount = amount;
+    body_drag_->now = editor::dragged_transform(body_drag_->start, body_drag_->handle, amount);
+}
+
+void GarmentPanel::draw_handles(const i18n::Translator& tr, float aspect) const {
+    const std::optional<std::pair<Vec3d, double>> at = handles();
+    if (!at) {
+        return;
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float unit = ImGui::GetFontSize() / 16.0F;
+    for (const editor::BodyHandle h : body_handles) {
+        const bool lit = body_hover_ == h;
+        const ImU32 colour = lit ? focus_colour : marker_fill;
+        std::vector<ImVec2> line;
+        for (const Vec3d& p : handle_points(h, at->first, at->second)) {
+            if (const std::optional<std::array<float, 2>> s = to_screen(p, aspect)) {
+                line.emplace_back((*s)[0], (*s)[1]);
+            }
+        }
+        if (line.size() < 2) {
+            continue;
+        }
+        const float wide = (lit ? 6.0F : 4.5F) * unit;
+        dl->AddPolyline(line.data(), static_cast<int>(line.size()), marker_ring, wide);
+        dl->AddPolyline(line.data(), static_cast<int>(line.size()), colour, wide - 2.5F * unit);
+        if (h != editor::BodyHandle::turn) {
+            dl->AddCircleFilled(line.back(), 5.5F * unit, marker_ring);
+            dl->AddCircleFilled(line.back(), 4.0F * unit, colour);
+        }
+        if (!lit) {
+            continue;
+        }
+        // What the handle does, and while dragged by how much, as text beside it.
+        const auto& [handle, key] = handle_names[static_cast<std::size_t>(h)];
+        std::string label = text(tr, key);
+        if (body_drag_) {
+            label = h == editor::BodyHandle::turn
+                        ? tr.format("app.drape.handle_degrees",
+                                    {{"name", label}, {"degrees", fixed(body_drag_->amount, 0)}})
+                        : tr.format("app.drape.handle_mm",
+                                    {{"name", label}, {"mm", fixed(body_drag_->amount, 0)}});
+        }
+        const ImVec2 size = ImGui::CalcTextSize(label.c_str());
+        const ImVec2 tip(line.back().x + 8.0F * unit, line.back().y - 0.5F * size.y);
+        const float pad = 3.0F * unit;
+        dl->AddRectFilled({tip.x - pad, tip.y - pad}, {tip.x + size.x + pad, tip.y + size.y + pad},
+                          IM_COL32(0, 0, 0, 215));
+        dl->AddText(tip, IM_COL32(255, 255, 255, 255), label.c_str());
+    }
+}
+
 void GarmentPanel::overlay(const i18n::Translator& tr, float aspect) const {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 lo(view_x_, view_y_);
@@ -818,6 +1019,7 @@ void GarmentPanel::overlay(const i18n::Translator& tr, float aspect) const {
             marker(*at, 4.0F * unit);
         }
     }
+    draw_handles(tr, aspect);
     if (const std::optional<sim::BaryPoint> grabbed = drape_.grabbed()) {
         const auto from = screen(drape_.point(*grabbed));
         const std::optional<Vec3d> target = drape_.grab_target();

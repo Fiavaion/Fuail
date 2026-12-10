@@ -3,6 +3,7 @@
 #include "editor.hpp"
 
 #include <fuail/core/avatar.hpp>
+#include <fuail/core/geometry.hpp>
 #include <fuail/core/measure.hpp>
 #include <fuail/core/paths.hpp>
 
@@ -403,6 +404,58 @@ bool Editor::set_body_transform(const pattern::BodyTransform& transform) {
                                           {"rotation_deg", point3(transform.rotation_deg)},
                                           {"scale", transform.scale}}
                                          .dump());
+}
+
+pattern::BodyTransform dragged_transform(const pattern::BodyTransform& start, BodyHandle handle,
+                                         double amount) {
+    pattern::BodyTransform t = start;
+    switch (handle) {
+    case BodyHandle::left_right:
+        t.position_mm.x += amount;
+        break;
+    case BodyHandle::up_down:
+        t.position_mm.y += amount;
+        break;
+    case BodyHandle::back_front:
+        t.position_mm.z += amount;
+        break;
+    case BodyHandle::turn: {
+        constexpr double full = 360.0;
+        double y = std::fmod(t.rotation_deg.y + amount, full);
+        if (y > 0.5 * full) {
+            y -= full;
+        } else if (y < -0.5 * full) {
+            y += full;
+        }
+        t.rotation_deg.y = y;
+        break;
+    }
+    }
+    return t;
+}
+
+std::vector<sim::Vec3f> moved_body(std::span<const sim::Vec3f> placed,
+                                   const pattern::BodyTransform& from,
+                                   const pattern::BodyTransform& to) {
+    constexpr double m_per_mm = 0.001;
+    const pattern::Point3& r = from.rotation_deg;
+    std::vector<sim::Vec3f> out;
+    out.reserve(placed.size());
+    for (const sim::Vec3f& p : placed) {
+        // Undo `from` (move, then the rotations in reverse, then the scale), then apply `to`.
+        pattern::Point3 v{p.x - from.position_mm.x * m_per_mm, p.y - from.position_mm.y * m_per_mm,
+                          p.z - from.position_mm.z * m_per_mm};
+        v = pattern::rotate_xyz(v, {0.0, 0.0, -r.z});
+        v = pattern::rotate_xyz(v, {0.0, -r.y, 0.0});
+        v = pattern::rotate_xyz(v, {-r.x, 0.0, 0.0});
+        v = {v.x / from.scale, v.y / from.scale, v.z / from.scale};
+        const pattern::Point3 w =
+            pattern::rotate_xyz({to.scale * v.x, to.scale * v.y, to.scale * v.z}, to.rotation_deg);
+        out.push_back({static_cast<float>(w.x + to.position_mm.x * m_per_mm),
+                       static_cast<float>(w.y + to.position_mm.y * m_per_mm),
+                       static_cast<float>(w.z + to.position_mm.z * m_per_mm)});
+    }
+    return out;
 }
 
 } // namespace fuail::app::editor
