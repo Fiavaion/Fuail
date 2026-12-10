@@ -14,6 +14,7 @@ editor::ActiveSolver make_solver_for(const pattern::Project& project, const sim:
     editor::ActiveSolver out;
     out.solver = std::move(selection.solver);
     out.name_key = selection.gpu ? "app.drape.solver_gpu" : "app.drape.solver_cpu";
+    out.gpu = selection.gpu;
     if (!selection.notice.empty()) {
         out.note = std::move(selection.notice);
     }

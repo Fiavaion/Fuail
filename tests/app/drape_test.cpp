@@ -1,22 +1,33 @@
-// Draping in the app, headless (M2 criteria C9 and C13; FR-SIM-06, FR-SIM-08, FR-SIM-11, ADR
-// 0005): a small sewn garment dropped over the built-in body, played, paused and reset; a point
-// grabbed and pulled; a pin and a frozen piece taken up by a running drape; the 3D camera's rays.
+// Draping in the app, headless (M2 criteria C9 and C13, M3 criteria C12 and C14; FR-SIM-06,
+// FR-SIM-07, FR-SIM-08, FR-SIM-11, ADR 0005): a small sewn garment dropped over the built-in body,
+// played, paused and reset; a point grabbed and pulled; pins, frozen pieces, placements, fabric and
+// seam properties and a dart's width taken up by a running drape; the CPU solver stepping on a
+// worker thread; the 3D camera's rays.
 #include "editor/camera.hpp"
 #include "editor/drape.hpp"
 #include "editor/editor.hpp"
 
 #include <fuail/core/commands.hpp>
+#include <fuail/core/mesh.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <future>
+#include <memory>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <span>
 #include <string>
+#include <string_view>
+#include <thread>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace fuail;
@@ -80,6 +91,14 @@ ActiveSolver cpu_solver(const pattern::Project& /*project*/, const sim::Model& m
     return active;
 }
 
+// One frame: started on the worker thread, then waited for and shown.
+void frame(Drape& drape, int count = 1) {
+    for (int f = 0; f < count; ++f) {
+        drape.advance();
+        drape.wait();
+    }
+}
+
 double distance(Vec3d a, Vec3d b) {
     return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) +
                      (a.z - b.z) * (a.z - b.z));
@@ -108,9 +127,7 @@ TEST_CASE("C13, FR-SIM-06: a sewn garment drapes on the body; play, pause and re
     REQUIRE(drape.play(cpu_solver));
     CHECK(drape.state() == DrapeState::playing);
     CHECK(std::string(drape.solver_name_key()) == "app.drape.solver_cpu");
-    for (int f = 0; f < 45; ++f) {
-        drape.advance();
-    }
+    frame(drape, 45);
     const std::optional<sim::SolverStats> stats = drape.stats();
     REQUIRE(stats);
     CHECK(std::abs(stats->simulated_s - 1.5) < 1e-6);
@@ -140,10 +157,10 @@ TEST_CASE("C13, FR-SIM-06: a sewn garment drapes on the body; play, pause and re
     drape.pause();
     CHECK(drape.state() == DrapeState::paused);
     const std::vector<sim::Vec3f> paused = drape.positions();
-    drape.advance();
+    frame(drape);
     CHECK(drape.positions() == paused);
     REQUIRE(drape.play(cpu_solver));
-    drape.advance();
+    frame(drape);
     CHECK(drape.stats()->simulated_s > stats->simulated_s);
 
     // Reset: back to the start, with no solver.
@@ -159,9 +176,7 @@ TEST_CASE("C9, FR-SIM-06: a grabbed point follows the target while held") {
     drape.sync(doc.project(), {});
     CHECK_FALSE(drape.grab(*drape.pick(down_at(0.05, 0.05)))); // not while stopped
     REQUIRE(drape.play(cpu_solver));
-    for (int f = 0; f < 15; ++f) {
-        drape.advance();
-    }
+    frame(drape, 15);
     const std::optional<ClothHit> hit = drape.pick(down_at(0.12, 0.15));
     REQUIRE(hit);
     CHECK(hit->point.piece == front_id);
@@ -169,9 +184,7 @@ TEST_CASE("C9, FR-SIM-06: a grabbed point follows the target while held") {
     // Up 80 mm and 60 mm out to the side: away from where the cloth would go by itself.
     const Vec3d target{hit->world.x + 0.06, hit->world.y + 0.08, hit->world.z};
     drape.move_grab(target);
-    for (int f = 0; f < 30; ++f) {
-        drape.advance();
-    }
+    frame(drape, 30);
     const double held = distance(drape.point(*drape.grabbed()), target);
     MESSAGE("grabbed point " << held * 1e3 << " mm from the target after 1 s");
     CHECK(held < 0.005);
@@ -179,14 +192,18 @@ TEST_CASE("C9, FR-SIM-06: a grabbed point follows the target while held") {
     CHECK_FALSE(drape.grabbing());
 }
 
-TEST_CASE("FR-SIM-06, FR-SEW-09: pins and frozen pieces reach a running drape; other edits wait") {
+TEST_CASE("FR-SIM-06, FR-SEW-09, FR-SIM-07: pins, frozen pieces and placements reach a running "
+          "drape") {
     pattern::Document doc = garment();
     Drape drape;
     drape.sync(doc.project(), {});
-    REQUIRE(drape.play(cpu_solver));
-    for (int f = 0; f < 10; ++f) {
-        drape.advance();
-    }
+    int solvers = 0;
+    const SolverFactory counted = [&solvers](const pattern::Project& p, const sim::Model& m) {
+        ++solvers;
+        return cpu_solver(p, m);
+    };
+    REQUIRE(drape.play(counted));
+    frame(drape, 10);
     // A pin at a point picked on the cloth, held where it is now (as the app's pin tool does).
     const std::optional<ClothHit> hit = drape.pick(down_at(-0.15, 0.2));
     REQUIRE(hit);
@@ -197,17 +214,13 @@ TEST_CASE("FR-SIM-06, FR-SEW-09: pins and frozen pieces reach a running drape; o
         std::to_string(1e3 * hit->world.y) + ", " + std::to_string(1e3 * hit->world.z) + "]}";
     run(doc, "pin.add", pin);
     drape.sync(doc.project(), {});
-    CHECK_FALSE(drape.stale());
     REQUIRE(drape.pin_points().size() == 1);
     // Freeze the back: it stops where it is.
     run(doc, "piece.freeze", R"({"piece": ")" + back_id.to_string() + R"(", "frozen": true})");
     drape.sync(doc.project(), {});
-    CHECK_FALSE(drape.stale());
-    drape.advance();
+    frame(drape);
     const std::vector<sim::Vec3f> before = drape.positions();
-    for (int f = 0; f < 20; ++f) {
-        drape.advance();
-    }
+    frame(drape, 20);
     MESSAGE("pinned point " << distance(drape.pin_points()[0], hit->world) * 1e3
                             << " mm from its pin");
     CHECK(distance(drape.pin_points()[0], hit->world) < 1e-3);
@@ -221,15 +234,24 @@ TEST_CASE("FR-SIM-06, FR-SEW-09: pins and frozen pieces reach a running drape; o
     CHECK(back_moved == 0);
     CHECK(front_moved > 0);
 
-    // Moving a piece needs a new start: the drape says so until it is reset.
+    // A piece placed anew starts again at its new place; the other carries on where it is.
+    const std::vector<sim::Vec3f> placed_before = drape.positions();
     run(doc, "piece.place",
         R"({"piece": "a0000000-0000-4000-8000-000000000001", "position_mm": [0, 1100, 125],
             "rotation_deg": [-90, 0, 0]})");
     drape.sync(doc.project(), {});
-    CHECK(drape.stale());
-    drape.reset();
-    CHECK_FALSE(drape.stale());
-    CHECK(std::abs(drape.positions().front().y - 1.1F) < 1e-3F);
+    CHECK(drape.state() == DrapeState::playing);
+    CHECK(solvers == 1); // no rebuild
+    const std::size_t half = drape.positions().size() / 2;
+    for (std::size_t i = 0; i < drape.positions().size(); ++i) {
+        if (i < half) {
+            CHECK(std::abs(drape.positions()[i].y - 1.1F) < 1e-3F);
+        } else {
+            CHECK(drape.positions()[i] == placed_before[i]);
+        }
+    }
+    frame(drape);
+    CHECK(solvers == 1);
 }
 
 TEST_CASE("FR-SIM-08: the quality choice keeps the advanced settings and is undoable") {
@@ -287,4 +309,277 @@ TEST_CASE("FR-SIM-06: a point of the cloth is picked through the camera") {
     const std::optional<ClothHit> hit = drape.pick(camera.ray((*at)[0], (*at)[1], aspect));
     REQUIRE(hit);
     CHECK(distance(hit->world, {p.x, p.y, p.z}) < 1e-3);
+}
+
+namespace {
+
+// A CPU solver that records what the drape asks of it: builds, parameter patches, and the thread
+// each step runs on. With a gate, each step first waits for the gate to open.
+class Recorder final : public sim::ISolver {
+public:
+    explicit Recorder(std::shared_future<void> gate = {}) : gate_(std::move(gate)) {}
+
+    void build(const sim::SimMesh& mesh, const sim::ElementParams& params,
+               const sim::ConstraintSet& constraints) override {
+        ++builds;
+        solver_->build(mesh, params, constraints);
+    }
+    void updateParams(std::span<const sim::ElementParamPatch> incoming) override {
+        patches.insert(patches.end(), incoming.begin(), incoming.end());
+        solver_->updateParams(incoming);
+    }
+    void updateConstraints(const sim::ConstraintSet& constraints) override {
+        solver_->updateConstraints(constraints);
+    }
+    void setColliders(const sim::ColliderSet& colliders) override {
+        solver_->setColliders(colliders);
+    }
+    void step(float dt, const sim::StepSettings& settings) override {
+        if (gate_.valid()) {
+            gate_.wait();
+        }
+        step_thread = std::this_thread::get_id();
+        ++steps;
+        solver_->step(dt, settings);
+    }
+    void readPositions(std::span<sim::Vec3f> out) override { solver_->readPositions(out); }
+    void writePositions(std::span<const sim::Vec3f> positions) override {
+        solver_->writePositions(positions);
+    }
+    [[nodiscard]] sim::SolverStats stats() const override { return solver_->stats(); }
+
+    int builds = 0;
+    int steps = 0;
+    std::vector<sim::ElementParamPatch> patches;
+    std::thread::id step_thread;
+
+private:
+    std::unique_ptr<sim::ISolver> solver_ = sim::make_cpu_solver();
+    std::shared_future<void> gate_;
+};
+
+// Makes Recorders and keeps a pointer to each (the drape owns them).
+struct Recorders {
+    std::vector<Recorder*> made;
+    std::shared_future<void> gate;
+
+    SolverFactory factory() {
+        return [this](const pattern::Project& /*project*/, const sim::Model& model) {
+            auto recorder = std::make_unique<Recorder>(gate);
+            made.push_back(recorder.get());
+            recorder->build(model.mesh, model.params, model.constraints);
+            return ActiveSolver{std::move(recorder), "app.drape.solver_cpu", std::nullopt};
+        };
+    }
+};
+
+sim::Model fresh_build(const pattern::Project& project) {
+    Message error;
+    mesh::MeshSettings settings;
+    settings.particle_distance_mm =
+        sim::simulation_settings(project.scene.simulation).particle_distance_mm;
+    std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error);
+    REQUIRE(mesh);
+    std::optional<sim::Model> model = sim::build_simulation(project, *mesh, error);
+    REQUIRE(model);
+    return std::move(*model);
+}
+
+void apply_patches(sim::ElementParams& params, const std::vector<sim::ElementParamPatch>& patches) {
+    for (const sim::ElementParamPatch& patch : patches) {
+        std::visit(
+            [&params](const auto& p) {
+                using P = std::decay_t<decltype(p)>;
+                if constexpr (std::is_same_v<P, sim::TrianglePatch>) {
+                    params.triangles[p.index] = p.params;
+                } else if constexpr (std::is_same_v<P, sim::HingePatch>) {
+                    params.hinges[p.index] = p.params;
+                } else {
+                    params.vertices[p.index] = p.params;
+                }
+            },
+            patch);
+    }
+}
+
+double largest_move(const std::vector<sim::Vec3f>& a, const std::vector<sim::Vec3f>& b) {
+    double out = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        out = std::max(out, distance({a[i].x, a[i].y, a[i].z}, {b[i].x, b[i].y, b[i].z}));
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("C14, FR-SIM-07: fabric and seam changes reach a running drape in the next frame, "
+          "without a rebuild") {
+    pattern::Document doc = garment();
+    run(doc, "fabric.add_preset",
+        R"({"id": "f0000000-0000-4000-8000-000000000001", "preset": "calico"})");
+    run(doc, "fabric.assign",
+        R"({"pieces": [")" + front_id.to_string() + R"(", ")" + back_id.to_string() +
+            R"("], "fabric": "f0000000-0000-4000-8000-000000000001"})");
+    Drape drape;
+    drape.sync(doc.project(), {});
+    Recorders recorders;
+    REQUIRE(drape.play(recorders.factory()));
+    frame(drape, 5);
+    REQUIRE(recorders.made.size() == 1);
+    Recorder& solver = *recorders.made[0];
+    sim::ElementParams params = fresh_build(doc.project()).params;
+    const std::uint32_t revision = drape.revision();
+
+    for (const char* edit :
+         {R"({"fabric": "f0000000-0000-4000-8000-000000000001", "parameter": "bending_warp_un_m",
+              "value": 45})",
+          R"({"fabric": "f0000000-0000-4000-8000-000000000001", "parameter": "stretch_weft_n_m",
+              "value": 300})",
+          R"({"seam": "c0000000-0000-4000-8000-000000000001", "stiffness": 4})"}) {
+        CAPTURE(edit);
+        run(doc,
+            std::string_view(edit).find("seam") != std::string_view::npos ? "seam.set_properties"
+                                                                          : "fabric.set",
+            edit);
+        const int steps = solver.steps;
+        solver.patches.clear();
+        drape.sync(doc.project(), {});
+        frame(drape);
+        CHECK(solver.steps == steps + 1);
+        CHECK_FALSE(solver.patches.empty());
+        // What the solver was given before this frame turns its parameters into a fresh build's.
+        apply_patches(params, solver.patches);
+        CHECK(params == fresh_build(doc.project()).params);
+    }
+    CHECK(recorders.made.size() == 1); // no new solver
+    CHECK(solver.builds == 1);         // and no rebuild of this one
+    CHECK(drape.revision() == revision);
+}
+
+TEST_CASE("C12, FR-SIM-07: changing a dart's width while draping remeshes and carries on from the "
+          "garment's state") {
+    pattern::Document doc = garment();
+    // Hung to the side of the body, Back above Front, from four pins along Back's top edge: it
+    // comes to rest, so the frame after the edit shows the edit's own jump.
+    run(doc, "piece.place",
+        R"({"piece": "a0000000-0000-4000-8000-000000000001", "position_mm": [1000, 1000, 0],
+            "rotation_deg": [0, 0, 0]})");
+    run(doc, "piece.place",
+        R"({"piece": "b0000000-0000-4000-8000-000000000001", "position_mm": [1000, 1250, 0],
+            "rotation_deg": [0, 0, 0]})");
+    for (const char* x : {"410", "500", "650", "740"}) {
+        run(doc, "pin.add",
+            std::string(
+                R"({"at": {"piece": "b0000000-0000-4000-8000-000000000001", "point_mm": [)") +
+                x + ", 245]}}");
+    }
+    // A 20 mm dart in the middle of Front's free edge (from node 0), 60 mm long.
+    run(doc, "dart.add",
+        R"({"piece": "a0000000-0000-4000-8000-000000000001",
+            "id": "d0000000-0000-4000-8000-000000000001",
+            "edge": "a0000000-0000-4000-8000-000000000010", "fraction": 0.5, "width": 20,
+            "apex": [175, 60]})");
+    Drape drape;
+    drape.sync(doc.project(), {});
+    Recorders recorders;
+    REQUIRE(drape.play(recorders.factory()));
+    // At rest: C12 measures the jump an edit causes, not the cloth still swinging.
+    int frames = 0;
+    do {
+        frame(drape);
+        ++frames;
+    } while ((frames < 90 || drape.stats()->max_speed_m_s > 0.01F) && frames < 300);
+    MESSAGE("at rest after " << frames << " frames; fastest point " << drape.stats()->max_speed_m_s
+                             << " m/s");
+    const std::vector<sim::Vec3f> before = drape.positions();
+    const std::uint32_t revision = drape.revision();
+    const double cloth_s = drape.stats()->simulated_s;
+
+    run(doc, "dart.set_width",
+        R"({"piece": "a0000000-0000-4000-8000-000000000001",
+            "dart": "d0000000-0000-4000-8000-000000000001", "width_mm": 32})");
+    drape.sync(doc.project(), {});
+    CHECK(drape.state() == DrapeState::playing);
+    CHECK_FALSE(drape.error());
+    CHECK(drape.revision() != revision); // remeshed
+    REQUIRE(recorders.made.size() == 2); // on a new solver
+    const sim::Model model = fresh_build(doc.project());
+    REQUIRE(drape.triangles() == model.mesh.triangles);
+    REQUIRE(drape.positions().size() == model.mesh.positions.size());
+    // The back did not change: it carries on exactly where it was. (Front's vertices come first.)
+    const std::size_t back_new = model.mesh.piece_vertex_offset[1];
+    const std::size_t back_old = before.size() - (drape.positions().size() - back_new);
+    for (std::size_t i = back_new; i < drape.positions().size(); ++i) {
+        REQUIRE(drape.positions()[i] == before[back_old + (i - back_new)]);
+    }
+    const std::vector<sim::Vec3f> transferred = drape.positions();
+    frame(drape);
+    // It carried on from the drape, not from the start: the cloth time runs on, and in the next
+    // frame no vertex jumped more than 5 mm beyond the edit's own displacement (C12, as defined in
+    // tests/scenes/live_test.cpp: how far the edit moves the vertex once the garment is at rest).
+    CHECK(drape.stats()->simulated_s > cloth_s);
+    const std::vector<sim::Vec3f> next = drape.positions();
+    frames = 1;
+    do {
+        frame(drape);
+        ++frames;
+    } while ((frames < 90 || drape.stats()->max_speed_m_s > 0.01F) && frames < 300);
+    double beyond = -1.0;
+    for (std::size_t v = 0; v < transferred.size(); ++v) {
+        beyond = std::max(beyond, largest_move({transferred[v]}, {next[v]}) -
+                                      largest_move({transferred[v]}, {drape.positions()[v]}));
+    }
+    MESSAGE("largest jump beyond the edit's own displacement in the frame after the edit: "
+            << beyond * 1e3 << " mm");
+    CHECK(beyond <= 0.005);
+}
+
+TEST_CASE("FR-SIM-07: the CPU solver steps on a worker thread; the drape shows the last finished "
+          "frame and applies edits between frames") {
+    pattern::Document doc = garment();
+    Drape drape;
+    drape.sync(doc.project(), {});
+    std::promise<void> open;
+    Recorders recorders;
+    recorders.gate = open.get_future().share();
+    REQUIRE(drape.play(recorders.factory()));
+    Recorder& solver = *recorders.made[0];
+    const std::vector<sim::Vec3f> start = drape.positions();
+
+    // The frame is held on the worker: advance() comes back at once and the view keeps the start.
+    const auto t0 = std::chrono::steady_clock::now();
+    drape.advance();
+    drape.advance();
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    MESSAGE("advance() with a frame in flight: " << ms << " ms");
+    CHECK(ms < 100.0);
+    CHECK(drape.positions() == start);
+    // An edit made meanwhile waits for the frame.
+    run(doc, "fabric.add_preset",
+        R"({"id": "f0000000-0000-4000-8000-000000000001", "preset": "denim"})");
+    run(doc, "fabric.assign",
+        R"({"pieces": [")" + front_id.to_string() +
+            R"("], "fabric": "f0000000-0000-4000-8000-000000000001"})");
+    drape.sync(doc.project(), {});
+    CHECK(solver.patches.empty());
+    // A grab made meanwhile is held too, and taken up between frames.
+    const std::optional<ClothHit> hit = drape.pick(down_at(0.1, 0.1));
+    REQUIRE(hit);
+    REQUIRE(drape.grab(*hit));
+    drape.move_grab({hit->world.x, hit->world.y + 0.05, hit->world.z});
+
+    open.set_value();
+    drape.wait();
+    CHECK(solver.steps == 1);
+    CHECK(solver.step_thread != std::this_thread::get_id());
+    CHECK_FALSE(drape.positions() == start);
+    CHECK(solver.patches.empty()); // not yet: only between frames
+    drape.advance();               // applies the edit, then starts the next frame
+    CHECK_FALSE(solver.patches.empty());
+    drape.wait();
+    CHECK(solver.steps == 2);
+    CHECK(drape.grabbing());
+    drape.reset();
+    CHECK(drape.state() == DrapeState::stopped);
 }

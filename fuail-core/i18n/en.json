@@ -37,7 +37,6 @@
   "app.drape.solver_cpu": "processor (CPU)",
   "app.drape.solver_cpu_only": "Processor (CPU) only",
   "app.drape.solver_gpu": "graphics card (GPU)",
-  "app.drape.stale": "Changed since this drape started: press Reset to drape the new version.",
   "app.drape.state_paused": "Paused",
   "app.drape.state_playing": "Draping",
   "app.drape.status": "{state}: {seconds} s of cloth time, {rate} frames a second, {ms} ms a frame, on the {solver}.",

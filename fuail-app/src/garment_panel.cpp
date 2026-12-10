@@ -109,15 +109,24 @@ float button_width(const std::string& label) {
 
 void GarmentPanel::update(const editor::Editor& editor) {
     drape_.sync(editor.project(), editor.files());
-    if (drape_.state() == DrapeState::playing) {
-        drape_.advance();
-        const double dt = ImGui::GetIO().DeltaTime;
-        if (dt > 0.0) {
-            frame_rate_ = frame_rate_ == 0.0 ? 1.0 / dt : 0.9 * frame_rate_ + 0.1 / dt;
-        }
-    } else {
+    // A CPU drape steps on a worker thread: this shows a finished frame and starts the next.
+    drape_.advance();
+    const std::optional<sim::SolverStats> stats = drape_.stats();
+    const double cloth_s = stats ? stats->simulated_s : 0.0;
+    if (drape_.state() != DrapeState::playing) {
         frame_rate_ = 0.0;
+        rate_seconds_ = 0.0;
+        rate_cloth_s_ = 0.0;
+    } else {
+        rate_seconds_ += ImGui::GetIO().DeltaTime;
+        rate_cloth_s_ += std::max(0.0, cloth_s - last_cloth_s_);
+        if (rate_seconds_ >= 1.0) {
+            frame_rate_ = rate_cloth_s_ / editor::Drape::frame_s / rate_seconds_;
+            rate_seconds_ = 0.0;
+            rate_cloth_s_ = 0.0;
+        }
     }
+    last_cloth_s_ = cloth_s;
 }
 
 void GarmentPanel::toggle_play(const editor::Editor& editor, const render::Gpu& gpu) {
@@ -328,9 +337,6 @@ void GarmentPanel::status(const editor::Editor& editor, const i18n::Translator& 
     }
     if (const std::optional<Message>& note = drape_.solver_note()) {
         wrapped(tr.format(*note));
-    }
-    if (drape_.stale()) {
-        problem(text(tr, "app.drape.stale"));
     }
     if (const std::optional<Message>& error = drape_.error()) {
         problem(tr.format("app.status.problem", {{"message", tr.format(*error)}}));
