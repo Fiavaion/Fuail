@@ -13,6 +13,7 @@
 #include <fuail/render/scene.hpp>
 #include <fuail/render/target.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -40,11 +41,22 @@ public:
     // The panel is behind another tab this frame.
     void hidden() { focused_ = false; }
 
+    // For overlays that other panels draw over the 3D view as last drawn (FR-AVA-03 tapes):
+    // where a world point (m) appears on screen, nullopt behind the eye; the eye, world; and the
+    // view's rectangle on screen (x, y, width, height).
+    [[nodiscard]] std::optional<std::array<float, 2>> to_screen(editor::Vec3d p) const;
+    [[nodiscard]] editor::Vec3d eye() const { return camera_.eye(); }
+    [[nodiscard]] std::array<float, 4> view_rect() const {
+        return {view_x_, view_y_, view_w_, view_h_};
+    }
+
 private:
     void sync_renderer(const render::Gpu& gpu);
     void view_input(editor::Editor& editor, float aspect);
     void keys(editor::Editor& editor, const render::Gpu& gpu);
     void overlay(const i18n::Translator& tr, float aspect) const;
+    [[nodiscard]] std::optional<std::array<float, 2>> to_screen(editor::Vec3d p,
+                                                                float aspect) const;
     void status(const editor::Editor& editor, const i18n::Translator& tr) const;
     void advanced(editor::Editor& editor, const i18n::Translator& tr) const;
     // Where the keys act: the cloth under the pointer when it is over the view, otherwise the

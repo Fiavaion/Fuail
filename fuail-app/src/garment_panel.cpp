@@ -603,6 +603,19 @@ void GarmentPanel::keys(editor::Editor& editor, const render::Gpu& gpu) {
 
 // --- overlay -----------------------------------------------------------------------------------
 
+std::optional<std::array<float, 2>> GarmentPanel::to_screen(Vec3d p, float aspect) const {
+    const auto ndc = camera_.project(p, aspect);
+    if (!ndc) {
+        return std::nullopt;
+    }
+    return std::array<float, 2>{view_x_ + static_cast<float>(0.5 * ((*ndc)[0] + 1.0)) * view_w_,
+                                view_y_ + static_cast<float>(0.5 * (1.0 - (*ndc)[1])) * view_h_};
+}
+
+std::optional<std::array<float, 2>> GarmentPanel::to_screen(Vec3d p) const {
+    return view_h_ > 0.0F ? to_screen(p, view_w_ / view_h_) : std::nullopt;
+}
+
 void GarmentPanel::overlay(const i18n::Translator& tr, float aspect) const {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 lo(view_x_, view_y_);
@@ -610,12 +623,8 @@ void GarmentPanel::overlay(const i18n::Translator& tr, float aspect) const {
     dl->PushClipRect(lo, hi, true);
     const float unit = ImGui::GetFontSize() / 16.0F;
     const auto screen = [&](Vec3d p) -> std::optional<ImVec2> {
-        const auto ndc = camera_.project(p, aspect);
-        if (!ndc) {
-            return std::nullopt;
-        }
-        return ImVec2(view_x_ + static_cast<float>(0.5 * ((*ndc)[0] + 1.0)) * view_w_,
-                      view_y_ + static_cast<float>(0.5 * (1.0 - (*ndc)[1])) * view_h_);
+        const std::optional<std::array<float, 2>> at = to_screen(p, aspect);
+        return at ? std::optional<ImVec2>(ImVec2((*at)[0], (*at)[1])) : std::nullopt;
     };
     const auto marker = [&](ImVec2 at, float radius) {
         dl->AddCircleFilled(at, radius + 1.5F * unit, marker_ring);

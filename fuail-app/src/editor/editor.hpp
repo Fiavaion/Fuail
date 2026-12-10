@@ -6,6 +6,7 @@
 
 #include "view.hpp"
 
+#include <fuail/core/body_file.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
 #include <fuail/core/container.hpp>
@@ -290,6 +291,20 @@ public:
     bool add_pin(const pattern::ClothPoint& at, const std::optional<pattern::Point3>& world_mm);
     // The quality preset and the solver, keeping the advanced overrides (scene.set_simulation).
     bool set_simulation(pattern::Quality quality, pattern::SolverChoice solver);
+
+    // --- the body (FR-AVA-01 to 07; ADR 0007; logic in body.cpp) -----------------------------
+    // Each is one undoable command, except load_body_preset, which is two when the pose changes.
+    bool set_body_parameter(const std::string& name, double value);      // body.set_parameters
+    bool fit_body(const std::map<std::string, double>& measurements_mm); // body.fit
+    bool set_body_pose(pattern::Pose pose);                              // body.set_pose
+    // Drapes on the built-in body again, as it was before the import.
+    bool use_builtin_body();
+    // The preset's shape and measurements (body.fit holding every parameter), then its pose.
+    bool load_body_preset(const pattern::BodyPreset& preset);
+    // Adds the file to the project container as "bodies/<name>" and drapes on it (body.import);
+    // `scale` takes its units to metres. A file that cannot be read sets status().
+    bool import_body(const std::string& path, double scale);
+    bool set_body_transform(const pattern::BodyTransform& transform); // body.set_transform
 
     // --- feedback -------------------------------------------------------------------------
     // The last refusal or failure, cleared by the next successful edit or tool change.

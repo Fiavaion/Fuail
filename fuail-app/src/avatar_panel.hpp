@@ -1,0 +1,88 @@
+// The Body panel (FR-AVA-01 to 07, NFR-UX-01, NFR-UX-03): the built-in body's controls as
+// sliders over each control's own range, the measurement table (target, the value on the body,
+// and whether the fit met it) with Fit, body presets, size charts, the pose, placing the selected
+// piece at an arrangement point and layer, and importing a body and placing it by numbers and
+// nudges. Every change is an editor command, so Undo and Redo cover it. It also draws the tape
+// measures on the body over the 3D view (FR-AVA-03).
+#pragma once
+
+#include "editor/body.hpp"
+#include "editor/editor.hpp"
+#include "garment_panel.hpp"
+
+#include <fuail/core/body_file.hpp>
+#include <fuail/core/i18n.hpp>
+#include <fuail/core/message.hpp>
+#include <fuail/core/pattern.hpp>
+
+#include <array>
+#include <cstddef>
+#include <map>
+#include <optional>
+#include <string>
+
+namespace fuail::app {
+
+class AvatarPanel {
+public:
+    // Draws the panel's contents into the current window.
+    void draw(editor::Editor& editor, const i18n::Translator& tr);
+    // Draws the tapes over the 3D view, inside the Garment panel's window after it has drawn.
+    void draw_tapes(const editor::Editor& editor, const i18n::Translator& tr,
+                    const GarmentPanel& garment);
+
+private:
+    static constexpr std::size_t text_capacity = 1024;
+    using TextBuffer = std::array<char, text_capacity>;
+    static constexpr std::size_t number_capacity = 32;
+    using NumberBuffer = std::array<char, number_capacity>;
+
+    void source(editor::Editor& editor, const i18n::Translator& tr);
+    void shape(editor::Editor& editor, const i18n::Translator& tr);
+    void parameter(editor::Editor& editor, const i18n::Translator& tr, const std::string& name);
+    void measurements(editor::Editor& editor, const i18n::Translator& tr);
+    void pose(editor::Editor& editor, const i18n::Translator& tr);
+    void presets(editor::Editor& editor, const i18n::Translator& tr);
+    void size_chart(const i18n::Translator& tr);
+    void arrangement(editor::Editor& editor, const i18n::Translator& tr);
+    void import_section(editor::Editor& editor, const i18n::Translator& tr);
+    void placement(editor::Editor& editor, const i18n::Translator& tr);
+    // Fills the target fields from the body's stored targets when those change.
+    void sync_targets(const editor::Editor& editor);
+    // Asks for a fit; it runs on the next frame, once "Fitting…" has been drawn.
+    void request_fit(std::map<std::string, double> measurements, const char* where);
+    void result(const editor::Editor& editor, bool done, const char* where);
+    void show_problem(const i18n::Translator& tr, const char* where) const;
+
+    editor::BodyMeasures measures_;
+    bool show_tapes_ = true;
+    int selected_ = -1; // the measurement whose tape is highlighted, if any
+
+    std::array<NumberBuffer, pattern::measurement_names.size()> targets_{};
+    std::optional<std::map<std::string, double>> targets_of_; // the stored targets shown
+    editor::Unit targets_unit_ = editor::Unit::mm;
+    std::optional<std::map<std::string, double>> fit_request_;
+    bool fit_shown_ = false;
+    std::optional<pattern::Body> fitted_; // the body the last fit made
+
+    std::string dragging_parameter_; // the slider being dragged, and its value so far
+    float dragged_value_ = 0.0F;
+    std::optional<pattern::BodyTransform> dragged_transform_;
+
+    std::optional<Message> problem_;
+    std::string problem_text_; // a problem found by the panel itself, already in words
+    const char* problem_at_ = "";
+    std::string notice_;
+    const char* notice_at_ = "";
+
+    TextBuffer preset_name_{};
+    TextBuffer preset_save_path_{};
+    TextBuffer preset_open_path_{};
+    TextBuffer chart_path_{};
+    std::optional<pattern::SizeChart> chart_;
+    int chart_row_ = 0;
+    TextBuffer import_path_{};
+    int import_units_ = 0; // millimetres, centimetres, metres
+};
+
+} // namespace fuail::app

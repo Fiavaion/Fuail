@@ -101,7 +101,10 @@ std::optional<std::string> browse(const FileDialog& request, const std::string& 
     dialog->SetTitle(wide(request.title).c_str());
     const std::wstring type_name = wide(request.type_name);
     const std::wstring extension = wide(request.extension);
-    const std::wstring pattern = L"*." + extension;
+    std::wstring pattern = L"*." + extension;
+    for (const std::string& more : request.more_extensions) {
+        pattern += L";*." + wide(more);
+    }
     if (request.kind != Browse::folder && !extension.empty()) {
         const COMDLG_FILTERSPEC filter{type_name.c_str(), pattern.c_str()};
         dialog->SetFileTypes(1, &filter);
