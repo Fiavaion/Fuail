@@ -420,7 +420,7 @@ PLEAT = {
     "centre_z": 49.0,
     "waist_offset": 10.0,      # the faces' tops lie this far outside the waist outline
     "back_bridge": 30.0,       # and up to this much more at the back, across the small of the back
-    "drop": 380.0,             # the waist to the hem, straight down
+    "drop": 360.0,             # the waist to the hem, straight down
     "depth_ratio": 0.5,        # each fold's depth, as a share of the face's width at that height
     "layer_gap": 1.5,          # between stacked layers at the start
     "lap": 5.0,                # the back layer runs this far past the outer fold before the face
@@ -430,13 +430,13 @@ PLEAT = {
     # never settle (at 150 and 170 the fastest point still moved at 280 to 520 mm/s after 10 s).
     "fold_angle": 120.0,
     "fold_strength": 2.0,
+    # How far out from its waist side every side of the hem lies, mm: enough to clear the seat,
+    # hips and thighs of the built-in body down to the hem (measured from its rest-pose mesh, with
+    # about 7 mm to spare inside the innermost layer). The same for every side: where the waist is
+    # nearly straight, as across the front, neighbouring sides are nearly parallel, and different
+    # flares would put the hem corner where their hem lines meet far along the side.
+    "flare": 100.0,
 }
-# How far out from its waist side each side of the hem lies, by the direction the side faces
-# (degrees from +X towards +Z, as WAIST), mm: enough to clear the hips, seat and thighs of the
-# built-in body down to the hem, measured from its rest-pose mesh, with about 7 mm to spare inside
-# the innermost layer.
-FLARE = [(0, 95), (30, 75), (60, 40), (90, 35), (120, 40), (150, 75), (180, 95), (210, 110),
-         (240, 110), (270, 105), (300, 110), (330, 110), (360, 95)]
 
 
 def interpolate(table, angle):
@@ -496,9 +496,7 @@ def pleated_skirt():
         length = math.dist(a, b)
         t = tuple((b[k] - a[k]) / length for k in range(3))
         out = (-t[2], 0.0, t[0])
-        mid = math.degrees(math.atan2(0.5 * (a[2] + b[2]) - pl["centre_z"], 0.5 * (a[0] + b[0])))
-        sides.append({"a": a, "t": t, "out": out, "width": length,
-                      "flare": interpolate(FLARE, mid)})
+        sides.append({"a": a, "t": t, "out": out, "width": length, "flare": pl["flare"]})
     # The hem's corners: where the hem lines of neighbouring sides meet, as the hem's distance
     # along each side's own direction from its top-left corner.
     def hem_corner(i):  # between side i - 1 and side i
