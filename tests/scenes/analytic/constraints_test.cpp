@@ -118,3 +118,30 @@ TEST_CASE("FR-SEW-09: cloth pinned wider than itself comes to rest") {
     CHECK(finite);
     CHECK(fastest < 5e-3);
 }
+
+TEST_CASE("FR-SEW-09: cloth pinned just inside its top edge comes to rest") {
+    // A calico sheet hung by three pins 10 mm below its top edge, tilted 10 degrees so gravity
+    // acts across it. At 100 000 N/m the pins outweighed a vertex's inertia over a step so far
+    // that ten Gauss-Seidel iterations could not settle the strip above them: the sheet flapped
+    // at 3 Hz and 15 to 30 mm/s for as long as it ran.
+    using namespace fuail;
+    const sim::QualityPreset normal = sim::quality_preset(pattern::Quality::normal);
+    UuidSource ids(17);
+    pattern::Project project;
+    project.pieces.push_back(scene::rectangle(ids, "Sheet", 0.0, 0.0, 300.0, 300.0));
+    scene::place(project, project.pieces[0].id, {150.0, 1000.0, 0.0}, {10.0, 0.0, 0.0});
+    for (const double u : {20.0, 150.0, 280.0}) {
+        project.pins.push_back({ids.next(), {project.pieces[0].id, {u, 290.0}}, std::nullopt});
+    }
+    scene::Scene s = scene::make_scene(project, normal.particle_distance_mm);
+    double fastest = 0.0; // the largest speed from 5 s on, m/s
+    for (int f = 1; f <= 240; ++f) {
+        s.solver->step(1.0F / 30.0F, normal.step);
+        if (f > 150) {
+            fastest = std::max(fastest, static_cast<double>(s.solver->stats().max_speed_m_s));
+        }
+    }
+    std::printf("pinned inside its top edge: fastest vertex from 5 s to 8 s %.4f mm/s\n",
+                fastest * 1e3);
+    CHECK(fastest < 5e-3);
+}

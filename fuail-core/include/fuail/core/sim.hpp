@@ -178,8 +178,10 @@ struct ConstraintSet {
     std::vector<std::uint8_t> frozen{}; // per vertex, 1 = held still (FR-SIM-06); empty = none
     float sewing_stiffness = 1e3F;      // N/m, while draping
     float closed_stiffness = 1e5F;      // N/m, a welded pair once closed
-    float pin_stiffness = 1e5F;         // N/m
-    float tack_stiffness = 1e4F;        // N/m
+    // N/m. At 1e5 a pin outweighed a vertex's inertia over a Normal step so far that ten
+    // Gauss-Seidel iterations could not settle the cloth next to it (constraints_test.cpp).
+    float pin_stiffness = 1e4F;
+    float tack_stiffness = 1e4F; // N/m
 
     friend bool operator==(const ConstraintSet&, const ConstraintSet&) = default;
 };

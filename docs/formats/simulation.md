@@ -70,10 +70,10 @@ without a grainline the warp is pattern +x):
 - **Sewing**: each pair of matched seam vertices is a zero-length spring, 1000 N/m while open.
   A pair on a welded seam (and every dart) latches closed below 0.1 mm and then holds at
   100 000 N/m; the bending hinges across a welded seam act only once their pairs have closed.
-- **Pins** (100 000 N/m) hold a pattern point to a world point, by default where it starts.
+- **Pins** (10 000 N/m) hold a pattern point to a world point, by default where it starts.
   **Tacks** (10 000 N/m) join two pattern points. Both are bound to a triangle by barycentric
   weights, never by vertex index (D8). A tack to a body point (FR-SEW-09) holds its pattern point
-  to that point, mm in the body's frame and so in the world frame, as a pin (100 000 N/m): the
+  to that point, mm in the body's frame and so in the world frame, as a pin (10 000 N/m): the
   body is static in its rest pose, and the solver's tacks join two cloth points only.
 - **Frozen** pieces do not move at all.
 
