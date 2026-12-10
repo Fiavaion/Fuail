@@ -1,7 +1,8 @@
 """Write the sample projects (FR-APP-06) as plain project.json files (docs/formats/project.md).
 
 Development-time only. The samples are drafted here for this project and released CC0: a basic
-T-shirt and a circle skirt, sized to the built-in body and arranged round it (ADR 0005).
+T-shirt, a circle skirt, a shirt with a collar and cuffs and a lined jacket, sized to the built-in
+body and arranged round it (ADR 0005).
 
     python -I tools/samples/make_samples.py            # rewrite fuail-app/samples/*/project.json
     python -I tools/samples/make_samples.py --fuail <dir>   # also write <dir>/<sample>.fuail
@@ -89,11 +90,13 @@ def lifted(p):
     return [num(p[0]), num(p[1] + FLOOR_MM), num(p[2])]
 
 
-def placement(piece_, position, rotation, wrap=None):
+def placement(piece_, position, rotation, wrap=None, layer=None):
     p = {"piece": piece_["id"], "position_mm": lifted(position),
          "rotation_deg": [num(c) for c in rotation]}
     if wrap is not None:
         p["wrap_radius_mm"] = num(wrap)
+    if layer is not None:
+        p["layer"] = layer
     return p
 
 
@@ -134,8 +137,7 @@ TEE = {
 }
 
 
-def tee_bodice(ids, name, neck_depth):
-    t = TEE
+def tee_bodice(ids, name, neck_depth, t=TEE):
     H, W, L = t["half_chest"], t["half_hem"], t["length"]
     S, N = t["shoulder_half"], t["neck_half"]
     ys = L - t["shoulder_drop"]          # shoulder point height
@@ -156,11 +158,10 @@ def tee_bodice(ids, name, neck_depth):
     return piece(ids, name, outline)
 
 
-def tee_sleeve(ids, name):
+def tee_sleeve(ids, name, t=TEE):
     """A drop-shoulder sleeve with a nearly flat cap: it has to be wide enough to start round the
     built-in body's A-pose arm, so each half of the cap is about 5 mm longer than the armhole it
     is sewn into and is eased in (FR-SEW-03)."""
-    t = TEE
     B, Hs, Ls, h = t["sleeve_half"], t["sleeve_hem_half"], t["sleeve_length"], t["cap_height"]
     r = ((0.75 * B, Ls + 0.30 * h), (0.45 * B, Ls + h))
     l = ((-0.45 * B, Ls + h), (-0.75 * B, Ls + 0.30 * h))
@@ -258,21 +259,26 @@ def tee_placements(front, back, left, right):
     # of its cap on top, its underarm seam underneath.
     (_, y0), (_, y1) = outline_bounds(left)
     radius = 2.0 * t["sleeve_half"] / (2.0 * math.pi)
+    k = t["sleeve_length"] - 0.5 * (y0 + y1)  # the underarm line in the sleeve's own frame
     for sleeve, side in ((left, 1.0), (right, -1.0)):
-        d = normalise((side * ARM_DIR[0], ARM_DIR[1], ARM_DIR[2]))
-        up = normalise(cross(cross(d, (0.0, 1.0, 0.0)), d))  # the arm's top, square to it
-        if up[1] < 0.0:
-            up = tuple(-c for c in up)
-        y_axis = tuple(-c for c in d)  # the sleeve's length runs up the arm
-        x_axis = cross(y_axis, up)
-        # The point of the arm's axis level with the cap's underarm corners.
-        a = ARM_POINT if side > 0 else (-ARM_POINT[0], ARM_POINT[1], ARM_POINT[2])
-        s = p["sleeve_drop"]
-        under = tuple(a[i] + s * d[i] for i in range(3))
-        k = t["sleeve_length"] - 0.5 * (y0 + y1)  # the underarm line in the sleeve's own frame
-        pos = tuple(under[i] + k * d[i] + radius * up[i] for i in range(3))
-        out.append(placement(sleeve, pos, euler_xyz(x_axis, y_axis, up), radius))
+        out.append(arm_tube(sleeve, side, p["sleeve_drop"], k, radius))
     return out
+
+
+def arm_tube(piece_, side, s, k, radius, layer=None):
+    """Rolls a piece into a tube of this radius round the left (side 1) or right (side -1) upper
+    arm: its y running up the arm, its middle on top. The point of its own y axis k above its
+    centre lies on the arm's axis s down the arm from ARM_POINT."""
+    d = normalise((side * ARM_DIR[0], ARM_DIR[1], ARM_DIR[2]))
+    up = normalise(cross(cross(d, (0.0, 1.0, 0.0)), d))  # the arm's top, square to it
+    if up[1] < 0.0:
+        up = tuple(-c for c in up)
+    y_axis = tuple(-c for c in d)  # the length runs up the arm
+    x_axis = cross(y_axis, up)
+    a = ARM_POINT if side > 0 else (-ARM_POINT[0], ARM_POINT[1], ARM_POINT[2])
+    under = tuple(a[i] + s * d[i] for i in range(3))
+    pos = tuple(under[i] + k * d[i] + radius * up[i] for i in range(3))
+    return placement(piece_, pos, euler_xyz(x_axis, y_axis, up), radius, layer)
 
 
 # --- Circle skirt --------------------------------------------------------------------------------
@@ -396,6 +402,370 @@ def circle_skirt():
                    tacks)
 
 
+# --- Shared by the shirt and the jacket ----------------------------------------------------------
+def cubic_length(p0, h1, h2, p1):
+    pts = [bezier(p0, h1, h2, p1, k / 400) for k in range(401)]
+    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+
+
+def armhole_length(t):
+    """The length of the bodice armhole tee_bodice draws for these measurements, mm."""
+    H, S = t["half_chest"], t["shoulder_half"]
+    yu = t["length"] - t["shoulder_drop"] - t["armhole_depth"]
+    return cubic_length((H, yu), (H - 0.55 * (H - S), yu), (S, yu + 0.45 * t["armhole_depth"]),
+                        (S, yu + t["armhole_depth"]))
+
+
+def cap_width(armhole):
+    """The sleeve half width whose flat cap (tee_sleeve, cap height 1 mm) is 5 mm longer than the
+    armhole, so it eases in as the T-shirt's does."""
+    B = armhole + 5.0
+    for _ in range(4):
+        cap = cubic_length((B, 0.0), (0.75 * B, 0.3), (0.45 * B, 1.0), (0.0, 1.0))
+        B += armhole + 5.0 - cap
+    return B
+
+
+def edge_index(piece_, ids, label):
+    """The outline index of the node with this label."""
+    wanted = ids(f"{piece_['name']}/{label}")
+    return next(i for i, n in enumerate(piece_["outline"]) if n["id"] == wanted)
+
+
+def part_run(piece_, ids, label, reversed_=False, start=0.0, end=1.0):
+    """A run over the one outline edge starting at the node with this label, from fraction start
+    to fraction end."""
+    edge = piece_["outline"][edge_index(piece_, ids, label)]["id"]
+    return {"piece": piece_["id"], "from": {"edge": edge, "fraction": start},
+            "to": {"edge": edge, "fraction": end}, "reversed": reversed_}
+
+
+def swapped(label):
+    return label.replace("_right", "_LEFT").replace("_left", "_right").replace("_LEFT", "_left")
+
+
+def mirrored(ids, name, nodes):
+    """The mirror image in x of an outline given as (label, p, h1, h2) nodes (h1 None for a line
+    to the next node), still anticlockwise: node 0 stays first and the rest run backwards, each
+    segment with its handles swapped. Each node keeps its label with left and right swapped."""
+    k = len(nodes)
+    out = []
+    for j in range(k):
+        label, p, _, _ = nodes[-j % k]
+        label = swapped(label)
+        _, _, h1, h2 = nodes[(k - j - 1) % k]  # the segment now leaving this node, reversed
+        m = (-p[0], p[1])
+        if h1 is None:
+            out.append(line(ids, f"{name}/{label}", m))
+        else:
+            out.append(cubic(ids, f"{name}/{label}", m, (-h2[0], h2[1]), (-h1[0], h1[1])))
+    return out
+
+
+def drawn(ids, name, nodes):
+    return [line(ids, f"{name}/{label}", p) if h1 is None
+            else cubic(ids, f"{name}/{label}", p, h1, h2) for label, p, h1, h2 in nodes]
+
+
+# Tubes (sleeves and cuffs) start rolled a little wider than closed, so the two edges their seam
+# joins start a few millimetres apart rather than on top of each other.
+TUBE_EASE = 1.04
+
+
+def front_placement(piece_, axis_z, radius, y, layer):
+    """A front piece (or one half of a front) wrapped round a vertical cylinder about (0, axis_z)
+    where it would lie as part of a whole front centred on +Z: its centre turned round the axis by
+    its own centre's arc length."""
+    (x0, _), (x1, _) = outline_bounds(piece_)
+    theta = 0.5 * (x0 + x1) / radius
+    position = (radius * math.sin(theta), y, axis_z + radius * math.cos(theta))
+    return placement(piece_, position, (0.0, math.degrees(theta), 0.0), radius, layer)
+
+
+def back_placement(piece_, axis_z, radius, y, layer):
+    return placement(piece_, (0.0, y, axis_z - radius), (0.0, 180.0, 0.0), radius, layer)
+
+
+def sleeve_seams(ids, front_left, front_right, back, left, right, prefix=""):
+    """The T-shirt's armhole and underarm seams (t_shirt) for a front cut in one or two pieces:
+    front_left holds the body's left armhole, front_right the right one. Bodices drawn by
+    tee_bodice or front_half."""
+    return [
+        seam(ids, f"{prefix}cap_left",
+             [part_run(front_left, ids, "underarm_right"), part_run(back, ids, "shoulder_left")],
+             [run(left, 2, 3, True)]),
+        seam(ids, f"{prefix}cap_right",
+             [part_run(back, ids, "underarm_right"), part_run(front_right, ids, "shoulder_left")],
+             [run(right, 2, 3, True)]),
+        seam(ids, f"{prefix}underarm_left", [run(left, 1, 1)], [run(left, 4, 4, True)]),
+        seam(ids, f"{prefix}underarm_right", [run(right, 1, 1)], [run(right, 4, 4, True)]),
+    ]
+
+
+def body_seams(ids, front_left, front_right, back, prefix=""):
+    """The T-shirt's shoulder and side seams (t_shirt) for a front cut in one or two pieces."""
+    return [
+        seam(ids, f"{prefix}shoulder_left", [part_run(front_left, ids, "shoulder_right")],
+             [part_run(back, ids, "neck_left", True)]),
+        seam(ids, f"{prefix}shoulder_right", [part_run(back, ids, "shoulder_right")],
+             [part_run(front_right, ids, "neck_left", True)]),
+        seam(ids, f"{prefix}side_left", [part_run(front_left, ids, "hem_right")],
+             [part_run(back, ids, "underarm_left", True)]),
+        seam(ids, f"{prefix}side_right", [part_run(back, ids, "hem_right")],
+             [part_run(front_right, ids, "underarm_left", True)]),
+    ]
+
+
+# --- Shirt ---------------------------------------------------------------------------------------
+# A short-sleeved shirt in poplin: front (one piece, the button placket marked down the centre),
+# back, two sleeves finished with cuffs, and a one-piece shirt collar whose fall turns down over
+# its stand along a fold line (FR-SEW-07). The bodice is the T-shirt's block (tee_bodice) with a
+# higher, closer neck and a longer body; the sleeves are short because the built-in body's A pose
+# bends the elbows about 45 degrees forward, and a straight tube started round the arm cannot
+# reach past the elbow without the forearm passing through it. Each cuff is a band sewn into a
+# tube and sewn 1:1 to the sleeve's hem. No interfacing yet (M4 painting): the collar droops.
+SHIRT = {
+    "half_chest": 250.0,
+    "half_hem": 260.0,
+    "length": 700.0,
+    "armhole_depth": 210.0,
+    "shoulder_half": 200.0,
+    "shoulder_drop": 45.0,
+    "neck_half": 75.0,
+    "front_neck_depth": 75.0,
+    "back_neck_depth": 20.0,
+    "sleeve_length": 100.0,   # underarm to hem, without the cuff
+    "sleeve_taper": 15.0,     # the sleeve's hem is this much narrower each side than its top
+    "cap_height": 1.0,
+    "cuff_depth": 35.0,
+    "collar_stand": 30.0,     # neck edge to the roll line
+    "collar_fall": 50.0,      # roll line to the outer edge
+    # How far each collar point reaches past the neck edge's end. A straight band could not turn
+    # down without stretching its outer edge round the neck: this flare gives the fall's outer
+    # edge about 110 mm more than the roll line.
+    "collar_point": 90.0,
+    "collar_fold_deg": -160.0,  # the fall turns outwards, towards the collar's right side
+    "placket_half": 15.0,
+}
+SHIRT["sleeve_half"] = cap_width(armhole_length(SHIRT))
+SHIRT["sleeve_hem_half"] = SHIRT["sleeve_half"] - SHIRT["sleeve_taper"]
+SHIRT_PLACE = {
+    "hem_y": 100.0,
+    "axis_z": 20.0,
+    "wrap": 200.0,
+    "sleeve_drop": -60.0,
+    "neck_z": 30.0,           # the centre of the body's neck, front to back
+    "collar_wrap": 110.0,     # the collar starts as an open ring this wide, clear of the head
+    "collar_drop": 20.0,      # its neck edge starts this far below the bodice's neck points
+}
+
+
+def neck_length(t, depth):
+    N, L, k = t["neck_half"], t["length"], 4.0 * depth / 3.0
+    return cubic_length((N, L), (N, L - k), (-N, L - k), (-N, L))
+
+
+def shirt_collar(ids, name, t):
+    """Edge 0 the neck edge, from the end that sits at the body's left front round the back to the
+    right front; 1 and 3 the ends, slanting out to the points; 2 the outer edge of the fall. The
+    roll line is a fold path across it."""
+    c = 0.5 * (neck_length(t, t["front_neck_depth"]) + neck_length(t, t["back_neck_depth"]))
+    h, stand, reach = t["collar_stand"] + t["collar_fall"], t["collar_stand"], t["collar_point"]
+    outline = [
+        line(ids, f"{name}/neck", (-c, 0.0)),
+        line(ids, f"{name}/end_right", (c, 0.0)),
+        line(ids, f"{name}/outer", (c + reach, h)),
+        line(ids, f"{name}/end_left", (-c - reach, h)),
+    ]
+    p = piece(ids, name, outline, grain=((0.0, 10.0), (0.0, h - 10.0)))
+    x = c + reach * stand / h  # where the roll line meets the ends
+    p["internals"].append({"id": ids(f"{name}/roll"), "kind": "fold", "closed": False,
+                           "fold_angle_deg": num(t["collar_fold_deg"]),
+                           "nodes": [{"id": ids(f"{name}/roll/0"), "p": point((-x, stand)),
+                                      "segment": "line"},
+                                     {"id": ids(f"{name}/roll/1"), "p": point((x, stand)),
+                                      "segment": "line"}]})
+    return p
+
+
+def band(ids, name, half, depth):
+    """A rectangle 2 half wide and depth high, centred on x = 0: edge 0 the bottom, 1 the right
+    end, 2 the top, 3 the left end."""
+    outline = [
+        line(ids, f"{name}/bottom", (-half, 0.0)),
+        line(ids, f"{name}/right", (half, 0.0)),
+        line(ids, f"{name}/top", (half, depth)),
+        line(ids, f"{name}/left", (-half, depth)),
+    ]
+    return piece(ids, name, outline, grain=((0.0, 0.25 * depth), (0.0, 0.75 * depth)))
+
+
+def placket_marks(ids, piece_, t):
+    """The placket's two edges, marked down the centre front from the hem to just below the
+    neck."""
+    top = t["length"] - t["front_neck_depth"] - 10.0
+    for side, x in (("left", t["placket_half"]), ("right", -t["placket_half"])):
+        label = f"{piece_['name']}/placket_{side}"
+        piece_["internals"].append(
+            {"id": ids(label), "kind": "mark", "closed": False,
+             "nodes": [{"id": ids(f"{label}/0"), "p": point((x, 0.0)), "segment": "line"},
+                       {"id": ids(f"{label}/1"), "p": point((x, top)), "segment": "line"}]})
+
+
+def shirt():
+    ids = Ids("shirt")
+    t, p = SHIRT, SHIRT_PLACE
+    front = tee_bodice(ids, "Front", t["front_neck_depth"], t)
+    placket_marks(ids, front, t)
+    back = tee_bodice(ids, "Back", t["back_neck_depth"], t)
+    left = tee_sleeve(ids, "Left sleeve", t)
+    right = tee_sleeve(ids, "Right sleeve", t)
+    cuffs = [band(ids, f"{side} cuff", t["sleeve_hem_half"], t["cuff_depth"])
+             for side in ("Left", "Right")]
+    collar = shirt_collar(ids, "Collar", t)
+    seams = body_seams(ids, front, front, back) + sleeve_seams(ids, front, front, back, left,
+                                                               right)
+    for sleeve, cuff in zip((left, right), cuffs):
+        # The cuff's top edge to the sleeve's hem, both running round the arm the same way once
+        # the cuff is sewn backwards; the cuff's ends to each other, as the sleeve's underarm.
+        seams.append(seam(ids, f"{cuff['name']}/hem", [run(sleeve, 0, 0)], [run(cuff, 2, 2, True)]))
+        seams.append(seam(ids, f"{cuff['name']}/ends", [run(cuff, 1, 1)], [run(cuff, 3, 3, True)]))
+    # The collar's neck edge runs from the left front round the back to the right front; the
+    # neckline the other way round, so every neckline run is sewn backwards. Each front neck edge
+    # is split at the centre front, halfway along it.
+    seams.append(seam(ids, "collar", [run(collar, 0, 0)],
+                      [part_run(front, ids, "neck_right", True, 0.0, 0.5),
+                       part_run(back, ids, "neck_right", True),
+                       part_run(front, ids, "neck_right", True, 0.5, 1.0)]))
+    poplin = fabric(ids, "poplin")
+    pieces = [front, back, left, right, *cuffs, collar]
+    y = p["hem_y"] + 0.5 * t["length"]
+    placements = [front_placement(front, p["axis_z"], p["wrap"], y, 0),
+                  back_placement(back, p["axis_z"], p["wrap"], y, 0)]
+    (_, y0), (_, y1) = outline_bounds(left)
+    radius = TUBE_EASE * 2.0 * t["sleeve_half"] / (2.0 * math.pi)
+    cuff_radius = TUBE_EASE * 2.0 * t["sleeve_hem_half"] / (2.0 * math.pi)
+    for sleeve, cuff, side in ((left, cuffs[0], 1.0), (right, cuffs[1], -1.0)):
+        placements.append(arm_tube(sleeve, side, p["sleeve_drop"],
+                                   t["sleeve_length"] - 0.5 * (y0 + y1), radius, 0))
+        # The cuff's top edge level with the sleeve's hem, round the same axis.
+        placements.append(arm_tube(cuff, side, p["sleeve_drop"],
+                                   t["sleeve_length"] + 0.5 * t["cuff_depth"], cuff_radius, 0))
+    (_, c0), (_, c1) = outline_bounds(collar)
+    collar_y = p["hem_y"] + t["length"] - p["collar_drop"] + 0.5 * (c1 - c0)
+    placements.append(placement(collar, (0.0, collar_y, p["neck_z"] - p["collar_wrap"]),
+                                (0.0, 180.0, 0.0), p["collar_wrap"], 0))
+    return project(pieces, seams, [poplin], {q["id"]: poplin["id"] for q in pieces}, placements)
+
+
+# --- Lined jacket --------------------------------------------------------------------------------
+# A short, edge-to-edge jacket in wool suiting, worn open over the shirt: left and right fronts
+# (their centre-front edges 15 mm short of the centre front), a back and two elbow-length sleeves
+# (short for the same reason as the shirt's), on the T-shirt's block. The body is lined: lining
+# fronts and back of the same shape, sewn to each other as the shell is, and to the shell round
+# the front edges, the neckline and the hem, so shell and lining make one closed bag open at the
+# armholes, where the lining hangs free. The lining's seams to the shell are not welded, so it
+# turns in at those edges. The sleeves are unlined. The shell is layer 2 and the lining layer 1
+# (FR-SEW-10), so the jacket goes over the shirt (layer 0). No viscose lining preset exists yet
+# (FR-FAB-03, M4): the lining is cut from the satin preset, the nearest in weight and bending.
+JACKET = {
+    "half_chest": 275.0,
+    "half_hem": 285.0,
+    "length": 600.0,
+    "armhole_depth": 225.0,
+    "shoulder_half": 215.0,
+    "shoulder_drop": 45.0,
+    "neck_half": 95.0,
+    "front_neck_depth": 170.0,  # the fronts' neckline curves down to the front edge
+    "back_neck_depth": 25.0,
+    "front_gap": 15.0,          # each front edge from the centre front
+    "sleeve_length": 170.0,
+    "sleeve_taper": 10.0,
+    "cap_height": 1.0,
+}
+JACKET["sleeve_half"] = cap_width(armhole_length(JACKET))
+JACKET["sleeve_hem_half"] = JACKET["sleeve_half"] - JACKET["sleeve_taper"]
+JACKET_PLACE = {
+    "hem_y": 230.0,
+    "axis_z": 20.0,
+    "lining_wrap": 222.0,     # the lining starts between the shirt (200) and the shell
+    "shell_wrap": 240.0,
+    "sleeve_drop": -70.0,
+}
+SHELL_LAYER = 2
+LINING_LAYER = 1
+
+
+def front_half(ids, name, t, mirror):
+    """The body's left front, drawn as seen from outside (+x towards the side seam), or with
+    `mirror` the right front. Labels as tee_bodice's where the edges match; cf_hem and cf_neck
+    are the front edge's ends."""
+    H, W, L = t["half_chest"], t["half_hem"], t["length"]
+    S, N, g, depth = t["shoulder_half"], t["neck_half"], t["front_gap"], t["front_neck_depth"]
+    ys = L - t["shoulder_drop"]
+    yu = ys - t["armhole_depth"]
+    nodes = [
+        ("cf_hem", (g, 0.0), None, None),
+        ("hem_right", (W, 0.0), None, None),
+        ("underarm_right", (H, yu), (H - 0.55 * (H - S), yu), (S, yu + 0.45 * t["armhole_depth"])),
+        ("shoulder_right", (S, ys), None, None),
+        ("neck_right", (N, L), (N, L - 0.6 * depth), (g + 0.4 * (N - g), L - depth)),
+        ("cf_neck", (g, L - depth), None, None),
+    ]
+    outline = mirrored(ids, name, nodes) if mirror else drawn(ids, name, nodes)
+    x = 0.5 * (g + H) * (-1.0 if mirror else 1.0)
+    return piece(ids, name, outline, grain=((x, 50.0), (x, 150.0)))
+
+
+def lined_jacket():
+    ids = Ids("lined-jacket")
+    t, p = JACKET, JACKET_PLACE
+    left_front = front_half(ids, "Left front", t, False)
+    right_front = front_half(ids, "Right front", t, True)
+    back = tee_bodice(ids, "Back", t["back_neck_depth"], t)
+    left = tee_sleeve(ids, "Left sleeve", t)
+    right = tee_sleeve(ids, "Right sleeve", t)
+    lining_left = front_half(ids, "Lining left front", t, False)
+    lining_right = front_half(ids, "Lining right front", t, True)
+    lining_back = tee_bodice(ids, "Lining back", t["back_neck_depth"], t)
+    seams = (body_seams(ids, left_front, right_front, back)
+             + sleeve_seams(ids, left_front, right_front, back, left, right)
+             + body_seams(ids, lining_left, lining_right, lining_back, "lining/"))
+    # Lining to shell: the same edges of pieces of the same shape, running the same way. The left
+    # front's hem starts at cf_hem and its front edge at cf_neck; the right front's front edge
+    # starts at cf_hem and its neckline at cf_neck.
+    edges = [(left_front, lining_left, ("cf_hem", "cf_neck", "neck_right")),
+             (right_front, lining_right, ("hem_left", "cf_hem", "cf_neck")),
+             (back, lining_back, ("hem_left", "neck_right"))]
+    for shell, lining, labels in edges:
+        for label in labels:
+            seams.append({"id": ids(f"lining/{lining['name']}/{label}"),
+                          "a": [part_run(shell, ids, label)], "b": [part_run(lining, ids, label)],
+                          "welded": False})
+    wool = fabric(ids, "wool_suiting")
+    lining_fabric = fabric(ids, "satin")
+    shell_pieces = [left_front, right_front, back, left, right]
+    lining_pieces = [lining_left, lining_right, lining_back]
+    assignments = {q["id"]: wool["id"] for q in shell_pieces}
+    assignments.update({q["id"]: lining_fabric["id"] for q in lining_pieces})
+    y = p["hem_y"] + 0.5 * t["length"]
+    placements = []
+    for (lf, rf, bk), wrap, layer in (((left_front, right_front, back), p["shell_wrap"],
+                                       SHELL_LAYER),
+                                      ((lining_left, lining_right, lining_back), p["lining_wrap"],
+                                       LINING_LAYER)):
+        placements += [front_placement(lf, p["axis_z"], wrap, y, layer),
+                       front_placement(rf, p["axis_z"], wrap, y, layer),
+                       back_placement(bk, p["axis_z"], wrap, y, layer)]
+    (_, y0), (_, y1) = outline_bounds(left)
+    radius = TUBE_EASE * 2.0 * t["sleeve_half"] / (2.0 * math.pi)
+    for sleeve, side in ((left, 1.0), (right, -1.0)):
+        placements.append(arm_tube(sleeve, side, p["sleeve_drop"],
+                                   t["sleeve_length"] - 0.5 * (y0 + y1), radius, SHELL_LAYER))
+    return project(shell_pieces + lining_pieces, seams, [wool, lining_fabric], assignments,
+                   placements)
+
+
 def write_container(path, text):
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         info = zipfile.ZipInfo("project.json", date_time=(1980, 1, 1, 0, 0, 0))
@@ -407,7 +777,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--fuail", type=Path, help="also write each sample as <dir>/<name>.fuail")
     args = parser.parse_args()
-    for name, make in (("t_shirt", t_shirt), ("circle_skirt", circle_skirt)):
+    for name, make in (("t_shirt", t_shirt), ("circle_skirt", circle_skirt), ("shirt", shirt),
+                       ("lined_jacket", lined_jacket)):
         text = json.dumps(make(), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
         out = SAMPLES / name / "project.json"
         out.parent.mkdir(parents=True, exist_ok=True)
