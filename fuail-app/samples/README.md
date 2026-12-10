@@ -8,6 +8,7 @@ form the app saves inside a `.fuail` container, sized to the built-in body and a
 |---|---|---|---|
 | `t_shirt` | front, back, two drop-shoulder sleeves | shoulders, sides, sleeve caps (each about 10 mm longer than its armhole, eased in), sleeve underarms, all welded; hangs from the shoulders | the cotton jersey preset |
 | `circle_skirt` | four quarter-circle gores (left, front, right, back) | four seams, welded; 16 tacks hold the waist edge 5 mm outside the body's waist | the satin preset |
+| `pleated_skirt` | 24 knife pleats, all folding the same way, each cut as three layers (face, under and back) so it starts folded and pressed | the 72 layers sewn edge to edge into one band, welded; the outer and inner folds carry a 120° fold rest angle at twice the bending; layers 2, 1 and 0 keep face, under and back in order; 96 tacks hold every layer's top at the waist, as a waistband does | the wool suiting preset |
 
 Each sample is also a regression scene: `tests/scenes/samples_test.cpp` drapes it and compares the
 result with `tests/golden/garments/`.
