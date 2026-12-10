@@ -6,6 +6,7 @@
     "f3d95f0f-d771-44d9-87fa-4ce058e577f7": "70c5c0dc-17a6-4322-af3c-67071d7eb376"
   },
   "backgrounds": [],
+  "elastics": [],
   "fabrics": [
     {
       "id": "70c5c0dc-17a6-4322-af3c-67071d7eb376",
@@ -438,6 +439,8 @@
   "pins": [],
   "scene": {
     "body": {
+      "parameters": {},
+      "pose": "a",
       "source": "default"
     },
     "frozen": [],
@@ -446,7 +449,7 @@
         "piece": "5044d45f-2f12-4ab6-bba9-ea8f291013dd",
         "position_mm": [
           0.0,
-          475.0,
+          1293.36,
           220.0
         ],
         "rotation_deg": [
@@ -460,7 +463,7 @@
         "piece": "f3d95f0f-d771-44d9-87fa-4ce058e577f7",
         "position_mm": [
           0.0,
-          475.0,
+          1293.36,
           -180.0
         ],
         "rotation_deg": [
@@ -474,7 +477,7 @@
         "piece": "e1391d3b-ee81-4202-8ea5-4a346e6fb232",
         "position_mm": [
           385.4368,
-          523.8618,
+          1342.2218,
           43.5375
         ],
         "rotation_deg": [
@@ -488,7 +491,7 @@
         "piece": "6b10de24-ed25-49c4-80a4-dff5d14583d1",
         "position_mm": [
           -385.4368,
-          523.8618,
+          1342.2218,
           43.5375
         ],
         "rotation_deg": [
@@ -505,7 +508,7 @@
       "solver": "auto"
     }
   },
-  "schema": 3,
+  "schema": 4,
   "seams": [
     {
       "a": [

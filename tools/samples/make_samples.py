@@ -79,8 +79,18 @@ def fabric(ids, preset):
     return data
 
 
+# The measurements below are in the built-in body's old frame (origin at the hips, Spike C).
+# Schema 4 stands the body on the floor (ADR 0006): every body-frame y rises by this much, mm
+# (schema3_body_floor_mm in project_json.hpp).
+FLOOR_MM = 818.36
+
+
+def lifted(p):
+    return [num(p[0]), num(p[1] + FLOOR_MM), num(p[2])]
+
+
 def placement(piece_, position, rotation, wrap=None):
-    p = {"piece": piece_["id"], "position_mm": [num(c) for c in position],
+    p = {"piece": piece_["id"], "position_mm": lifted(position),
          "rotation_deg": [num(c) for c in rotation]}
     if wrap is not None:
         p["wrap_radius_mm"] = num(wrap)
@@ -88,9 +98,11 @@ def placement(piece_, position, rotation, wrap=None):
 
 
 def project(pieces, seams, fabrics, assignments, placements, tacks=()):
-    return {"schema": 3, "units": "mm", "pieces": pieces, "backgrounds": [], "seams": seams,
+    return {"schema": 4, "units": "mm", "pieces": pieces, "backgrounds": [], "seams": seams,
             "fabrics": fabrics, "assignments": assignments, "pins": [], "tacks": list(tacks),
-            "scene": {"placements": placements, "body": {"source": "default"},
+            "elastics": [],
+            "scene": {"placements": placements,
+                      "body": {"source": "default", "parameters": {}, "pose": "a"},
                       "simulation": {"quality": "normal", "solver": "auto", "overrides": {}},
                       "frozen": []}}
 
@@ -370,7 +382,7 @@ def circle_skirt():
             world_angle = (phi + 90.0 - math.degrees(math.atan2(q[1], q[0]))) % 360.0
             tacks.append({"id": ids(f"tack/{piece_['name']}/{j}"),
                           "a": {"piece": piece_["id"], "point_mm": point(q)},
-                          "b": {"body_mm": [num(c) for c in waist_point(world_angle / 360.0)]}})
+                          "b": {"body_mm": lifted(waist_point(world_angle / 360.0))}})
     # Each gore's 45-degree edge lies at phi + 45, where the next gore round has its 135-degree
     # edge; sewn the other way round.
     seams = []
