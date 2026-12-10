@@ -36,8 +36,17 @@ std::optional<std::string> browse(const FileDialog& request, const std::string& 
         panel.message = ns(request.title);
         panel.canCreateDirectories = YES;
         if (request.kind != Browse::folder && !request.extension.empty()) {
+            NSMutableArray<UTType*>* types = [NSMutableArray array];
             if (UTType* type = [UTType typeWithFilenameExtension:ns(request.extension)]) {
-                panel.allowedContentTypes = @[ type ];
+                [types addObject:type];
+            }
+            for (const std::string& more : request.more_extensions) {
+                if (UTType* type = [UTType typeWithFilenameExtension:ns(more)]) {
+                    [types addObject:type];
+                }
+            }
+            if (types.count > 0) {
+                panel.allowedContentTypes = types;
             }
         }
         if (!start.empty()) {

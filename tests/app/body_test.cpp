@@ -1,0 +1,264 @@
+// The Body panel's logic, driven as the panel drives it (FR-AVA-01 to 07, M3 criterion C18): a
+// body control, measurements and the fit with each value on the body against its target, a size
+// chart row, the pose, placing a piece at an arrangement point and layer, a body preset, and an
+// imported body moved by its gizmo's nudges. Each change is a command that one undo reverses.
+#include "editor/body.hpp"
+#include "editor/editor.hpp"
+
+#include <fuail/core/i18n.hpp>
+#include <fuail/core/measure.hpp>
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <string>
+#include <vector>
+
+using namespace fuail;
+using namespace fuail::app::editor;
+
+namespace {
+
+std::string work_file(const char* name) {
+    return (std::filesystem::path(FUAIL_TEST_WORK_DIR) / name).string();
+}
+
+void write(const std::string& path, const std::string& text) {
+    std::ofstream out(std::filesystem::path(path), std::ios::binary);
+    out << text;
+}
+
+const MeasurementRow& row(const std::vector<MeasurementRow>& rows, std::string_view name) {
+    for (const MeasurementRow& r : rows) {
+        if (r.name == name) {
+            return r;
+        }
+    }
+    FAIL("no row for ", name);
+    return rows.front();
+}
+
+// An editor with one rectangle piece, selected.
+Editor editor_with_piece() {
+    Editor e;
+    e.set_piece_name_format("Piece {number}");
+    e.view().set_canvas({0.0, 0.0}, {800.0, 600.0});
+    e.view().reset({250.0, 250.0}, 1.0);
+    REQUIRE(e.key_press(Key::letter, {}, 'R'));
+    e.click({100.0, 100.0});
+    REQUIRE(e.project().pieces.size() == 1);
+    e.select({.kind = SelectionKind::piece, .piece = e.project().pieces[0].id, .item = {}});
+    return e;
+}
+
+} // namespace
+
+TEST_CASE("C18, FR-AVA-01: a body control sets one parameter, shown by the slider; undo") {
+    Editor e;
+    const std::optional<double> before = body_parameter_value(e.project().scene.body, "height");
+    REQUIRE(before);
+    REQUIRE(e.set_body_parameter("height", 0.8));
+    CHECK(e.project().scene.body.parameters.at("height") == doctest::Approx(0.8));
+    CHECK(body_parameter_value(e.project().scene.body, "height") == doctest::Approx(0.8));
+
+    BodyMeasures measures;
+    const double taller = row(measures.update(e.project().scene.body), "height").achieved_mm;
+    REQUIRE(e.undo());
+    CHECK(e.project().scene.body.parameters.empty());
+    CHECK(body_parameter_value(e.project().scene.body, "height") == doctest::Approx(*before));
+    CHECK(row(measures.update(e.project().scene.body), "height").achieved_mm < taller);
+
+    // Out of range is refused and changes nothing.
+    CHECK_FALSE(e.set_body_parameter("height", 2.0));
+    CHECK(e.status());
+    CHECK_FALSE(body_parameter_value(e.project().scene.body, "no-such-control"));
+}
+
+TEST_CASE("C18, FR-AVA-02: measurements are fitted; each shows its target, value and whether met") {
+    Editor e;
+    BodyMeasures measures;
+    const std::vector<MeasurementRow>& at_start = measures.update(e.project().scene.body);
+    REQUIRE(at_start.size() == pattern::measurement_names.size());
+    for (const MeasurementRow& r : at_start) {
+        CHECK_FALSE(r.target_mm);
+        CHECK(r.met());
+        CHECK(r.tape.points.size() == r.tape.normals.size());
+        CHECK(r.tape.points.size() >= 2);
+    }
+    CHECK(row(at_start, "waist").tape.closed);
+    CHECK_FALSE(row(at_start, "height").tape.closed);
+
+    // The waist within reach; an inside leg nearly as long as the body is tall is not.
+    const std::map<std::string, double> targets{
+        {"waist", 700.0}, {"height", 1500.0}, {"inseam", 1400.0}};
+    REQUIRE(e.fit_body(targets));
+    CHECK(e.project().scene.body.measurements == targets);
+    const std::vector<MeasurementRow>& fitted = measures.update(e.project().scene.body);
+    const MeasurementRow& waist = row(fitted, "waist");
+    REQUIRE(waist.target_mm);
+    CHECK(*waist.target_mm == 700.0);
+    CHECK(waist.met());
+    CHECK(std::abs(*waist.difference_mm()) <= waist.tolerance_mm);
+    CHECK_FALSE(row(fitted, "underbust").target_mm);
+    const std::vector<Message> unmet = unmet_messages(fitted);
+    REQUIRE_FALSE(unmet.empty());
+    for (const Message& m : unmet) {
+        CHECK((m.key == "body.fit.unmet.height" || m.key == "body.fit.unmet.inseam"));
+    }
+    const bool both_met = row(fitted, "inseam").met() && row(fitted, "height").met();
+    CHECK_FALSE(both_met);
+
+    REQUIRE(e.undo());
+    CHECK(e.project().scene.body.measurements.empty());
+    CHECK(e.project().scene.body.parameters.empty());
+}
+
+TEST_CASE("C18, FR-AVA-04: a size chart is read and a row picked fits the body to it") {
+    const std::string path = work_file("sizes.csv");
+    write(path, "size,waist (cm),hip (cm)\nS,66,92\nM,72,98\nL,78,104\n");
+    Message error;
+    const std::optional<pattern::SizeChart> chart = read_size_chart_file(path, error);
+    REQUIRE(chart);
+    CHECK(chart->problems.empty());
+    REQUIRE(chart->rows.size() == 3);
+    CHECK(chart->rows[1].name == "M");
+
+    Editor e;
+    REQUIRE(e.fit_body(chart->rows[1].measurements));
+    CHECK(e.project().scene.body.measurements.at("waist") == doctest::Approx(720.0));
+    CHECK(e.project().scene.body.measurements.at("hip") == doctest::Approx(980.0));
+    REQUIRE(e.undo());
+    CHECK(e.project().scene.body.measurements.empty());
+
+    CHECK_FALSE(read_size_chart_file(work_file("no_such_chart.csv"), error));
+    CHECK(error.key == "app.file.error.read");
+}
+
+TEST_CASE("C18, FR-AVA-05, FR-AVA-03: the pose changes, and the tapes follow the arms") {
+    Editor e;
+    BodyMeasures measures;
+    const BodyTape a_pose = row(measures.update(e.project().scene.body), "wrist").tape;
+    REQUIRE(e.set_body_pose(pattern::Pose::t));
+    CHECK(e.project().scene.body.pose == pattern::Pose::t);
+    const BodyTape t_pose = row(measures.update(e.project().scene.body), "wrist").tape;
+    // In the T pose the wrist is raised to about shoulder height.
+    CHECK(t_pose.points.front().y > a_pose.points.front().y + 0.2);
+    // The length is measured on the rest pose, so it does not change.
+    const double posed = row(measures.update(e.project().scene.body), "wrist").achieved_mm;
+    const double rest = row(measures.update(pattern::Body{}), "wrist").achieved_mm;
+    CHECK(posed == doctest::Approx(rest));
+    REQUIRE(e.undo());
+    CHECK(e.project().scene.body.pose == pattern::Pose::a);
+}
+
+TEST_CASE("C18, FR-AVA-06, FR-SEW-10: the selected piece is placed at an arrangement point") {
+    Editor e = editor_with_piece();
+    const Uuid piece = e.project().pieces[0].id;
+    pattern::Placement placement{piece, {}, {}, std::nullopt};
+    placement.arrangement = "back_bodice";
+    placement.layer = 2;
+    REQUIRE(e.place_piece(placement));
+    REQUIRE(e.project().scene.placements.size() == 1);
+    CHECK(e.project().scene.placements[0].arrangement == "back_bodice");
+    CHECK(e.project().scene.placements[0].layer == 2);
+
+    // Editing the offsets keeps the point and the layer.
+    placement.position_mm.y = 30.0;
+    REQUIRE(e.place_piece(placement));
+    CHECK(e.project().scene.placements[0].arrangement == "back_bodice");
+    CHECK(e.project().scene.placements[0].layer == 2);
+
+    REQUIRE(e.undo());
+    REQUIRE(e.undo());
+    CHECK(e.project().scene.placements.empty());
+}
+
+TEST_CASE("C18, FR-AVA-04: a body preset is saved and used again") {
+    Editor e;
+    REQUIRE(e.set_body_parameter("weight", 0.7));
+    REQUIRE(e.set_body_pose(pattern::Pose::relaxed));
+    const pattern::BodyPreset saved = body_preset(e.project().scene.body, "Corp á");
+    CHECK(saved.parameters.size() == pattern::body_parameter_names().size());
+    const std::string path = work_file("corp.fubody");
+    REQUIRE_FALSE(write_body_preset(path, saved));
+
+    Editor other;
+    Message error;
+    const std::optional<pattern::BodyPreset> read = read_body_preset(path, error);
+    REQUIRE(read);
+    CHECK(*read == saved);
+    REQUIRE(other.load_body_preset(*read));
+    CHECK(body_parameter_value(other.project().scene.body, "weight") == doctest::Approx(0.7));
+    CHECK(other.project().scene.body.pose == pattern::Pose::relaxed);
+    REQUIRE(other.undo()); // the pose
+    REQUIRE(other.undo()); // the shape
+    CHECK(other.project().scene.body == pattern::Body{});
+
+    CHECK(write_body_preset(work_file("no_such_folder/x.fubody"), saved));
+}
+
+TEST_CASE("C18, FR-AVA-07: an OBJ body is imported and moved by the gizmo's nudges; undo") {
+    const std::string path = work_file("form.obj");
+    write(path, "v 0 0 0\nv 100 0 0\nv 0 100 0\nv 0 0 100\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n");
+    Editor e;
+    REQUIRE(e.import_body(path, 0.001));
+    const pattern::Body& body = e.project().scene.body;
+    CHECK(body.source == pattern::BodySource::mesh);
+    CHECK(body.file == "bodies/form.obj");
+    CHECK(body.scale == 0.001);
+    CHECK(e.files().contains("bodies/form.obj"));
+    BodyMeasures measures;
+    CHECK(measures.update(body).empty()); // no tapes on an imported body
+
+    // Two nudges, as the Right and Turn right buttons (or Space on them) make them.
+    pattern::BodyTransform t;
+    t.position_mm.x += 10.0;
+    REQUIRE(e.set_body_transform(t));
+    t.rotation_deg.y += 15.0;
+    REQUIRE(e.set_body_transform(t));
+    REQUIRE(e.project().scene.body.transform);
+    CHECK(e.project().scene.body.transform->position_mm.x == 10.0);
+    CHECK(e.project().scene.body.transform->rotation_deg.y == 15.0);
+
+    REQUIRE(e.undo());
+    CHECK(e.project().scene.body.transform->rotation_deg.y == 0.0);
+    REQUIRE(e.undo());
+    CHECK_FALSE(e.project().scene.body.transform);
+    REQUIRE(e.undo());
+    CHECK(e.project().scene.body.source == pattern::BodySource::builtin);
+
+    // A missing file is refused with its path.
+    CHECK_FALSE(e.import_body(work_file("no_such_body.obj"), 0.001));
+    REQUIRE(e.status());
+    CHECK(e.status()->key == "app.file.error.read");
+
+    // The built-in body comes back from an imported one.
+    REQUIRE(e.redo());
+    REQUIRE(e.use_builtin_body());
+    CHECK(e.project().scene.body.source == pattern::BodySource::builtin);
+}
+
+TEST_CASE("C18, D17: every control, measurement and arrangement point has its words in en and ga") {
+    const i18n::Translator tr;
+    std::vector<std::string> keys;
+    for (const std::string& name : pattern::body_parameter_names()) {
+        keys.push_back(parameter_key(name));
+    }
+    for (const std::string_view name : pattern::measurement_names) {
+        keys.push_back(measurement_key(name));
+    }
+    for (const std::string_view name : pattern::arrangement_names) {
+        keys.push_back(arrangement_key(name));
+    }
+    CHECK(keys.size() == pattern::body_parameter_names().size() + 15 + 13);
+    for (const std::string& key : keys) {
+        INFO(key);
+        for (const i18n::Language language : {i18n::Language::en, i18n::Language::ga}) {
+            CHECK(tr.table(language).contains(key));
+        }
+    }
+}

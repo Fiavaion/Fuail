@@ -26,6 +26,7 @@ constexpr const char* pattern_id = "###pattern";
 constexpr const char* properties_id = "###properties";
 constexpr const char* garment_id = "###garment";
 constexpr const char* fabric_id = "###fabric";
+constexpr const char* avatar_id = "###avatar";
 constexpr const char* open_dialog_id = "###open_dialog";
 constexpr const char* save_dialog_id = "###save_dialog";
 constexpr const char* unsaved_dialog_id = "###unsaved_dialog";
@@ -50,6 +51,9 @@ void build_default_layout(ImGuiID dockspace) {
     ImGui::DockBuilderSplitNode(right, ImGuiDir_Left, properties_share, &middle, &far_right);
     ImGui::DockBuilderDockWindow(pattern_id, left);
     ImGui::DockBuilderDockWindow(properties_id, middle);
+    // The Body panel shares the middle column with Properties, so the 3D view and its tapes stay
+    // in sight beside it.
+    ImGui::DockBuilderDockWindow(avatar_id, middle);
     // The Fabric panel shares the right-hand column with the 3D view (see Shell::draw for the
     // tab order).
     ImGui::DockBuilderDockWindow(fabric_id, far_right);
@@ -93,6 +97,7 @@ void Shell::draw(const render::Gpu& gpu) {
     ImGui::DockSpaceOverViewport(dockspace, ImGui::GetMainViewport());
     draw_pattern_panel();
     draw_properties_panel();
+    draw_avatar_panel();
     // Submitted before the garment view so its tab comes first, and brought to the front once
     // every panel exists (a new window takes the focus when it is created).
     draw_fabric_panel();
@@ -392,6 +397,13 @@ void Shell::draw_fabric_panel() {
     ImGui::End();
 }
 
+void Shell::draw_avatar_panel() {
+    if (ImGui::Begin(label(tr_.get("app.panel.avatar"), avatar_id).c_str())) {
+        avatar_.draw(editor_, tr_);
+    }
+    ImGui::End();
+}
+
 void Shell::draw_garment_panel(const render::Gpu& gpu) {
     // The 3D view handles its own keys, as the pattern canvas does; its buttons are also in the
     // Drape menu, so the keyboard reaches all of them. The wheel zooms the view, so it does not
@@ -403,6 +415,7 @@ void Shell::draw_garment_panel(const render::Gpu& gpu) {
     // NOLINTEND(bugprone-signed-bitwise)
     if (ImGui::Begin(label(tr_.get("app.panel.garment"), garment_id).c_str(), nullptr, flags)) {
         garment_.draw(editor_, tr_, gpu);
+        avatar_.draw_tapes(editor_, tr_, garment_);
     } else {
         garment_.hidden();
     }

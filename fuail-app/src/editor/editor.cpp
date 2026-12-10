@@ -1459,6 +1459,10 @@ bool Editor::place_piece(const pattern::Placement& placement) {
     if (placement.wrap_radius_mm) {
         args["wrap_radius_mm"] = *placement.wrap_radius_mm;
     }
+    if (placement.arrangement) {
+        args["arrangement"] = *placement.arrangement;
+    }
+    args["layer"] = placement.layer;
     return run("piece.place", args.dump());
 }
 
