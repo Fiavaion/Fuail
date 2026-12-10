@@ -227,7 +227,7 @@ the world frame.
 | `position_mm` | 3D point | |
 | `rotation_deg` | 3D triple | XYZ Euler angles, each −360 to 360 |
 | `wrap_radius_mm` | number, optional | above 0, at most 10,000 |
-| `arrangement` | string, optional | built-in body only: an arrangement point (FR-AVA-06), one of `front_bodice`, `back_bodice`, `side_l`, `side_r`, `upper_arm_l`, `upper_arm_r`, `forearm_l`, `forearm_r`, `collar`, `waist_front`, `waist_back`, `thigh_l`, `thigh_r`. `position_mm` and `rotation_deg` are then offsets in that point's frame: its origin on the body surface pushed out by the point's clearance, +Z out of the body along the surface normal, +Y up. The point's own wrap radius applies when `wrap_radius_mm` is absent, and the frame follows the body's shape |
+| `arrangement` | string, optional | built-in body only: an arrangement point (FR-AVA-06), one of `front_bodice`, `back_bodice`, `side_l`, `side_r`, `upper_arm_l`, `upper_arm_r`, `forearm_l`, `forearm_r`, `collar`, `waist_front`, `waist_back`, `thigh_l`, `thigh_r`. `position_mm` and `rotation_deg` are then offsets in that point's frame: its origin on the body surface pushed out by the point's clearance, +Z out of the body along the surface normal, +Y up. The point's own wrap radius applies when `wrap_radius_mm` is absent, and the frame follows the body's shape. How each point is found: [measurements.md](measurements.md), Arrangement points |
 | `layer` | integer, optional | 0 to 9, default 0 (FR-SEW-10): where pieces overlap, a higher layer starts and stays outside a lower one |
 
 The **body** the garment drapes on (FR-SIM-03):

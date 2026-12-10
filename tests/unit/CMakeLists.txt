@@ -1,6 +1,7 @@
 add_executable(fuail-unit-tests avatar_test.cpp commands_test.cpp construction_test.cpp
     body_data_test.cpp body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
-    fabric_test.cpp i18n_test.cpp mesh_test.cpp pattern_test.cpp sewing_test.cpp sim_test.cpp svg_test.cpp)
+    fabric_test.cpp i18n_test.cpp measure_test.cpp mesh_test.cpp pattern_test.cpp sewing_test.cpp
+    sim_test.cpp svg_test.cpp)
 target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json miniz)
 # sim_test.cpp checks the solver's element energies, which are internal to fuail-core.

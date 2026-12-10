@@ -65,4 +65,17 @@ struct SizeChart {
 // skipped silently. Every problem is listed; nothing throws.
 [[nodiscard]] SizeChart read_size_chart(std::string_view text);
 
+// The built-in body fitted to measurements (FR-AVA-02; avatar::fit), as a scene body or a preset
+// holds it: every parameter by name, rounded to 1e-4. `fixed` parameters are held at their
+// values. `unmet` has a "body.fit.unmet.<measurement>" message for each measurement missed by
+// more than its tolerance. This is how body.fit and each size-chart row get their parameters.
+struct BodyFit {
+    std::map<std::string, double> parameters;
+    std::vector<Message> unmet;
+};
+// Nullopt if the built-in body cannot be read or a name is unknown.
+[[nodiscard]] std::optional<BodyFit>
+fit_builtin_body(const std::map<std::string, double>& measurements,
+                 const std::map<std::string, double>& fixed = {});
+
 } // namespace fuail::pattern
