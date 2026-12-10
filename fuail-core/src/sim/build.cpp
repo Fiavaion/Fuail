@@ -309,6 +309,8 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             params.vertices[p.vertex_offset + v].thickness =
                 static_cast<float>(f.thickness_mm * mm);
             params.vertices[p.vertex_offset + v].friction = static_cast<float>(f.friction_body);
+            params.vertices[p.vertex_offset + v].friction_cloth =
+                static_cast<float>(f.friction_cloth);
             constraints.frozen[p.vertex_offset + v] = p.frozen ? 1 : 0;
         }
     }

@@ -84,9 +84,8 @@ const sim::ColliderSet& default_body() {
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         REQUIRE_MESSAGE(body.has_value(), message.key);
-        const sim::DistanceGrid& g = *body->body;
-        std::printf("body grid: %u x %u x %u samples at %.0f mm, built in %.2f s\n", g.size[0],
-                    g.size[1], g.size[2], g.spacing * 1e3, seconds);
+        std::printf("body mesh: %zu triangles, read in %.2f s\n", body->body->triangles.size(),
+                    seconds);
         return std::move(*body);
     }();
     return colliders;
@@ -307,6 +306,19 @@ double max_pair_gap(const Scene& s) {
     return most;
 }
 
+const sim::BodyDistance& body_distance(const sim::BodyMesh& body) {
+    // Tests run on one thread; a body is measured often, so its hierarchy is built once per
+    // distinct mesh (compared by value: a freed mesh's address can be reused).
+    static std::vector<std::pair<sim::BodyMesh, std::unique_ptr<sim::BodyDistance>>> cache;
+    for (const auto& [mesh, distance] : cache) {
+        if (mesh == body) {
+            return *distance;
+        }
+    }
+    cache.emplace_back(body, std::make_unique<sim::BodyDistance>(body));
+    return *cache.back().second;
+}
+
 double min_distance(const Scene& s, const sim::ColliderSet& colliders) {
     double least = std::numeric_limits<double>::infinity();
     for (const sim::Vec3f& p : s.positions()) {
@@ -321,7 +333,7 @@ double min_distance(const Scene& s, const sim::ColliderSet& colliders) {
                                         sphere.radius);
         }
         if (colliders.body) {
-            least = std::min(least, sim::signed_distance(*colliders.body, x));
+            least = std::min(least, body_distance(*colliders.body).signed_distance(x));
         }
     }
     return least;

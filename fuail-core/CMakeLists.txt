@@ -78,6 +78,7 @@ add_library(fuail-core STATIC
     src/pattern/uuid.cpp
     src/sim/body.cpp
     src/sim/build.cpp
+    src/sim/collision.cpp
     src/sim/cpu_vbd.cpp
     src/sim/presets.cpp
     src/sim/topology.cpp

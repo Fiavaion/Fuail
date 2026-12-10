@@ -12,6 +12,7 @@ add_executable(fuail-scene-tests
     analytic/gather_test.cpp
     analytic/buckle_test.cpp
     contact_test.cpp
+    collision_test.cpp
     samples_test.cpp
     bench_test.cpp
     oracle/oracle_test.cpp)

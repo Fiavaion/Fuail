@@ -131,8 +131,9 @@ TEST_CASE("C13, FR-SIM-06: a sewn garment drapes on the body; play, pause and re
     Message error;
     const auto body = sim::scene_colliders(doc.project().scene.body, {}, error);
     REQUIRE(body);
+    const sim::BodyDistance distance(*body->body);
     for (const sim::Vec3f& p : drape.positions()) {
-        CHECK(sim::signed_distance(*body->body, {p.x, p.y, p.z}) > -1e-3);
+        CHECK(distance.signed_distance({p.x, p.y, p.z}) > -1e-3);
     }
 
     // Paused, nothing moves; played again, it carries on.

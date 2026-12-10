@@ -643,9 +643,9 @@ public:
         std::vector<fuail::sim::Vec3f> x(model->mesh.positions.size());
         solver->readPositions(x);
         double clearance = std::numeric_limits<double>::infinity();
+        const fuail::sim::BodyDistance distance(*body->body);
         for (const fuail::sim::Vec3f& p : x) {
-            clearance =
-                std::min(clearance, fuail::sim::signed_distance(*body->body, {p.x, p.y, p.z}));
+            clearance = std::min(clearance, distance.signed_distance({p.x, p.y, p.z}));
         }
         std::cout << tr_.format("cli.simulate.clearance", {{"distance", fixed(clearance * 1e3, 2)}})
                   << '\n';

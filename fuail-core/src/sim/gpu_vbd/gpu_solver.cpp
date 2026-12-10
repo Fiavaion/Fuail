@@ -418,13 +418,23 @@ public:
     }
 
     void setColliders(const ColliderSet& colliders) override {
-        if (colliders.body && !detail::valid(*colliders.body)) {
-            throw std::invalid_argument("sim: the body's distance grid is malformed");
+        // Until the GPU solver has the proximity contact of ADR 0008 (M3 round 2), it collides
+        // with the body's distance grid, built here from the body mesh.
+        if (!colliders.body) {
+            grid_cpu_ = nullptr;
+        } else if (colliders.body != grid_mesh_) {
+            Message error;
+            auto grid = build_distance_grid(*colliders.body, error);
+            if (!grid) {
+                throw std::invalid_argument("sim: the body mesh is malformed");
+            }
+            if (grid->distance.size() * 4 > limits_.maxStorageBufferBindingSize) {
+                throw std::invalid_argument(
+                    "sim: the body's distance grid is too large for the GPU");
+            }
+            grid_cpu_ = std::make_shared<const DistanceGrid>(std::move(*grid));
         }
-        if (colliders.body &&
-            colliders.body->distance.size() * 4 > limits_.maxStorageBufferBindingSize) {
-            throw std::invalid_argument("sim: the body's distance grid is too large for the GPU");
-        }
+        grid_mesh_ = colliders.body;
         colliders_ = colliders;
         upload_colliders();
         bind_group_ = nullptr;
@@ -659,9 +669,9 @@ private:
                                         wgpu::BufferUsage::Storage, "fuail colliders", c.data());
         globals_.colliders[0] = u32(colliders_.planes.size());
         globals_.colliders[1] = u32(colliders_.spheres.size());
-        globals_.colliders[2] = colliders_.body ? 1U : 0U;
-        if (colliders_.body) {
-            const DistanceGrid& g = *colliders_.body;
+        globals_.colliders[2] = grid_cpu_ ? 1U : 0U;
+        if (grid_cpu_) {
+            const DistanceGrid& g = *grid_cpu_;
             globals_.grid_o = {static_cast<float>(g.origin.x - o.x),
                                static_cast<float>(g.origin.y - o.y),
                                static_cast<float>(g.origin.z - o.z), static_cast<float>(g.spacing)};
@@ -789,6 +799,8 @@ private:
     ElementParams params_;
     ConstraintSet constraints_;
     ColliderSet colliders_;
+    std::shared_ptr<const BodyMesh> grid_mesh_; // the body grid_cpu_ was built from
+    std::shared_ptr<const DistanceGrid> grid_cpu_;
     detail::Topology topo_cpu_;
     Packed packed_;
     Globals globals_{};

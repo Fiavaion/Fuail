@@ -25,7 +25,14 @@
 // Nodes of one colour share no element, so each colour runs in parallel over fixed ranges of
 // nodes; a node's result reads only nodes of other colours, so it depends neither on thread timing
 // nor on the thread count.
-#include "body.hpp"
+//
+// Contact with cloth and with the body mesh (ADR 0008) couples vertices the colouring treats as
+// independent, so a vertex reads its contact partners from the positions committed when its colour
+// started (xc_), and its colour commits its results when it ends: Jacobi within a colour,
+// Gauss-Seidel between colours, still independent of thread timing. Every move a vertex makes
+// between two detections, whatever made it (the vertex solve, the body step, Chebyshev, the start
+// of the substep), stays within the vertex's conservative bound, so no two cloth primitives cross.
+#include "collision.hpp"
 #include "elements.hpp"
 #include "topology.hpp"
 
@@ -34,10 +41,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <mutex>
+#include <numeric>
 #include <stdexcept>
 #include <thread>
 #include <variant>
@@ -54,8 +64,10 @@ using V = detail::V3<double>;
 using S = detail::S3<double>;
 using B = detail::Block<double>;
 using detail::Body;
+using detail::ContactPair;
 using detail::Incidence;
 using detail::Kind;
+using detail::PairGeometry;
 using detail::PointSpring;
 using detail::Term;
 
@@ -263,6 +275,34 @@ public:
             workers_ = std::make_unique<Workers>(threads);
         }
         largest_change_.assign(threads, 0.0);
+        violation_.assign(threads, 0);
+        cloth_topo_ = detail::build_cloth_topology(mesh_);
+        mean_edge_ = 0.0;
+        for (const auto& e : cloth_topo_.edges) {
+            mean_edge_ += detail::length(to_v(mesh_.positions[e[1]]) - to_v(mesh_.positions[e[0]]));
+        }
+        if (!cloth_topo_.edges.empty()) {
+            mean_edge_ /= static_cast<double>(cloth_topo_.edges.size());
+        }
+        layer_.assign(n, 0);
+        for (std::size_t p = 0; p < mesh_.layers.size() && p + 1 < mesh_.piece_vertex_offset.size();
+             ++p) {
+            for (std::uint32_t i = mesh_.piece_vertex_offset[p];
+                 i < mesh_.piece_vertex_offset[p + 1]; ++i) {
+                layer_[i] = mesh_.layers[p];
+            }
+        }
+        thickness_.resize(n);
+        friction_cloth_.resize(n);
+        friction_body_.resize(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            cache_vertex(i);
+        }
+        query_.assign(n, 0.0);
+        predicted_.assign(n, V{});
+        xc_ = x_;
+        x_detect_ = x_;
+        clear_proximity();
         set_colliders_local();
         constraints_ = ConstraintSet{}; // a new mesh's seams all start open
         updateConstraints(constraints);
@@ -279,6 +319,7 @@ public:
                         params_.hinges.at(p.index) = p.params;
                     } else {
                         params_.vertices.at(p.index) = p.params;
+                        cache_vertex(p.index);
                     }
                 },
                 patch);
@@ -310,6 +351,67 @@ public:
         set_colliders_local();
     }
 
+    // Detects contact at x_ and makes it the reference for the bounds. Every worker calls it
+    // together.
+    void detect(unsigned t, unsigned count, bool predicted) {
+        if (!contact_) {
+            return;
+        }
+        const detail::ClothVertexData data{topo_.node_of,
+                                           seam_,
+                                           layer_,
+                                           thickness_,
+                                           friction_cloth_,
+                                           friction_body_,
+                                           query_,
+                                           predicted ? std::span<const V>(predicted_)
+                                                     : std::span<const V>(),
+                                           predicted ? common_ : V{}};
+        detector_.detect(
+            x_, mesh_.triangles, cloth_topo_, data, obstacle_, obstacle_moved_, proximity_settings_,
+            t, count, [this] { workers_->sync(); }, proximity_);
+        const auto [v0, v1] = chunk(x_.size(), t, count);
+        for (std::size_t i = v0; i < v1; ++i) {
+            x_detect_[i] = x_[i];
+        }
+        if (t == 0) {
+            pair_mu_lambda_.assign(proximity_.pairs.size(), 0.0);
+            pair_normal_.assign(proximity_.pairs.size(), V{});
+            obstacle_moved_ = false;
+            truncated_.store(0, std::memory_order_relaxed);
+            ++detections_;
+        }
+        workers_->sync();
+    }
+
+    // No pairs and no bounds: before the first detection, and while contact is off.
+    void clear_proximity() {
+        const std::size_t n = x_.size();
+        proximity_ = detail::Proximity{};
+        proximity_.offset.assign(n + 1, 0);
+        proximity_.bound.assign(n, std::numeric_limits<double>::infinity());
+        proximity_.reference.assign(n, V{});
+        pair_mu_lambda_.clear();
+        pair_normal_.clear();
+    }
+
+    // Keeps vertex i within its bound of where the last detection saw it. Once a hundredth of the
+    // vertices have been held back, the next iteration detects again from here (ADR 0008), so the
+    // bounds limit a move between two detections, not a substep's.
+    void clamp(std::uint32_t i) {
+        if (!contact_) {
+            return;
+        }
+        const V centre = x_detect_[i] + proximity_.reference[i];
+        const V d = x_[i] - centre;
+        const double len = detail::length(d);
+        const double b = proximity_.bound[i];
+        if (len > b) {
+            x_[i] = centre + (b / len) * d;
+            truncated_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
     void step(float dt, const StepSettings& settings) override {
         const auto start = std::chrono::steady_clock::now();
         const int substeps = std::max(1, settings.substeps);
@@ -322,14 +424,60 @@ public:
         const std::size_t n = x_.size();
         const std::size_t colours = topo_.colour_offset.size() - 1;
         const double air = settings.air_damping;
+        detections_ = 0;
+        const auto redetect_at = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(n / 100));
+        proximity_settings_.self = settings.self_collision;
+        proximity_settings_.min_contact = settings.min_contact_distance;
+        contact_ = (settings.self_collision && !mesh_.triangles.empty()) || !obstacle_.empty();
+        if (!contact_ && !proximity_.pairs.empty()) {
+            clear_proximity();
+        }
+        double largest_thickness = 0.0;
+        for (const double th : thickness_) {
+            largest_thickness = std::max(largest_thickness, th);
+        }
+        // Half an edge at least: a vertex then moves about a third of an edge before the nearest
+        // triangle not its own holds it back.
+        const double query_base = std::max(
+            2.0 * std::max(largest_thickness, static_cast<double>(settings.min_contact_distance)),
+            0.5 * mean_edge_);
         Workers& w = *workers_;
         w.run([&](unsigned t) {
             const unsigned count = w.count();
             const auto [v0, v1] = chunk(n, t, count);
             const auto [d0, d1] = chunk(mesh_.triangles.size(), t, count);
             for (int sub = 0; sub < substeps; ++sub) {
+                if (t == 0 && !obstacle_.empty()) {
+                    move_obstacle(static_cast<double>(sub) / substeps,
+                                  static_cast<double>(sub + 1) / substeps);
+                }
+                // A vertex's reference is its inertial move only when that is fast against the
+                // base query; a slow one, often one in contact, keeps zero, so the bound never
+                // drags it along a prediction the contact forces would stop (ADR 0008).
                 for (std::size_t i = v0; i < v1; ++i) {
                     x_prev_[i] = x_[i];
+                    const V move = h * v_[i] + (h * h) * g;
+                    predicted_[i] =
+                        frozen_[i] == 0 && detail::length(move) >= query_base / 3.0 ? move : V{};
+                }
+                w.sync();
+                if (t == 0 && contact_) {
+                    // The cloth's mean reference move, summed in vertex order.
+                    V sum{};
+                    for (const V& p : predicted_) {
+                        sum = sum + p;
+                    }
+                    common_ = n == 0 ? V{} : (1.0 / static_cast<double>(n)) * sum;
+                }
+                w.sync();
+                // Every vertex looks this far for contact, plus three times how far its predicted
+                // move departs from the common one (ADR 0008).
+                for (std::size_t i = v0; i < v1; ++i) {
+                    query_[i] = query_base + 3.0 * detail::length(predicted_[i] - common_);
+                }
+                w.sync();
+                detect(t, count, true);
+                for (std::size_t i = v0; i < v1; ++i) {
                     if (frozen_[i] == 0) {
                         y_[i] = x_[i] + h * v_[i] + (h * h) * g;
                         x_[i] = x_[i] + h * v_[i];
@@ -353,27 +501,54 @@ public:
                 for (std::uint32_t b = 0; b < topo_.bodies.size(); ++b) {
                     choose_start(b, h, t, count);
                 }
+                for (std::size_t i = v0; i < v1; ++i) {
+                    clamp(static_cast<std::uint32_t>(i));
+                    km1_[i] = x_[i];
+                }
                 w.sync();
                 double omega = 1.0;
                 bool accelerate = settings.chebyshev_rho > 0.0;
                 double last_change = 0.0;
                 for (int it = 0; it < settings.iterations; ++it) {
+                    // Every worker reads the flag after the last sync, before detect clears it.
+                    if (truncated_.load(std::memory_order_relaxed) >= redetect_at ||
+                        (it > 0 && settings.collision_period > 0 &&
+                         it % settings.collision_period == 0)) {
+                        detect(t, count, false);
+                    }
                     for (std::size_t i = v0; i < v1; ++i) {
                         lag_contact(i);
+                    }
+                    const auto [p0, p1] = chunk(proximity_.pairs.size(), t, count);
+                    for (std::size_t p = p0; p < p1; ++p) {
+                        lag_pair(static_cast<std::uint32_t>(p));
                     }
                     w.sync();
                     for (std::uint32_t b = 0; b < topo_.bodies.size(); ++b) {
                         body_step(b, h, t, count);
                     }
+                    for (std::size_t i = v0; i < v1; ++i) {
+                        xc_[i] = x_[i];
+                    }
                     w.sync();
                     for (std::size_t c = 0; c < colours; ++c) {
-                        const auto [c0, c1] =
-                            chunk(topo_.colour_offset[c + 1] - topo_.colour_offset[c], t, count);
-                        for (std::size_t k = topo_.colour_offset[c] + c0;
-                             k < topo_.colour_offset[c] + c1; ++k) {
+                        const std::size_t first = topo_.colour_offset[c];
+                        const auto [c0, c1] = chunk(topo_.colour_offset[c + 1] - first, t, count);
+                        for (std::size_t k = first + c0; k < first + c1; ++k) {
                             solve_node(topo_.colour_nodes[k], h);
                         }
                         w.sync();
+                        if (contact_) {
+                            for (std::size_t k = first + c0; k < first + c1; ++k) {
+                                const std::uint32_t node = topo_.colour_nodes[k];
+                                for (std::uint32_t j = topo_.node_offset[node];
+                                     j < topo_.node_offset[node + 1]; ++j) {
+                                    const std::uint32_t i = topo_.node_vertices[j];
+                                    xc_[i] = x_[i];
+                                }
+                            }
+                            w.sync();
+                        }
                     }
                     if (accelerate) {
                         // Chebyshev stops for the rest of the step once the largest move of an
@@ -400,8 +575,9 @@ public:
                             const V accelerated =
                                 it == 0 ? x_[i] : omega * (x_[i] - km2_[i]) + km2_[i];
                             km2_[i] = km1_[i];
-                            km1_[i] = accelerated;
                             x_[i] = accelerated;
+                            clamp(static_cast<std::uint32_t>(i));
+                            km1_[i] = x_[i];
                         }
                         w.sync();
                     }
@@ -417,6 +593,7 @@ public:
             }
         });
         simulated_ += dt;
+        obstacle_now_ = obstacle_target_;
         max_speed_ = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
             max_speed_ = std::max(max_speed_, detail::length(v_[i]));
@@ -452,6 +629,11 @@ public:
         s.last_step_ms = last_step_ms_;
         s.max_speed_m_s = static_cast<float>(max_speed_);
         s.simulated_s = simulated_;
+        s.vertex_triangle_pairs = proximity_.vf;
+        s.edge_edge_pairs = proximity_.ee;
+        s.vertex_body_pairs = proximity_.vb;
+        s.body_vertex_pairs = proximity_.bf;
+        s.detections = detections_;
         return s;
     }
 
@@ -473,9 +655,6 @@ private:
     }
 
     void set_colliders_local() {
-        if (colliders_.body && !detail::valid(*colliders_.body)) {
-            throw std::invalid_argument("sim: the body's distance grid is malformed");
-        }
         const V origin{mesh_.origin.x, mesh_.origin.y, mesh_.origin.z};
         planes_.clear();
         for (const Plane& p : colliders_.planes) {
@@ -485,10 +664,73 @@ private:
         for (const Sphere& sp : colliders_.spheres) {
             spheres_.push_back({V{sp.centre.x, sp.centre.y, sp.centre.z} - origin, sp.radius});
         }
-        if (colliders_.body) {
-            const Vec3d& o = colliders_.body->origin;
-            grid_origin_ = V{o.x, o.y, o.z} - origin;
+        if (!colliders_.body) {
+            obstacle_ = detail::Obstacle{};
+            obstacle_now_.clear();
+            obstacle_target_.clear();
+            return;
         }
+        const BodyMesh& body = *colliders_.body;
+        std::vector<V> local(body.positions.size());
+        for (std::size_t k = 0; k < local.size(); ++k) {
+            local[k] = to_v(body.positions[k]) - origin;
+            if (!std::isfinite(local[k].x) || !std::isfinite(local[k].y) ||
+                !std::isfinite(local[k].z)) {
+                throw std::invalid_argument("sim: the body mesh is malformed");
+            }
+        }
+        for (const auto& tri : body.triangles) {
+            for (const std::uint32_t v : tri) {
+                if (v >= local.size()) {
+                    throw std::invalid_argument("sim: the body mesh is malformed");
+                }
+            }
+        }
+        const bool same =
+            obstacle_.triangles == body.triangles && obstacle_target_.size() == local.size();
+        if (!same) {
+            obstacle_.set_triangles(body.triangles, local.size());
+            obstacle_now_ = local;
+            obstacle_.start = local;
+            obstacle_.end = local;
+            obstacle_.update_normals();
+        } else {
+            obstacle_now_ = obstacle_target_;
+        }
+        obstacle_target_ = std::move(local);
+        obstacle_moved_ = true;
+    }
+
+    // Places the obstacle at fractions a and b of the way through this step, at the start and the
+    // end of the substep.
+    void move_obstacle(double a, double b) {
+        if (!obstacle_moving()) {
+            return; // still: start, end and normals are already right
+        }
+        for (std::size_t k = 0; k < obstacle_target_.size(); ++k) {
+            const V d = obstacle_target_[k] - obstacle_now_[k];
+            obstacle_.start[k] = obstacle_now_[k] + a * d;
+            obstacle_.end[k] = obstacle_now_[k] + b * d;
+        }
+        obstacle_.update_normals();
+        obstacle_moved_ = true;
+    }
+
+    [[nodiscard]] bool obstacle_moving() const {
+        for (std::size_t k = 0; k < obstacle_now_.size(); ++k) {
+            const V d = obstacle_target_[k] - obstacle_now_[k];
+            if (d.x != 0.0 || d.y != 0.0 || d.z != 0.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void cache_vertex(std::size_t i) {
+        const VertexParams& p = params_.vertices[i];
+        thickness_[i] = p.thickness;
+        friction_cloth_[i] = p.friction_cloth;
+        friction_body_[i] = p.friction;
     }
 
     // Calls f(phi, g) for each collider closer to x than `thickness`: its signed distance at x
@@ -508,12 +750,83 @@ private:
                 f(len - sp.radius, (1.0 / len) * r);
             }
         }
-        if (colliders_.body) {
-            const detail::GridSample g = detail::sample(*colliders_.body, x - grid_origin_);
-            if (g.phi < thickness) {
-                f(g.phi, g.gradient);
+    }
+
+    // The pair's geometry with vertex `own` at x_ and every other at the positions committed when
+    // its colour started.
+    [[nodiscard]] PairGeometry staged(const ContactPair& p, std::uint32_t own) const {
+        return detail::evaluate(
+            p, [&](std::uint32_t k) { return k == own ? x_[k] : xc_[k]; }, obstacle_);
+    }
+    [[nodiscard]] PairGeometry current(const ContactPair& p) const {
+        return detail::evaluate(p, [&](std::uint32_t k) { return x_[k]; }, obstacle_);
+    }
+
+    // The pair's sliding over the substep: its points' relative displacement.
+    [[nodiscard]] V sliding(const ContactPair& p, const PairGeometry& g, std::uint32_t own,
+                            bool staged_partners) const {
+        V u = V{} - g.obstacle_motion;
+        for (std::size_t j = 0; j < 4; ++j) {
+            const std::uint32_t k = p.v[j];
+            if (k != no_index) {
+                const V xk = (k == own || !staged_partners) ? x_[k] : xc_[k];
+                u = u + g.c[j] * (xk - x_prev_[k]);
             }
         }
+        return u;
+    }
+
+    // Lags pair p's friction for this iteration from its normal force k_c (r - d).
+    void lag_pair(std::uint32_t p) {
+        const ContactPair& pair = proximity_.pairs[p];
+        const PairGeometry g = current(pair);
+        pair_mu_lambda_[p] = g.active && pair.mu > 0.0
+                                 ? pair.mu * contact_stiffness_ * (pair.radius - g.distance)
+                                 : 0.0;
+        pair_normal_[p] = g.normal;
+    }
+
+    // Vertex i's contact pairs: their energy, and when `out` is given their gradient and Hessian
+    // block at i, with the partners as committed for this colour.
+    double pair_terms(std::uint32_t i, B* out) const {
+        double e = 0.0;
+        for (std::uint32_t k = proximity_.offset[i]; k < proximity_.offset[i + 1]; ++k) {
+            const auto [index, slot] = proximity_.incidence[k];
+            const ContactPair& p = proximity_.pairs[index];
+            const PairGeometry g = staged(p, i);
+            const double c = g.c[slot];
+            const double share = out != nullptr ? concurrent(p, i) : 1.0;
+            e += detail::pair_energy(p, g, contact_stiffness_);
+            if (out != nullptr && g.active) {
+                out->gradient =
+                    out->gradient - (contact_stiffness_ * (p.radius - g.distance) * c) * g.normal;
+                detail::add_outer(out->hessian, share * contact_stiffness_ * c * c, g.normal);
+            }
+            const double mu_lambda = pair_mu_lambda_[index];
+            if (mu_lambda > 0.0) {
+                const V n = pair_normal_[index];
+                const V u = sliding(p, g, i, true);
+                e += detail::friction_energy(mu_lambda, n, u, friction_eps_);
+                if (out != nullptr) {
+                    const double cf = detail::friction_factor(mu_lambda, n, u, friction_eps_);
+                    out->gradient = out->gradient + (c * cf) * detail::tangential(n, u);
+                    detail::add_diagonal(out->hessian, share * c * c * cf);
+                    detail::add_outer(out->hessian, -share * c * c * cf, n);
+                }
+            }
+        }
+        return e;
+    }
+
+    // True when pair p's first vertex in body b is i, so a body counts each pair once.
+    [[nodiscard]] bool first_in_body(const ContactPair& p, std::uint32_t slot,
+                                     std::uint32_t b) const {
+        for (std::uint32_t j = 0; j < slot; ++j) {
+            if (p.v[j] != no_index && topo_.body_of[p.v[j]] == b) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // The friction of vertex i for this iteration (lagged, ADR 0004): mu times the normal force
@@ -548,6 +861,26 @@ private:
                                            friction_eps_);
     }
 
+    // The energy of the pairs body b carries through vertex i (each pair once per body), at x_.
+    [[nodiscard]] double body_pair_energy(std::uint32_t i) const {
+        const std::uint32_t b = topo_.body_of[i];
+        double e = 0.0;
+        for (std::uint32_t k = proximity_.offset[i]; k < proximity_.offset[i + 1]; ++k) {
+            const auto [index, slot] = proximity_.incidence[k];
+            const ContactPair& p = proximity_.pairs[index];
+            if (!first_in_body(p, slot, b)) {
+                continue;
+            }
+            const PairGeometry g = current(p);
+            e += detail::pair_energy(p, g, contact_stiffness_);
+            if (pair_mu_lambda_[index] > 0.0) {
+                e += detail::friction_energy(pair_mu_lambda_[index], pair_normal_[index],
+                                             sliding(p, g, i, false), friction_eps_);
+            }
+        }
+        return e;
+    }
+
     // A welded pair that has come within closed_distance_m stays closed.
     void latch_closed() {
         for (std::size_t p = 0; p < constraints_.sewing.size(); ++p) {
@@ -571,6 +904,68 @@ private:
         rigid_.assign(topo_.bodies.size(), RigidMotion{});
         vertex_terms_.assign(most_vertices, 0.0);
         element_terms_.assign(most_elements, 0.0);
+        build_seams();
+        vertex_colour_.assign(x_.size(), 0);
+        for (std::uint32_t c = 0; c + 1 < topo_.colour_offset.size(); ++c) {
+            for (std::uint32_t k = topo_.colour_offset[c]; k < topo_.colour_offset[c + 1]; ++k) {
+                const std::uint32_t node = topo_.colour_nodes[k];
+                for (std::uint32_t j = topo_.node_offset[node]; j < topo_.node_offset[node + 1];
+                     ++j) {
+                    vertex_colour_[topo_.node_vertices[j]] = c;
+                }
+            }
+        }
+    }
+
+    // Each sewn vertex's seam: the connected sets of sewn vertices, joined by sewing and by mesh
+    // edges with both ends sewn, so a seam line and the line sewn to it are one seam. Vertices of
+    // one seam meet along it and do not collide (ADR 0008).
+    void build_seams() {
+        const std::size_t n = x_.size();
+        std::vector<std::uint32_t> parent(n);
+        std::iota(parent.begin(), parent.end(), 0U);
+        const auto root = [&](std::uint32_t v) {
+            while (parent[v] != v) {
+                parent[v] = parent[parent[v]];
+                v = parent[v];
+            }
+            return v;
+        };
+        const auto join = [&](std::uint32_t a, std::uint32_t b) {
+            const std::uint32_t ra = root(a);
+            const std::uint32_t rb = root(b);
+            parent[std::max(ra, rb)] = std::min(ra, rb);
+        };
+        std::vector<std::uint8_t> sewn(n, 0);
+        for (const SewingPair& p : constraints_.sewing) {
+            sewn[p.a] = 1;
+            sewn[p.b] = 1;
+            join(p.a, p.b);
+        }
+        for (const auto& e : cloth_topo_.edges) {
+            if (sewn[e[0]] != 0 && sewn[e[1]] != 0) {
+                join(e[0], e[1]);
+            }
+        }
+        seam_.assign(n, no_index);
+        for (std::uint32_t v = 0; v < n; ++v) {
+            if (sewn[v] != 0) {
+                seam_[v] = root(v);
+            }
+        }
+    }
+
+    // How many of pair p's cloth vertices are solved at once with vertex i: those of i's colour.
+    // Each solves as if the others stood still, so i takes that share of the pair's stiffness, and
+    // together they close a gap once instead of overshooting it (ADR 0008).
+    [[nodiscard]] double concurrent(const ContactPair& p, std::uint32_t i) const {
+        double m = 0.0;
+        for (const std::uint32_t k : p.v) {
+            if (k != no_index && vertex_colour_[k] == vertex_colour_[i]) {
+                m += 1.0;
+            }
+        }
+        return m;
     }
 
     [[nodiscard]] double hinge_scale(const Hinge& h) const {
@@ -656,6 +1051,7 @@ private:
             detail::contact_block(phi, g, thickness, contact_stiffness_, out);
         });
         detail::friction_block(mu_lambda_[i], friction_normal_[i], dx, friction_eps_, out);
+        pair_terms(i, &out);
     }
 
     // The vertex's own inertia term of the incremental potential.
@@ -711,7 +1107,7 @@ private:
             }
             }
         }
-        return e + contact_energy(i);
+        return e + contact_energy(i) + pair_terms(i, nullptr);
     }
 
     // Moves topo_.node_vertices[first, last) by alpha d, for the largest alpha of 1, 1/2, ...,
@@ -724,6 +1120,7 @@ private:
         if (detail::dot(d, d) < whole_step_m * whole_step_m) {
             for (std::uint32_t k = first; k < last; ++k) {
                 x_[topo_.node_vertices[k]] = x_[topo_.node_vertices[k]] + d;
+                clamp(topo_.node_vertices[k]);
             }
             return;
         }
@@ -741,6 +1138,7 @@ private:
                            0.5 * detail::dot(s, detail::mul(damping.hessian, s));
             for (std::uint32_t k = first; k < last; ++k) {
                 x_[topo_.node_vertices[k]] = start[k - first] + s;
+                clamp(topo_.node_vertices[k]);
             }
             for (std::uint32_t k = first; k < last; ++k) {
                 after += energy(topo_.node_vertices[k], with_sewing, h);
@@ -757,7 +1155,8 @@ private:
     // Vertex i's share of a body's incremental potential: its inertia, contact and friction.
     [[nodiscard]] double vertex_energy(std::uint32_t i, double h) const {
         const V r = x_[i] - y_[i];
-        return 0.5 * (params_.vertices[i].mass / (h * h)) * detail::dot(r, r) + contact_energy(i);
+        return 0.5 * (params_.vertices[i].mass / (h * h)) * detail::dot(r, r) + contact_energy(i) +
+               body_pair_energy(i);
     }
 
     // The energy of one element a body carries; sewing springs always count.
@@ -883,14 +1282,27 @@ private:
         const double before = body_energy(b, h, t, count);
         double alpha = 1.0;
         for (int attempt = 0; attempt < 8; ++attempt, alpha *= 0.5) {
+            std::uint8_t beyond = 0;
             for (std::size_t k = v0; k < v1; ++k) {
                 const V start = body_start_[k];
                 const V q = start - motion.centre;
                 const V move = alpha * (motion.translation + detail::cross(motion.rotation, q));
-                x_[topo_.body_vertices[b.first_vertex + k]] = start + move;
+                const std::uint32_t i = topo_.body_vertices[b.first_vertex + k];
+                x_[i] = start + move;
+                if (contact_ && detail::length(x_[i] - x_detect_[i] - proximity_.reference[i]) >
+                                    proximity_.bound[i]) {
+                    beyond = 1;
+                }
             }
+            violation_[t] = beyond;
             workers_->sync();
-            if (body_energy(b, h, t, count) <= before) {
+            bool any = false;
+            for (unsigned k = 0; k < count; ++k) {
+                any = any || violation_[k] != 0;
+            }
+            // Every worker reads the flags before any writes the next attempt's.
+            workers_->sync();
+            if (!any && body_energy(b, h, t, count) <= before) {
                 return;
             }
         }
@@ -980,6 +1392,35 @@ private:
                 const V dx = x_[i] - x_prev_[i];
                 const double cf = detail::friction_factor(mu_lambda_[i], n, dx, friction_eps_);
                 add(1.0, q, cf * detail::tangential(n, dx), cf, -cf, n);
+            }
+            // Contact pairs, each once per body, as one point: weight s and arm qp are the sums
+            // of the coefficients and of the coefficient-weighted arms of the pair's vertices
+            // in this body.
+            for (std::uint32_t at = proximity_.offset[i]; at < proximity_.offset[i + 1]; ++at) {
+                const auto [pi, slot] = proximity_.incidence[at];
+                const ContactPair& p = proximity_.pairs[pi];
+                if (!first_in_body(p, slot, index)) {
+                    continue;
+                }
+                const PairGeometry pg = current(p);
+                double s = 0.0;
+                V qp{};
+                for (std::size_t j = 0; j < 4; ++j) {
+                    if (p.v[j] != no_index && topo_.body_of[p.v[j]] == index) {
+                        s += pg.c[j];
+                        qp = qp + pg.c[j] * (x_[p.v[j]] - c);
+                    }
+                }
+                if (pg.active) {
+                    add(s, qp, (-kc * (p.radius - pg.distance)) * pg.normal, 0.0, kc, pg.normal);
+                }
+                if (pair_mu_lambda_[pi] > 0.0) {
+                    const V n = pair_normal_[pi];
+                    const V u = sliding(p, pg, i, false);
+                    const double cf =
+                        detail::friction_factor(pair_mu_lambda_[pi], n, u, friction_eps_);
+                    add(s, qp, cf * detail::tangential(n, u), cf, -cf, n);
+                }
             }
         }
         for (std::uint32_t k = b.first_spring; k < b.last_spring; ++k) {
@@ -1090,7 +1531,6 @@ private:
     ColliderSet colliders_;
     std::vector<LocalPlane> planes_;
     std::vector<LocalSphere> spheres_;
-    V grid_origin_{};                // the body grid's origin, garment-local
     double contact_stiffness_ = 0.0; // k_c of this step, N/m
     double friction_eps_ = 0.0;      // eps_v h of this step, m
 
@@ -1112,6 +1552,34 @@ private:
     std::array<double, 6> rigid_g_{};     // rigid_motion: the gradient
     std::array<std::array<double, 6>, 6> rigid_a_{}; // rigid_motion: the Hessian
     std::vector<double> largest_change_;             // per worker, for the Chebyshev guard
+    std::vector<std::uint8_t> violation_;            // per worker, for the body step's bound
+
+    // Contact (ADR 0008).
+    bool contact_ = false;                    // self-collision on, or a body mesh to collide with
+    std::atomic<std::uint32_t> truncated_{0}; // moves clamped since the last detection
+    std::uint32_t detections_ = 0;            // in the last step
+    detail::ClothTopology cloth_topo_;
+    detail::Obstacle obstacle_;
+    std::vector<V> obstacle_now_;    // the body where it is now, garment-local
+    std::vector<V> obstacle_target_; // where it is at the end of the next step
+    bool obstacle_moved_ = true;     // its hash grid needs building
+    detail::Detector detector_;
+    detail::Proximity proximity_;
+    detail::ProximitySettings proximity_settings_;
+    std::vector<std::uint8_t> layer_;          // per vertex
+    std::vector<double> thickness_;            // per vertex, m
+    std::vector<double> friction_cloth_;       // per vertex
+    std::vector<double> friction_body_;        // per vertex
+    std::vector<double> query_;                // per vertex, this detection's query radius, m
+    std::vector<V> xc_;                        // positions committed for contact partners to read
+    std::vector<V> x_detect_;                  // positions at the last detection
+    std::vector<V> predicted_;                 // each vertex's inertial move over the substep
+    std::vector<std::uint32_t> vertex_colour_; // the colour of each vertex's node
+    std::vector<std::uint32_t> seam_;          // each sewn vertex's seam, else no_index
+    V common_{};                               // their mean
+    double mean_edge_ = 0.0;                   // of the mesh at rest, m
+    std::vector<double> pair_mu_lambda_;       // per pair, mu times the lagged normal force, N
+    std::vector<V> pair_normal_;               // per pair, the lagged normal
     double simulated_ = 0.0;
     double last_step_ms_ = 0.0;
     double max_speed_ = 0.0;

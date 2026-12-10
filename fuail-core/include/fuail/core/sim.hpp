@@ -70,6 +70,9 @@ struct SimMesh {
     std::vector<std::uint32_t> piece_vertex_offset{};   // piece i owns [offset[i], offset[i + 1])
     std::vector<std::uint32_t> piece_triangle_offset{}; // likewise for triangles
     std::vector<pattern::Vec2> pattern_mm{};            // each vertex's place in its pattern piece
+    // Per piece, its layer (FR-SEW-10): a higher layer stays outside a lower one (ADR 0008).
+    // Empty: every piece on layer 0.
+    std::vector<std::uint8_t> layers{};
 };
 
 // One triangle's material (D6), in SI. `rest` holds the rows of the inverse rest-shape matrix in
@@ -106,6 +109,7 @@ struct VertexParams {
     float mass = 0.0F;      // lumped mass, kg
     float thickness = 0.0F; // collision offset, m
     float friction = 0.0F;  // Coulomb friction against the colliders, µ (the fabric's cloth-body)
+    float friction_cloth = 0.0F; // Coulomb friction against cloth, µ (the fabric's cloth-cloth)
 
     friend bool operator==(const VertexParams&, const VertexParams&) = default;
 };
@@ -203,11 +207,13 @@ struct Sphere {
     friend bool operator==(const Sphere&, const Sphere&) = default;
 };
 
-// A static triangle mesh in the world frame, m: a body to drape on (FR-SIM-03). It need not be
-// closed.
+// A triangle mesh in the world frame, m: a body to drape on (FR-SIM-03). It need not be closed;
+// its triangles wind anticlockwise seen from outside.
 struct BodyMesh {
     std::vector<Vec3f> positions{};
     std::vector<std::array<std::uint32_t, 3>> triangles{};
+
+    friend bool operator==(const BodyMesh&, const BodyMesh&) = default;
 };
 
 // The signed distance to a body, sampled on a regular grid in the world frame: negative inside.
@@ -241,20 +247,46 @@ build_distance_grid(const BodyMesh& body, Message& error,
 // value at the nearest point of the grid plus the distance to it.
 [[nodiscard]] double signed_distance(const DistanceGrid& grid, Vec3d world);
 
-// What the cloth collides with. Each vertex closer to a collider than its thickness t takes the
-// penalty energy 0.5 k_c (t - phi)², phi the collider's signed distance, and Coulomb friction
-// (StepSettings; docs/formats/simulation.md). The grid is shared, not copied.
+// What the cloth collides with. Each vertex closer to a plane or sphere than its thickness t takes
+// the penalty energy 0.5 k_c (t - phi)², phi the collider's signed distance, and Coulomb friction
+// (StepSettings; docs/formats/simulation.md). The body is a kinematic triangle mesh (ADR 0008):
+// cloth vertices against its triangles and its vertices against cloth triangles. Setting a body
+// with the same triangles again moves it: the solver carries it from where it was to the new
+// positions over the next step, so the cloth feels its velocity. The body is shared, not copied.
 struct ColliderSet {
     std::vector<Plane> planes{};
     std::vector<Sphere> spheres{};
-    std::shared_ptr<const DistanceGrid> body{};
+    std::shared_ptr<const BodyMesh> body{};
 
     friend bool operator==(const ColliderSet&, const ColliderSet&) = default;
 };
 
-// The colliders for draping on `body`: its distance grid at the default spacing. On failure,
-// as build_distance_grid.
+// The colliders for draping on `body`. On failure (no triangles, an index past the positions, a
+// point that is not finite) returns nullopt and sets `error` to a "sim.error.body_*" key.
 [[nodiscard]] std::optional<ColliderSet> body_colliders(const BodyMesh& body, Message& error);
+
+// Exact distances to a body mesh (FR-SIM-05, ADR 0008): the distance to its nearest triangle,
+// negative inside, where its generalised winding number is at least 1/2, so holes and open seams
+// do not turn the inside out. The mesh must be valid as body_colliders requires.
+class BodyDistance {
+public:
+    explicit BodyDistance(const BodyMesh& body);
+    BodyDistance(BodyDistance&&) noexcept;
+    BodyDistance& operator=(BodyDistance&&) noexcept;
+    ~BodyDistance();
+
+    [[nodiscard]] double signed_distance(Vec3d world) const; // m
+    [[nodiscard]] Vec3d closest_point(Vec3d world) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<const Impl> impl_;
+};
+
+// Pull out of the body (FR-SIM-05): moves every point more than `depth_m` inside the body to its
+// nearest surface point and then `clearance_m` beyond it. Returns how many moved.
+std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, double depth_m,
+                             double clearance_m);
 
 // The built-in body (D11) at its default parameters in its rest pose. The body's own frame is the
 // world frame. Empty (refused by build_distance_grid) if the model cannot shape its defaults.
@@ -291,6 +323,12 @@ struct StepSettings {
     float contact_stiffness = 1e4F;    // k_c of the collider contact, N/m per vertex
     // eps_v: below this sliding speed friction is smoothed from rest to its full value, m/s.
     float friction_speed = 1e-4F;
+    // Cloth-cloth and self-collision (FR-SIM-04, ADR 0008).
+    bool self_collision = true;
+    // Iterations between contact detections within a substep; 0 detects once per substep.
+    int collision_period = 0;
+    // The smallest contact distance between cloth and cloth or body, m (ADR 0008).
+    float min_contact_distance = 5e-4F;
 
     friend bool operator==(const StepSettings&, const StepSettings&) = default;
 };
@@ -318,6 +356,13 @@ struct SolverStats {
     double last_step_ms = 0.0;  // wall time of the last step()
     float max_speed_m_s = 0.0F; // fastest free vertex at the end of the last step
     double simulated_s = 0.0;   // simulated time since build()
+    // Contact pairs of the last detection (ADR 0008): cloth vertex-triangle, edge-edge, cloth
+    // vertex-body triangle and body vertex-cloth triangle.
+    std::uint32_t vertex_triangle_pairs = 0;
+    std::uint32_t edge_edge_pairs = 0;
+    std::uint32_t vertex_body_pairs = 0;
+    std::uint32_t body_vertex_pairs = 0;
+    std::uint32_t detections = 0; // contact detections in the last step
 };
 
 // The solver interface of PRD §6.3. Positions passed in and out are world positions, m.

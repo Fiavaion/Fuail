@@ -241,8 +241,9 @@ TEST_CASE("FR-SIM-03, ADR 0005: the scene's body becomes colliders") {
     REQUIRE(builtin->body != nullptr);
     CHECK(builtin->planes.empty());
     CHECK(builtin->spheres.empty());
-    CHECK(signed_distance(*builtin->body, {0.0, 0.5, 0.05}) < 0.0); // the chest
-    CHECK(signed_distance(*builtin->body, {0.0, 1.2, 0.0}) > 0.15); // above the head
+    const BodyDistance builtin_distance(*builtin->body);
+    CHECK(builtin_distance.signed_distance({0.0, 0.5, 0.05}) < 0.0); // the chest
+    CHECK(builtin_distance.signed_distance({0.0, 1.2, 0.0}) > 0.15); // above the head
     const auto builtin_mesh = scene_body_mesh(Body{}, files, error);
     REQUIRE_MESSAGE(builtin_mesh.has_value(), error.key);
     CHECK_FALSE(builtin_mesh->triangles.empty());
@@ -271,11 +272,12 @@ TEST_CASE("FR-SIM-03, ADR 0005: the scene's body becomes colliders") {
     CHECK(drawn->triangles == sphere.triangles);
     REQUIRE(drawn->positions.size() == sphere.positions.size());
     CHECK(std::abs(drawn->positions[0].y - sphere.positions[0].y) < 1e-5F);
+    const BodyDistance ball_distance(*ball->body);
     for (const Vec3d p : points({0.09, 0.1, 0.11})) {
-        CHECK(std::abs(signed_distance(*ball->body, p) - analytic(p)) < 1e-3);
+        CHECK(std::abs(ball_distance.signed_distance(p) - analytic(p)) < 1e-3);
     }
 
-    // Refused: an entry that is not there, text that is not OBJ, a scale that makes it too large.
+    // Refused: an entry that is not there, text that is not OBJ.
     mesh.file = "bodies/missing.obj";
     CHECK_FALSE(scene_colliders(mesh, files, error).has_value());
     CHECK(error.key == "container.error.missing_file");
@@ -284,8 +286,4 @@ TEST_CASE("FR-SIM-03, ADR 0005: the scene's body becomes colliders") {
     mesh.file = "bodies/bad.obj";
     CHECK_FALSE(scene_colliders(mesh, files, error).has_value());
     CHECK(error.key.starts_with("obj.error."));
-    mesh.file = "bodies/sphere.obj";
-    mesh.scale = 1.0; // millimetres read as metres
-    CHECK_FALSE(scene_colliders(mesh, files, error).has_value());
-    CHECK(error.key == "sim.error.body_too_large");
 }

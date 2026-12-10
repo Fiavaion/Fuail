@@ -12,6 +12,7 @@
 // does not depend on the thread count.
 #include "body.hpp"
 
+#include "collision.hpp"
 #include "elements.hpp"
 
 #include <fuail/core/avatar.hpp>
@@ -212,6 +213,41 @@ public:
             }
         }
         return omega / (4.0 * std::numbers::pi);
+    }
+
+    // The point of the mesh closest to p.
+    [[nodiscard]] V closest(V p) const {
+        double best = std::numeric_limits<double>::infinity();
+        V best_point = p;
+        std::array<std::uint32_t, 128> stack{};
+        std::size_t top = 0;
+        stack[top++] = 0;
+        while (top > 0) {
+            const Node& n = nodes_[stack[--top]];
+            const V outside{std::max({n.lo.x - p.x, 0.0, p.x - n.hi.x}),
+                            std::max({n.lo.y - p.y, 0.0, p.y - n.hi.y}),
+                            std::max({n.lo.z - p.z, 0.0, p.z - n.hi.z})};
+            if (dot(outside, outside) >= best) {
+                continue;
+            }
+            if (n.count > 0) {
+                for (std::uint32_t k = n.first; k < n.first + n.count; ++k) {
+                    const Triangle& tri = triangles_[order_[k]];
+                    const detail::TrianglePoint c =
+                        detail::closest_on_triangle(p, tri.p[0], tri.p[1], tri.p[2]);
+                    const V q = c.w[0] * tri.p[0] + c.w[1] * tri.p[1] + c.w[2] * tri.p[2];
+                    const double d2 = dot(q - p, q - p);
+                    if (d2 < best) {
+                        best = d2;
+                        best_point = q;
+                    }
+                }
+            } else {
+                stack[top++] = n.first;
+                stack[top++] = n.first + 1;
+            }
+        }
+        return best_point;
     }
 
 private:
@@ -461,13 +497,82 @@ double signed_distance(const DistanceGrid& grid, Vec3d world) {
 }
 
 std::optional<ColliderSet> body_colliders(const BodyMesh& body, Message& error) {
-    auto grid = build_distance_grid(body, error);
-    if (!grid) {
+    if (body.triangles.empty()) {
+        error = {"sim.error.body_empty", {}};
         return std::nullopt;
     }
+    for (const auto& t : body.triangles) {
+        for (const std::uint32_t v : t) {
+            if (v >= body.positions.size()) {
+                error = {"sim.error.body_invalid", {}};
+                return std::nullopt;
+            }
+        }
+    }
+    for (const Vec3f& p : body.positions) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            error = {"sim.error.body_invalid", {}};
+            return std::nullopt;
+        }
+    }
     ColliderSet colliders;
-    colliders.body = std::make_shared<const DistanceGrid>(std::move(*grid));
+    colliders.body = std::make_shared<const BodyMesh>(body);
     return colliders;
+}
+
+struct BodyDistance::Impl {
+    explicit Impl(const BodyMesh& body) : hierarchy(triangles_of(body)) {}
+
+    static std::vector<Triangle> triangles_of(const BodyMesh& body) {
+        std::vector<Triangle> out;
+        out.reserve(body.triangles.size());
+        for (const auto& t : body.triangles) {
+            out.push_back({{to_v(body.positions.at(t[0])), to_v(body.positions.at(t[1])),
+                            to_v(body.positions.at(t[2]))}});
+        }
+        return out;
+    }
+
+    Hierarchy hierarchy;
+};
+
+BodyDistance::BodyDistance(const BodyMesh& body) : impl_(std::make_unique<const Impl>(body)) {
+}
+BodyDistance::BodyDistance(BodyDistance&&) noexcept = default;
+BodyDistance& BodyDistance::operator=(BodyDistance&&) noexcept = default;
+BodyDistance::~BodyDistance() = default;
+
+double BodyDistance::signed_distance(Vec3d world) const {
+    const V p{world.x, world.y, world.z};
+    const double d = length(impl_->hierarchy.closest(p) - p);
+    return std::abs(impl_->hierarchy.winding(p)) >= 0.5 ? -d : d;
+}
+
+Vec3d BodyDistance::closest_point(Vec3d world) const {
+    const V q = impl_->hierarchy.closest({world.x, world.y, world.z});
+    return {q.x, q.y, q.z};
+}
+
+std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, double depth_m,
+                             double clearance_m) {
+    std::size_t moved = 0;
+    for (Vec3f& point : points) {
+        const Vec3d p{point.x, point.y, point.z};
+        if (!(body.signed_distance(p) < -depth_m)) {
+            continue;
+        }
+        const Vec3d q = body.closest_point(p);
+        const V out{q.x - p.x, q.y - p.y, q.z - p.z};
+        const double len = length(out);
+        if (!(len > 0.0)) {
+            continue;
+        }
+        const double s = clearance_m / len;
+        point = {static_cast<float>(q.x + s * out.x), static_cast<float>(q.y + s * out.y),
+                 static_cast<float>(q.z + s * out.z)};
+        ++moved;
+    }
+    return moved;
 }
 
 BodyMesh rest_body_mesh(const avatar::BodyModel& model) {

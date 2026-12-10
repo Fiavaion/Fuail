@@ -39,6 +39,10 @@ kinematic triangle mesh whose positions the caller may update every frame.
 - Each pair is found within a query radius `r_q`.
 - Pairs that share a vertex are skipped. Sewn vertices count as the same vertex: a union-find
   over the sewing pairs, so closed seams do not repel themselves.
+- Vertices of one seam never pair either. A seam is a connected set of sewn vertices, joined by
+  sewing and by mesh edges with both ends sewn, so a seam line and the line sewn to it are one
+  seam. The two sides of a seam meet along it, and an eased or gathered side slides along the
+  other side's line on its way to its partner.
 
 **Contact distance:**
 - Cloth–cloth: `r = max((t_a + t_b) / 2, r_min)`, where t is the fabric's thickness (D7) and
@@ -55,20 +59,48 @@ the previous and the new body positions over the substeps.
 - **VB** uses the signed distance to the nearest body feature, with the sign taken from its
   angle-weighted pseudo-normal (Bærentzen and Aanæs 2005). The query reaches
   `depth_body = 20 mm` inside, so a vertex pushed in by a moving limb comes back out.
-- **BF** pushes the cloth triangle out along the body vertex's normal.
+- **BF** pushes the cloth triangle out along the body vertex's normal. It acts only while the
+  body vertex's closest point lies inside the triangle: near a cloth edge the direction to the
+  closest point turns sideways and pushed a draped poncho slowly off the shoulders. Contact at
+  cloth edges and corners is left to VB.
 - **VF between pieces of different layers** is one-sided: the higher-layer vertex must be on the
   outer side of the lower-layer triangle (the pattern's anticlockwise winding gives the outer
   normal, ADR 0005), to a depth of `depth_layer = 10 mm`. This is the layer-ordered push-out of
   FR-SIM-05. It acts all the time, so layers stay ordered.
 - Same-layer VF and all EE pairs are unsigned.
+- At each detection a vertex is **on the wrong side** when the nearest triangle of another layer
+  says so by its face normal. Its pairs with other layers then do not limit its bound, and edges
+  through it make no EE pairs with other layers, so it is free to cross back. Between vertices on
+  the right side, pairs across layers limit the bounds like any other, so ordered layers never
+  pass through each other, edge through edge included.
 
 **Conservative bound.**
-- Each cloth vertex i gets a bound `b_i = γ d_i`, γ = 0.4, at each detection. d_i is the smallest
-  distance from i, its edges and its triangles to the non-adjacent cloth primitives found, capped
-  at r_q.
-- After each vertex solve, its displacement since the detection is clamped to b_i. Between
-  detections no two cloth primitives can cross, so no continuous collision detection is needed.
-- Body pairs are not in the bound: the body is kinematic and is handled by the signed VB depth.
+- At each detection, vertex i gets a reference move p_i: at the start of a substep its inertial
+  prediction `h v_i + h² g` when that is at least a third of the base query radius below, else
+  zero; later detections in the substep use zero. A slow vertex, often one in contact, so keeps
+  zero, and the bound never drags it along a prediction that contact forces would stop. Its
+  query radius is `r_q,i = max(2 max(t, r_min), ½ mean edge) + 3 |p_i − p̄|`, where p̄ is the
+  cloth's mean reference: it covers the vertex's move relative to the rest of the cloth, so cloth
+  that falls as one keeps small queries.
+- A same-layer pair (i, j) is found when its distance d < r_q,i + r_q,j. Its spread s is the
+  largest difference between the reference moves of its two sides. Where s > d / 2, every vertex of
+  the pair takes p̄ as its reference instead, until no pair is left so.
+- Each vertex gets `b_i = γ min(r_q,i, d − s)` over its pairs, γ = 0.4. After each vertex solve its
+  departure from (position at detection + r_i) is clamped to b_i. A found pair then closes by less
+  than 2γ d; an unfound one by less than (γ + ⅓)(r_q,i + r_q,j), less than its distance. So no two
+  cloth primitives cross between detections and no continuous collision detection is needed.
+- Once clamps have bitten on a hundredth of the vertices (at least one), the next iteration
+  detects again from the current positions (as in Offset Geometric Contact, Chen et al. 2025), so
+  the bound limits the move between detections, not the move in a substep. Fewer clamped vertices,
+  typically ones resting in contact, stay within their bounds until the next substep.
+- A found pair that cannot close to its contact distance within the bounds limits them but is not
+  kept as a contact pair.
+- Body pairs are not in the bound: the body is kinematic and handled by the signed VB depth, whose
+  query adds three times the vertex's own predicted move. Nor are a wrong-side vertex's pairs
+  with other layers (above).
+- A vertex's Hessian takes each pair's stiffness times the number of the pair's vertices in its
+  colour: they are solved at once, each as if the others stood still, and would otherwise
+  together overshoot the gap.
 
 **Determinism (NFR-QUAL-03).**
 - Contact couples vertices that the mesh colouring treats as independent.

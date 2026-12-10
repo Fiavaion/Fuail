@@ -307,8 +307,8 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on body contact, square by square, ove
     // frame only contact and friction move them, by about 2 mm. A CPU run started one float32
     // step away is the yardstick, as in run_all. Frictionless squares are no test: contact
     // throws them off at metres a second, and creases and the gaps by the arms are as chaotic.
-    const sim::DistanceGrid& grid = *scene::default_body().body;
-    const auto phi = [&grid](sim::Vec3d p) { return sim::signed_distance(grid, p); };
+    const sim::BodyDistance surface(*scene::default_body().body);
+    const auto phi = [&surface](sim::Vec3d p) { return surface.signed_distance(p); };
     constexpr double spacing = 0.06; // m between squares
     std::vector<sim::Vec3d> centres;
     std::vector<sim::Vec3d> normals;
