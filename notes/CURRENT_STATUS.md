@@ -1,15 +1,27 @@
 # Current Status
 
 **Last updated:** 2026-12-10
-**Phase / focus:** M2 drape core, gate (`docs/milestones/m2-drape-core.md`), on
-`m2/drape-core`: all four rounds merged, one review pass done and fixed. The owner asked on 2026-12-08 for M2 to M6 to be built in one run without
-stopping at each gate (`docs/milestones/roadmap.md`). D5: VBD with quality presets (ADR 0004,
-amended 2026-12-09). PRD r7 (owner, 2026-12-09): NFR-QUAL-01 runs a fabric only at particle
-distances up to its bending length / 1.2. **Windows first** (owner, 2026-12-09): macOS work is
-parked until the Windows 11 app works (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
+**Phase / focus:** M3 avatar and collisions (`docs/milestones/m3-avatar-collisions.md`), on
+`m3/avatar-collisions`, rounds 1 to 3 merged, round 4 (samples and scenes) under way. M2 is built
+and reviewed on `m2/drape-core`; PR #15 to `main` waits for the owner. The owner asked on
+2026-12-08 for M2 to M6 in one run without stopping at each gate, and on 2026-12-10 to keep going
+until told to stop. D5: VBD with quality presets (ADR 0004). **Windows first** (owner,
+2026-12-09): macOS is parked (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
 
-**Build:** see the gate record in the M2 round 4 paragraph below. CI's macOS job is expected red
-(TD-002).
+**Build:** targeted tests only since the M2 gate; the M3 gate is not run yet.
+
+## M3 so far in one paragraph
+Avatar runtime v2 (ADR 0006), project data schema 4 (ADR 0007), CPU collisions (ADR 0008: hash
+grid, VF/EE/body pairs, bounds, layers, pull-out). Measurements and fitting (C1, C3, C4),
+arrangement points that keep the T-shirt clear of five body sizes (C6), glTF and FBX avatar import
+with a CC0 corpus (C7), the Avatar panel with tapes, presets in one undo, a worker-thread fit and
+3D handles for an imported body (C18, C7). Live update (C12, C14): parameter patches, remesh with
+state transfer through pattern coordinates, the CPU solver on a worker thread. C12's "edit's own
+displacement" is read as the move once the edited garment rests again. Strain and pressure
+overlays with a viridis legend and a readout (C15; pressure from static equilibrium, computed off
+the window thread). In progress: GPU collisions (C16), collision detection speed (CPU frames of
+the T-shirt took 30 to 90 s, about 96% of it in detection), shirt and lined jacket with the layer
+scene (C9), knife-pleated skirt with the pleat and pushed-in scenes (C10, C11).
 
 ## M2 round 4 and the gate in one paragraph
 Buckling (per-class compression ratios) and the gathered seam (C11); T-shirt and circle skirt
@@ -64,29 +76,27 @@ names; corner drags sew the short way; typed start after end refused; NFR-PERF-0
 sewn garment.
 
 ## What's broken
-- macOS (TD-002, parked): the oracle mesh differs on Apple clang; GPU friction slides too far on
-  Metal.
-- NFR-PERF-01 (an M3 criterion): the GPU solver takes 115 ms a frame at 31k vertices with the
-  body against a 33 ms target. Options that change the algorithm are the owner's call.
-- The app steps the solver on the UI thread; implicit Euler over-damps swinging motion.
+- CPU drape speed with collisions (detection; fix in progress on `m3/detect-speed`).
+- The T-shirt placed by arrangement points alone drapes badly (`notes/TODOs.md`).
+- macOS (TD-002, parked).
+- NFR-PERF-01: the GPU solver took 115 ms a frame at 31k vertices with the body (target 33 ms).
 - The `ga` strings are machine-drafted and need a fluent reviewer.
 - Smaller items are in `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. PR `m2/drape-core` to `main` once CI's Windows, lint and policy jobs are green.
-2. The owner's M2 decisions (Blockers below).
-3. M3 (`docs/milestones/roadmap.md`), Windows first.
+1. Merge GPU collisions, the detection speed fix and the round 4 samples and scenes; fix the
+   arranged-placement drape.
+2. One verify pass on M3, then the Windows gate (full suite; C1's fit timing on an idle machine).
+3. M4 (`docs/milestones/roadmap.md`).
 
 ## Blockers
-- **T1 access** (lab desktop, 12 GB) for every timing criterion; this laptop's numbers are indicative.
-- **Owner decisions for M2:** (1) C10's settled reading: the tests judge net movement over 10
-  frames; by the fastest vertex in any one frame neither sample settles (a few vertices keep
-  twitching). (2) C5 in CI: hosted runners have only a software adapter, where the drape and
-  poncho parity scenes would take hours; they run on the development GPU, the new body-contact
-  scene runs everywhere. (3) PRD M2 still says the oracle scenes agree with Newton; C3 uses the
-  in-house minimiser (decision 2026-12-08) and the PRD has not been amended.
+- **T1 access** (lab desktop) for every timing criterion; this laptop's numbers are indicative.
+- **PR #15** (`m2/drape-core` to `main`) and the M2 decisions: C10's settled reading, C5 in CI,
+  the PRD's Newton wording for C3.
+- **M3 readings to confirm:** C7 "export" is met by the body travelling in the `.fuail`; a body
+  exporter comes with USD in M6. C12's displacement as above.
 - **Branch protection on `main`** is not set.
-- Open PRD §10 questions: Q3, Q4a, Q6 to Q8, Q10. None block M2 prep.
+- Open PRD §10 questions: Q3, Q4a, Q6 to Q8, Q10.
 
 ## Reference links
 - Success metric / definition of done: @CLAUDE.md#success-metric
