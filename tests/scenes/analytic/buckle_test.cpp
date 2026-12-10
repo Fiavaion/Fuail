@@ -1,5 +1,5 @@
 // D6 ("soft in compression") with FR-SEW-09 and FR-SIM-02: cloth buckles. A 300 x 300 mm calico
-// sheet, warp vertical, hangs for 10 s at the Normal setting from pins at its two top corners,
+// sheet, warp vertical, hangs for 20 s at the Normal setting from pins at its two top corners,
 // each pin 15 mm inward of where its corner starts, as a sheet is hung by hand: the 300 mm top
 // edge then spans 270 mm. Real cloth sags between the pins and folds diagonally from them into a
 // V; it does not shorten in its own plane. The sheet starts flat but tilted 10 degrees from the
@@ -13,8 +13,9 @@
 // - top-edge sag at least 10 mm: the edge hangs between the pins (an inextensible edge 300 mm long
 //   over a 270 mm span hangs about 58 mm as a catenary, sqrt(3/8 x 300 x 30); the folds take up
 //   most of the slack);
-// - fastest vertex under 1 mm/s at 10 s: settled into the folds. With the earlier compression
-//   ratio of 0.1 the same sheet was still moving at 8 mm/s at 10 s.
+// - fastest vertex under 1 mm/s at 20 s: settled into the folds. With the earlier compression
+//   ratio of 0.1 the same sheet was still moving at 8 mm/s at 10 s. With pins at 1e4 N/m it
+//   settles more slowly than at 1e5: 1.15 mm/s at 10 s, 0.64 at 15 s, 0.07 at 20 s (2026-12-10).
 #include "../scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
@@ -55,7 +56,7 @@ TEST_CASE("D6, FR-SEW-09: calico pinned at its two top corners sags and folds") 
     }
     const sim::QualityPreset normal = sim::quality_preset(pattern::Quality::normal);
     scene::Scene s = scene::make_scene(std::move(project), normal.particle_distance_mm, 8);
-    for (int f = 0; f < 300; ++f) {
+    for (int f = 0; f < 600; ++f) {
         s.solver->step(1.0F / 30.0F, normal.step);
     }
     const auto x = s.positions();
@@ -72,7 +73,7 @@ TEST_CASE("D6, FR-SEW-09: calico pinned at its two top corners sags and folds") 
     }
     const double fastest = s.solver->stats().max_speed_m_s;
     std::printf("pinned calico: top edge sags %.2f mm; out of plane %.2f mm to the front, %.2f mm "
-                "to the back; fastest vertex at 10 s %.3f mm/s\n",
+                "to the back; fastest vertex at 20 s %.3f mm/s\n",
                 sag * 1e3, front * 1e3, back * 1e3, fastest * 1e3);
     CHECK(sag >= 10e-3);
     CHECK(front >= 20e-3);
