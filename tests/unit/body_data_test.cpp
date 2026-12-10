@@ -215,10 +215,10 @@ TEST_CASE("FR-AVA-01, FR-AVA-07, ADR 0007: the scene's body is shaped by its par
     CHECK(p.y == doctest::Approx(0.2).epsilon(1e-6));
     CHECK(p.z == doctest::Approx(-1.7).epsilon(1e-6));
 
-    // glTF and FBX bodies are valid project data but cannot be read yet.
-    files["bodies/avatar.glb"] = {0x67, 0x6C, 0x54, 0x46};
-    mesh.file = "bodies/avatar.glb";
+    // A file of any other kind is refused by name.
+    files["bodies/avatar.stl"] = {0x73, 0x6F, 0x6C, 0x69, 0x64};
+    mesh.file = "bodies/avatar.stl";
     CHECK_FALSE(fuail::sim::scene_body_mesh(mesh, files, error).has_value());
     CHECK(error.key == "sim.error.body_format");
-    CHECK(error.args.at(0).second == "bodies/avatar.glb");
+    CHECK(error.args.at(0).second == "bodies/avatar.stl");
 }
