@@ -1,11 +1,11 @@
-// The sample garments (FR-APP-06, M2 criterion C10): the T-shirt and the circle skirt in
-// fuail-app/samples/ go from their arranged start to a settled drape on the built-in body
-// (FR-SIM-03) at the Normal setting (FR-SIM-08) on the CPU solver: no vertex faster than 5 mm/s
-// over 10 consecutive frames, within a budget of 900 frames (30 s). Once settled, no vertex is
-// inside the body (M2 criterion C7), every sewn pair has closed to within 1 mm (FR-SEW-05), and the
-// drape matches the stored result in tests/golden/garments/ (format and regeneration:
-// tests/golden/garments/README.md). Each run prints the wall time from the start to settled, with
-// the vertex and thread counts.
+// The sample garments (FR-APP-06, M2 criterion C10): the T-shirt, the circle skirt, the shirt and
+// the lined jacket in fuail-app/samples/ go from their arranged start to a settled drape on the
+// built-in body (FR-SIM-03) at the Normal setting (FR-SIM-08) on the CPU solver: no vertex faster
+// than 5 mm/s over 10 consecutive frames, within a budget of 900 frames (30 s). Once settled, no
+// vertex is inside the body (M2 criterion C7), every sewn pair has closed to within 1 mm
+// (FR-SEW-05), and the drape matches the stored result in tests/golden/garments/ (format and
+// regeneration: tests/golden/garments/README.md). Each run prints the wall time from the start to
+// settled, with the vertex and thread counts.
 #include "scene_support.hpp"
 
 #include <fuail/core/body_file.hpp>
@@ -167,6 +167,8 @@ void write_golden(const Sample& sample, const Drape& d) {
 
 constexpr Sample t_shirt{"t_shirt", 900, 5.0, 20.0};
 constexpr Sample circle_skirt{"circle_skirt", 900, 5.0, 20.0};
+constexpr Sample shirt{"shirt", 900, 5.0, 20.0};
+constexpr Sample lined_jacket{"lined_jacket", 900, 5.0, 20.0};
 
 void check_sample(const Sample& sample) {
     Drape d = drape(sample.name, sample.max_frames);
@@ -260,15 +262,38 @@ TEST_CASE("NFR-QUAL-03, FR-SIM-04: the sample T-shirt's first 3 frames on 4 thre
 }
 #endif
 
+TEST_CASE("FR-APP-06, FR-SIM-03, FR-SEW-07: the sample shirt settles on the built-in body from "
+          "its arranged start at Normal quality, clear of the body, its seams closed (M2 C10)") {
+    check_sample(shirt);
+}
+
+TEST_CASE("FR-APP-06, FR-SIM-03, FR-SEW-10: the sample lined jacket settles on the built-in body "
+          "from its arranged start at Normal quality, clear of the body, its seams closed "
+          "(M2 C10)") {
+    check_sample(lined_jacket);
+}
+
 // Writes tests/golden/garments/<sample>.json from this build's drape. Run only to regenerate them
-// (tests/golden/garments/README.md), with doctest's --no-skip.
+// (tests/golden/garments/README.md), with doctest's --no-skip; -sc=<sample> writes one.
 TEST_CASE("FR-APP-06: write the sample garment goldens" * doctest::skip()) {
-    for (const Sample& sample : {t_shirt, circle_skirt}) {
+    const auto write = [](const Sample& sample) {
         const Drape d = drape(sample.name, sample.max_frames);
         REQUIRE(d.frames > 0);
         write_golden(sample, d);
         std::printf("wrote %s: %zu vertices settled after %d frames\n",
                     golden_path(sample.name).string().c_str(), d.settled.size(), d.frames);
+    };
+    SUBCASE("t_shirt") {
+        write(t_shirt);
+    }
+    SUBCASE("circle_skirt") {
+        write(circle_skirt);
+    }
+    SUBCASE("shirt") {
+        write(shirt);
+    }
+    SUBCASE("lined_jacket") {
+        write(lined_jacket);
     }
 }
 
