@@ -10,8 +10,11 @@
 #include <fuail/core/body_file.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/sim.hpp>
 
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -84,5 +87,20 @@ private:
                                                        const pattern::BodyPreset& preset);
 [[nodiscard]] std::optional<pattern::SizeChart> read_size_chart_file(const std::string& path,
                                                                      Message& error);
+
+// The 3D view's handles on an imported body (FR-AVA-07): move it along a world axis, or turn it
+// about the vertical.
+enum class BodyHandle : std::uint8_t { left_right, up_down, back_front, turn };
+
+// The placement a handle dragged by `amount` gives: mm along its axis, or degrees of turn (the
+// turn kept within -180 to 180).
+[[nodiscard]] pattern::BodyTransform dragged_transform(const pattern::BodyTransform& start,
+                                                       BodyHandle handle, double amount);
+
+// Where the vertices of a body placed by `from` (world, m) lie when it is placed by `to` instead:
+// the preview while a handle is dragged.
+[[nodiscard]] std::vector<sim::Vec3f> moved_body(std::span<const sim::Vec3f> placed,
+                                                 const pattern::BodyTransform& from,
+                                                 const pattern::BodyTransform& to);
 
 } // namespace fuail::app::editor

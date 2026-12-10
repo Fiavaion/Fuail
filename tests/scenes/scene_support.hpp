@@ -65,6 +65,9 @@ const fuail::sim::ColliderSet& default_body();
 // Meshes the project at h, builds it and makes a CPU solver with this many threads.
 Scene make_scene(fuail::pattern::Project project, double h_mm, unsigned threads = 1);
 
+// FNV-1a over the bytes of every position: equal for bit-identical runs (NFR-QUAL-03).
+std::uint64_t hash(const std::vector<fuail::sim::Vec3f>& x);
+
 // Adds `fabric` to the project and assigns it to every piece (FR-FAB-02).
 void cut_all_from(fuail::UuidSource& ids, fuail::pattern::Project& project,
                   const fuail::fabric::Parameters& fabric);
@@ -180,12 +183,6 @@ double max_principal_stretch(const Scene& s, std::size_t piece);
 // The widest gap between the two vertices of any sewing pair, m.
 double max_pair_gap(const Scene& s);
 
-// The number of (cloth edge, cloth triangle) pairs sharing no vertex where the edge passes
-// through the inside of the triangle (Möller-Trumbore; a touch at an edge or a corner does not
-// count), at positions x. Zero means the cloth does not pass through itself or other cloth
-// (FR-SIM-04, M3 criteria C8 to C11).
-std::size_t crossings(const fuail::sim::SimMesh& mesh, const std::vector<fuail::sim::Vec3f>& x);
-
 // The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
 double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 
@@ -201,5 +198,21 @@ Slope slope(double mu, double degrees);
 
 // How far the strip's centre is down the slope at positions x, m.
 double travelled(const Slope& s, const std::vector<fuail::sim::Vec3f>& x);
+
+// The number of (cloth edge, cloth triangle) pairs sharing no vertex where the edge passes through
+// the triangle, at positions x. Zero means the cloth does not pass through itself or other cloth.
+std::size_t crossings(const fuail::sim::SimMesh& mesh, const std::vector<fuail::sim::Vec3f>& x);
+
+// Two 400 x 400 mm calico sheets laid flat over a ball of radius 150 mm (two_sheets_ball, set on
+// the CPU solver): the lower 30 mm above its top, the upper `gap_mm` above the lower. Meshed at
+// Draft (M3 C8, C13).
+Scene two_sheets(double gap_mm, unsigned threads);
+fuail::sim::ColliderSet two_sheets_ball();
+
+// A 500 x 100 mm satin strip meshed at 10 mm, and its positions folded back over itself (M3 C8):
+// along its length 230 mm flat 1 mm above the floor, a fold of radius 15 mm, and the rest back
+// over the first part 30 mm above it. top[i] is 1 for the vertices of the upper part.
+Scene satin_strip();
+std::vector<fuail::sim::Vec3f> folded_strip(const Scene& s, std::vector<std::uint8_t>& top);
 
 } // namespace scene

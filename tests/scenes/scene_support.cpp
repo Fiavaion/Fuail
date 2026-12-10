@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -147,6 +149,21 @@ double elastica_drop_steps(double ratio, int steps) {
 }
 
 } // namespace
+
+std::uint64_t hash(const std::vector<sim::Vec3f>& x) {
+    std::uint64_t h = 1469598103934665603ULL;
+    for (const sim::Vec3f& p : x) {
+        for (const float c : {p.x, p.y, p.z}) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &c, sizeof bits);
+            for (int b = 0; b < 4; ++b) {
+                h ^= (bits >> (8 * b)) & 0xFFU;
+                h *= 1099511628211ULL;
+            }
+        }
+    }
+    return h;
+}
 
 double elastica_drop(double ratio) {
     return elastica_drop_steps(ratio, 4000);
@@ -458,6 +475,60 @@ std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& x
         }
     }
     return count;
+}
+
+Scene two_sheets(double gap_mm, unsigned threads) {
+    UuidSource ids(67);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Lower", 0.0, 0.0, 400.0, 400.0));
+    project.pieces.push_back(rectangle(ids, "Upper", 0.0, 0.0, 400.0, 400.0));
+    place(project, project.pieces[0].id, {0.0, 180.0, 0.0}, {-90.0, 0.0, 0.0});
+    place(project, project.pieces[1].id, {0.0, 180.0 + gap_mm, 0.0}, {-90.0, 0.0, 0.0});
+    Scene s = make_scene(project, sim::quality_preset(pattern::Quality::draft).particle_distance_mm,
+                         threads);
+    s.solver->setColliders(two_sheets_ball());
+    return s;
+}
+
+sim::ColliderSet two_sheets_ball() {
+    sim::ColliderSet colliders;
+    colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
+    return colliders;
+}
+
+Scene satin_strip() {
+    UuidSource ids(71);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Strip", 0.0, 0.0, 500.0, 100.0));
+    const fabric::Preset* satin = fabric::find_preset("satin");
+    REQUIRE(satin != nullptr);
+    cut_all_from(ids, project, satin->fabric.parameters);
+    return make_scene(project, 10.0);
+}
+
+std::vector<sim::Vec3f> folded_strip(const Scene& s, std::vector<std::uint8_t>& top) {
+    constexpr double flat = 0.23;
+    constexpr double radius = 0.015;
+    constexpr double floor_gap = 0.001;
+    std::vector<sim::Vec3f> folded(s.sim.mesh.positions.size());
+    top.assign(folded.size(), 0);
+    for (std::size_t i = 0; i < folded.size(); ++i) {
+        const double u = 1e-3 * s.sim.mesh.pattern_mm[i].x;
+        const double v = 1e-3 * s.sim.mesh.pattern_mm[i].y;
+        double x = u;
+        double y = floor_gap;
+        if (u > flat + std::numbers::pi * radius) {
+            x = flat - (u - flat - std::numbers::pi * radius);
+            y = floor_gap + 2.0 * radius;
+            top[i] = 1;
+        } else if (u > flat) {
+            const double a = (u - flat) / radius;
+            x = flat + radius * std::sin(a);
+            y = floor_gap + radius * (1.0 - std::cos(a));
+        }
+        folded[i] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(v)};
+    }
+    return folded;
 }
 
 } // namespace scene

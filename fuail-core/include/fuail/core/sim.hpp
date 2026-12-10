@@ -379,6 +379,9 @@ struct SolverStats {
     std::uint32_t vertex_body_pairs = 0;
     std::uint32_t body_vertex_pairs = 0;
     std::uint32_t detections = 0; // contact detections in the last step
+    // Contact pairs of the last step that found no room in the GPU solver's fixed-capacity lists
+    // (ADR 0008); always 0 on the CPU solver.
+    std::uint32_t pair_overflow = 0;
 };
 
 // The solver interface of PRD §6.3. Positions passed in and out are world positions, m.

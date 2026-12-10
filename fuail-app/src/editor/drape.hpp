@@ -104,6 +104,10 @@ public:
         return model_.mesh.triangles;
     }
     [[nodiscard]] std::uint32_t revision() const { return revision_; }
+    // The garment's model as built (mesh in pattern and world space, element parameters,
+    // constraints), and what it collides with; the overlays read them (FR-VIS-03).
+    [[nodiscard]] const sim::Model& model() const { return model_; }
+    [[nodiscard]] const std::optional<sim::ColliderSet>& colliders() const { return colliders_; }
     // The body (world, m), and a counter that changes with it.
     [[nodiscard]] const sim::BodyMesh& body() const { return body_; }
     [[nodiscard]] std::uint32_t body_revision() const { return body_revision_; }

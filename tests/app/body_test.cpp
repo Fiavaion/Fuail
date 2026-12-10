@@ -5,6 +5,8 @@
 #include "editor/body.hpp"
 #include "editor/editor.hpp"
 
+#include <fuail/core/body_file.hpp>
+#include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/measure.hpp>
 
@@ -97,6 +99,15 @@ TEST_CASE("C18, FR-AVA-02: measurements are fitted; each shows its target, value
         {"waist", 700.0}, {"height", 1500.0}, {"inseam", 1400.0}};
     REQUIRE(e.fit_body(targets));
     CHECK(e.project().scene.body.measurements == targets);
+    // The Avatar panel fits on a worker thread and applies the parameters found with all of them
+    // held: the same body, as one step.
+    const std::optional<pattern::BodyFit> found = pattern::fit_builtin_body(targets, {});
+    REQUIRE(found);
+    Editor applied;
+    REQUIRE(applied.fit_body(targets, found->parameters));
+    CHECK(applied.project().scene.body == e.project().scene.body);
+    REQUIRE(applied.undo());
+    CHECK(applied.project().scene.body == pattern::Body{});
     const std::vector<MeasurementRow>& fitted = measures.update(e.project().scene.body);
     const MeasurementRow& waist = row(fitted, "waist");
     REQUIRE(waist.target_mm);
@@ -194,8 +205,7 @@ TEST_CASE("C18, FR-AVA-04: a body preset is saved and used again") {
     REQUIRE(other.load_body_preset(*read));
     CHECK(body_parameter_value(other.project().scene.body, "weight") == doctest::Approx(0.7));
     CHECK(other.project().scene.body.pose == pattern::Pose::relaxed);
-    REQUIRE(other.undo()); // the pose
-    REQUIRE(other.undo()); // the shape
+    REQUIRE(other.undo()); // shape and pose, as one step
     CHECK(other.project().scene.body == pattern::Body{});
 
     CHECK(write_body_preset(work_file("no_such_folder/x.fubody"), saved));
@@ -240,6 +250,18 @@ TEST_CASE("C18, FR-AVA-07: an OBJ body is imported and moved by the gizmo's nudg
     REQUIRE(e.redo());
     REQUIRE(e.use_builtin_body());
     CHECK(e.project().scene.body.source == pattern::BodySource::builtin);
+
+    // A mesh the body no longer uses is not saved, but stays for undo.
+    const std::string saved = work_file("unused_body.fuail");
+    REQUIRE_FALSE(e.save(saved));
+    CHECK(e.files().contains("bodies/form.obj"));
+    Editor reopened;
+    REQUIRE_FALSE(reopened.open(saved));
+    CHECK_FALSE(reopened.files().contains("bodies/form.obj"));
+    REQUIRE(e.undo());
+    REQUIRE_FALSE(e.save(saved));
+    REQUIRE_FALSE(reopened.open(saved));
+    CHECK(reopened.files().contains("bodies/form.obj"));
 }
 
 TEST_CASE("C18, D17: every control, measurement and arrangement point has its words in en and ga") {
@@ -260,5 +282,43 @@ TEST_CASE("C18, D17: every control, measurement and arrangement point has its wo
         for (const i18n::Language language : {i18n::Language::en, i18n::Language::ga}) {
             CHECK(tr.table(language).contains(key));
         }
+    }
+}
+
+TEST_CASE("C18, FR-AVA-07: the 3D handles move and turn an imported body; the preview is exact") {
+    pattern::BodyTransform start;
+    start.position_mm = {10.0, 0.0, -20.0};
+    start.rotation_deg = {5.0, 170.0, -3.0};
+    start.scale = 0.9;
+    CHECK(dragged_transform(start, BodyHandle::left_right, 25.0).position_mm.x == 35.0);
+    CHECK(dragged_transform(start, BodyHandle::up_down, -5.0).position_mm.y == -5.0);
+    CHECK(dragged_transform(start, BodyHandle::back_front, 40.0).position_mm.z == 20.0);
+    const pattern::BodyTransform turned = dragged_transform(start, BodyHandle::turn, 30.0);
+    CHECK(turned.rotation_deg.y == doctest::Approx(-160.0)); // kept within -180 to 180
+    CHECK(turned.rotation_deg.x == 5.0);
+    CHECK(turned.position_mm == start.position_mm);
+
+    // A body placed by one transform, previewed at another, lands where that one places it.
+    const auto place = [](pattern::Point3 p, const pattern::BodyTransform& t) {
+        const pattern::Point3 r =
+            pattern::rotate_xyz({t.scale * p.x, t.scale * p.y, t.scale * p.z}, t.rotation_deg);
+        return sim::Vec3f{static_cast<float>(r.x + 0.001 * t.position_mm.x),
+                          static_cast<float>(r.y + 0.001 * t.position_mm.y),
+                          static_cast<float>(r.z + 0.001 * t.position_mm.z)};
+    };
+    const std::vector<pattern::Point3> file{{0.0, 0.0, 0.0}, {0.2, 1.7, 0.1}, {-0.3, 0.9, -0.15}};
+    std::vector<sim::Vec3f> placed;
+    for (const pattern::Point3& p : file) {
+        placed.push_back(place(p, start));
+    }
+    pattern::BodyTransform to = dragged_transform(turned, BodyHandle::up_down, 120.0);
+    to.scale = 1.1;
+    const std::vector<sim::Vec3f> moved = moved_body(placed, start, to);
+    REQUIRE(moved.size() == file.size());
+    for (std::size_t i = 0; i < file.size(); ++i) {
+        const sim::Vec3f want = place(file[i], to);
+        CHECK(moved[i].x == doctest::Approx(want.x).epsilon(1e-5));
+        CHECK(moved[i].y == doctest::Approx(want.y).epsilon(1e-5));
+        CHECK(moved[i].z == doctest::Approx(want.z).epsilon(1e-5));
     }
 }
