@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -48,6 +49,8 @@ enum class Type : std::uint8_t {
     point3, // [x, y, z]; minimum and maximum apply to each value
     cloth_point, // {piece, point_mm: [u, v]} (ADR 0005)
     tack_end,    // a cloth point, or a body point {body_mm: [x, y, z]}
+    run,         // one seam run, as in `runs`
+    numbers,     // {name: number, ...}: names from `choices`; minimum and maximum apply to each
 };
 
 using Count = std::size_t (*)(const json& args);
@@ -117,14 +120,28 @@ struct Call {
                 to_point(v.at("point_mm"))};
     }
     [[nodiscard]] ClothPoint cloth_point(const char* f) const { return to_cloth_point(args.at(f)); }
+    [[nodiscard]] static SeamRun to_run(const json& v) {
+        return {Uuid::parse(v.at("piece").get<std::string>()).value_or(Uuid{}),
+                to_edge_point(v.at("from")), to_edge_point(v.at("to")),
+                v.contains("reversed") && v.at("reversed").get<bool>()};
+    }
+    [[nodiscard]] SeamRun run(const char* f) const { return to_run(args.at(f)); }
     [[nodiscard]] std::vector<SeamRun> runs(const char* f) const {
         std::vector<SeamRun> out;
         for (const json& v : args.at(f)) {
-            out.push_back({Uuid::parse(v.at("piece").get<std::string>()).value_or(Uuid{}),
-                           to_edge_point(v.at("from")), to_edge_point(v.at("to")),
-                           v.contains("reversed") && v.at("reversed").get<bool>()});
+            out.push_back(to_run(v));
         }
         return out;
+    }
+    [[nodiscard]] std::map<std::string, double> numbers(const char* f) const {
+        std::map<std::string, double> out;
+        for (const auto& [name, value] : args.at(f).items()) {
+            out[name] = value.get<double>();
+        }
+        return out;
+    }
+    [[nodiscard]] std::optional<double> optional_number(const char* f) const {
+        return has(f) ? std::optional<double>(number(f)) : std::nullopt;
     }
 };
 
@@ -592,16 +609,11 @@ std::optional<Message> insert_node(const Call& c) {
     return std::nullopt;
 }
 
-std::optional<Message> move_node(const Call& c) {
-    auto found = locate(c, "node");
-    if (auto* m = std::get_if<Message>(&found)) {
-        return *m;
-    }
-    const auto& [piece, ref] = std::get<Located>(found);
+// Moves a node by `d`. The handles either side of it travel with it, so the curves keep their
+// shape.
+void translate_node(const NodeRef& ref, Vec2 d) {
     Node& n = ref.node();
-    const Vec2 d = c.point("position") - n.position;
     n.position = n.position + d;
-    // The handles either side of the node travel with it, so the curves keep their shape.
     if (n.segment == SegmentKind::cubic) {
         n.handle_out = n.handle_out + d;
     }
@@ -611,6 +623,15 @@ std::optional<Message> move_node(const Call& c) {
             p.handle_in = p.handle_in + d;
         }
     }
+}
+
+std::optional<Message> move_node(const Call& c) {
+    auto found = locate(c, "node");
+    if (auto* m = std::get_if<Message>(&found)) {
+        return *m;
+    }
+    const auto& [piece, ref] = std::get<Located>(found);
+    translate_node(ref, c.point("position") - ref.node().position);
     return std::nullopt;
 }
 
@@ -959,6 +980,54 @@ std::optional<Message> delete_dart(const Call& c) {
     return std::nullopt;
 }
 
+// Opens or closes a dart to `width_mm`, the distance between its leg nodes (FR-PAT-04, ADR 0007).
+// Both legs turn about the apex, symmetrically about the dart's axis (the bisector of the legs),
+// and keep their lengths.
+std::optional<Message> set_dart_width(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const auto it = find_by_id(p->darts, c.id("dart"));
+    if (it == p->darts.end()) {
+        return c.fail("command.error.not_found", "dart");
+    }
+    const Dart dart = *it;
+    const std::optional<NodeRef> a = find_node(*p, dart.leg_a);
+    const std::optional<NodeRef> b = find_node(*p, dart.leg_b);
+    const std::optional<NodeRef> apex = find_node(*p, dart.apex);
+    if (!a || !b || !apex) {
+        return c.fail("command.error.not_found", "dart"); // unreachable in a valid project
+    }
+    const Vec2 o = apex->node().position;
+    const Vec2 u = a->node().position - o;
+    const Vec2 v = b->node().position - o;
+    const double ra = std::hypot(u.x, u.y);
+    const double rb = std::hypot(v.x, v.y);
+    const double w = c.number("width_mm");
+    // The angle between the legs that puts their ends w apart (law of cosines); a dart whose legs
+    // would close up, lie opposite or have no length cannot be set.
+    const double cos_angle =
+        ra > 0.0 && rb > 0.0 ? (ra * ra + rb * rb - w * w) / (2.0 * ra * rb) : std::nan("");
+    const Vec2 bisector = (1.0 / ra) * u + (1.0 / rb) * v;
+    const double bisector_length = std::hypot(bisector.x, bisector.y);
+    if (!(cos_angle > -1.0 && cos_angle < 1.0) || !(bisector_length > 1e-9)) {
+        return c.fail("command.error.dart_width", "width_mm");
+    }
+    const Vec2 axis = (1.0 / bisector_length) * bisector;
+    const double half = 0.5 * std::acos(cos_angle);
+    const double side = cross(axis, u) >= 0.0 ? 1.0 : -1.0; // leg a's side of the axis
+    const auto turned = [&axis](double angle) {
+        return Vec2{std::cos(angle) * axis.x - std::sin(angle) * axis.y,
+                    std::sin(angle) * axis.x + std::cos(angle) * axis.y};
+    };
+    const Vec2 new_a = o + ra * turned(side * half);
+    const Vec2 new_b = o + rb * turned(-side * half);
+    translate_node(*a, new_a - a->node().position);
+    translate_node(*b, new_b - b->node().position);
+    return std::nullopt;
+}
+
 std::optional<Message> mirror_piece(const Call& c) {
     // A mirror image of the piece in the axis line, optionally linked so that editing either
     // piece changes the other (FR-PAT-05).
@@ -1115,7 +1184,7 @@ void sync_symmetry(const Project& before, Project& next) {
 }
 
 // Drops what belonged to deleted pieces: assignments, pins, tacks, placements and frozen entries
-// (ADR 0005), and keeps seams on their stretch (ADR 0003).
+// (ADR 0005), and keeps seams and elastics on their stretch (ADRs 0003, 0007).
 void prune_references(const Project& before, Project& next) {
     const auto gone = [&next](const Uuid& piece) { return find_piece(next, piece) == nullptr; };
     std::erase_if(next.assignments, [&](const auto& entry) { return gone(entry.first); });
@@ -1126,7 +1195,7 @@ void prune_references(const Project& before, Project& next) {
     });
     std::erase_if(next.scene.placements, [&](const Placement& p) { return gone(p.piece); });
     std::erase_if(next.scene.frozen, gone);
-    reanchor_seams(before, next);
+    reanchor_seams(before, next); // and elastics (ADR 0007)
 }
 
 // --- background layers -----------------------------------------------------------------------
@@ -1373,6 +1442,19 @@ std::optional<Message> set_seam_welded(const Call& c) {
     return std::nullopt;
 }
 
+// FR-SEW-06: the seam's stiffness and, on a welded seam, its fold, replaced as a whole: a value
+// left out goes back to its default (stiffness 1, no fold).
+std::optional<Message> set_seam_properties(const Call& c) {
+    const auto it = find_by_id(c.project.seams, c.id("seam"));
+    if (it == c.project.seams.end()) {
+        return c.fail("command.error.not_found", "seam");
+    }
+    it->stiffness = c.has("stiffness") ? c.number("stiffness") : 1.0;
+    it->fold_angle_deg = c.optional_number("fold_angle_deg");
+    it->fold_strength = c.optional_number("fold_strength");
+    return std::nullopt;
+}
+
 std::optional<Message> delete_seam(const Call& c) {
     const auto it = find_by_id(c.project.seams, c.id("seam"));
     if (it == c.project.seams.end()) {
@@ -1386,6 +1468,22 @@ Arg runs_arg(const char* name) {
     return {.name = name, .type = Type::runs, .min_items = 1};
 }
 
+Arg multiplier(const char* name) {
+    return {.name = name,
+            .type = Type::number,
+            .required = false,
+            .minimum = min_multiplier,
+            .maximum = max_multiplier};
+}
+
+Arg fold_angle() {
+    return {.name = "fold_angle_deg",
+            .type = Type::number,
+            .required = false,
+            .minimum = -max_fold_angle_deg,
+            .maximum = max_fold_angle_deg};
+}
+
 std::vector<Command> seam_commands() {
     const Arg seam{.name = "seam", .type = Type::uuid};
     return {
@@ -1394,6 +1492,9 @@ std::vector<Command> seam_commands() {
          create_seam},
         {"seam.delete", {seam}, delete_seam},
         {"seam.reverse", {seam}, reverse_seam},
+        {"seam.set_properties",
+         {seam, multiplier("stiffness"), fold_angle(), multiplier("fold_strength")},
+         set_seam_properties},
         {"seam.set_runs", {seam, runs_arg("a"), runs_arg("b")}, set_seam_runs},
         {"seam.set_welded", {seam, {.name = "welded", .type = Type::boolean}}, set_seam_welded},
     };
@@ -1462,9 +1563,13 @@ std::optional<Message> place_piece(const Call& c) {
     if (p == nullptr) {
         return c.fail("command.error.not_found", "piece");
     }
-    Placement placement{p->id, c.point3("position_mm"), c.point3("rotation_deg"), std::nullopt};
-    if (c.has("wrap_radius_mm")) {
-        placement.wrap_radius_mm = c.number("wrap_radius_mm");
+    Placement placement{p->id, c.point3("position_mm"), c.point3("rotation_deg"),
+                        c.optional_number("wrap_radius_mm")};
+    if (c.has("arrangement")) {
+        placement.arrangement = c.text("arrangement");
+    }
+    if (c.has("layer")) {
+        placement.layer = c.integer("layer");
     }
     std::vector<Placement>& list = c.project.scene.placements;
     const auto it = std::find_if(list.begin(), list.end(),
@@ -1493,23 +1598,233 @@ std::optional<Message> freeze_piece(const Call& c) {
     return std::nullopt;
 }
 
-// The built-in body, or a mesh in the project container (FR-SIM-03).
-std::optional<Message> set_body(const Call& c) {
-    Body body;
-    if (c.text("source") == "mesh") {
-        if (!c.has("file")) {
-            return c.fail("command.error.missing", "file");
-        }
-        body.source = BodySource::mesh;
-        body.file = c.text("file");
-        if (c.has("scale")) {
-            body.scale = c.number("scale");
-        }
-    } else if (c.has("file") || c.has("scale")) {
-        return c.fail("command.error.bad_value", c.has("file") ? "file" : "scale");
+// --- the body (FR-AVA-01, 02, 05, 07; ADR 0007) ---------------------------------------------
+
+// The built-in body as it is now, or at its defaults if the project drapes on an imported body:
+// the body commands that shape it also bring it back.
+Body builtin_body(const Call& c) {
+    const Body& body = c.project.scene.body;
+    return body.source == BodySource::builtin ? body : Body{};
+}
+
+// Sets the parameters given, keeping the others (FR-AVA-01).
+std::optional<Message> set_body_parameters(const Call& c) {
+    Body body = builtin_body(c);
+    for (const auto& [name, value] : c.numbers("parameters")) {
+        body.parameters[name] = value;
     }
     c.project.scene.body = std::move(body);
     return std::nullopt;
+}
+
+// Stores a fit as one step (FR-AVA-02): the measurements it aimed at and the parameters it found,
+// both replacing the old ones.
+std::optional<Message> fit_body(const Call& c) {
+    Body body = builtin_body(c);
+    body.parameters = c.numbers("parameters");
+    body.measurements = c.numbers("measurements");
+    c.project.scene.body = std::move(body);
+    return std::nullopt;
+}
+
+constexpr Choice<Pose> poses[] = {{Pose::a, "a"}, {Pose::t, "t"}, {Pose::relaxed, "relaxed"}};
+
+// FR-AVA-05.
+std::optional<Message> set_body_pose(const Call& c) {
+    Body& body = c.project.scene.body;
+    if (body.source != BodySource::builtin) {
+        return c.fail("command.error.builtin_body", "pose");
+    }
+    body.pose = pick(poses, c.text("pose"));
+    return std::nullopt;
+}
+
+// Drapes on an imported avatar (FR-AVA-07): the container member `file`, whose bytes the caller
+// adds to the container as for background images. It starts untransformed.
+std::optional<Message> import_body(const Call& c) {
+    Body body;
+    body.source = BodySource::mesh;
+    body.file = c.text("file");
+    if (c.has("scale")) {
+        body.scale = c.number("scale");
+    }
+    c.project.scene.body = std::move(body);
+    return std::nullopt;
+}
+
+// The placement gizmo's result for an imported avatar (FR-AVA-07).
+std::optional<Message> set_body_transform(const Call& c) {
+    Body& body = c.project.scene.body;
+    if (body.source != BodySource::mesh) {
+        return c.fail("command.error.imported_body", "position_mm");
+    }
+    body.transform =
+        BodyTransform{c.point3("position_mm"), c.point3("rotation_deg"), c.number("scale")};
+    return std::nullopt;
+}
+
+std::vector<const char*> parameter_choices() {
+    std::vector<const char*> out;
+    for (const std::string& name : body_parameter_names()) {
+        out.push_back(name.c_str()); // the list lives as long as the program
+    }
+    return out;
+}
+
+template <std::size_t N>
+std::vector<const char*> name_choices(const std::array<std::string_view, N>& list) {
+    std::vector<const char*> out;
+    for (const std::string_view name : list) {
+        out.push_back(name.data()); // string literals: null-terminated
+    }
+    return out;
+}
+
+Arg rotation_arg() {
+    return {.name = "rotation_deg",
+            .type = Type::point3,
+            .minimum = -max_rotation_deg,
+            .maximum = max_rotation_deg};
+}
+
+std::vector<Command> body_commands() {
+    const Arg parameters{.name = "parameters",
+                         .type = Type::numbers,
+                         .choices = parameter_choices(),
+                         .minimum = -max_body_parameter,
+                         .maximum = max_body_parameter};
+    return {
+        {"body.fit",
+         {parameters,
+          {.name = "measurements",
+           .type = Type::numbers,
+           .choices = name_choices(measurement_names),
+           .minimum = min_measurement_mm,
+           .maximum = max_measurement_mm}},
+         fit_body},
+        {"body.import",
+         {{.name = "file", .type = Type::text},
+          {.name = "scale",
+           .type = Type::number,
+           .required = false,
+           .minimum = 0.0,
+           .maximum = max_body_scale,
+           .exclusive = true}},
+         import_body},
+        {"body.set_parameters", {parameters}, set_body_parameters},
+        {"body.set_pose",
+         {{.name = "pose", .type = Type::choice, .choices = names(poses)}},
+         set_body_pose},
+        {"body.set_transform",
+         {{.name = "position_mm", .type = Type::point3},
+          rotation_arg(),
+          {.name = "scale",
+           .type = Type::number,
+           .minimum = min_body_transform_scale,
+           .maximum = max_body_transform_scale}},
+         set_body_transform},
+    };
+}
+
+// --- construction (FR-SEW-07, 08; ADR 0007) -------------------------------------------------
+
+// A fold line's rest angle and strength, replaced as a whole (FR-SEW-07).
+std::optional<Message> set_path_fold(const Call& c) {
+    Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const auto it = find_by_id(p->internals, c.id("path"));
+    if (it == p->internals.end()) {
+        return c.fail("command.error.not_found", "path");
+    }
+    if (it->kind != PathKind::fold) {
+        return c.fail("command.error.bad_value", "path");
+    }
+    it->fold_angle_deg = c.optional_number("fold_angle_deg");
+    it->fold_strength = c.optional_number("fold_strength");
+    return std::nullopt;
+}
+
+// Whether a run lies on its piece is validate()'s to judge, as for seams; a run on a piece that
+// does not exist is refused here, since pruning would drop it silently.
+std::optional<Message> add_elastic(const Call& c) {
+    Elastic e;
+    e.id = c.id("id");
+    e.run = c.run("run");
+    if (find_piece(c.project, e.run.piece) == nullptr) {
+        return c.fail("command.error.not_found", "run");
+    }
+    e.ratio = c.number("ratio");
+    if (c.has("strength_n")) {
+        e.strength_n = c.number("strength_n");
+    }
+    c.project.elastics.push_back(e);
+    return std::nullopt;
+}
+
+std::optional<Message> delete_elastic(const Call& c) {
+    const auto it = find_by_id(c.project.elastics, c.id("elastic"));
+    if (it == c.project.elastics.end()) {
+        return c.fail("command.error.not_found", "elastic");
+    }
+    c.project.elastics.erase(it);
+    return std::nullopt;
+}
+
+// Changes the values given, keeping the others.
+std::optional<Message> set_elastic(const Call& c) {
+    const auto it = find_by_id(c.project.elastics, c.id("elastic"));
+    if (it == c.project.elastics.end()) {
+        return c.fail("command.error.not_found", "elastic");
+    }
+    if (c.has("run")) {
+        it->run = c.run("run");
+        if (find_piece(c.project, it->run.piece) == nullptr) {
+            return c.fail("command.error.not_found", "run");
+        }
+    }
+    if (c.has("ratio")) {
+        it->ratio = c.number("ratio");
+    }
+    if (c.has("strength_n")) {
+        it->strength_n = c.number("strength_n");
+    }
+    return std::nullopt;
+}
+
+std::vector<Command> construction_commands() {
+    const Arg ratio{.name = "ratio",
+                    .type = Type::number,
+                    .minimum = min_elastic_ratio,
+                    .maximum = max_elastic_ratio};
+    // Above 0; validate() holds it to max_elastic_strength_n.
+    const Arg strength{.name = "strength_n",
+                       .type = Type::number,
+                       .required = false,
+                       .minimum = 0.0,
+                       .exclusive = true};
+    const Arg elastic{.name = "elastic", .type = Type::uuid};
+    Arg optional_ratio = ratio;
+    optional_ratio.required = false;
+    return {
+        {"elastic.add",
+         {{.name = "id", .type = Type::new_uuid, .required = false},
+          {.name = "run", .type = Type::run},
+          ratio,
+          strength},
+         add_elastic},
+        {"elastic.delete", {elastic}, delete_elastic},
+        {"elastic.set",
+         {elastic, {.name = "run", .type = Type::run, .required = false}, optional_ratio, strength},
+         set_elastic},
+        {"path.set_fold",
+         {{.name = "piece", .type = Type::uuid},
+          {.name = "path", .type = Type::uuid},
+          fold_angle(),
+          multiplier("fold_strength")},
+         set_path_fold},
+    };
 }
 
 constexpr Choice<Quality> qualities[] = {
@@ -1560,28 +1875,24 @@ std::vector<Command> scene_commands() {
         {"piece.place",
          {piece,
           {.name = "position_mm", .type = Type::point3},
-          {.name = "rotation_deg",
-           .type = Type::point3,
-           .minimum = -max_rotation_deg,
-           .maximum = max_rotation_deg},
+          rotation_arg(),
           {.name = "wrap_radius_mm",
            .type = Type::number,
            .required = false,
            .minimum = 0.0,
            .maximum = max_wrap_radius_mm,
-           .exclusive = true}},
-         place_piece},
-        {"piece.freeze", {piece, {.name = "frozen", .type = Type::boolean}}, freeze_piece},
-        {"scene.set_body",
-         {{.name = "source", .type = Type::choice, .choices = {"default", "mesh"}},
-          {.name = "file", .type = Type::text, .required = false},
-          {.name = "scale",
-           .type = Type::number,
+           .exclusive = true},
+          {.name = "arrangement",
+           .type = Type::choice,
+           .required = false,
+           .choices = name_choices(arrangement_names)},
+          {.name = "layer",
+           .type = Type::integer,
            .required = false,
            .minimum = 0.0,
-           .maximum = max_body_scale,
-           .exclusive = true}},
-         set_body},
+           .maximum = max_layer}},
+         place_piece},
+        {"piece.freeze", {piece, {.name = "frozen", .type = Type::boolean}}, freeze_piece},
         {"scene.set_simulation",
          {{.name = "quality", .type = Type::choice, .choices = names(qualities)},
           {.name = "solver", .type = Type::choice, .choices = names(solvers)},
@@ -1675,6 +1986,9 @@ const std::vector<Command>& registry() {
               {.name = "apex", .type = Type::point}},
              add_dart},
             {"dart.delete", {piece_arg(), {.name = "dart", .type = Type::uuid}}, delete_dart},
+            {"dart.set_width",
+             {piece_arg(), {.name = "dart", .type = Type::uuid}, positive("width_mm")},
+             set_dart_width},
             {"edge.set_length",
              {piece_arg(), {.name = "node", .type = Type::uuid}, positive("length")},
              set_edge_length},
@@ -1828,6 +2142,12 @@ const std::vector<Command>& registry() {
             list.push_back(std::move(c));
         }
         for (Command& c : scene_commands()) {
+            list.push_back(std::move(c));
+        }
+        for (Command& c : body_commands()) {
+            list.push_back(std::move(c));
+        }
+        for (Command& c : construction_commands()) {
             list.push_back(std::move(c));
         }
         std::sort(list.begin(), list.end(), [](const Command& a, const Command& b) {
@@ -2002,6 +2322,26 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
                        (v.size() == 1 && v.contains("body_mm") && is_point3(v["body_mm"]))
                    ? ""
                    : "command.error.bad_value";
+    case Type::run:
+        if (!v.is_object()) {
+            return "command.error.wrong_type";
+        }
+        return is_run(v) ? "" : "command.error.bad_value";
+    case Type::numbers:
+        if (!v.is_object()) {
+            return "command.error.wrong_type";
+        }
+        for (const auto& [name, value] : v.items()) {
+            if (!value.is_number()) {
+                return "command.error.wrong_type";
+            }
+            if (!std::isfinite(value.get<double>()) || !in_range(a, value.get<double>()) ||
+                std::none_of(a.choices.begin(), a.choices.end(),
+                             [&name](const char* c) { return name == c; })) {
+                return "command.error.bad_value";
+            }
+        }
+        return "";
     }
     return "command.error.wrong_type";
 }
@@ -2188,6 +2528,22 @@ json arg_schema(const Arg& a) {
     case Type::cloth_point:
         s = cloth_point_schema();
         break;
+    case Type::run:
+        s = run_schema();
+        break;
+    case Type::numbers: {
+        json value{{"type", "number"}};
+        if (a.minimum) {
+            value["minimum"] = *a.minimum;
+        }
+        if (a.maximum) {
+            value["maximum"] = *a.maximum;
+        }
+        s = {{"type", "object"},
+             {"propertyNames", {{"enum", a.choices}}},
+             {"additionalProperties", std::move(value)}};
+        break;
+    }
     case Type::tack_end:
         s = {{"oneOf",
               {cloth_point_schema(),
@@ -2234,9 +2590,11 @@ std::size_t footprint_rest(const Project& p) {
     for (const Seam& seam : p.seams) {
         bytes += sizeof(Seam) + (seam.a.size() + seam.b.size()) * sizeof(SeamRun);
     }
+    const Body& body = p.scene.body;
     bytes += p.pins.size() * sizeof(Pin) + p.tacks.size() * sizeof(Tack) + sizeof(Scene) +
-             p.scene.placements.size() * sizeof(Placement) + p.scene.body.file.size() +
-             p.scene.frozen.size() * sizeof(Uuid);
+             p.scene.placements.size() * sizeof(Placement) + body.file.size() +
+             (body.parameters.size() + body.measurements.size()) * 64 +
+             p.scene.frozen.size() * sizeof(Uuid) + p.elastics.size() * sizeof(Elastic);
     return bytes;
 }
 
@@ -2270,6 +2628,7 @@ Document::Snapshot Document::share(const Project& project, const Snapshot& previ
     out.pins = project.pins;
     out.tacks = project.tacks;
     out.scene = project.scene;
+    out.elastics = project.elastics;
     added += footprint_rest(project);
     out.pieces.reserve(project.pieces.size());
     for (const Piece& piece : project.pieces) {
@@ -2297,6 +2656,7 @@ Project Document::restore(const Snapshot& snapshot) {
     p.pins = snapshot.pins;
     p.tacks = snapshot.tacks;
     p.scene = snapshot.scene;
+    p.elastics = snapshot.elastics;
     return p;
 }
 

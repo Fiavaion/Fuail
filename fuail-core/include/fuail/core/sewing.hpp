@@ -62,14 +62,15 @@ struct SeamMeasure {
 // Measures a seam of a valid project; nullopt if one of its runs is not valid.
 [[nodiscard]] std::optional<SeamMeasure> measure_seam(const Project& project, const Seam& seam);
 
-// Keeps seams on their stretch after an edit (ADR 0003), given the project before and after it.
-// A run end whose segment no longer exists, or now ends at another node (split or merged, also
-// on a rebuilt symmetric partner), moves to the place on its track nearest to where it was,
-// searched on the segments between the nearest nodes either side of its old segment that still
-// exist. An end landing on a node is written in the allowed form (`from` at fraction 0 of the
+// Keeps seams and elastics on their stretch after an edit (ADRs 0003, 0007), given the project
+// before and after it. A run end whose segment no longer exists, or now ends at another node (split
+// or merged, also on a rebuilt symmetric partner), moves to the place on its track nearest to where
+// it was, searched on the segments between the nearest nodes either side of its old segment that
+// still exist. An end landing on a node is written in the allowed form (`from` at fraction 0 of the
 // segment after it, `to` at fraction 1 of the one before). Runs whose piece, hole or internal
 // path is gone, or whose stretch collapsed, are removed, and so are seams left with an empty
-// side. Runs on pieces or segments that `before` did not have are left as they are.
+// side and elastics whose run went. Runs on pieces or segments that `before` did not have are
+// left as they are.
 void reanchor_seams(const Project& before, Project& next);
 
 } // namespace fuail::pattern

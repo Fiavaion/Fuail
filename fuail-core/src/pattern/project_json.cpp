@@ -53,6 +53,11 @@ struct Names<BodySource> {
         {{BodySource::builtin, "default"}, {BodySource::mesh, "mesh"}}};
 };
 template <>
+struct Names<Pose> {
+    static constexpr std::array<std::pair<Pose, const char*>, 3> list{
+        {{Pose::a, "a"}, {Pose::t, "t"}, {Pose::relaxed, "relaxed"}}};
+};
+template <>
 struct Names<Quality> {
     static constexpr std::array<std::pair<Quality, const char*>, 3> list{
         {{Quality::draft, "draft"}, {Quality::normal, "normal"}, {Quality::fine, "fine"}}};
@@ -109,10 +114,17 @@ json piece_json(const Piece& p) {
         j["holes"].push_back({{"id", h.id.to_string()}, {"nodes", nodes_json(h.nodes, false)}});
     }
     for (const Path& path : p.internals) {
-        j["internals"].push_back({{"id", path.id.to_string()},
-                                  {"kind", name_of(path.kind)},
-                                  {"closed", path.closed},
-                                  {"nodes", nodes_json(path.nodes, false)}});
+        json internal{{"id", path.id.to_string()},
+                      {"kind", name_of(path.kind)},
+                      {"closed", path.closed},
+                      {"nodes", nodes_json(path.nodes, false)}};
+        if (path.fold_angle_deg) {
+            internal["fold_angle_deg"] = *path.fold_angle_deg;
+        }
+        if (path.fold_strength) {
+            internal["fold_strength"] = *path.fold_strength;
+        }
+        j["internals"].push_back(std::move(internal));
     }
     for (const InternalPoint& pt : p.points) {
         j["points"].push_back(
@@ -159,21 +171,40 @@ json edge_point_json(const EdgePoint& p) {
     return {{"edge", p.edge.to_string()}, {"fraction", p.fraction}};
 }
 
+json run_json(const SeamRun& r) {
+    return {{"piece", r.piece.to_string()},
+            {"from", edge_point_json(r.from)},
+            {"to", edge_point_json(r.to)},
+            {"reversed", r.reversed}};
+}
+
 json seam_json(const Seam& seam) {
     const auto runs = [](const std::vector<SeamRun>& list) {
         json out = json::array();
         for (const SeamRun& r : list) {
-            out.push_back({{"piece", r.piece.to_string()},
-                           {"from", edge_point_json(r.from)},
-                           {"to", edge_point_json(r.to)},
-                           {"reversed", r.reversed}});
+            out.push_back(run_json(r));
         }
         return out;
     };
-    return {{"id", seam.id.to_string()},
-            {"a", runs(seam.a)},
-            {"b", runs(seam.b)},
-            {"welded", seam.welded}};
+    json j{{"id", seam.id.to_string()},
+           {"a", runs(seam.a)},
+           {"b", runs(seam.b)},
+           {"welded", seam.welded},
+           {"stiffness", seam.stiffness}};
+    if (seam.fold_angle_deg) {
+        j["fold_angle_deg"] = *seam.fold_angle_deg;
+    }
+    if (seam.fold_strength) {
+        j["fold_strength"] = *seam.fold_strength;
+    }
+    return j;
+}
+
+json elastic_json(const Elastic& e) {
+    return {{"id", e.id.to_string()},
+            {"run", run_json(e.run)},
+            {"ratio", e.ratio},
+            {"strength_n", e.strength_n}};
 }
 
 json fabric_entry_json(const ProjectFabric& f) {
@@ -205,22 +236,50 @@ json tack_json(const Tack& tack) {
     return {{"id", tack.id.to_string()}, {"a", cloth_point_json(tack.a)}, {"b", std::move(b)}};
 }
 
+json numbers_json(const std::map<std::string, double>& values) {
+    json out = json::object();
+    for (const auto& [name, value] : values) {
+        out[name] = value;
+    }
+    return out;
+}
+
+json body_json(const Body& body) {
+    json j{{"source", name_of(body.source)}};
+    if (body.source == BodySource::builtin) {
+        j["parameters"] = numbers_json(body.parameters);
+        if (!body.measurements.empty()) {
+            j["measurements"] = numbers_json(body.measurements);
+        }
+        j["pose"] = name_of(body.pose);
+        return j;
+    }
+    j["file"] = body.file;
+    j["scale"] = body.scale;
+    if (body.transform) {
+        j["transform"] = {{"position_mm", point3(body.transform->position_mm)},
+                          {"rotation_deg", point3(body.transform->rotation_deg)},
+                          {"scale", body.transform->scale}};
+    }
+    return j;
+}
+
 json scene_json(const Scene& scene) {
     json placements = json::array();
     for (const Placement& p : scene.placements) {
         json j{{"piece", p.piece.to_string()},
                {"position_mm", point3(p.position_mm)},
-               {"rotation_deg", point3(p.rotation_deg)}};
+               {"rotation_deg", point3(p.rotation_deg)},
+               {"layer", p.layer}};
         if (p.wrap_radius_mm) {
             j["wrap_radius_mm"] = *p.wrap_radius_mm;
         }
+        if (p.arrangement) {
+            j["arrangement"] = *p.arrangement;
+        }
         placements.push_back(std::move(j));
     }
-    json body{{"source", name_of(scene.body.source)}};
-    if (scene.body.source == BodySource::mesh) {
-        body["file"] = scene.body.file;
-        body["scale"] = scene.body.scale;
-    }
+    json body = body_json(scene.body);
     const SimulationOverrides& o = scene.simulation.overrides;
     json overrides = json::object();
     const auto put = [&overrides](const char* key, const auto& value) {
@@ -254,6 +313,7 @@ json scene_json(const Scene& scene) {
 class Reader {
 public:
     Message error;
+    int version = project_schema; // of the file being read: each schema has only its own keys
 
     [[nodiscard]] bool ok() const { return error.empty(); }
 
@@ -417,32 +477,81 @@ public:
         return integer(j[key], std::string(path).append(".").append(key));
     }
 
+    std::map<std::string, double> numbers(const json& j, const std::string& path) {
+        std::map<std::string, double> out;
+        if (!j.is_object()) {
+            fail("project.error.wrong_type", path);
+            return out;
+        }
+        for (const auto& [name, value] : j.items()) {
+            out[name] = number(value, std::string(path).append(".").append(name));
+        }
+        return out;
+    }
+
+    Placement placement(const json& p, const std::string& at) {
+        Placement out;
+        const bool read = version >= 4 ? keys(p, at, {"piece", "position_mm", "rotation_deg"},
+                                              {"wrap_radius_mm", "arrangement", "layer"})
+                                       : keys(p, at, {"piece", "position_mm", "rotation_deg"},
+                                              {"wrap_radius_mm"});
+        if (read) {
+            out.piece = uuid(p["piece"], at + ".piece");
+            out.position_mm = point3(p["position_mm"], at + ".position_mm");
+            out.rotation_deg = point3(p["rotation_deg"], at + ".rotation_deg");
+            out.wrap_radius_mm = optional_number(p, "wrap_radius_mm", at);
+            if (p.contains("arrangement")) {
+                out.arrangement = text(p["arrangement"], at + ".arrangement");
+            }
+            out.layer = optional_integer(p, "layer", at).value_or(0);
+        }
+        return out;
+    }
+
+    // Schema 3 bodies had no parameters, measurements, pose or transform.
+    Body body(const json& j, const std::string& at) {
+        Body b;
+        if (j.is_object() && j.contains("source")) {
+            b.source = name<BodySource>(j["source"], at + ".source");
+        }
+        if (b.source == BodySource::mesh) {
+            const bool read = version >= 4 ? keys(j, at, {"source", "file", "scale"}, {"transform"})
+                                           : keys(j, at, {"source", "file", "scale"});
+            if (!read) {
+                return b;
+            }
+            b.file = text(j["file"], at + ".file");
+            b.scale = number(j["scale"], at + ".scale");
+            if (j.contains("transform")) {
+                const json& t = j["transform"];
+                const std::string t_at = at + ".transform";
+                if (keys(t, t_at, {"position_mm", "rotation_deg", "scale"})) {
+                    b.transform = BodyTransform{point3(t["position_mm"], t_at + ".position_mm"),
+                                                point3(t["rotation_deg"], t_at + ".rotation_deg"),
+                                                number(t["scale"], t_at + ".scale")};
+                }
+            }
+        } else if (version < 4) {
+            keys(j, at, {"source"});
+        } else if (keys(j, at, {"source", "parameters", "pose"}, {"measurements"})) {
+            b.parameters = numbers(j["parameters"], at + ".parameters");
+            if (j.contains("measurements")) {
+                b.measurements = numbers(j["measurements"], at + ".measurements");
+            }
+            b.pose = name<Pose>(j["pose"], at + ".pose");
+        }
+        return b;
+    }
+
     Scene scene(const json& j, const std::string& path) {
         Scene s;
         if (!keys(j, path, {"placements", "body", "simulation", "frozen"})) {
             return s;
         }
         each(j["placements"], path + ".placements", [&](const json& p, const std::string& at) {
-            if (keys(p, at, {"piece", "position_mm", "rotation_deg"}, {"wrap_radius_mm"})) {
-                s.placements.push_back({uuid(p["piece"], at + ".piece"),
-                                        point3(p["position_mm"], at + ".position_mm"),
-                                        point3(p["rotation_deg"], at + ".rotation_deg"),
-                                        optional_number(p, "wrap_radius_mm", at)});
-            }
+            s.placements.push_back(placement(p, at));
         });
-        const json& body = j["body"];
-        const std::string body_at = path + ".body";
-        if (body.is_object() && body.contains("source")) {
-            s.body.source = name<BodySource>(body["source"], body_at + ".source");
-        }
-        if (s.body.source == BodySource::mesh) {
-            if (keys(body, body_at, {"source", "file", "scale"})) {
-                s.body.file = text(body["file"], body_at + ".file");
-                s.body.scale = number(body["scale"], body_at + ".scale");
-            }
-        } else {
-            keys(body, body_at, {"source"});
-        }
+        s.body = body(j["body"], path + ".body");
         const json& sim = j["simulation"];
         const std::string sim_at = path + ".simulation";
         if (keys(sim, sim_at, {"quality", "solver", "overrides"})) {
@@ -531,11 +640,15 @@ public:
             }
         });
         each(j["internals"], path + ".internals", [&](const json& h, const std::string& at) {
-            if (keys(h, at, {"id", "kind", "closed", "nodes"})) {
-                p.internals.push_back({uuid(h["id"], at + ".id"),
-                                       name<PathKind>(h["kind"], at + ".kind"),
-                                       boolean(h["closed"], at + ".closed"),
-                                       nodes(h["nodes"], at + ".nodes", false)});
+            const bool read = version >= 4 ? keys(h, at, {"id", "kind", "closed", "nodes"},
+                                                  {"fold_angle_deg", "fold_strength"})
+                                           : keys(h, at, {"id", "kind", "closed", "nodes"});
+            if (read) {
+                p.internals.push_back(
+                    {uuid(h["id"], at + ".id"), name<PathKind>(h["kind"], at + ".kind"),
+                     boolean(h["closed"], at + ".closed"), nodes(h["nodes"], at + ".nodes", false),
+                     optional_number(h, "fold_angle_deg", at),
+                     optional_number(h, "fold_strength", at)});
             }
         });
         each(j["points"], path + ".points", [&](const json& h, const std::string& at) {
@@ -613,29 +726,49 @@ public:
         return p;
     }
 
-    // Schema 2 seams have no `welded`: they read as not welded.
-    Seam seam(const json& j, const std::string& path, bool welded) {
+    SeamRun run(const json& r, const std::string& at) {
+        SeamRun out;
+        if (keys(r, at, {"piece", "from", "to", "reversed"})) {
+            out = {uuid(r["piece"], at + ".piece"), edge_point(r["from"], at + ".from"),
+                   edge_point(r["to"], at + ".to"), boolean(r["reversed"], at + ".reversed")};
+        }
+        return out;
+    }
+
+    // Schema 2 seams have no `welded`: they read as not welded. Schema 3 seams have no stiffness
+    // or fold: they read with stiffness 1 and no fold.
+    Seam seam(const json& j, const std::string& path) {
         Seam s;
-        if (!(welded ? keys(j, path, {"id", "a", "b", "welded"})
-                     : keys(j, path, {"id", "a", "b"}))) {
+        const bool read = version >= 4   ? keys(j, path, {"id", "a", "b", "welded"},
+                                                {"stiffness", "fold_angle_deg", "fold_strength"})
+                          : version == 3 ? keys(j, path, {"id", "a", "b", "welded"})
+                                         : keys(j, path, {"id", "a", "b"});
+        if (!read) {
             return s;
         }
         s.id = uuid(j["id"], path + ".id");
-        if (welded) {
+        if (version >= 3) {
             s.welded = boolean(j["welded"], path + ".welded");
         }
+        s.stiffness = optional_number(j, "stiffness", path).value_or(1.0);
+        s.fold_angle_deg = optional_number(j, "fold_angle_deg", path);
+        s.fold_strength = optional_number(j, "fold_strength", path);
         for (const auto& [name, side] : {std::pair{"a", &s.a}, std::pair{"b", &s.b}}) {
             each(j[name], std::string(path).append(".").append(name),
-                 [&](const json& r, const std::string& at) {
-                     if (keys(r, at, {"piece", "from", "to", "reversed"})) {
-                         side->push_back({uuid(r["piece"], at + ".piece"),
-                                          edge_point(r["from"], at + ".from"),
-                                          edge_point(r["to"], at + ".to"),
-                                          boolean(r["reversed"], at + ".reversed")});
-                     }
-                 });
+                 [&](const json& r, const std::string& at) { side->push_back(run(r, at)); });
         }
         return s;
+    }
+
+    Elastic elastic(const json& j, const std::string& path) {
+        Elastic e;
+        if (keys(j, path, {"id", "run", "ratio"}, {"strength_n"})) {
+            e.id = uuid(j["id"], path + ".id");
+            e.run = run(j["run"], path + ".run");
+            e.ratio = number(j["ratio"], path + ".ratio");
+            e.strength_n = optional_number(j, "strength_n", path).value_or(e.strength_n);
+        }
+        return e;
     }
 
     ProjectFabric fabric_entry(const json& j, const std::string& path) {
@@ -675,6 +808,23 @@ public:
     }
 };
 
+// Schema 4 puts the built-in body's origin on the floor (ADR 0006): body-frame y values move up.
+void migrate_body_frame(Project& project) {
+    for (Placement& p : project.scene.placements) {
+        p.position_mm.y += schema3_body_floor_mm;
+    }
+    for (Pin& pin : project.pins) {
+        if (pin.world_mm) {
+            pin.world_mm->y += schema3_body_floor_mm;
+        }
+    }
+    for (Tack& tack : project.tacks) {
+        if (auto* body = std::get_if<BodyPoint>(&tack.b)) {
+            body->body_mm.y += schema3_body_floor_mm;
+        }
+    }
+}
+
 } // namespace
 
 std::string to_json(const Project& project) {
@@ -706,6 +856,10 @@ std::string to_json(const Project& project) {
     for (const Tack& tack : project.tacks) {
         tacks.push_back(tack_json(tack));
     }
+    json elastics = json::array();
+    for (const Elastic& e : project.elastics) {
+        elastics.push_back(elastic_json(e));
+    }
     const json root{{"schema", project_schema},
                     {"units", "mm"},
                     {"pieces", std::move(pieces)},
@@ -715,6 +869,7 @@ std::string to_json(const Project& project) {
                     {"assignments", std::move(assignments)},
                     {"pins", std::move(pins)},
                     {"tacks", std::move(tacks)},
+                    {"elastics", std::move(elastics)},
                     {"scene", scene_json(project.scene)}};
     return root.dump(2) + "\n";
 }
@@ -731,21 +886,27 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
     int version = project_schema;
     if (root.is_object() && root.contains("schema") && root["schema"].is_number_integer()) {
         const json& schema = root["schema"];
-        if (schema != 1 && schema != 2 && schema != project_schema) {
+        if (schema < 1 || schema > project_schema) {
             error = Message{"project.error.schema", {{"version", schema.dump()}}};
             return std::nullopt;
         }
         version = schema.get<int>();
     }
-    // Schema 1 (M1) had no seams, fabrics or assignments, and schema 2 (ADR 0003) no pins, tacks,
-    // scene or seam welding: they read as a project with none, and the default scene.
+    // Schema 1 (M1) had no seams, fabrics or assignments, schema 2 (ADR 0003) no pins, tacks,
+    // scene or seam welding, and schema 3 (ADR 0005) no elastics: they read as a project with
+    // none, and the default scene.
     const std::initializer_list<const char*> v1{"schema", "units", "pieces", "backgrounds"};
     const std::initializer_list<const char*> v2{"schema", "units",   "pieces",     "backgrounds",
                                                 "seams",  "fabrics", "assignments"};
     const std::initializer_list<const char*> v3{"schema", "units",   "pieces",      "backgrounds",
                                                 "seams",  "fabrics", "assignments", "pins",
                                                 "tacks",  "scene"};
-    if (read.keys(root, "project", version == 1 ? v1 : (version == 2 ? v2 : v3))) {
+    const std::initializer_list<const char*> v4{"schema", "units",   "pieces",      "backgrounds",
+                                                "seams",  "fabrics", "assignments", "pins",
+                                                "tacks",  "scene",   "elastics"};
+    read.version = version;
+    if (read.keys(root, "project",
+                  version == 1 ? v1 : (version == 2 ? v2 : (version == 3 ? v3 : v4)))) {
         read.integer(root["schema"], "schema");
         if (read.text(root["units"], "units") != "mm") {
             read.fail("project.error.bad_value", "units");
@@ -758,7 +919,7 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
         });
         if (version >= 2) {
             read.each(root["seams"], "seams", [&](const json& j, const std::string& at) {
-                project.seams.push_back(read.seam(j, at, version >= 3));
+                project.seams.push_back(read.seam(j, at));
             });
             read.each(root["fabrics"], "fabrics", [&](const json& j, const std::string& at) {
                 project.fabrics.push_back(read.fabric_entry(j, at));
@@ -774,10 +935,18 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
             });
             project.scene = read.scene(root["scene"], "scene");
         }
+        if (version >= 4) {
+            read.each(root["elastics"], "elastics", [&](const json& j, const std::string& at) {
+                project.elastics.push_back(read.elastic(j, at));
+            });
+        }
     }
     if (!read.ok()) {
         error = read.error;
         return std::nullopt;
+    }
+    if (version < 4 && project.scene.body.source == BodySource::builtin) {
+        migrate_body_frame(project);
     }
     if (std::optional<Message> invalid = validate(project)) {
         error = *invalid;

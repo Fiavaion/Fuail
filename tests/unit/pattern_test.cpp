@@ -132,22 +132,59 @@ Project sample_project(std::uint64_t seed = 7) {
     project.tacks.push_back({ids.next(), {p.id, {150, 280}}, BodyPoint{{0, 1300, 120}}});
     project.scene.placements.push_back({p.id, {0, 1100, 150}, {0, 0, 0}, 180.0});
     project.scene.placements.push_back({band.id, {0, 1000, 150}, {90, -12.5, 0}, std::nullopt});
-    project.scene.body = {BodySource::mesh, "bodies/form.obj", 0.001};
+    project.scene.body.source = BodySource::mesh;
+    project.scene.body.file = "bodies/form.obj";
+    project.scene.body.transform = BodyTransform{{10, -20, 30}, {0, 90, 0}, 1.5};
     project.scene.simulation.solver = SolverChoice::cpu;
     project.scene.simulation.overrides.particle_distance_mm = 8.0;
     project.scene.simulation.overrides.substeps = 12;
     project.scene.simulation.overrides.global_damping = 0.05;
     project.scene.frozen.push_back(band.id);
+
+    // Construction (ADR 0007): the welded seam stiffened and folded, a fold line with a rest
+    // angle, a layer, and an elastic along the band's lower edge.
+    project.seams[0].stiffness = 2.5;
+    project.seams[0].fold_angle_deg = -30.0;
+    project.seams[0].fold_strength = 3.0;
+    project.pieces[0].internals[0].fold_angle_deg = 90.0;
+    project.pieces[0].internals[0].fold_strength = 4.0;
+    project.scene.placements[1].layer = 2;
+    const Uuid bottom = band.outline[0].id;
+    project.elastics.push_back(
+        {ids.next(), {band.id, {bottom, 0.1}, {bottom, 0.9}, false}, 0.8, 15.0});
     return project;
 }
 
-// The same project without anything schema 3 added.
+// The sample on the built-in body, shaped, measured, posed and with a piece at an arrangement
+// point (FR-AVA-01, 02, 05, 06).
+Project builtin_body_project() {
+    Project project = sample_project();
+    Body& body = project.scene.body;
+    body = Body{};
+    body.parameters = {{"height", 0.25}, {"weight", -0.5}};
+    body.measurements = {{"waist", 720.0}, {"hip", 985.5}, {"height", 1680.0}};
+    body.pose = Pose::relaxed;
+    project.scene.placements[0].arrangement = "front_bodice";
+    return project;
+}
+
+// The same project without anything schemas 3 and 4 added.
 Project without_drape(Project project) {
     project.pins.clear();
     project.tacks.clear();
     project.scene = Scene{};
+    project.elastics.clear();
     for (Seam& seam : project.seams) {
         seam.welded = false;
+        seam.stiffness = 1.0;
+        seam.fold_angle_deg.reset();
+        seam.fold_strength.reset();
+    }
+    for (Piece& piece : project.pieces) {
+        for (Path& path : piece.internals) {
+            path.fold_angle_deg.reset();
+            path.fold_strength.reset();
+        }
     }
     return project;
 }
@@ -243,8 +280,17 @@ TEST_CASE("NFR-ENG-03: project.json round-trips to the same bytes") {
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == project);
     CHECK(to_json(*read) == text);
-    CHECK(text.find("\"schema\": 3") != std::string::npos);
+    CHECK(text.find("\"schema\": 4") != std::string::npos);
     CHECK(text.back() == '\n');
+
+    // The built-in body's shape, measurements and pose, and an arrangement point (ADR 0007).
+    const Project builtin = builtin_body_project();
+    REQUIRE_FALSE(validate(builtin).has_value());
+    const std::string builtin_text = to_json(builtin);
+    const std::optional<Project> builtin_read = from_json(builtin_text, error);
+    REQUIRE_MESSAGE(builtin_read.has_value(), error.key);
+    CHECK(*builtin_read == builtin);
+    CHECK(to_json(*builtin_read) == builtin_text);
 }
 
 TEST_CASE("D13: names must be valid UTF-8, which project.json requires") {
@@ -281,8 +327,9 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
     rejects("", "project.error.not_json");
     rejects("{", "project.error.not_json");
     rejects("[]", "project.error.wrong_type");
-    rejects(replaced("\"schema\": 3", "\"schema\": 4"), "project.error.schema");
-    rejects(replaced("\"schema\": 3", "\"schema\": 4, \"later\": 1"), "project.error.schema");
+    rejects(replaced("\"schema\": 4", "\"schema\": 5"), "project.error.schema");
+    rejects(replaced("\"schema\": 4", "\"schema\": 5, \"later\": 1"), "project.error.schema");
+    rejects(replaced("\"schema\": 4", "\"schema\": 0"), "project.error.schema");
     rejects(replaced("\"units\": \"mm\"", "\"units\": \"in\""), "project.error.bad_value");
     rejects(replaced("\"quantity\": 2", "\"quantity\": 2, \"colour\": 3"),
             "project.error.unknown_field");
@@ -359,7 +406,7 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
 TEST_CASE("NFR-QUAL-05: 10,000 mutated project files never crash the reader") {
     // M1 criterion A5 for the project reader. Whatever it accepts must be valid and round-trip.
     std::vector<std::string> seeds{to_json(sample_project(7)), to_json(sample_project(8)),
-                                   to_json(Project{})};
+                                   to_json(builtin_body_project()), to_json(Project{})};
     fuail::fuzz::Mutator mutator(20261207);
     int accepted = 0;
     for (int i = 0; i < 10000; ++i) {
@@ -384,7 +431,8 @@ TEST_CASE("ADR 0003: a schema 1 project reads as one with no seams, fabrics or a
     project.fabrics.clear();
     project.assignments.clear();
     json file = json::parse(to_json(project));
-    for (const char* key : {"seams", "fabrics", "assignments", "pins", "tacks", "scene"}) {
+    for (const char* key :
+         {"seams", "fabrics", "assignments", "pins", "tacks", "scene", "elastics"}) {
         file.erase(key);
     }
     file["schema"] = 1;
@@ -392,8 +440,8 @@ TEST_CASE("ADR 0003: a schema 1 project reads as one with no seams, fabrics or a
     const std::optional<Project> read = from_json(file.dump(2), error);
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == project);
-    CHECK(to_json(*read).find("\"schema\": 3") != std::string::npos);
-    // Schema 1 never had these keys, and schema 3 needs them all.
+    CHECK(to_json(*read).find("\"schema\": 4") != std::string::npos);
+    // Schema 1 never had these keys, and schema 4 needs them all.
     json later = file;
     later["seams"] = json::array();
     CHECK_FALSE(from_json(later.dump(), error).has_value());
@@ -408,11 +456,12 @@ TEST_CASE("ADR 0005: a schema 2 project reads with no pins or tacks, seams not w
           "default scene") {
     const Project project = without_drape(sample_project());
     json file = json::parse(to_json(project));
-    for (const char* key : {"pins", "tacks", "scene"}) {
+    for (const char* key : {"pins", "tacks", "scene", "elastics"}) {
         file.erase(key);
     }
     for (json& seam : file["seams"]) {
         seam.erase("welded");
+        seam.erase("stiffness");
     }
     file["schema"] = 2;
     Message error;
@@ -423,9 +472,9 @@ TEST_CASE("ADR 0005: a schema 2 project reads with no pins or tacks, seams not w
     CHECK(read->scene.body.source == BodySource::builtin);
     CHECK(read->scene.simulation.quality == Quality::normal);
     CHECK(read->scene.simulation.solver == SolverChoice::automatic);
-    // It saves as schema 3, which reads back to the same bytes.
+    // It saves as schema 4, which reads back to the same bytes.
     const std::string saved = to_json(*read);
-    CHECK(saved.find("\"schema\": 3") != std::string::npos);
+    CHECK(saved.find("\"schema\": 4") != std::string::npos);
     CHECK(saved.find("\"welded\": false") != std::string::npos);
     const std::optional<Project> again = from_json(saved, error);
     REQUIRE(again.has_value());
@@ -673,6 +722,15 @@ TEST_CASE("ADR 0005, FR-SEW-09, FR-SIM-02: pins, tacks and the scene are validat
     CHECK(key(builtin) == "project.error.bad_value");
     builtin.scene.body = Body{};
     CHECK(key(builtin) == "valid");
+    Project unread = sample_project();
+    unread.scene.body.file = "bodies/form.stl"; // not a format read as a body (FR-AVA-07)
+    CHECK(key(unread) == "project.error.bad_value");
+    for (const char* name : {"bodies/form.OBJ", "a.gltf", "b.glb", "c.Fbx"}) {
+        Project body = sample_project();
+        body.scene.body.file = name;
+        CAPTURE(name);
+        CHECK(key(body) == "valid");
+    }
 
     const auto overridden = [&key](auto set) {
         Project p = sample_project();
@@ -725,7 +783,10 @@ TEST_CASE("ADR 0005: the reader rejects bad drape data with a string-table key")
     no_scale["scene"]["body"].erase("scale");
     rejects(no_scale, "project.error.missing");
     json default_file = good;
-    default_file["scene"]["body"] = {{"source", "default"}, {"file", "bodies/form.obj"}};
+    default_file["scene"]["body"] = {{"source", "default"},
+                                     {"parameters", json::object()},
+                                     {"pose", "a"},
+                                     {"file", "bodies/form.obj"}};
     rejects(default_file, "project.error.unknown_field");
     json override_key = good;
     override_key["scene"]["simulation"]["overrides"]["wind"] = 3;
@@ -808,4 +869,376 @@ TEST_CASE("ADR 0005: place_point maps the piece's frame into 3D") {
     const Placement both{band.id, {}, {90, 0, 90}, std::nullopt};
     CHECK(near(place_point(band, both, {100, -79}), {0, 0, 1}));
     CHECK(near(place_point(band, both, {101, -80}), {0, 1, 0}));
+}
+
+namespace {
+
+// The project with nothing schema 4 added: no elastics, seams of stiffness 1 without folds, fold
+// lines without angles, every placement on layer 0 and no arrangement, the body unshaped.
+Project schema3_content(Project project) {
+    project.elastics.clear();
+    for (Seam& seam : project.seams) {
+        seam.stiffness = 1.0;
+        seam.fold_angle_deg.reset();
+        seam.fold_strength.reset();
+    }
+    for (Piece& piece : project.pieces) {
+        for (Path& path : piece.internals) {
+            path.fold_angle_deg.reset();
+            path.fold_strength.reset();
+        }
+    }
+    for (Placement& p : project.scene.placements) {
+        p.layer = 0;
+        p.arrangement.reset();
+    }
+    if (project.scene.body.source == BodySource::builtin) {
+        project.scene.body = Body{};
+    } else {
+        project.scene.body.transform.reset();
+    }
+    return project;
+}
+
+// `project` (schema 3 content only) as a schema 3 file.
+json as_schema3(const Project& project) {
+    json file = json::parse(to_json(project));
+    file["schema"] = 3;
+    file.erase("elastics");
+    for (json& seam : file["seams"]) {
+        seam.erase("stiffness");
+    }
+    for (json& placement : file["scene"]["placements"]) {
+        placement.erase("layer");
+    }
+    if (file["scene"]["body"]["source"] == "default") {
+        file["scene"]["body"] = {{"source", "default"}};
+    }
+    return file;
+}
+
+} // namespace
+
+TEST_CASE("ADR 0007: a schema 3 project on the built-in body reads with its body-frame y values "
+          "raised to the floor") {
+    CHECK(schema3_body_floor_mm == 818.4);
+    const Project v3 = schema3_content(builtin_body_project());
+    REQUIRE(v3.scene.body == Body{});
+    Message error;
+    const std::optional<Project> read = from_json(as_schema3(v3).dump(2), error);
+    REQUIRE_MESSAGE(read.has_value(), error.key);
+
+    // Placements, pins held in the world and tacks to the body move up by the floor depth; x and
+    // z, cloth points and a pin held where it starts do not change.
+    Project expected = v3;
+    expected.scene.placements[0].position_mm.y = 1100 + 818.4;
+    expected.scene.placements[1].position_mm.y = 1000 + 818.4;
+    expected.pins[0].world_mm = Point3{0, 1200 + 818.4, 100};
+    std::get<BodyPoint>(expected.tacks[1].b).body_mm = Point3{0, 1300 + 818.4, 120};
+    CHECK(*read == expected);
+    CHECK_FALSE(read->pins[1].world_mm.has_value());
+    CHECK(read->scene.placements[0].position_mm.y == doctest::Approx(1918.4).epsilon(1e-15));
+
+    // Saved, it is schema 4 and reads back to the same bytes, unmoved.
+    const std::string saved = to_json(*read);
+    CHECK(saved.find("\"schema\": 4") != std::string::npos);
+    const std::optional<Project> again = from_json(saved, error);
+    REQUIRE(again.has_value());
+    CHECK(*again == *read);
+    CHECK(to_json(*again) == saved);
+
+    // A mesh body has its own frame, which does not move.
+    const Project mesh = schema3_content(sample_project());
+    const std::optional<Project> mesh_read = from_json(as_schema3(mesh).dump(), error);
+    REQUIRE_MESSAGE(mesh_read.has_value(), error.key);
+    CHECK(*mesh_read == mesh);
+
+    // Each schema has only its own keys.
+    const auto refused = [](json file, const std::string& key) {
+        Message e;
+        CHECK_FALSE(from_json(file.dump(), e).has_value());
+        CHECK(e.key == key);
+    };
+    json elastics = as_schema3(v3);
+    elastics["elastics"] = json::array();
+    refused(elastics, "project.error.unknown_field");
+    json stiffness = as_schema3(v3);
+    stiffness["seams"][0]["stiffness"] = 1;
+    refused(stiffness, "project.error.unknown_field");
+    json layer = as_schema3(v3);
+    layer["scene"]["placements"][0]["layer"] = 0;
+    refused(layer, "project.error.unknown_field");
+    json shaped = as_schema3(v3);
+    shaped["scene"]["body"]["pose"] = "a";
+    refused(shaped, "project.error.unknown_field");
+    json fold = as_schema3(v3);
+    fold["pieces"][0]["internals"][0]["fold_angle_deg"] = 10;
+    refused(fold, "project.error.unknown_field");
+    json transform = as_schema3(mesh);
+    transform["scene"]["body"]["transform"] = {
+        {"position_mm", {0, 0, 0}}, {"rotation_deg", {0, 0, 0}}, {"scale", 1}};
+    refused(transform, "project.error.unknown_field");
+    json no_elastics = json::parse(to_json(v3));
+    no_elastics.erase("elastics");
+    refused(no_elastics, "project.error.missing");
+}
+
+TEST_CASE("FR-AVA-01, FR-AVA-02, FR-AVA-05, FR-AVA-06, FR-AVA-07, FR-SEW-06, FR-SEW-07, FR-SEW-08, "
+          "FR-SEW-10, ADR 0007: schema 4 data is validated") {
+    const auto key = [](const Project& p) {
+        const std::optional<Message> m = validate(p);
+        return m ? m->key : std::string("valid");
+    };
+    const auto path = [](const Project& p) {
+        const std::optional<Message> m = validate(p);
+        return m && !m->args.empty() ? m->args[0].second : std::string();
+    };
+    const double nan = std::nan("");
+    const double inf = std::numeric_limits<double>::infinity();
+    REQUIRE(key(builtin_body_project()) == "valid");
+    REQUIRE(key(sample_project()) == "valid");
+    // The built-in body's parameter names come from the body itself.
+    const std::vector<std::string>& names = body_parameter_names();
+    CHECK(std::find(names.begin(), names.end(), "height") != names.end());
+
+    const auto body = [&](auto set) {
+        Project p = builtin_body_project();
+        set(p.scene.body);
+        return std::pair{key(p), path(p)};
+    };
+    using P = std::pair<std::string, std::string>;
+    CHECK(body([](Body& b) { b.parameters["wingspan"] = 0.0; }) ==
+          P{"project.error.bad_value", "scene.body.parameters.wingspan"});
+    CHECK(body([](Body& b) { b.parameters["height"] = 1.0; }) == P{"valid", ""});
+    CHECK(body([](Body& b) { b.parameters["height"] = -1.0; }) == P{"valid", ""});
+    CHECK(body([](Body& b) { b.parameters["height"] = 1.01; }).first == "project.error.bad_value");
+    CHECK(body([&](Body& b) { b.parameters["height"] = nan; }).first == "project.error.bad_value");
+    CHECK(body([](Body& b) { b.measurements["chest"] = 900.0; }) ==
+          P{"project.error.bad_value", "scene.body.measurements.chest"});
+    CHECK(body([](Body& b) { b.measurements["calf"] = 1.0; }) == P{"valid", ""});
+    CHECK(body([](Body& b) { b.measurements["calf"] = 3000.0; }) == P{"valid", ""});
+    CHECK(body([](Body& b) { b.measurements["calf"] = 0.9; }).first == "project.error.bad_value");
+    CHECK(body([](Body& b) { b.measurements["calf"] = 3001.0; }).first ==
+          "project.error.bad_value");
+    CHECK(body([&](Body& b) { b.measurements["calf"] = inf; }).first == "project.error.bad_value");
+    for (const std::string_view name : measurement_names) {
+        CHECK(body([&](Body& b) { b.measurements[std::string(name)] = 500.0; }).first == "valid");
+    }
+    CHECK(body([](Body& b) { b.transform = BodyTransform{}; }) ==
+          P{"project.error.bad_value", "scene.body"});
+
+    const auto mesh = [&](auto set) {
+        Project p = sample_project();
+        set(p.scene.body);
+        return std::pair{key(p), path(p)};
+    };
+    CHECK(mesh([](Body& b) { b.parameters["height"] = 0.5; }) ==
+          P{"project.error.bad_value", "scene.body"});
+    CHECK(mesh([](Body& b) { b.measurements["hip"] = 900; }).first == "project.error.bad_value");
+    CHECK(mesh([](Body& b) { b.pose = Pose::t; }).first == "project.error.bad_value");
+    CHECK(mesh([](Body& b) { b.transform.reset(); }) == P{"valid", ""});
+    CHECK(mesh([](Body& b) { b.transform->scale = 0.001; }) == P{"valid", ""});
+    CHECK(mesh([](Body& b) { b.transform->scale = 1000.0; }) == P{"valid", ""});
+    CHECK(mesh([](Body& b) { b.transform->scale = 0.0009; }) ==
+          P{"project.error.bad_value", "scene.body.transform"});
+    CHECK(mesh([](Body& b) { b.transform->scale = 1001.0; }).first == "project.error.bad_value");
+    CHECK(mesh([](Body& b) { b.transform->rotation_deg.z = 361.0; }).first ==
+          "project.error.bad_value");
+    CHECK(mesh([&](Body& b) { b.transform->position_mm.x = inf; }).first ==
+          "project.error.bad_value");
+
+    // Arrangement points belong to the built-in body; layers run 0 to 9.
+    Project pocket = builtin_body_project();
+    pocket.scene.placements[0].arrangement = "pocket";
+    CHECK(key(pocket) == "project.error.bad_value");
+    CHECK(path(pocket) == "scene.placements[0].arrangement");
+    for (const std::string_view name : arrangement_names) {
+        Project p = builtin_body_project();
+        p.scene.placements[0].arrangement = std::string(name);
+        CHECK(key(p) == "valid");
+    }
+    Project on_mesh = sample_project();
+    on_mesh.scene.placements[0].arrangement = "front_bodice";
+    CHECK(key(on_mesh) == "project.error.bad_value");
+    Project layer = sample_project();
+    layer.scene.placements[0].layer = 9;
+    CHECK(key(layer) == "valid");
+    layer.scene.placements[0].layer = 10;
+    CHECK(key(layer) == "project.error.bad_value");
+    CHECK(path(layer) == "scene.placements[0].layer");
+    layer.scene.placements[0].layer = -1;
+    CHECK(key(layer) == "project.error.bad_value");
+
+    // Seam stiffness and fold; a fold only on a welded seam.
+    const auto seam = [&](auto set) {
+        Project p = sample_project();
+        set(p.seams[0]);
+        return std::pair{key(p), path(p)};
+    };
+    CHECK(seam([](Seam& s) { s.stiffness = 0.05; }) == P{"valid", ""});
+    CHECK(seam([](Seam& s) { s.stiffness = 20.0; }) == P{"valid", ""});
+    CHECK(seam([](Seam& s) { s.stiffness = 0.04; }) ==
+          P{"project.error.bad_value", "seams[0].stiffness"});
+    CHECK(seam([](Seam& s) { s.stiffness = 21.0; }).first == "project.error.bad_value");
+    CHECK(seam([&](Seam& s) { s.stiffness = nan; }).first == "project.error.bad_value");
+    CHECK(seam([](Seam& s) { s.welded = false; }) ==
+          P{"project.error.bad_value", "seams[0].fold_angle_deg"});
+    CHECK(seam([](Seam& s) {
+              s.welded = false;
+              s.fold_angle_deg.reset();
+          }) == P{"project.error.bad_value", "seams[0].fold_strength"});
+    CHECK(seam([](Seam& s) {
+              s.welded = false;
+              s.fold_angle_deg.reset();
+              s.fold_strength.reset();
+          }) == P{"valid", ""});
+    CHECK(seam([](Seam& s) { s.fold_angle_deg = 180.0; }) == P{"valid", ""});
+    CHECK(seam([](Seam& s) { s.fold_angle_deg = -180.5; }).first == "project.error.bad_value");
+    CHECK(seam([](Seam& s) { s.fold_strength = 0.0; }).first == "project.error.bad_value");
+    CHECK(seam([](Seam& s) { s.fold_strength = 20.5; }).first == "project.error.bad_value");
+
+    // Fold angles and strengths only on fold lines.
+    const auto line = [&](auto set) {
+        Project p = sample_project();
+        set(p.pieces[0].internals[0]);
+        return std::pair{key(p), path(p)};
+    };
+    CHECK(line([](Path& l) { l.kind = PathKind::mark; }) ==
+          P{"project.error.bad_value", "pieces[0].internals[0].fold_angle_deg"});
+    CHECK(line([](Path& l) {
+              l.kind = PathKind::pleat;
+              l.fold_angle_deg.reset();
+          }) == P{"project.error.bad_value", "pieces[0].internals[0].fold_strength"});
+    CHECK(line([](Path& l) { l.fold_angle_deg = 181.0; }).first == "project.error.bad_value");
+    CHECK(line([](Path& l) { l.fold_strength = 0.01; }).first == "project.error.bad_value");
+    CHECK(line([](Path& l) { l.fold_strength.reset(); }) == P{"valid", ""});
+
+    // Elastics: ratio, strength, and a run by the seam-run rules.
+    const auto elastic = [&](auto set) {
+        Project p = sample_project();
+        set(p, p.elastics[0]);
+        return std::pair{key(p), path(p)};
+    };
+    using E = Elastic;
+    CHECK(elastic([](Project&, E& e) { e.ratio = 0.3; }) == P{"valid", ""});
+    CHECK(elastic([](Project&, E& e) { e.ratio = 1.0; }) == P{"valid", ""});
+    CHECK(elastic([](Project&, E& e) { e.ratio = 0.29; }) ==
+          P{"project.error.bad_value", "elastics[0].ratio"});
+    CHECK(elastic([](Project&, E& e) { e.ratio = 1.01; }).first == "project.error.bad_value");
+    CHECK(elastic([](Project&, E& e) { e.strength_n = 1000.0; }) == P{"valid", ""});
+    CHECK(elastic([](Project&, E& e) { e.strength_n = 0.0; }) ==
+          P{"project.error.bad_value", "elastics[0].strength_n"});
+    CHECK(elastic([](Project&, E& e) { e.strength_n = 1000.5; }).first ==
+          "project.error.bad_value");
+    CHECK(elastic([&](Project&, E& e) { e.strength_n = nan; }).first == "project.error.bad_value");
+    CHECK(elastic([](Project&, E& e) { e.run.piece = UuidSource(99).next(); }) ==
+          P{"project.error.bad_reference", "elastics[0].run.piece"});
+    CHECK(elastic([](Project& p, E& e) { e.id = p.seams[0].id; }).first ==
+          "project.error.duplicate_id");
+    CHECK(elastic([](Project&, E& e) { e.run.to.fraction = 0.10001; }).first ==
+          "project.error.seam");         // 2 µm
+    CHECK(elastic([](Project& p, E& e) { // on a dart leg
+              e.run = {p.pieces[0].id,
+                       {p.pieces[0].outline[1].id, 0.2},
+                       {p.pieces[0].outline[1].id, 0.8},
+                       false};
+          })
+              .first == "project.error.bad_value");
+    CHECK(elastic([](Project& p, E& e) { // along the fold line, an internal path
+              const Uuid line = p.pieces[0].internals[0].nodes[0].id;
+              e.run = {p.pieces[0].id, {line, 0.0}, {line, 1.0}, false};
+          }) == P{"valid", ""});
+    CHECK(elastic([](Project& p, E& e) { // round the hole
+              const std::vector<Node>& hole = p.pieces[0].holes[0].nodes;
+              e.run = {p.pieces[0].id, {hole.front().id, 0.0}, {hole.back().id, 1.0}, false};
+          }) == P{"valid", ""});
+}
+
+TEST_CASE("ADR 0007, NFR-QUAL-05: the reader rejects bad schema 4 values with a string-table key") {
+    const json builtin = json::parse(to_json(builtin_body_project()));
+    const json mesh = json::parse(to_json(sample_project()));
+    const auto rejects = [](const json& file, const std::string& key) {
+        Message error;
+        CHECK_FALSE(from_json(file.dump(), error).has_value());
+        CHECK(error.key == key);
+    };
+    const auto changed = [](json file, auto set) {
+        set(file);
+        return file;
+    };
+    using J = json&;
+    rejects(changed(builtin, [](J f) { f["scene"]["body"]["parameters"] = 3; }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"]["parameters"]["height"] = "tall"; }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"]["parameters"]["wingspan"] = 0.1; }),
+            "project.error.bad_value");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"]["measurements"] = json::array(); }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"]["measurements"]["waist"] = nullptr; }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"]["pose"] = "sitting"; }),
+            "project.error.bad_value");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"]["pose"] = 1; }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"].erase("pose"); }),
+            "project.error.missing");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"].erase("parameters"); }),
+            "project.error.missing");
+    rejects(changed(builtin, [](J f) { f["scene"]["body"]["scale"] = 1; }),
+            "project.error.unknown_field");
+    rejects(changed(builtin, [](J f) { f["scene"]["placements"][0]["arrangement"] = 3; }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["placements"][0]["arrangement"] = "hat"; }),
+            "project.error.bad_value");
+    rejects(changed(builtin, [](J f) { f["scene"]["placements"][0]["layer"] = 2.5; }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["placements"][0]["layer"] = "1"; }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["placements"][0]["layer"] = 12; }),
+            "project.error.bad_value");
+    rejects(changed(mesh, [](J f) { f["scene"]["body"]["parameters"] = json::object(); }),
+            "project.error.unknown_field");
+    rejects(changed(mesh, [](J f) { f["scene"]["body"]["transform"].erase("scale"); }),
+            "project.error.missing");
+    rejects(changed(mesh, [](J f) { f["scene"]["body"]["transform"]["skew"] = 0; }),
+            "project.error.unknown_field");
+    rejects(changed(mesh, [](J f) { f["scene"]["body"]["transform"]["rotation_deg"] = {1, 2}; }),
+            "project.error.wrong_type");
+    rejects(changed(mesh, [](J f) { f["scene"]["body"]["transform"] = "identity"; }),
+            "project.error.wrong_type");
+    rejects(changed(mesh, [](J f) { f["scene"]["body"]["file"] = "bodies/form.ply"; }),
+            "project.error.bad_value");
+    rejects(changed(mesh, [](J f) { f["seams"][0]["stiffness"] = "stiff"; }),
+            "project.error.wrong_type");
+    rejects(changed(mesh, [](J f) { f["seams"][0]["fold_angle_deg"] = nullptr; }),
+            "project.error.wrong_type");
+    rejects(changed(mesh, [](J f) { f["seams"][0]["fold_strength"] = 0; }),
+            "project.error.bad_value");
+    rejects(changed(mesh, [](J f) { f["pieces"][0]["internals"][0]["fold_strength"] = "4"; }),
+            "project.error.wrong_type");
+    rejects(changed(mesh, [](J f) { f["pieces"][0]["internals"][0]["fold"] = 4; }),
+            "project.error.unknown_field");
+    rejects(changed(mesh, [](J f) { f["elastics"] = json::object(); }), "project.error.wrong_type");
+    rejects(changed(mesh, [](J f) { f["elastics"][0].erase("ratio"); }), "project.error.missing");
+    rejects(changed(mesh, [](J f) { f["elastics"][0]["colour"] = "white"; }),
+            "project.error.unknown_field");
+    rejects(changed(mesh, [](J f) { f["elastics"][0]["strength_n"] = true; }),
+            "project.error.wrong_type");
+    rejects(changed(mesh, [](J f) { f["elastics"][0]["run"].erase("reversed"); }),
+            "project.error.missing");
+    rejects(changed(mesh, [](J f) { f["elastics"][0]["run"] = json::array(); }),
+            "project.error.wrong_type");
+    rejects(changed(mesh, [](J f) { f["elastics"][0]["ratio"] = 0.1; }), "project.error.bad_value");
+    // Optional keys may be left out: stiffness 1, layer 0, strength 20 N.
+    json defaults = mesh;
+    defaults["seams"][0].erase("stiffness");
+    defaults["scene"]["placements"][1].erase("layer");
+    defaults["elastics"][0].erase("strength_n");
+    Message error;
+    const std::optional<Project> read = from_json(defaults.dump(), error);
+    REQUIRE_MESSAGE(read.has_value(), error.key);
+    CHECK(read->seams[0].stiffness == 1.0);
+    CHECK(read->scene.placements[1].layer == 0);
+    CHECK(read->elastics[0].strength_n == 20.0);
 }

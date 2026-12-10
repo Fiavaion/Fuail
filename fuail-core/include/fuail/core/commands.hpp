@@ -77,6 +77,7 @@ private:
         std::vector<Pin> pins;
         std::vector<Tack> tacks;
         Scene scene;
+        std::vector<Elastic> elastics;
     };
     // The project after each command; the project before command k is entry k - 1's, or base_
     // (ADR 0002: undo restores a snapshot).

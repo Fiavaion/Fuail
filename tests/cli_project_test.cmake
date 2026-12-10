@@ -128,7 +128,7 @@ foreach(i RANGE ${last})
     endif()
 endforeach()
 foreach(name seam.set_welded pin.add pin.delete tack.add tack.delete piece.place piece.freeze
-             scene.set_body scene.set_simulation)
+             body.import body.set_parameters scene.set_simulation)
     if(NOT name IN_LIST listed)
         message(FATAL_ERROR "command list lacks ${name}")
     endif()
@@ -163,7 +163,7 @@ string(JSON frozen GET "${project}" scene frozen 0)
 string(JSON quality GET "${project}" scene simulation quality)
 string(JSON substeps GET "${project}" scene simulation overrides substeps)
 string(JSON body GET "${project}" scene body source)
-if(NOT schema EQUAL 3 OR NOT welded STREQUAL "ON" OR NOT pin_y EQUAL 1400 OR NOT body_z EQUAL 110
+if(NOT schema EQUAL 4 OR NOT welded STREQUAL "ON" OR NOT pin_y EQUAL 1400 OR NOT body_z EQUAL 110
    OR NOT wrap EQUAL 170 OR NOT frozen STREQUAL "b0000000-0000-4000-8000-000000000001"
    OR NOT quality STREQUAL "fine" OR NOT substeps EQUAL 10 OR NOT body STREQUAL "default")
     message(FATAL_ERROR "the drape script did not reach the project:\n${project}")
