@@ -180,6 +180,12 @@ double max_principal_stretch(const Scene& s, std::size_t piece);
 // The widest gap between the two vertices of any sewing pair, m.
 double max_pair_gap(const Scene& s);
 
+// The number of (cloth edge, cloth triangle) pairs sharing no vertex where the edge passes
+// through the inside of the triangle (Möller-Trumbore; a touch at an edge or a corner does not
+// count), at positions x. Zero means the cloth does not pass through itself or other cloth
+// (FR-SIM-04, M3 criteria C8 to C11).
+std::size_t crossings(const fuail::sim::SimMesh& mesh, const std::vector<fuail::sim::Vec3f>& x);
+
 // The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
 double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 

@@ -21,7 +21,6 @@
 #include <limits>
 #include <memory>
 #include <numbers>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -35,92 +34,6 @@ sim::StepSettings normal_step() {
 
 double draft_h() {
     return sim::quality_preset(pattern::Quality::draft).particle_distance_mm;
-}
-
-sim::Vec3d to_d(sim::Vec3f p) {
-    return {p.x, p.y, p.z};
-}
-
-sim::Vec3d sub(sim::Vec3d a, sim::Vec3d b) {
-    return {a.x - b.x, a.y - b.y, a.z - b.z};
-}
-
-sim::Vec3d cross(sim::Vec3d a, sim::Vec3d b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-
-double dot(sim::Vec3d a, sim::Vec3d b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-// Whether segment pq passes through the inside of triangle abc (Möller-Trumbore): a crossing, not
-// a touch at an edge or a corner.
-bool crosses(sim::Vec3d p, sim::Vec3d q, sim::Vec3d a, sim::Vec3d b, sim::Vec3d c) {
-    const sim::Vec3d d = sub(q, p);
-    const sim::Vec3d e1 = sub(b, a);
-    const sim::Vec3d e2 = sub(c, a);
-    const sim::Vec3d s = cross(d, e2);
-    const double det = dot(e1, s);
-    if (std::abs(det) < 1e-18) {
-        return false;
-    }
-    const sim::Vec3d o = sub(p, a);
-    const double u = dot(o, s) / det;
-    const sim::Vec3d r = cross(o, e1);
-    const double v = dot(d, r) / det;
-    const double t = dot(e2, r) / det;
-    constexpr double eps = 1e-9;
-    return u > eps && v > eps && u + v < 1.0 - eps && t > eps && t < 1.0 - eps;
-}
-
-// The number of (cloth edge, cloth triangle) pairs sharing no vertex where the edge passes through
-// the triangle. Zero means the cloth does not pass through itself or other cloth.
-std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& xf) {
-    std::vector<sim::Vec3d> x(xf.size());
-    std::transform(xf.begin(), xf.end(), x.begin(), to_d);
-    std::set<std::pair<std::uint32_t, std::uint32_t>> edges;
-    for (const auto& t : mesh.triangles) {
-        for (int k = 0; k < 3; ++k) {
-            const std::uint32_t a = t[k];
-            const std::uint32_t b = t[(k + 1) % 3];
-            edges.emplace(std::min(a, b), std::max(a, b));
-        }
-    }
-    struct Box {
-        sim::Vec3d lo, hi;
-    };
-    std::vector<Box> boxes;
-    boxes.reserve(mesh.triangles.size());
-    for (const auto& t : mesh.triangles) {
-        Box box{x[t[0]], x[t[0]]};
-        for (int k = 1; k < 3; ++k) {
-            const sim::Vec3d p = x[t[k]];
-            box.lo = {std::min(box.lo.x, p.x), std::min(box.lo.y, p.y), std::min(box.lo.z, p.z)};
-            box.hi = {std::max(box.hi.x, p.x), std::max(box.hi.y, p.y), std::max(box.hi.z, p.z)};
-        }
-        boxes.push_back(box);
-    }
-    std::size_t count = 0;
-    for (const auto& [a, b] : edges) {
-        const sim::Vec3d p = x[a];
-        const sim::Vec3d q = x[b];
-        const sim::Vec3d lo{std::min(p.x, q.x), std::min(p.y, q.y), std::min(p.z, q.z)};
-        const sim::Vec3d hi{std::max(p.x, q.x), std::max(p.y, q.y), std::max(p.z, q.z)};
-        for (std::size_t k = 0; k < mesh.triangles.size(); ++k) {
-            const Box& box = boxes[k];
-            if (box.lo.x > hi.x || box.hi.x < lo.x || box.lo.y > hi.y || box.hi.y < lo.y ||
-                box.lo.z > hi.z || box.hi.z < lo.z) {
-                continue;
-            }
-            const auto& t = mesh.triangles[k];
-            if (std::find(t.begin(), t.end(), a) != t.end() ||
-                std::find(t.begin(), t.end(), b) != t.end()) {
-                continue;
-            }
-            count += crosses(p, q, x[t[0]], x[t[1]], x[t[2]]) ? 1 : 0;
-        }
-    }
-    return count;
 }
 
 // A calico rectangle of w x h mm.
@@ -317,7 +230,7 @@ TEST_CASE("FR-SIM-04: a satin strip folded back over itself falls onto itself wi
         folded[i] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(v)};
     }
     s.solver->writePositions(folded);
-    REQUIRE(crossings(s.sim.mesh, folded) == 0U);
+    REQUIRE(scene::crossings(s.sim.mesh, folded) == 0U);
     sim::ColliderSet floor;
     floor.planes.push_back({{0.0F, 1.0F, 0.0F}, 0.0});
     s.solver->setColliders(floor);
@@ -326,7 +239,7 @@ TEST_CASE("FR-SIM-04: a satin strip folded back over itself falls onto itself wi
     for (int f = 0; f < 60; ++f) {
         s.solver->step(frame, normal_step());
         most_pairs = std::max(most_pairs, s.solver->stats().vertex_triangle_pairs);
-        worst = std::max(worst, crossings(s.sim.mesh, s.positions()));
+        worst = std::max(worst, scene::crossings(s.sim.mesh, s.positions()));
     }
     // The top layer rests on the bottom one: its lowest point over the bottom part.
     const auto x = s.positions();
@@ -355,7 +268,7 @@ TEST_CASE("FR-SIM-04: two sheets dropped on a ball drape one over the other with
     for (int f = 0; f < 90; ++f) {
         s.solver->step(frame, normal_step());
         most_pairs = std::max(most_pairs, s.solver->stats().vertex_triangle_pairs);
-        worst = std::max(worst, crossings(s.sim.mesh, s.positions()));
+        worst = std::max(worst, scene::crossings(s.sim.mesh, s.positions()));
     }
     const auto x = s.positions();
     const Gap gap = surface_gap(s, 0, x[nearest(s, 1, 200.0, 200.0)], x);
@@ -401,7 +314,7 @@ TEST_CASE("FR-SIM-05, FR-SEW-10: a higher layer started 6 mm under a lower one i
     for (int f = 0; f < 90; ++f) {
         s.solver->step(frame, normal_step());
         if (f >= 30) {
-            crossed = std::max(crossed, crossings(s.sim.mesh, s.positions()));
+            crossed = std::max(crossed, scene::crossings(s.sim.mesh, s.positions()));
         }
     }
     const auto x = s.positions();
@@ -446,7 +359,7 @@ TEST_CASE("FR-SIM-03: a ball swept through a hanging sheet pushes it aside and s
             least = std::min(least, distance.signed_distance({p.x, p.y, p.z}));
         }
         pushed = std::max(pushed, x[centre].z);
-        worst = std::max(worst, crossings(s.sim.mesh, x));
+        worst = std::max(worst, scene::crossings(s.sim.mesh, x));
     }
     std::printf("swept ball: least signed distance %.2f mm, sheet centre pushed %.1f mm, worst "
                 "crossings %zu\n",
