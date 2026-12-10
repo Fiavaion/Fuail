@@ -21,7 +21,6 @@
 #include <limits>
 #include <memory>
 #include <numbers>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -35,92 +34,6 @@ sim::StepSettings normal_step() {
 
 double draft_h() {
     return sim::quality_preset(pattern::Quality::draft).particle_distance_mm;
-}
-
-sim::Vec3d to_d(sim::Vec3f p) {
-    return {p.x, p.y, p.z};
-}
-
-sim::Vec3d sub(sim::Vec3d a, sim::Vec3d b) {
-    return {a.x - b.x, a.y - b.y, a.z - b.z};
-}
-
-sim::Vec3d cross(sim::Vec3d a, sim::Vec3d b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-
-double dot(sim::Vec3d a, sim::Vec3d b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-// Whether segment pq passes through the inside of triangle abc (Möller-Trumbore): a crossing, not
-// a touch at an edge or a corner.
-bool crosses(sim::Vec3d p, sim::Vec3d q, sim::Vec3d a, sim::Vec3d b, sim::Vec3d c) {
-    const sim::Vec3d d = sub(q, p);
-    const sim::Vec3d e1 = sub(b, a);
-    const sim::Vec3d e2 = sub(c, a);
-    const sim::Vec3d s = cross(d, e2);
-    const double det = dot(e1, s);
-    if (std::abs(det) < 1e-18) {
-        return false;
-    }
-    const sim::Vec3d o = sub(p, a);
-    const double u = dot(o, s) / det;
-    const sim::Vec3d r = cross(o, e1);
-    const double v = dot(d, r) / det;
-    const double t = dot(e2, r) / det;
-    constexpr double eps = 1e-9;
-    return u > eps && v > eps && u + v < 1.0 - eps && t > eps && t < 1.0 - eps;
-}
-
-// The number of (cloth edge, cloth triangle) pairs sharing no vertex where the edge passes through
-// the triangle. Zero means the cloth does not pass through itself or other cloth.
-std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& xf) {
-    std::vector<sim::Vec3d> x(xf.size());
-    std::transform(xf.begin(), xf.end(), x.begin(), to_d);
-    std::set<std::pair<std::uint32_t, std::uint32_t>> edges;
-    for (const auto& t : mesh.triangles) {
-        for (int k = 0; k < 3; ++k) {
-            const std::uint32_t a = t[k];
-            const std::uint32_t b = t[(k + 1) % 3];
-            edges.emplace(std::min(a, b), std::max(a, b));
-        }
-    }
-    struct Box {
-        sim::Vec3d lo, hi;
-    };
-    std::vector<Box> boxes;
-    boxes.reserve(mesh.triangles.size());
-    for (const auto& t : mesh.triangles) {
-        Box box{x[t[0]], x[t[0]]};
-        for (int k = 1; k < 3; ++k) {
-            const sim::Vec3d p = x[t[k]];
-            box.lo = {std::min(box.lo.x, p.x), std::min(box.lo.y, p.y), std::min(box.lo.z, p.z)};
-            box.hi = {std::max(box.hi.x, p.x), std::max(box.hi.y, p.y), std::max(box.hi.z, p.z)};
-        }
-        boxes.push_back(box);
-    }
-    std::size_t count = 0;
-    for (const auto& [a, b] : edges) {
-        const sim::Vec3d p = x[a];
-        const sim::Vec3d q = x[b];
-        const sim::Vec3d lo{std::min(p.x, q.x), std::min(p.y, q.y), std::min(p.z, q.z)};
-        const sim::Vec3d hi{std::max(p.x, q.x), std::max(p.y, q.y), std::max(p.z, q.z)};
-        for (std::size_t k = 0; k < mesh.triangles.size(); ++k) {
-            const Box& box = boxes[k];
-            if (box.lo.x > hi.x || box.hi.x < lo.x || box.lo.y > hi.y || box.hi.y < lo.y ||
-                box.lo.z > hi.z || box.hi.z < lo.z) {
-                continue;
-            }
-            const auto& t = mesh.triangles[k];
-            if (std::find(t.begin(), t.end(), a) != t.end() ||
-                std::find(t.begin(), t.end(), b) != t.end()) {
-                continue;
-            }
-            count += crosses(p, q, x[t[0]], x[t[1]], x[t[2]]) ? 1 : 0;
-        }
-    }
-    return count;
 }
 
 // A calico rectangle of w x h mm.
@@ -184,22 +97,6 @@ sim::ColliderSet with_body(sim::BodyMesh mesh) {
     sim::ColliderSet colliders;
     colliders.body = std::make_shared<const sim::BodyMesh>(std::move(mesh));
     return colliders;
-}
-
-// Two 400 x 400 mm calico sheets laid flat over a ball of radius 150 mm: the lower 30 mm above
-// its top, the upper `gap_mm` above the lower. Meshed at Draft.
-scene::Scene two_sheets(double gap_mm, unsigned threads) {
-    UuidSource ids(67);
-    pattern::Project project;
-    project.pieces.push_back(piece(ids, "Lower", 400.0, 400.0));
-    project.pieces.push_back(piece(ids, "Upper", 400.0, 400.0));
-    lay_flat(project, 0, {0.0, 180.0, 0.0});
-    lay_flat(project, 1, {0.0, 180.0 + gap_mm, 0.0});
-    scene::Scene s = scene::make_scene(project, draft_h(), threads);
-    sim::ColliderSet colliders;
-    colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
-    s.solver->setColliders(colliders);
-    return s;
 }
 
 // Where p lies against piece `index`'s surface at positions x: its distance to the nearest
@@ -286,38 +183,11 @@ TEST_CASE("ADR 0008: contact bounds do not slow a sheet in free fall") {
 
 TEST_CASE("FR-SIM-04: a satin strip folded back over itself falls onto itself without passing "
           "through itself (M3 C8)") {
-    UuidSource ids(71);
-    pattern::Project project;
-    project.pieces.push_back(piece(ids, "Strip", 500.0, 100.0));
-    const fabric::Preset* satin = fabric::find_preset("satin");
-    REQUIRE(satin != nullptr);
-    scene::cut_all_from(ids, project, satin->fabric.parameters);
-    scene::Scene s = scene::make_scene(project, 10.0);
-    // Along its length u: 230 mm flat 1 mm above the floor, a fold of radius 15 mm, and the rest
-    // back over the first part 30 mm above it.
-    constexpr double flat = 0.23;
-    constexpr double radius = 0.015;
-    constexpr double floor_gap = 0.001;
-    std::vector<sim::Vec3f> folded(s.sim.mesh.positions.size());
-    std::vector<std::uint8_t> top(folded.size(), 0);
-    for (std::size_t i = 0; i < folded.size(); ++i) {
-        const double u = 1e-3 * s.sim.mesh.pattern_mm[i].x;
-        const double v = 1e-3 * s.sim.mesh.pattern_mm[i].y;
-        double x = u;
-        double y = floor_gap;
-        if (u > flat + std::numbers::pi * radius) {
-            x = flat - (u - flat - std::numbers::pi * radius);
-            y = floor_gap + 2.0 * radius;
-            top[i] = 1;
-        } else if (u > flat) {
-            const double a = (u - flat) / radius;
-            x = flat + radius * std::sin(a);
-            y = floor_gap + radius * (1.0 - std::cos(a));
-        }
-        folded[i] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(v)};
-    }
+    scene::Scene s = scene::satin_strip();
+    std::vector<std::uint8_t> top;
+    const std::vector<sim::Vec3f> folded = scene::folded_strip(s, top);
     s.solver->writePositions(folded);
-    REQUIRE(crossings(s.sim.mesh, folded) == 0U);
+    REQUIRE(scene::crossings(s.sim.mesh, folded) == 0U);
     sim::ColliderSet floor;
     floor.planes.push_back({{0.0F, 1.0F, 0.0F}, 0.0});
     s.solver->setColliders(floor);
@@ -326,7 +196,7 @@ TEST_CASE("FR-SIM-04: a satin strip folded back over itself falls onto itself wi
     for (int f = 0; f < 60; ++f) {
         s.solver->step(frame, normal_step());
         most_pairs = std::max(most_pairs, s.solver->stats().vertex_triangle_pairs);
-        worst = std::max(worst, crossings(s.sim.mesh, s.positions()));
+        worst = std::max(worst, scene::crossings(s.sim.mesh, s.positions()));
     }
     // The top layer rests on the bottom one: its lowest point over the bottom part.
     const auto x = s.positions();
@@ -349,13 +219,13 @@ TEST_CASE("FR-SIM-04: a satin strip folded back over itself falls onto itself wi
 
 TEST_CASE("FR-SIM-04: two sheets dropped on a ball drape one over the other without crossing "
           "(M3 C8)") {
-    scene::Scene s = two_sheets(30.0, 1);
+    scene::Scene s = scene::two_sheets(30.0, 1);
     std::size_t worst = 0;
     std::uint32_t most_pairs = 0;
     for (int f = 0; f < 90; ++f) {
         s.solver->step(frame, normal_step());
         most_pairs = std::max(most_pairs, s.solver->stats().vertex_triangle_pairs);
-        worst = std::max(worst, crossings(s.sim.mesh, s.positions()));
+        worst = std::max(worst, scene::crossings(s.sim.mesh, s.positions()));
     }
     const auto x = s.positions();
     const Gap gap = surface_gap(s, 0, x[nearest(s, 1, 200.0, 200.0)], x);
@@ -374,7 +244,7 @@ TEST_CASE("NFR-QUAL-03: two sheets in contact hash the same on two runs of four 
           "(M3 C16)") {
     std::uint64_t h[2] = {0, 0};
     for (auto& value : h) {
-        scene::Scene s = two_sheets(30.0, 4);
+        scene::Scene s = scene::two_sheets(30.0, 4);
         for (int f = 0; f < 30; ++f) {
             s.solver->step(frame, normal_step());
         }
@@ -387,7 +257,7 @@ TEST_CASE("NFR-QUAL-03: two sheets in contact hash the same on two runs of four 
 TEST_CASE("FR-SIM-05, FR-SEW-10: a higher layer started 6 mm under a lower one is pushed out over "
           "it (M3 C13)") {
     // Piece 0 is layer 1 and starts below piece 1, layer 0.
-    scene::Scene s = two_sheets(6.0, 1);
+    scene::Scene s = scene::two_sheets(6.0, 1);
     s.sim.mesh.layers = {1, 0};
     s.solver->build(s.sim.mesh, s.sim.params, s.sim.constraints);
     sim::ColliderSet colliders;
@@ -398,7 +268,7 @@ TEST_CASE("FR-SIM-05, FR-SEW-10: a higher layer started 6 mm under a lower one i
     for (int f = 0; f < 90; ++f) {
         s.solver->step(frame, normal_step());
         if (f >= 30) {
-            crossed = std::max(crossed, crossings(s.sim.mesh, s.positions()));
+            crossed = std::max(crossed, scene::crossings(s.sim.mesh, s.positions()));
         }
     }
     const auto x = s.positions();
@@ -443,7 +313,7 @@ TEST_CASE("FR-SIM-03: a ball swept through a hanging sheet pushes it aside and s
             least = std::min(least, distance.signed_distance({p.x, p.y, p.z}));
         }
         pushed = std::max(pushed, x[centre].z);
-        worst = std::max(worst, crossings(s.sim.mesh, x));
+        worst = std::max(worst, scene::crossings(s.sim.mesh, x));
     }
     std::printf("swept ball: least signed distance %.2f mm, sheet centre pushed %.1f mm, worst "
                 "crossings %zu\n",

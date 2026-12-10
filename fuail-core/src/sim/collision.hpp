@@ -278,6 +278,12 @@ struct ClothTopology {
 };
 [[nodiscard]] ClothTopology build_cloth_topology(const SimMesh& mesh);
 
+// Each sewn vertex's seam, else no_index: the connected sets of sewn vertices, joined by sewing and
+// by mesh edges with both ends sewn, so a seam line and the line sewn to it are one seam. Vertices
+// of one seam meet along it and do not collide (ADR 0008).
+[[nodiscard]] std::vector<std::uint32_t>
+seam_ids(std::size_t vertices, std::span<const SewingPair> sewing, const ClothTopology& topo);
+
 struct ProximitySettings {
     double min_contact = 5e-4;    // r_min, m
     double gamma = 0.4;           // the bound's share of the nearest distance
