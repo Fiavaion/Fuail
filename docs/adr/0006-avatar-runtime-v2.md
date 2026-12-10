@@ -69,8 +69,8 @@ is regenerated.
    - The mesh's topology is fixed, so a vertex index is stable across every shape (D8 is about
      cloth meshes; it does not apply to the body).
 7. **Floor:**
-   - `shape()` translates the body so its lowest vertex in the rest pose lies on Y = 0, centred
-     between the heels in X and Z.
+   - `shape()` translates the body along Y only, so its lowest vertex in the rest pose lies on
+     Y = 0. X and Z keep MakeHuman's frame, which is already symmetric about X = 0.
    - The body's own frame is therefore the world frame of a standing figure on the floor, the
      convention of Blender, Maya and Unreal characters.
    - Posing does not re-floor.
@@ -81,8 +81,8 @@ is regenerated.
 ## Consequences
 
 - Projects whose placements assumed Spike C's origin (near the crotch) need their positions
-  raised by the default body's crotch height. Only the bundled samples exist, so schema 4
-  (ADR 0007) migrates them by that constant.
+  raised by the depth of the default body's lowest vertex below that origin. Only the bundled
+  samples exist, so schema 4 (ADR 0007) migrates them by that constant.
 - Measurement definitions (girths as the convex hull of a body slice, lengths between landmarks)
   live in `fuail-core`, not in the file. Changing a definition changes no data.
 - The licence audit of Spike C extends to the new files: the `measure-*` targets, the rig's tails

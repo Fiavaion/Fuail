@@ -12,9 +12,11 @@ and the command registry (FR-APP-10).
 
 ## Decision
 
-`project.json` becomes schema 4. Schemas 1 to 3 still load and save as schema 4. On migration
-from 3, every placement's `position_mm` y gains the default body's crotch height, because the
-body's frame now stands on the floor (ADR 0006).
+`project.json` becomes schema 4. Schemas 1 to 3 still load and save as schema 4.
+
+On migration from 3, the body's frame moves to the floor (ADR 0006), so the y values that are
+given in the body frame (each placement's `position_mm`, each pin's `world_mm`, each body tack's
+`body_mm`) gain the height of the default body's lowest vertex below Spike C's origin.
 
 **`scene.body`:**
 - `{source: "default", parameters, measurements?, pose}`:
