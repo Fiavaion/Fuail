@@ -1,13 +1,13 @@
 {
   "assignments": {
     "0a89478c-1d4e-40e7-a4ff-15ccacbfd243": "2c85b2ad-c7c9-46c6-9fae-b5de9e297ecd",
-    "0d96a43e-825a-46ba-b4e9-c8fc4be9bfd9": "446b7268-ee13-419f-9485-0fd343504d64",
+    "0d96a43e-825a-46ba-b4e9-c8fc4be9bfd9": "efba12cc-0ac6-40f7-87f4-a994b67c05ed",
     "8c1799e6-6d6c-4344-a4ae-e08a5fc223f3": "2c85b2ad-c7c9-46c6-9fae-b5de9e297ecd",
-    "922295ac-308d-4797-931a-7666785eb4b6": "446b7268-ee13-419f-9485-0fd343504d64",
+    "922295ac-308d-4797-931a-7666785eb4b6": "efba12cc-0ac6-40f7-87f4-a994b67c05ed",
     "96c76880-c8d7-49ff-9b62-9774d36921ce": "2c85b2ad-c7c9-46c6-9fae-b5de9e297ecd",
     "9e89cc4d-3730-413b-bd75-7ee4d0177c31": "2c85b2ad-c7c9-46c6-9fae-b5de9e297ecd",
     "a710bb37-c7c1-4dd9-a046-60025d882027": "2c85b2ad-c7c9-46c6-9fae-b5de9e297ecd",
-    "d146659f-48f3-4f00-8e92-2cff40b4fcf5": "446b7268-ee13-419f-9485-0fd343504d64"
+    "d146659f-48f3-4f00-8e92-2cff40b4fcf5": "efba12cc-0ac6-40f7-87f4-a994b67c05ed"
   },
   "backgrounds": [],
   "elastics": [],
@@ -36,8 +36,8 @@
       }
     },
     {
-      "id": "446b7268-ee13-419f-9485-0fd343504d64",
-      "name": "Satin",
+      "id": "efba12cc-0ac6-40f7-87f4-a994b67c05ed",
+      "name": "Viscose lining",
       "parameters": {
         "air_drag": 0.02,
         "bend_stiffening": 0.0,
@@ -45,14 +45,14 @@
         "bending_weft_un_m": 1.5,
         "compression_ratio": 0.01,
         "damping": 0.1,
-        "density_g_m2": 90.0,
+        "density_g_m2": 80.0,
         "friction_body": 0.2,
         "friction_cloth": 0.15,
-        "shear_n_m": 15.0,
+        "shear_n_m": 60.0,
         "strain_limit_percent": 10.0,
-        "stretch_warp_n_m": 4000.0,
-        "stretch_weft_n_m": 3500.0,
-        "thickness_mm": 0.15
+        "stretch_warp_n_m": 5000.0,
+        "stretch_weft_n_m": 4000.0,
+        "thickness_mm": 0.1
       },
       "provenance": {
         "status": "provisional"
