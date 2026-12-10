@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <imgui.h>
 #include <string>
 #include <utility>
@@ -43,6 +45,10 @@ constexpr double pan_step = 0.05;         // of the view's height a key press
 constexpr double zoom_step = 1.15;
 constexpr double grab_step_m = 0.01; // 10 mm a key press
 constexpr float min_view_lines = 12.0F;
+// While draping, the pressure overlay is recomputed at most this often (s, wall time): it
+// assembles the garment's forces afresh. Stretch follows every frame.
+constexpr double pressure_interval_s = 0.5;
+constexpr float legend_bar_lines = 10.0F; // the legend's ramp, in font heights
 
 Vec3d add(Vec3d a, Vec3d b, double s) {
     return {a.x + s * b.x, a.y + s * b.y, a.z + s * b.z};
@@ -82,6 +88,17 @@ constexpr std::array<std::pair<pattern::Quality, const char*>, 3> qualities{
 constexpr std::array<std::pair<pattern::SolverChoice, const char*>, 2> solvers{
     {{pattern::SolverChoice::automatic, "app.drape.solver_auto"},
      {pattern::SolverChoice::cpu, "app.drape.solver_cpu_only"}}};
+
+constexpr std::array<std::pair<editor::OverlayKind, const char*>, 3> overlays{{
+    {editor::OverlayKind::none, "app.drape.overlay_none"},
+    {editor::OverlayKind::stretch, "app.drape.overlay_stretch"},
+    {editor::OverlayKind::pressure, "app.drape.overlay_pressure"},
+}};
+
+// Enough decimals for a value read against a legend whose top is `high`.
+int overlay_decimals(float high) {
+    return high >= 10.0F ? 0 : high >= 1.0F ? 1 : high >= 0.1F ? 2 : 3;
+}
 
 constexpr std::array<std::pair<GarmentPanel::MouseTool, const char*>, 3> mouse_tools{
     {{GarmentPanel::MouseTool::grab, "app.drape.tool_grab"},
@@ -236,6 +253,7 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
         ImGui::EndCombo();
     }
     item_tooltip(text(tr, "app.drape.quality_tip"));
+    overlay_choice(tr);
 
     for (const auto& [t, key] : mouse_tools) {
         const std::string label = text(tr, key) + "###tool" + key;
@@ -247,6 +265,7 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
     }
     status(editor, tr);
     advanced(editor, tr);
+    legend(tr);
 
     // The view fills the rest of the panel above one line of keyboard help.
     const std::string hint = text(tr, drape_.grabbing() ? "app.drape.hint_grab" : "app.drape.hint");
@@ -300,6 +319,7 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
             view.fill = {towards(0.7, -0.1, 0.5), fill_strength};
             view.ambient = ambient;
             view.background = background;
+            sync_overlay(gpu);
             renderer_.draw(gpu, target_, view);
             // The WebGPU backend takes a WGPUTextureView as the texture ID.
             const auto texture = reinterpret_cast<std::uintptr_t>(target_.view().Get());
@@ -620,6 +640,163 @@ std::optional<std::array<float, 2>> GarmentPanel::to_screen(Vec3d p, float aspec
 
 std::optional<std::array<float, 2>> GarmentPanel::to_screen(Vec3d p) const {
     return view_h_ > 0.0F ? to_screen(p, view_w_ / view_h_) : std::nullopt;
+}
+
+// --- overlays (FR-VIS-03)
+// ----------------------------------------------------------------------
+
+void GarmentPanel::overlay_choice(const i18n::Translator& tr) {
+    const std::string label = text(tr, "app.drape.overlay");
+    std::string current;
+    float widest = 0.0F;
+    for (const auto& [kind, key] : overlays) {
+        widest = std::max(widest, ImGui::CalcTextSize(text(tr, key).c_str()).x);
+        if (kind == overlay_kind_) {
+            current = text(tr, key);
+        }
+    }
+    const float combo = widest + ImGui::GetFrameHeight() + 2.0F * ImGui::GetStyle().FramePadding.x;
+    flow(ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().ItemSpacing.x + combo);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(combo);
+    if (ImGui::BeginCombo("###overlay", current.c_str())) {
+        for (const auto& [kind, key] : overlays) {
+            if (ImGui::Selectable(text(tr, key).c_str(), kind == overlay_kind_)) {
+                overlay_kind_ = kind;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    item_tooltip(text(tr, "app.drape.overlay_tip"));
+}
+
+void GarmentPanel::sync_overlay(const render::Gpu& gpu) {
+    const auto show = [&](editor::OverlayMap map, std::uint32_t revision, double cloth_s) {
+        overlay_map_ = std::move(map);
+        std::vector<render::Colour> colours;
+        colours.reserve(overlay_map_.values.size());
+        for (const std::array<float, 3>& c : editor::vertex_colours(overlay_map_)) {
+            colours.push_back({c[0], c[1], c[2], 1.0});
+        }
+        renderer_.set_vertex_colours(gpu, render::Layer::garment, colours);
+        overlay_drawn_ = true;
+        overlay_revision_ = revision;
+        overlay_cloth_s_ = cloth_s;
+    };
+    const bool job_ready =
+        pressure_job_.valid() &&
+        pressure_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    editor::OverlayMap finished;
+    if (job_ready) {
+        finished = pressure_job_.get();
+    }
+    if (overlay_kind_ == editor::OverlayKind::none || drape_.positions().empty()) {
+        if (overlay_drawn_) {
+            renderer_.set_vertex_colours(gpu, render::Layer::garment, {});
+            overlay_drawn_ = false;
+        }
+        overlay_map_ = {};
+        return;
+    }
+    const std::optional<sim::SolverStats>& stats = drape_.stats();
+    const double cloth_s = stats ? stats->simulated_s : 0.0;
+    const bool fresh = !overlay_drawn_ || overlay_map_.kind != overlay_kind_ ||
+                       overlay_revision_ != drape_.revision();
+    if (overlay_kind_ == editor::OverlayKind::stretch) {
+        if (fresh || cloth_s != overlay_cloth_s_) {
+            show(editor::stretch_map(drape_.model(), drape_.positions()), drape_.revision(),
+                 cloth_s);
+        }
+        return;
+    }
+    // Pressure: show a finished job that still fits the mesh, then start the next when the
+    // garment has moved on and the last one is old enough.
+    if (job_ready && finished.kind == editor::OverlayKind::pressure &&
+        job_revision_ == drape_.revision()) {
+        show(std::move(finished), job_revision_, job_cloth_s_);
+    }
+    if (pressure_job_.valid()) {
+        return;
+    }
+    bool due = fresh;
+    if (!body_distance_ || distance_revision_ != drape_.body_revision()) {
+        const sim::BodyMesh& body = drape_.body();
+        body_distance_ =
+            body.positions.empty() ? nullptr : std::make_shared<const sim::BodyDistance>(body);
+        distance_revision_ = drape_.body_revision();
+        due = true;
+    }
+    const double now = ImGui::GetTime();
+    if (!due && cloth_s != overlay_cloth_s_) {
+        due = drape_.state() != DrapeState::playing || now - overlay_wall_s_ >= pressure_interval_s;
+    }
+    if (!due) {
+        return;
+    }
+    overlay_wall_s_ = now;
+    job_revision_ = drape_.revision();
+    job_cloth_s_ = cloth_s;
+    const std::optional<sim::ColliderSet>& colliders = drape_.colliders();
+    pressure_job_ =
+        std::async(std::launch::async, [model = drape_.model(), positions = drape_.positions(),
+                                        colliders = colliders ? *colliders : sim::ColliderSet{},
+                                        body = body_distance_, step = drape_.preset().step] {
+            return editor::pressure_map(model, positions, colliders, body.get(), step);
+        });
+}
+
+// The overlay's legend, above the view so it hides none of the garment: what the colours show
+// and in which unit, the ramp from 0 to its top with both numbers, and the value at the aimed
+// point as text, so the overlay never relies on colour alone (NFR-UX-03).
+void GarmentPanel::legend(const i18n::Translator& tr) const {
+    if (overlay_kind_ == editor::OverlayKind::none ||
+        overlay_map_.kind == editor::OverlayKind::none || overlay_map_.values.empty()) {
+        return;
+    }
+    const bool stretch = overlay_map_.kind == editor::OverlayKind::stretch;
+    const int decimals = overlay_decimals(overlay_map_.high);
+    wrapped(text(tr, stretch ? "app.drape.legend_stretch" : "app.drape.legend_pressure"));
+
+    const float font = ImGui::GetFontSize();
+    const float bar_w = std::min(legend_bar_lines * font, ImGui::GetContentRegionAvail().x);
+    const float bar_h = 0.8F * font;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    constexpr int steps = 32;
+    const auto colour = [](float t) {
+        const std::array<float, 3> c = editor::ramp(t);
+        return ImGui::ColorConvertFloat4ToU32({c[0], c[1], c[2], 1.0F});
+    };
+    for (int i = 0; i < steps; ++i) {
+        const float t0 = static_cast<float>(i) / steps;
+        const float t1 = static_cast<float>(i + 1) / steps;
+        dl->AddRectFilledMultiColor({at.x + t0 * bar_w, at.y}, {at.x + t1 * bar_w, at.y + bar_h},
+                                    colour(t0), colour(t1), colour(t1), colour(t0));
+    }
+    dl->AddRect(at, {at.x + bar_w, at.y + bar_h}, ImGui::GetColorU32(ImGuiCol_Text));
+    ImGui::Dummy({bar_w, bar_h});
+    const std::string low = fixed(0.0, decimals);
+    const std::string high = fixed(overlay_map_.high, decimals);
+    const ImVec2 numbers = ImGui::GetCursorScreenPos();
+    dl->AddText(numbers, ImGui::GetColorU32(ImGuiCol_Text), low.c_str());
+    dl->AddText({numbers.x + bar_w - ImGui::CalcTextSize(high.c_str()).x, numbers.y},
+                ImGui::GetColorU32(ImGuiCol_Text), high.c_str());
+    ImGui::Dummy({bar_w, ImGui::GetTextLineHeight()});
+
+    const std::optional<ClothHit> hit = hovered_   ? under(mouse_x_, mouse_y_)
+                                        : focused_ ? under(0.0, 0.0)
+                                                   : std::nullopt;
+    const sim::SimMesh& mesh = drape_.model().mesh;
+    if (hit && overlay_revision_ == drape_.revision() &&
+        overlay_map_.values.size() == mesh.positions.size()) {
+        wrapped(
+            tr.format(stretch ? "app.drape.value_stretch" : "app.drape.value_pressure",
+                      {{"value", fixed(editor::value_at(overlay_map_, mesh, hit->at), decimals)}}));
+    } else {
+        wrapped(text(tr, "app.drape.value_hint"));
+    }
 }
 
 void GarmentPanel::overlay(const i18n::Translator& tr, float aspect) const {

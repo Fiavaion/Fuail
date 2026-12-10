@@ -1,12 +1,14 @@
 // The Garment panel: the lit 3D view of the garment on the body (PRD §2, FR-VIS-01 basic), with
 // play, pause and reset, the quality preset and solver (FR-SIM-08, FR-SIM-11), and grab, pin and
 // freeze on the cloth (FR-SIM-06), each from the mouse, the keyboard and the Drape menu
-// (NFR-UX-03).
+// (NFR-UX-03), and the stretch and pressure overlays with their legend and a readout of the value
+// at the aimed point (FR-VIS-03).
 #pragma once
 
 #include "editor/camera.hpp"
 #include "editor/drape.hpp"
 #include "editor/editor.hpp"
+#include "editor/overlay.hpp"
 
 #include <fuail/core/i18n.hpp>
 #include <fuail/render/gpu.hpp>
@@ -15,6 +17,8 @@
 
 #include <array>
 #include <cstdint>
+#include <future>
+#include <memory>
 #include <optional>
 
 namespace fuail::app {
@@ -52,6 +56,11 @@ public:
 
 private:
     void sync_renderer(const render::Gpu& gpu);
+    // Recomputes the overlay's values when the garment, its time or the choice has changed, and
+    // gives the renderer its colours.
+    void sync_overlay(const render::Gpu& gpu);
+    void overlay_choice(const i18n::Translator& tr);
+    void legend(const i18n::Translator& tr) const;
     void view_input(editor::Editor& editor, float aspect);
     void keys(editor::Editor& editor, const render::Gpu& gpu);
     void overlay(const i18n::Translator& tr, float aspect) const;
@@ -91,6 +100,21 @@ private:
     float view_h_ = 0.0F;
     double mouse_x_ = 0.0; // the pointer, -1 to 1 across the view
     double mouse_y_ = 0.0;
+    // The overlay (FR-VIS-03): the choice, its values as of the garment revision and cloth time
+    // noted, and the exact body distance the pressure reads, built once per body. Pressure is
+    // computed off the window's thread (it assembles the garment's forces and measures every
+    // vertex against the body), on copies, and shown when it is ready.
+    editor::OverlayKind overlay_kind_ = editor::OverlayKind::none;
+    editor::OverlayMap overlay_map_{};
+    bool overlay_drawn_ = false; // the renderer holds per-vertex colours
+    std::uint32_t overlay_revision_ = 0;
+    double overlay_cloth_s_ = -1.0;
+    double overlay_wall_s_ = 0.0;
+    std::shared_ptr<const sim::BodyDistance> body_distance_{};
+    std::future<editor::OverlayMap> pressure_job_{};
+    std::uint32_t job_revision_ = 0;
+    double job_cloth_s_ = 0.0;
+    std::uint32_t distance_revision_ = 0;
 };
 
 } // namespace fuail::app
