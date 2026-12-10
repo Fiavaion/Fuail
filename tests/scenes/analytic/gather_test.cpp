@@ -33,7 +33,11 @@ struct Gathers {
     double peak_m = 0.0;
 };
 
-// The row's out-of-plane offsets (world z) less their least-squares line in world x.
+// The row's out-of-plane offsets (world z) less their least-squares line in world x. A sign change
+// counts only between offsets at least noise_m to either side, so ripples of a fraction of a
+// millimetre round the line are not gathers.
+constexpr double noise_m = 1e-3;
+
 Gathers gathers(const scene::Scene& s, const std::vector<std::uint32_t>& row) {
     const auto x = s.positions();
     const auto n = static_cast<double>(row.size());
@@ -54,8 +58,11 @@ Gathers gathers(const scene::Scene& s, const std::vector<std::uint32_t>& row) {
     for (const std::uint32_t v : row) {
         const double d = x[v].z - (intercept + slope * x[v].x);
         g.peak_m = std::max(g.peak_m, std::abs(d));
+        if (std::abs(d) < noise_m) {
+            continue;
+        }
         g.sign_changes += previous * d < 0.0 ? 1 : 0;
-        previous = d != 0.0 ? d : previous;
+        previous = d;
     }
     return g;
 }

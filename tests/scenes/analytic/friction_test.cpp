@@ -52,7 +52,8 @@ TEST_CASE("FR-SIM-03: a strip slides on a slope 2 degrees steeper than atan mu, 
         std::printf("friction mu %.1f: at %.2f deg slid %.1f mm in 2 s (rigid block %.1f mm); at "
                     "%.2f deg moved %.3f mm in 2 s after settling\n",
                     mu, critical + 2.0, slid * 1e3, predicted * 1e3, critical - 2.0, held * 1e3);
-        CHECK(slid > 0.020);
+        // Within 2% of the rigid block, as the GPU's slide (gpu_parity_test.cpp): 1.4% on Windows.
+        CHECK(std::abs(slid - predicted) < 0.02 * predicted);
         CHECK(std::abs(held) < 0.001);
     }
 }

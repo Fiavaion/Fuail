@@ -1,8 +1,8 @@
 // The energies of the cloth model (D6, ADR 0004), with each vertex's gradient and Hessian block,
 // for the per-vertex solve of Vertex Block Descent. One function per element, written so the GPU
 // solver (WGSL, float32) can repeat the same arithmetic. The scalar is a template parameter so the
-// unit tests can check every gradient by finite differences in double precision; the solver uses
-// float.
+// unit tests can check every gradient by finite differences in double precision; the CPU solver
+// uses double.
 #pragma once
 
 #include <fuail/core/sim.hpp>
