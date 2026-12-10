@@ -1171,6 +1171,10 @@ TEST_CASE("ADR 0005, FR-SEW-05, FR-SEW-09, FR-SIM-06: each drape command undoes 
 
     undoable(doc, "body.import", {{"file", "bodies/form.obj"}});
     CHECK(doc.project().scene.body.scale == 0.001);
+    undoable(doc, "body.import", {{"file", "bodies/form.GLB"}}); // glTF and FBX: in metres
+    CHECK(doc.project().scene.body.scale == 1.0);
+    undoable(doc, "body.import", {{"file", "bodies/form.fbx"}});
+    CHECK(doc.project().scene.body.scale == 1.0);
     undoable(doc, "body.import", {{"file", "bodies/form.obj"}, {"scale", 0.01}});
     undoable(doc, "body.set_parameters", {{"parameters", json::object()}});
     CHECK(doc.project().scene.body == Body{});

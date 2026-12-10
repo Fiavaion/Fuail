@@ -1652,12 +1652,23 @@ std::optional<Message> set_body_pose(const Call& c) {
 
 // Drapes on an imported avatar (FR-AVA-07): the container member `file`, whose bytes the caller
 // adds to the container as for background images. It starts untransformed.
+// Without a scale, glTF and FBX files, which declare their units and are read in metres, take 1;
+// an OBJ, which declares none, is taken to be in millimetres.
 std::optional<Message> import_body(const Call& c) {
     Body body;
     body.source = BodySource::mesh;
     body.file = c.text("file");
     if (c.has("scale")) {
         body.scale = c.number("scale");
+    } else {
+        std::string lower = body.file;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        for (const char* metres : {".gltf", ".glb", ".fbx"}) {
+            if (lower.ends_with(metres)) {
+                body.scale = 1.0;
+            }
+        }
     }
     c.project.scene.body = std::move(body);
     return std::nullopt;
