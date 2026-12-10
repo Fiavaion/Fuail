@@ -194,8 +194,7 @@ TEST_CASE("C18, FR-AVA-04: a body preset is saved and used again") {
     REQUIRE(other.load_body_preset(*read));
     CHECK(body_parameter_value(other.project().scene.body, "weight") == doctest::Approx(0.7));
     CHECK(other.project().scene.body.pose == pattern::Pose::relaxed);
-    REQUIRE(other.undo()); // the pose
-    REQUIRE(other.undo()); // the shape
+    REQUIRE(other.undo()); // shape and pose, as one step
     CHECK(other.project().scene.body == pattern::Body{});
 
     CHECK(write_body_preset(work_file("no_such_folder/x.fubody"), saved));

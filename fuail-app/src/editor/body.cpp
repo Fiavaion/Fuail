@@ -358,13 +358,11 @@ bool Editor::use_builtin_body() {
 
 bool Editor::load_body_preset(const pattern::BodyPreset& preset) {
     // Every parameter held at the preset's value, so the fit only stores the preset's
-    // measurements as the targets beside them.
-    if (!run("body.fit", json{{"measurements", numbers(preset.measurements)},
-                              {"parameters", numbers(preset.parameters)}}
-                             .dump())) {
-        return false;
-    }
-    return project().scene.body.pose == preset.pose || set_body_pose(preset.pose);
+    // measurements as the targets beside them; the pose in the same step, so one undo.
+    return run("body.fit", json{{"measurements", numbers(preset.measurements)},
+                                {"parameters", numbers(preset.parameters)},
+                                {"pose", pose_name(preset.pose)}}
+                               .dump());
 }
 
 bool Editor::import_body(const std::string& path, double scale) {
