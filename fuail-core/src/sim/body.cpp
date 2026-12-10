@@ -17,6 +17,7 @@
 
 #include <fuail/core/avatar.hpp>
 #include <fuail/core/geometry.hpp>
+#include <fuail/core/mesh_import.hpp>
 #include <fuail/core/obj.hpp>
 #include <fuail/core/sim.hpp>
 
@@ -677,13 +678,19 @@ scene_body_mesh(const pattern::Body& body,
         error = Message{"container.error.missing_file", {{"name", body.file}}};
         return std::nullopt;
     }
-    if (!has_extension(body.file, ".obj")) {
+    const std::vector<std::uint8_t>& bytes = found->second;
+    std::optional<BodyMesh> mesh;
+    if (has_extension(body.file, ".obj")) {
+        const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        mesh = io::import_obj_mesh(text, body.scale, error);
+    } else if (has_extension(body.file, ".gltf") || has_extension(body.file, ".glb")) {
+        mesh = io::import_gltf_mesh(bytes, body.file, files, body.scale, error);
+    } else if (has_extension(body.file, ".fbx")) {
+        mesh = io::import_fbx_mesh(bytes, body.scale, error);
+    } else {
         error = Message{"sim.error.body_format", {{"name", body.file}}};
         return std::nullopt;
     }
-    const std::vector<std::uint8_t>& bytes = found->second;
-    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    std::optional<BodyMesh> mesh = io::import_obj_mesh(text, body.scale, error);
     if (mesh && body.transform) {
         place_body(*mesh, *body.transform);
     }

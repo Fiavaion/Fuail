@@ -307,13 +307,15 @@ std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, 
 // A project's body (scene.body, ADRs 0005 and 0007) as a mesh, the one place the CLI and the app
 // read it: for BodySource::builtin the built-in body compiled into the library
 // (avatar::BodyModel::builtin) shaped by body.parameters and posed by body.pose (FR-AVA-05; the A
-// pose is its rest pose); for BodySource::mesh the container entry named by body.file, read as OBJ
-// (io::import_obj_mesh), scaled by body.scale and placed by body.transform. `files` are the
+// pose is its rest pose); for BodySource::mesh the container entry named by body.file, read by its
+// extension (any case) as OBJ (io::import_obj_mesh), glTF (.gltf or .glb, io::import_gltf_mesh,
+// whose external buffers are other entries) or FBX (io::import_fbx_mesh), a skinned mesh in its
+// bind pose (FR-AVA-07), scaled by body.scale and placed by body.transform. `files` are the
 // container's other entries (pattern::ProjectFile::files). The body's own frame is the world
 // frame. On failure returns nullopt and sets `error`: "sim.error.body_builtin" if the built-in
 // body cannot be read, "container.error.missing_file" if the entry is absent,
-// "sim.error.body_format" for a glTF or FBX entry (not read yet), or an "obj.error.*" key from
-// the import.
+// "sim.error.body_format" for any other extension, or an "obj.error.*", "gltf.error.*" or
+// "fbx.error.*" key from the import.
 [[nodiscard]] std::optional<BodyMesh>
 scene_body_mesh(const pattern::Body& body,
                 const std::map<std::string, std::vector<std::uint8_t>>& files, Message& error);

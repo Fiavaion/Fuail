@@ -1,4 +1,4 @@
-add_executable(fuail-unit-tests avatar_test.cpp commands_test.cpp construction_test.cpp
+add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp commands_test.cpp construction_test.cpp
     body_data_test.cpp body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
     fabric_test.cpp i18n_test.cpp measure_test.cpp mesh_test.cpp pattern_test.cpp sewing_test.cpp
     sim_test.cpp svg_test.cpp)
@@ -8,6 +8,7 @@ target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with
 target_include_directories(fuail-unit-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-unit-tests PRIVATE
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
+    FUAIL_AVATAR_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/avatars"
     FUAIL_FABRIC_DIR="${PROJECT_SOURCE_DIR}/fuail-core/fabrics"
     FUAIL_DXF_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/dxf"
     FUAIL_SVG_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/svg")

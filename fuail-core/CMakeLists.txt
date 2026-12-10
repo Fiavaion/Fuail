@@ -1,5 +1,5 @@
-# fuail-core: headless library. Links nothing but nlohmann_json, miniz, pugixml, fast_float, CDT and the
-# platform's threads (D2, NFR-ENG-02).
+# fuail-core: headless library. Links nothing but nlohmann_json, miniz, pugixml, fast_float, CDT,
+# cgltf, ufbx and the platform's threads (D2, NFR-ENG-02).
 set(generated_dir ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
 configure_file(version.hpp.in ${generated_dir}/include/fuail/core/version.hpp @ONLY)
@@ -54,6 +54,17 @@ add_library(miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
 target_include_directories(miniz SYSTEM PUBLIC ${miniz_SOURCE_DIR})
 target_compile_definitions(miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME)
 
+# cgltf and ufbx, the glTF and FBX readers for imported avatars (FR-AVA-07), built from their
+# unmodified sources as C and kept out of fuail-core's public headers. cgltf is a single header,
+# so its implementation is a generated file that only includes it.
+file(WRITE ${generated_dir}/cgltf.c "#define CGLTF_IMPLEMENTATION
+#include <cgltf.h>
+")
+add_library(cgltf STATIC ${generated_dir}/cgltf.c)
+target_include_directories(cgltf SYSTEM PUBLIC ${cgltf_SOURCE_DIR})
+add_library(ufbx STATIC ${ufbx_SOURCE_DIR}/ufbx.c)
+target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
+
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/avatar/measure.cpp
@@ -65,6 +76,8 @@ add_library(fuail-core STATIC
     src/io/body_file.cpp
     src/io/container.cpp
     src/io/dxf_import.cpp
+    src/io/fbx_import.cpp
+    src/io/gltf_import.cpp
     src/io/import_shared.cpp
     src/io/obj_export.cpp
     src/io/obj_import.cpp
@@ -94,7 +107,7 @@ target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
     PRIVATE src/i18n src/fabric src/avatar)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
-    FastFloat::fast_float CDT::CDT Threads::Threads)
+    FastFloat::fast_float CDT::CDT cgltf ufbx Threads::Threads)
 if(WIN32)
     # The UTF-16 command line (paths.cpp, utf8_arguments) needs CommandLineToArgvW.
     target_compile_definitions(fuail-core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
