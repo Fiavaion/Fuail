@@ -555,7 +555,7 @@ SHIRT_PLACE = {
     "wrap": 200.0,
     "sleeve_drop": -60.0,
     "neck_z": 30.0,           # the centre of the body's neck, front to back
-    "collar_wrap": 110.0,     # the collar starts as an open ring this wide, clear of the head
+    "collar_wrap": 130.0,     # the collar starts as an open ring this wide, clear of the head
     "collar_drop": 20.0,      # its neck edge starts this far below the bodice's neck points
 }
 

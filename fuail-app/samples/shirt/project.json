@@ -790,14 +790,14 @@
         "position_mm": [
           0.0,
           1638.36,
-          -80.0
+          -100.0
         ],
         "rotation_deg": [
           0.0,
           180.0,
           0.0
         ],
-        "wrap_radius_mm": 110.0
+        "wrap_radius_mm": 130.0
       }
     ],
     "simulation": {
