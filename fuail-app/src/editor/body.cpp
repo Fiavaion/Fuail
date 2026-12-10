@@ -344,8 +344,13 @@ bool Editor::set_body_parameter(const std::string& name, double value) {
     return run("body.set_parameters", json{{"parameters", {{name, value}}}}.dump());
 }
 
-bool Editor::fit_body(const std::map<std::string, double>& measurements_mm) {
-    return run("body.fit", json{{"measurements", numbers(measurements_mm)}}.dump());
+bool Editor::fit_body(const std::map<std::string, double>& measurements_mm,
+                      const std::map<std::string, double>& parameters) {
+    json args{{"measurements", numbers(measurements_mm)}};
+    if (!parameters.empty()) {
+        args["parameters"] = numbers(parameters);
+    }
+    return run("body.fit", args.dump());
 }
 
 bool Editor::set_body_pose(pattern::Pose pose) {

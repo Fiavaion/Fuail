@@ -5,6 +5,7 @@
 #include "editor/body.hpp"
 #include "editor/editor.hpp"
 
+#include <fuail/core/body_file.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/measure.hpp>
 
@@ -97,6 +98,15 @@ TEST_CASE("C18, FR-AVA-02: measurements are fitted; each shows its target, value
         {"waist", 700.0}, {"height", 1500.0}, {"inseam", 1400.0}};
     REQUIRE(e.fit_body(targets));
     CHECK(e.project().scene.body.measurements == targets);
+    // The Avatar panel fits on a worker thread and applies the parameters found with all of them
+    // held: the same body, as one step.
+    const std::optional<pattern::BodyFit> found = pattern::fit_builtin_body(targets, {});
+    REQUIRE(found);
+    Editor applied;
+    REQUIRE(applied.fit_body(targets, found->parameters));
+    CHECK(applied.project().scene.body == e.project().scene.body);
+    REQUIRE(applied.undo());
+    CHECK(applied.project().scene.body == pattern::Body{});
     const std::vector<MeasurementRow>& fitted = measures.update(e.project().scene.body);
     const MeasurementRow& waist = row(fitted, "waist");
     REQUIRE(waist.target_mm);

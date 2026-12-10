@@ -109,7 +109,6 @@ M3 (found while building, 2026-12-10):
       wrap axis for front and back and an origin at the middle of the span; judge by the drape
 - [ ] The imported-body gizmo is panel fields and nudge buttons; add handles in the 3D view
       once the drape controller's live-update work has landed
-- [ ] A measurement fit freezes the window for up to about 1.5 s (no worker thread)
 - [ ] The CPU size-chart fit takes 1.1 to 2.3 s depending on load (C1 asks for under 2 s on
       the laptop, read from the test's timing line on an idle machine)
 - [ ] Imported avatars: the skinned import's skeleton is discarded (ADR 0007 keeps it for M6),

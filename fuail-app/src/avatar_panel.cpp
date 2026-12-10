@@ -8,6 +8,7 @@
 #include <array>
 #include <cfloat>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -215,8 +216,10 @@ void AvatarPanel::show_problem(const i18n::Translator& tr, const char* where) co
 }
 
 void AvatarPanel::request_fit(std::map<std::string, double> measurements, const char* where) {
-    fit_request_ = std::move(measurements);
-    fit_shown_ = false;
+    fit_measurements_ = std::move(measurements);
+    fit_job_ = std::async(std::launch::async, [measurements = fit_measurements_] {
+        return pattern::fit_builtin_body(measurements, {});
+    });
     problem_.reset();
     problem_text_.clear();
     notice_.clear();
@@ -227,12 +230,16 @@ void AvatarPanel::request_fit(std::map<std::string, double> measurements, const 
 // --- the panel ---------------------------------------------------------------------------------
 
 void AvatarPanel::draw(editor::Editor& editor, const i18n::Translator& tr) {
-    // A fit takes up to a second or two, so it runs on the frame after the one that says so.
-    if (fit_request_ && fit_shown_) {
-        const std::map<std::string, double> measurements = std::move(*fit_request_);
-        fit_request_.reset();
+    // A fit takes up to a second or two, so it runs on a worker thread while the panel says so.
+    if (fit_job_.valid() &&
+        fit_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const std::optional<pattern::BodyFit> found = fit_job_.get();
         const char* where = problem_at_;
-        result(editor, editor.fit_body(measurements), where);
+        // Without a fit, the command itself says what is wrong.
+        result(editor,
+               found ? editor.fit_body(fit_measurements_, found->parameters)
+                     : editor.fit_body(fit_measurements_),
+               where);
         fitted_ = editor.project().scene.body;
         notice_at_ = where;
         if (problem_ == std::nullopt &&
@@ -241,9 +248,8 @@ void AvatarPanel::draw(editor::Editor& editor, const i18n::Translator& tr) {
         }
     }
     source(editor, tr);
-    if (fit_request_) {
+    if (fit_job_.valid()) {
         wrapped(text(tr, "app.body.fitting"));
-        fit_shown_ = true;
     }
     const bool builtin = editor.project().scene.body.source == pattern::BodySource::builtin;
     if (builtin) {
