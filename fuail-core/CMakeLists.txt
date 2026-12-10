@@ -60,6 +60,7 @@ add_library(fuail-core STATIC
     src/fabric/library.cpp
     src/fabric/presets.cpp
     src/i18n/i18n.cpp
+    src/io/body_file.cpp
     src/io/container.cpp
     src/io/dxf_import.cpp
     src/io/import_shared.cpp

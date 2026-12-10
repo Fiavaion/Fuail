@@ -1,3 +1,4 @@
+#include <fuail/core/avatar.hpp>
 #include <fuail/core/container.hpp>
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
@@ -6,6 +7,7 @@
 #include <fuail/core/sewing.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -80,6 +82,21 @@ private:
     std::set<Uuid> seen_;
 };
 
+bool in_range(double value, double low, double high) {
+    return value >= low && value <= high; // false for NaN
+}
+
+// A fold's rest angle and strength (FR-SEW-06, 07; ADR 0007), allowed only where `allowed`.
+void check_fold(Checker& check, const std::optional<double>& angle,
+                const std::optional<double>& strength, bool allowed, const std::string& at) {
+    if (angle && (!allowed || !in_range(*angle, -max_fold_angle_deg, max_fold_angle_deg))) {
+        check.fail(problem("project.error.bad_value", at + ".fold_angle_deg"));
+    }
+    if (strength && (!allowed || !in_range(*strength, min_multiplier, max_multiplier))) {
+        check.fail(problem("project.error.bad_value", at + ".fold_strength"));
+    }
+}
+
 bool consecutive(const std::vector<Node>& outline, const Dart& d) {
     const auto at = [&outline](const Uuid& id) {
         return std::find_if(outline.begin(), outline.end(),
@@ -137,6 +154,7 @@ void check_piece(Checker& check, const Piece& piece, const std::string& path) {
         if (!p.closed && !p.nodes.empty() && p.nodes.back().segment != SegmentKind::line) {
             check.fail(problem("project.error.bad_value", at + ".nodes"));
         }
+        check_fold(check, p.fold_angle_deg, p.fold_strength, p.kind == PathKind::fold, at);
     }
     for (std::size_t i = 0; i < piece.points.size(); ++i) {
         const std::string at = path + ".points[" + std::to_string(i) + "]";
@@ -258,6 +276,10 @@ void check_seams(Checker& check, const Project& project) {
             check.fail(problem("project.error.seam", at));
             return;
         }
+        if (!in_range(seam.stiffness, min_multiplier, max_multiplier)) {
+            check.fail(problem("project.error.bad_value", at + ".stiffness"));
+        }
+        check_fold(check, seam.fold_angle_deg, seam.fold_strength, seam.welded, at);
         std::vector<Interval>
             covered; // each run's stretches, merged; runs do not overlap themselves
         for (const auto& [name, runs] : {std::pair{"a", &seam.a}, std::pair{"b", &seam.b}}) {
@@ -340,8 +362,68 @@ void check_scene_piece(Checker& check, const Project& project, const Uuid& piece
     }
 }
 
-bool in_range(double value, double low, double high) {
-    return value >= low && value <= high; // false for NaN
+// Elastics (FR-SEW-08, ADR 0007): each run follows the seam-run rules.
+void check_elastics(Checker& check, const Project& project) {
+    for (std::size_t i = 0; i < project.elastics.size() && !check.found; ++i) {
+        const Elastic& e = project.elastics[i];
+        const std::string at = "elastics[" + std::to_string(i) + "]";
+        check.id(e.id, at);
+        std::vector<Interval> covered;
+        if (!check_run(check, project, e.run, at + ".run", covered)) {
+            return;
+        }
+        if (!in_range(e.ratio, min_elastic_ratio, max_elastic_ratio)) {
+            check.fail(problem("project.error.bad_value", at + ".ratio"));
+        }
+        if (!(e.strength_n > 0.0) || !(e.strength_n <= max_elastic_strength_n)) {
+            check.fail(problem("project.error.bad_value", at + ".strength_n"));
+        }
+    }
+}
+
+bool has_mesh_extension(std::string_view file) {
+    return std::any_of(
+        body_mesh_extensions.begin(), body_mesh_extensions.end(), [file](std::string_view ext) {
+            return file.size() > ext.size() &&
+                   std::equal(ext.begin(), ext.end(), file.end() - ext.size(), [](char a, char b) {
+                       return a == std::tolower(static_cast<unsigned char>(b));
+                   });
+        });
+}
+
+bool in_rotation_range(Point3 r) {
+    return in_range(r.x, -max_rotation_deg, max_rotation_deg) &&
+           in_range(r.y, -max_rotation_deg, max_rotation_deg) &&
+           in_range(r.z, -max_rotation_deg, max_rotation_deg);
+}
+
+void check_body(Checker& check, const Body& body) {
+    const Body builtin;
+    if (body.source == BodySource::builtin) {
+        if (body.file != builtin.file || body.scale != builtin.scale || body.transform) {
+            check.fail(problem("project.error.bad_value", "scene.body"));
+        } else if (std::optional<Message> bad =
+                       validate_body_shape(body, "project", "scene.body")) {
+            check.fail(*bad);
+        }
+        return;
+    }
+    if (!body.parameters.empty() || !body.measurements.empty() || body.pose != builtin.pose) {
+        check.fail(problem("project.error.bad_value", "scene.body"));
+    }
+    // A member of the .fuail container, not project.json itself, in a format read as a body.
+    if (!is_utf8(body.file) || !valid_entry_name(body.file) || body.file == "project.json" ||
+        !has_mesh_extension(body.file)) {
+        check.fail(problem("project.error.bad_value", "scene.body.file"));
+    }
+    if (!(body.scale > 0.0) || !(body.scale <= max_body_scale)) {
+        check.fail(problem("project.error.bad_value", "scene.body.scale"));
+    }
+    if (const std::optional<BodyTransform>& t = body.transform;
+        t && (!finite(t->position_mm) || !in_rotation_range(t->rotation_deg) ||
+              !in_range(t->scale, min_body_transform_scale, max_body_transform_scale))) {
+        check.fail(problem("project.error.bad_value", "scene.body.transform"));
+    }
 }
 
 void check_overrides(Checker& check, const SimulationOverrides& o) {
@@ -375,32 +457,24 @@ void check_scene(Checker& check, const Project& project) {
         if (!finite(p.position_mm)) {
             check.fail(problem("project.error.bad_value", at + ".position_mm"));
         }
-        const Point3 r = p.rotation_deg;
-        if (!in_range(r.x, -max_rotation_deg, max_rotation_deg) ||
-            !in_range(r.y, -max_rotation_deg, max_rotation_deg) ||
-            !in_range(r.z, -max_rotation_deg, max_rotation_deg)) {
+        if (!in_rotation_range(p.rotation_deg)) {
             check.fail(problem("project.error.bad_value", at + ".rotation_deg"));
         }
         if (p.wrap_radius_mm &&
             (!(*p.wrap_radius_mm > 0.0) || !(*p.wrap_radius_mm <= max_wrap_radius_mm))) {
             check.fail(problem("project.error.bad_value", at + ".wrap_radius_mm"));
         }
-    }
-    const Body& body = scene.body;
-    const Body builtin;
-    if (body.source == BodySource::builtin) {
-        if (body.file != builtin.file || body.scale != builtin.scale) {
-            check.fail(problem("project.error.bad_value", "scene.body"));
+        // Arrangement points belong to the built-in body (FR-AVA-06).
+        if (p.arrangement && (scene.body.source != BodySource::builtin ||
+                              std::find(arrangement_names.begin(), arrangement_names.end(),
+                                        *p.arrangement) == arrangement_names.end())) {
+            check.fail(problem("project.error.bad_value", at + ".arrangement"));
         }
-    } else {
-        // A member of the .fuail container, not project.json itself.
-        if (!is_utf8(body.file) || !valid_entry_name(body.file) || body.file == "project.json") {
-            check.fail(problem("project.error.bad_value", "scene.body.file"));
-        }
-        if (!(body.scale > 0.0) || !(body.scale <= max_body_scale)) {
-            check.fail(problem("project.error.bad_value", "scene.body.scale"));
+        if (p.layer < 0 || p.layer > max_layer) {
+            check.fail(problem("project.error.bad_value", at + ".layer"));
         }
     }
+    check_body(check, scene.body);
     check_overrides(check, scene.simulation.overrides);
     std::set<Uuid> frozen;
     for (std::size_t i = 0; i < scene.frozen.size() && !check.found; ++i) {
@@ -475,6 +549,67 @@ bool is_utf8(std::string_view text) {
     }
     return true;
 }
+namespace {
+
+struct ParameterRange {
+    std::vector<std::string> names;
+    std::vector<std::pair<double, double>> ranges; // per name
+};
+
+// The built-in body's parameters, read once.
+const ParameterRange& body_parameter_table() {
+    static const ParameterRange table = [] {
+        ParameterRange out;
+        std::string ignored;
+        if (const std::optional<avatar::BodyModel> model = avatar::BodyModel::builtin(ignored)) {
+            for (const avatar::Parameter& p : model->parameters()) {
+                out.names.push_back(p.name);
+                out.ranges.emplace_back(p.anchors.front(), p.anchors.back());
+            }
+        }
+        return out;
+    }();
+    return table;
+}
+
+} // namespace
+
+const std::vector<std::string>& body_parameter_names() {
+    return body_parameter_table().names;
+}
+
+std::optional<std::pair<double, double>> body_parameter_range(std::string_view name) {
+    const ParameterRange& t = body_parameter_table();
+    const auto it = std::find(t.names.begin(), t.names.end(), name);
+    if (it == t.names.end()) {
+        return std::nullopt;
+    }
+    return t.ranges[static_cast<std::size_t>(it - t.names.begin())];
+}
+
+std::optional<Message> validate_body_shape(const Body& body, std::string_view prefix,
+                                           const std::string& path) {
+    const std::string key = std::string(prefix).append(".error.bad_value");
+    const auto bad = [&](const char* map, const std::string& name) {
+        const std::string at = path + "." + map + (is_utf8(name) ? "." + name : std::string());
+        return Message{key, {{"path", at}}};
+    };
+    for (const auto& [name, value] : body.parameters) {
+        const std::optional<std::pair<double, double>> range = body_parameter_range(name);
+        if (!range || !in_range(value, range->first, range->second)) {
+            return bad("parameters", name);
+        }
+    }
+    for (const auto& [name, value] : body.measurements) {
+        if (std::find(measurement_names.begin(), measurement_names.end(), name) ==
+                measurement_names.end() ||
+            !in_range(value, min_measurement_mm, max_measurement_mm)) {
+            return bad("measurements", name);
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<Message> validate(const Project& project) {
     Checker check;
     for (std::size_t i = 0; i < project.pieces.size(); ++i) {
@@ -529,6 +664,7 @@ std::optional<Message> validate(const Project& project) {
     if (!check.found) {
         check_pins_and_tacks(check, project);
         check_scene(check, project);
+        check_elastics(check, project);
     }
     return check.found;
 }

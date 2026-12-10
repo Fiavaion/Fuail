@@ -16,11 +16,13 @@
 #include "elements.hpp"
 
 #include <fuail/core/avatar.hpp>
+#include <fuail/core/geometry.hpp>
 #include <fuail/core/obj.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,6 +30,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -575,9 +578,12 @@ std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, 
     return moved;
 }
 
-BodyMesh rest_body_mesh(const avatar::BodyModel& model) {
+namespace {
+
+// The built-in body shaped by `values` (one per parameter), in its rest pose; empty if the model
+// cannot shape them.
+BodyMesh shaped_body_mesh(const avatar::BodyModel& model, std::span<const float> values) {
     BodyMesh mesh;
-    const std::vector<float> values = model.default_values();
     const std::optional<avatar::Shape> shape = model.shape(values);
     if (!shape) {
         return mesh; // empty: build_distance_grid refuses it with sim.error.body_empty
@@ -587,6 +593,31 @@ BodyMesh rest_body_mesh(const avatar::BodyModel& model) {
     }
     mesh.triangles.assign(model.triangles().begin(), model.triangles().end());
     return mesh;
+}
+
+// An imported avatar placed by its gizmo transform (FR-AVA-07): scaled, rotated, then moved.
+void place_body(BodyMesh& mesh, const pattern::BodyTransform& t) {
+    constexpr double m_per_mm = 0.001;
+    for (Vec3f& p : mesh.positions) {
+        const pattern::Point3 r =
+            pattern::rotate_xyz({t.scale * p.x, t.scale * p.y, t.scale * p.z}, t.rotation_deg);
+        p = {static_cast<float>(r.x + t.position_mm.x * m_per_mm),
+             static_cast<float>(r.y + t.position_mm.y * m_per_mm),
+             static_cast<float>(r.z + t.position_mm.z * m_per_mm)};
+    }
+}
+
+bool has_extension(std::string_view file, std::string_view ext) {
+    return file.size() > ext.size() &&
+           std::equal(ext.begin(), ext.end(), file.end() - ext.size(), [](char a, char b) {
+               return a == std::tolower(static_cast<unsigned char>(b));
+           });
+}
+
+} // namespace
+
+BodyMesh rest_body_mesh(const avatar::BodyModel& model) {
+    return shaped_body_mesh(model, model.default_values());
 }
 
 std::optional<BodyMesh>
@@ -599,16 +630,31 @@ scene_body_mesh(const pattern::Body& body,
             error = Message{"sim.error.body_builtin", {}};
             return std::nullopt;
         }
-        return rest_body_mesh(*model);
+        // Parameters by name; validate() allows only the model's own names.
+        std::vector<float> values = model->default_values();
+        for (const auto& [name, value] : body.parameters) {
+            if (const std::optional<std::size_t> i = model->find_parameter(name)) {
+                values[*i] = static_cast<float>(value);
+            }
+        }
+        return shaped_body_mesh(*model, values);
     }
     const auto found = files.find(body.file);
     if (found == files.end()) {
         error = Message{"container.error.missing_file", {{"name", body.file}}};
         return std::nullopt;
     }
+    if (!has_extension(body.file, ".obj")) {
+        error = Message{"sim.error.body_format", {{"name", body.file}}};
+        return std::nullopt;
+    }
     const std::vector<std::uint8_t>& bytes = found->second;
     const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    return io::import_obj_mesh(text, body.scale, error);
+    std::optional<BodyMesh> mesh = io::import_obj_mesh(text, body.scale, error);
+    if (mesh && body.transform) {
+        place_body(*mesh, *body.transform);
+    }
+    return mesh;
 }
 
 std::optional<ColliderSet>

@@ -292,14 +292,16 @@ std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, 
 // world frame. Empty (refused by build_distance_grid) if the model cannot shape its defaults.
 [[nodiscard]] BodyMesh rest_body_mesh(const avatar::BodyModel& model);
 
-// A project's body (scene.body, ADR 0005) as a mesh, the one place the CLI and the app read it:
-// for BodySource::builtin the built-in body compiled into the library
-// (avatar::BodyModel::builtin) in its rest pose; for BodySource::mesh the container entry named by
-// body.file, read as OBJ (io::import_obj_mesh) and scaled by body.scale. `files` are the
+// A project's body (scene.body, ADRs 0005 and 0007) as a mesh, the one place the CLI and the app
+// read it: for BodySource::builtin the built-in body compiled into the library
+// (avatar::BodyModel::builtin) shaped by body.parameters, in its rest pose (body.pose is not yet
+// applied); for BodySource::mesh the container entry named by body.file, read as OBJ
+// (io::import_obj_mesh), scaled by body.scale and placed by body.transform. `files` are the
 // container's other entries (pattern::ProjectFile::files). The body's own frame is the world
 // frame. On failure returns nullopt and sets `error`: "sim.error.body_builtin" if the built-in
-// body cannot be read, "container.error.missing_file" if the entry is absent, or an "obj.error.*"
-// key from the import.
+// body cannot be read, "container.error.missing_file" if the entry is absent,
+// "sim.error.body_format" for a glTF or FBX entry (not read yet), or an "obj.error.*" key from
+// the import.
 [[nodiscard]] std::optional<BodyMesh>
 scene_body_mesh(const pattern::Body& body,
                 const std::map<std::string, std::vector<std::uint8_t>>& files, Message& error);

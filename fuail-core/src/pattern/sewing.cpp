@@ -280,26 +280,29 @@ std::optional<SeamMeasure> measure_seam(const Project& project, const Seam& seam
     return m;
 }
 
+namespace {
+
+// Re-anchors both ends of a run; false when the run must go.
+bool reanchor_run(const Project& before, const Project& next, SeamRun& run) {
+    const Piece* piece = find_piece(next, run.piece);
+    if (piece == nullptr) {
+        return false;
+    }
+    const Piece* old = find_piece(before, run.piece);
+    return old == nullptr ||
+           (reanchor(*old, *piece, run.from, true) && reanchor(*old, *piece, run.to, false));
+}
+
+} // namespace
+
 void reanchor_seams(const Project& before, Project& next) {
     for (Seam& seam : next.seams) {
         for (std::vector<SeamRun>* side : {&seam.a, &seam.b}) {
-            std::vector<SeamRun> kept;
-            for (SeamRun run : *side) {
-                const Piece* piece = find_piece(next, run.piece);
-                if (piece == nullptr) {
-                    continue;
-                }
-                const Piece* old = find_piece(before, run.piece);
-                if (old != nullptr && (!reanchor(*old, *piece, run.from, true) ||
-                                       !reanchor(*old, *piece, run.to, false))) {
-                    continue;
-                }
-                kept.push_back(run);
-            }
-            *side = std::move(kept);
+            std::erase_if(*side, [&](SeamRun& run) { return !reanchor_run(before, next, run); });
         }
     }
     std::erase_if(next.seams, [](const Seam& s) { return s.a.empty() || s.b.empty(); });
+    std::erase_if(next.elastics, [&](Elastic& e) { return !reanchor_run(before, next, e.run); });
 }
 
 } // namespace fuail::pattern

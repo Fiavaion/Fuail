@@ -1,7 +1,7 @@
-# Project file (`project.json`), schema 3
+# Project file (`project.json`), schema 4
 
-A Fuáil project's pattern, seams, fabrics and drape set-up (PRD D13, §6.4; ADRs 0002, 0003 and
-0005). In a saved project it sits
+A Fuáil project's pattern, seams, fabrics, construction and drape set-up (PRD D13, §6.4; ADRs
+0002, 0003, 0005 and 0007). In a saved project it sits
 inside the `.fuail` zip container beside the images it refers to. Read and written by
 `fuail::pattern::to_json` and `from_json` (`fuail-core/include/fuail/core/project_json.hpp`).
 
@@ -26,7 +26,7 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 
 | Key | Type | Notes |
 |---|---|---|
-| `schema` | integer | `3` |
+| `schema` | integer | `4` |
 | `units` | string | always `"mm"` |
 | `pieces` | array of piece | |
 | `backgrounds` | array of background | raster layers for tracing (FR-IMP-07) |
@@ -35,21 +35,32 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 | `assignments` | object | piece UUID → fabric UUID. A piece with no entry is cut from the default fabric, the calico preset |
 | `pins` | array of pin | FR-SEW-09 |
 | `tacks` | array of tack | FR-SEW-09 |
+| `elastics` | array of elastic | FR-SEW-08 |
 | `scene` | scene | where pieces start, the body, the simulation settings and frozen pieces |
 
 PRD §6.4 lists further top-level keys (avatar, motion and others). The milestones that need
 them add them, with a schema bump and a migration in the reader.
 
-Older schemas still load, and save as schema 3:
+Older schemas still load, and save as schema 4:
 
+- **Schema 3** (ADR 0005) had no `elastics`, no seam `stiffness` or fold, no fold angle or
+  strength on fold lines, no placement `arrangement` or `layer`, and a `default` body with no
+  other keys and a `mesh` body with no `transform`. It reads with no elastics, seams of stiffness
+  1 without a fold, fold lines without an angle or strength, every placement on layer 0 with no
+  arrangement point, the built-in body at its default parameters with no measurements in the A
+  pose, and an imported body untransformed. Schema 4 also moves the built-in body's origin to the
+  floor (ADR 0006), so when the body is `default` every y given in the body's frame gains
+  818.36 mm, the depth of the default body's lowest point below the old origin: each placement's
+  `position_mm`, each pin's `world_mm` and each tack's `body_mm`. A `mesh` body keeps its own
+  frame and nothing moves.
 - **Schema 2** (ADR 0003) had no `pins`, `tacks` or `scene`, and its seams no `welded`. It reads
   as a project with no pins or tacks, seams not welded, and the default scene: no placements, the
   built-in body, `normal` quality, `auto` solver, no overrides, nothing frozen.
 - **Schema 1** (M1) had only `schema`, `units`, `pieces` and `backgrounds`. It reads as schema 2
   does, and with no seams, fabrics or assignments.
 
-Each schema accepts only its own keys: a schema 2 file with `pins`, or a schema 3 seam without
-`welded`, is refused.
+Each schema accepts only its own keys: a schema 2 file with `pins`, a schema 3 seam with
+`stiffness`, or a schema 3 or 4 seam without `welded`, is refused.
 
 ## Node
 
@@ -76,7 +87,7 @@ are arc-length fractions in [0, 1], not Bézier parameters.
 | `quantity` | integer | pieces to cut, 1 to 1000 |
 | `outline` | array of node | the stitch line: closed, **anticlockwise**, at least 2 nodes, area above 10⁻⁶ mm² |
 | `holes` | array of `{id, nodes}` | closed, **clockwise**, at least 2 nodes, non-zero area |
-| `internals` | array of `{id, kind, closed, nodes}` | internal lines and shapes (FR-PAT-03). `kind` is `mark`, `fold`, `pleat`, `placement` or `region`. A path is `closed` exactly when its kind is `region`. At least 2 nodes |
+| `internals` | array of `{id, kind, closed, nodes, fold_angle_deg?, fold_strength?}` | internal lines and shapes (FR-PAT-03). `kind` is `mark`, `fold`, `pleat`, `placement` or `region`. A path is `closed` exactly when its kind is `region`. At least 2 nodes. Only a `fold` path may have `fold_angle_deg` (−180 to 180), the rest angle of the hinges along it, and `fold_strength` (0.05 to 20), a multiplier on their bending (FR-SEW-07); each is optional |
 | `points` | array of `{id, kind, p}` | internal points; `kind` is `drill` or `mark` |
 | `notches` | array of `{id, edge, fraction, kind}` | `edge`: an outline node UUID; `fraction` in [0, 1]; `kind` is `slit` or `v` |
 | `darts` | array of `{id, leg_a, apex, leg_b}` | three consecutive outline nodes in outline order (FR-PAT-04) |
@@ -107,6 +118,9 @@ two sides are matched by arc length, so unequal lengths gather or ease (FR-SEW-0
 | `id` | UUID | |
 | `a`, `b` | array of run | at least one run each |
 | `welded` | boolean | the seam keeps bending continuous across it while draping (FR-SEW-05) |
+| `stiffness` | number, optional | 0.05 to 20, default 1: multiplies the membrane stiffness of the triangles and the bending of the hinges that touch the seam line (FR-SEW-06) |
+| `fold_angle_deg` | number, optional | welded seams only: −180 to 180, the rest angle of the hinges across the seam |
+| `fold_strength` | number, optional | welded seams only: 0.05 to 20, a multiplier on the bending of the hinges across the seam |
 
 A **run** is a stretch of one track of one piece: its outline, a hole or an internal path.
 
@@ -129,6 +143,17 @@ arc-length fraction along that segment. Both ends of a run lie on the same track
   `fold_edge`.
 - Each run sews at least 0.01 mm. No two runs of one seam overlap (they may touch); runs of
   different seams may.
+
+## Elastic
+
+A stretch of cloth held shorter than it was cut (FR-SEW-08, ADR 0007).
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | UUID | |
+| `run` | run | the stretch, by the seam-run rules above: on an outline, a hole or an internal path; `reversed` has no effect |
+| `ratio` | number | 0.3 to 1: the elastic's rest length as a share of the run's pattern length |
+| `strength_n` | number, optional | above 0, at most 1000, default 20: the force in newtons at 100% stretch |
 
 ## Fabric
 
@@ -202,16 +227,23 @@ the world frame.
 | `position_mm` | 3D point | |
 | `rotation_deg` | 3D triple | XYZ Euler angles, each −360 to 360 |
 | `wrap_radius_mm` | number, optional | above 0, at most 10,000 |
+| `arrangement` | string, optional | built-in body only: an arrangement point (FR-AVA-06), one of `front_bodice`, `back_bodice`, `side_l`, `side_r`, `upper_arm_l`, `upper_arm_r`, `forearm_l`, `forearm_r`, `collar`, `waist_front`, `waist_back`, `thigh_l`, `thigh_r`. `position_mm` and `rotation_deg` are then offsets in that point's frame: its origin on the body surface pushed out by the point's clearance, +Z out of the body along the surface normal, +Y up. The point's own wrap radius applies when `wrap_radius_mm` is absent, and the frame follows the body's shape |
+| `layer` | integer, optional | 0 to 9, default 0 (FR-SEW-10): where pieces overlap, a higher layer starts and stays outside a lower one |
 
 The **body** the garment drapes on (FR-SIM-03):
 
 | Key | Type | Notes |
 |---|---|---|
-| `source` | `"default"` or `"mesh"` | `default` is the built-in body in its rest pose (compiled into the app), and has no other keys |
-| `file` | string | `mesh` only: an OBJ entry of the `.fuail` container, named by the container's entry-name rules (and not `project.json`); the entry must be present |
+| `source` | `"default"` or `"mesh"` | `default` is the built-in body (compiled into the app); `mesh` an imported avatar (FR-AVA-07) |
+| `parameters` | object | `default` only: each of the built-in body's parameter names (its runtime file names them) to its value, within that parameter's anchor range: 0 to 1 for the macros, −1 to 1 for the measurement modifiers (FR-AVA-01). A name that is absent takes the parameter's default; an unknown name is an error |
+| `measurements` | object, optional | `default` only: each measurement name ([measurements.md](measurements.md)) to the length the user entered, 1 to 3000 mm (FR-AVA-02). These are the fit's targets, kept so the fit can be shown and rerun; `parameters` are its result |
+| `pose` | `"a"`, `"t"` or `"relaxed"` | `default` only (FR-AVA-05) |
+| `file` | string | `mesh` only: an entry of the `.fuail` container, named by the container's entry-name rules (and not `project.json`), ending in `.obj`, `.gltf`, `.glb` or `.fbx` (any case), read by that extension; the entry must be present. A skinned file is used in its bind pose |
 | `scale` | number | `mesh` only: multiplies the file's coordinates into metres, above 0 and at most 1000; 0.001 for a file in millimetres |
+| `transform` | object, optional | `mesh` only: `{position_mm, rotation_deg, scale}`, the placement gizmo's result, applied after `scale`: scaled by `scale` (0.001 to 1000) about the file's origin, rotated by `rotation_deg` as placements are (extrinsic X, Y, Z, each −360 to 360), then moved by `position_mm` |
 
-Either body's own frame is the world frame. `sim::scene_colliders` turns the body into the
+Either body's own frame is the world frame; the built-in body's origin is on the floor, between
+its feet (ADR 0006). `sim::scene_colliders` turns the body into the
 solver's colliders (`simulation.md`, "Body contact").
 
 The **simulation** settings (FR-SIM-02, 08, 11):
@@ -231,8 +263,10 @@ The **simulation** settings (FR-SIM-02, 08, 11):
 | `air_damping` | number | 0 to 10: a dimensionless multiplier on each fabric's `air_drag`; the presets use 1 |
 | `global_damping` | number | 0 to 100, per second (1/s): mass-proportional damping (ADR 0004) |
 
-**Pattern edits and the drape set-up.** Pins, tacks, placements and frozen entries go with their
-piece: deleting a piece removes them in the same undoable command. Moving or rotating a piece
+**Pattern edits and the drape set-up.** Pins, tacks, placements, frozen entries and elastics go
+with their piece, and an elastic on an internal path or hole goes with the path or hole: deleting
+one removes them in the same undoable command. Elastics otherwise follow edits to their stretch as
+seam runs do (ADR 0003), and go if their stretch collapses. Moving or rotating a piece
 carries its pins' and tacks' cloth points with it, and those of its linked symmetric partner by
 the mirrored motion. Any other edit that would leave a cloth point off its piece (a node moved
 inwards, a hole or dart cut through a pin) is refused with `project.error.outside_piece`, naming
@@ -257,7 +291,7 @@ by the reader, usually `{path}`, a location such as `pieces[0].outline[3].p`:
 | `project.error.bad_reference` | a UUID that names nothing, or the wrong kind of thing |
 | `project.error.winding` | an outline running clockwise, or a hole anticlockwise |
 | `project.error.degenerate` | too few nodes, or no area |
-| `project.error.seam` | a seam side with no runs, or a run sewing less than 0.01 mm |
+| `project.error.seam` | a seam side with no runs, or a seam or elastic run covering less than 0.01 mm |
 | `project.error.outside_piece` | a cloth point that is not on its piece |
 
 ## The `.fuail` container

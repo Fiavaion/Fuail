@@ -6,6 +6,7 @@
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/project_json.hpp>
 #include <fuail/core/sim.hpp>
 #include <fuail/core/uuid.hpp>
 
@@ -53,8 +54,9 @@ struct Scene {
 };
 
 // Height in mm by which ADR 0006 raised the built-in default body onto the floor: scenes written
-// in Spike C's frame (origin near the crotch) add it to their y coordinates.
-constexpr double body_lift_mm = 818.36;
+// in Spike C's frame (origin near the crotch) add it to their y coordinates, as schema 4 does to
+// older files.
+constexpr double body_lift_mm = fuail::pattern::schema3_body_floor_mm;
 
 // The built-in body in its rest pose as colliders (FR-SIM-03), built once per run; the build time
 // is printed.

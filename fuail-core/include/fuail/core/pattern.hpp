@@ -7,11 +7,13 @@
 #include <fuail/core/message.hpp>
 #include <fuail/core/uuid.hpp>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -68,6 +70,10 @@ struct Path {
     PathKind kind = PathKind::mark;
     bool closed = false;
     std::vector<Node> nodes; // at least 2
+    // `fold` paths only (FR-SEW-07, ADR 0007): the rest angle, degrees, and the bending multiplier
+    // of the hinges along the path.
+    std::optional<double> fold_angle_deg;
+    std::optional<double> fold_strength;
 
     friend bool operator==(const Path&, const Path&) = default;
 };
@@ -197,6 +203,12 @@ struct Seam {
     std::vector<SeamRun> b;
     // Welded seams keep bending continuous across the seam while draping (FR-SEW-05).
     bool welded = false;
+    // FR-SEW-06 (ADR 0007): a multiplier on the membrane stiffness of the triangles and the bending
+    // of the hinges that touch the seam line; and, on a welded seam only, the rest angle and
+    // bending multiplier of the hinges across it.
+    double stiffness = 1.0;
+    std::optional<double> fold_angle_deg;
+    std::optional<double> fold_strength;
 
     friend bool operator==(const Seam&, const Seam&) = default;
 };
@@ -227,6 +239,18 @@ struct ClothPoint {
     Vec2 point_mm;
 
     friend bool operator==(const ClothPoint&, const ClothPoint&) = default;
+};
+
+// An elastic (FR-SEW-08, ADR 0007) along a stretch of an outline, hole or internal path: its rest
+// length is `ratio` of the run's pattern length, and it pulls with `strength_n` newtons at 100%
+// stretch. The run follows the seam-run rules; `reversed` has no effect.
+struct Elastic {
+    Uuid id;
+    SeamRun run;
+    double ratio = 1.0;
+    double strength_n = 20.0;
+
+    friend bool operator==(const Elastic&, const Elastic&) = default;
 };
 
 // A pin (FR-SEW-09): holds a cloth point to the world, at `world_mm` when given, otherwise where
@@ -260,23 +284,51 @@ struct Tack {
 // bent round a vertical cylinder of `wrap_radius_mm` when one is given, then rotated by
 // `rotation_deg` (extrinsic X, then Y, then Z), then translated by `position_mm`. See
 // place_point() in geometry.hpp.
+//
+// With an `arrangement` (FR-AVA-06, ADR 0007), one of arrangement_names and only on the built-in
+// body, position_mm and rotation_deg are offsets in that arrangement point's frame. `layer`
+// (FR-SEW-10) orders overlapping pieces: a higher layer starts and stays outside a lower one.
 struct Placement {
     Uuid piece;
     Point3 position_mm;
     Point3 rotation_deg;
     std::optional<double> wrap_radius_mm;
+    std::optional<std::string> arrangement{};
+    int layer = 0;
 
     friend bool operator==(const Placement&, const Placement&) = default;
 };
 
 enum class BodySource : std::uint8_t { builtin, mesh };
 
-// The body the garment drapes on (FR-SIM-03): the built-in body in its rest pose, or a static
-// OBJ mesh held in the project container under `file`, its units scaled to metres by `scale`.
+enum class Pose : std::uint8_t { a, t, relaxed };
+
+// Where an imported avatar sits (FR-AVA-07): scaled by `scale` about its origin, after the body's
+// unit scale, then rotated as placements are (extrinsic X, Y, Z), then moved by position_mm.
+struct BodyTransform {
+    Point3 position_mm;
+    Point3 rotation_deg;
+    double scale = 1.0;
+
+    friend bool operator==(const BodyTransform&, const BodyTransform&) = default;
+};
+
+// The body the garment drapes on (FR-SIM-03, FR-AVA-01, 02, 05, 07; ADR 0007): the built-in body,
+// shaped by its parameters and posed; or a mesh held in the project container under `file`,
+// its units scaled to metres by `scale`.
 struct Body {
     BodySource source = BodySource::builtin;
-    std::string file;     // mesh only: a container member name
-    double scale = 0.001; // mesh only: to metres; 0.001 for a file in millimetres
+    // Built-in only. Parameter name (one of body_parameter_names()) to value, within that
+    // parameter's range (body_parameter_range: 0 to 1 for the macros, -1 to 1 for the
+    // measurement modifiers); a name that is absent takes the parameter's default.
+    std::map<std::string, double> parameters{};
+    // Built-in only. Measurement name (one of measurement_names) to the length the user entered
+    // for the fit, mm.
+    std::map<std::string, double> measurements{};
+    Pose pose = Pose::a;                      // built-in only
+    std::string file;                         // mesh only: a container member name
+    double scale = 0.001;                     // mesh only: to metres; 0.001 for millimetres
+    std::optional<BodyTransform> transform{}; // mesh only
 
     friend bool operator==(const Body&, const Body&) = default;
 };
@@ -304,6 +356,35 @@ inline constexpr double max_global_damping_per_s = 100.0;
 inline constexpr double max_wrap_radius_mm = 10'000.0;
 inline constexpr double max_rotation_deg = 360.0;
 inline constexpr double max_body_scale = 1000.0;
+inline constexpr double min_body_transform_scale = 0.001;
+inline constexpr double max_body_transform_scale = 1000.0;
+inline constexpr double max_body_parameter = 1.0; // every parameter's range lies in [-1, 1]
+inline constexpr double min_measurement_mm = 1.0;
+inline constexpr double max_measurement_mm = 3000.0;
+inline constexpr int max_layer = 9;
+inline constexpr double min_multiplier = 0.05; // seam stiffness and fold strength
+inline constexpr double max_multiplier = 20.0;
+inline constexpr double max_fold_angle_deg = 180.0;
+inline constexpr double min_elastic_ratio = 0.3;
+inline constexpr double max_elastic_ratio = 1.0;
+inline constexpr double max_elastic_strength_n = 1000.0;
+
+// The body measurements of FR-AVA-02, as project.json and .fubody files name them
+// (docs/formats/measurements.md).
+inline constexpr std::array<std::string_view, 15> measurement_names{
+    "height",         "bust",  "underbust", "waist", "high_hip",   "hip",
+    "shoulder_width", "neck",  "bicep",     "wrist", "arm_length", "back_waist_length",
+    "inseam",         "thigh", "calf"};
+
+// The arrangement points of the built-in body (FR-AVA-06, ADR 0007).
+inline constexpr std::array<std::string_view, 13> arrangement_names{
+    "front_bodice", "back_bodice", "side_l",    "side_r", "upper_arm_l",
+    "upper_arm_r",  "forearm_l",   "forearm_r", "collar", "waist_front",
+    "waist_back",   "thigh_l",     "thigh_r"};
+
+// Supported avatar mesh formats, by the member's extension, compared ignoring case (FR-AVA-07).
+inline constexpr std::array<std::string_view, 4> body_mesh_extensions{".obj", ".gltf", ".glb",
+                                                                      ".fbx"};
 
 // FR-SIM-08, FR-SIM-11.
 struct Simulation {
@@ -335,6 +416,7 @@ struct Project {
     std::vector<Pin> pins{};
     std::vector<Tack> tacks{};
     Scene scene{};
+    std::vector<Elastic> elastics{};
 
     friend bool operator==(const Project&, const Project&) = default;
 };
@@ -344,9 +426,22 @@ struct Project {
 [[nodiscard]] Piece* find_piece(Project& project, const Uuid& id);
 [[nodiscard]] const Piece* find_piece(const Project& project, const Uuid& id);
 
-// Checks every rule of ADRs 0002, 0003 and 0005 and docs/formats/project.md: finite numbers,
+// The built-in body's parameter names (avatar::BodyModel::builtin), read once; empty if the body
+// cannot be read.
+[[nodiscard]] const std::vector<std::string>& body_parameter_names();
+// The range of a built-in body parameter's values, its first and last anchors; nullopt for a
+// name the body does not have.
+[[nodiscard]] std::optional<std::pair<double, double>> body_parameter_range(std::string_view name);
+
+// Checks a built-in body's parameters, measurements and pose (ADR 0007), as scene.body and
+// .fubody files hold them. Problems are "<prefix>.error.bad_value" with a {path} under `path`.
+[[nodiscard]] std::optional<Message> validate_body_shape(const Body& body, std::string_view prefix,
+                                                         const std::string& path);
+
+// Checks every rule of ADRs 0002, 0003, 0005 and 0007 and docs/formats/project.md: finite numbers,
 // unique UUIDs, valid references, winding, non-degenerate outlines, names and image paths in valid
-// UTF-8, seam runs, fabric values, assignments, cloth points inside their pieces, and the scene.
+// UTF-8, seam runs, fabric values, assignments, cloth points inside their pieces, the scene and
+// the body, and elastics.
 // Returns the first problem found.
 [[nodiscard]] std::optional<Message> validate(const Project& project);
 

@@ -4,6 +4,7 @@
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/project_json.hpp>
+#include <fuail/core/sewing.hpp>
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -414,7 +415,14 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
         !name.starts_with("background.")) {
         name = "piece.create_rectangle";
     }
-    if (name.starts_with("seam.")) {
+    if (name.starts_with("elastic.") && !project.elastics.empty() && name != "elastic.add") {
+        const std::string id = pick(project.elastics);
+        if (name == "elastic.set") {
+            return {name, {{"elastic", id}, {"ratio", uniform(0.3, 1)}}};
+        }
+        return {name, {{"elastic", id}}};
+    }
+    if (name.starts_with("seam.") || name.starts_with("elastic.")) {
         // Whole outline segments that may be sewn: not dart legs, not the fold.
         std::vector<json> runs;
         for (const Piece& p : project.pieces) {
@@ -432,6 +440,11 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
         }
         if (runs.size() < 2) {
             name = "piece.create_rectangle";
+        } else if (name.starts_with("elastic.")) {
+            return {"elastic.add",
+                    {{"run", runs[index(runs.size())]},
+                     {"ratio", uniform(0.3, 1)},
+                     {"strength_n", uniform(1, 100)}}};
         } else if (name == "seam.create" || project.seams.empty()) {
             const std::size_t i = index(runs.size());
             const std::size_t k = (i + 1 + index(runs.size() - 1)) % runs.size();
@@ -456,7 +469,20 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
                 return {name, {{"seam", id}, {"a", side(seam.b)}, {"b", side(seam.a)}}};
             }
             if (name == "seam.set_welded") {
+                // A folded seam stays welded; its fold goes first.
+                const bool folded = seam.fold_angle_deg || seam.fold_strength;
+                if (folded) {
+                    return {"seam.set_properties", {{"seam", id}}};
+                }
                 return {name, {{"seam", id}, {"welded", !seam.welded}}};
+            }
+            if (name == "seam.set_properties") {
+                json args{{"seam", id}, {"stiffness", uniform(0.05, 20)}};
+                if (seam.welded) {
+                    args["fold_angle_deg"] = uniform(-180, 180);
+                    args["fold_strength"] = uniform(0.05, 20);
+                }
+                return {name, args};
             }
             return {name, {{"seam", id}}};
         }
@@ -526,11 +552,42 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
     const auto point3 = [&](double lo, double hi) {
         return json::array({uniform(lo, hi), uniform(lo, hi), uniform(lo, hi)});
     };
-    if (name == "scene.set_body") {
-        if (index(2) == 0) {
-            return {name, {{"source", "default"}}};
+    const bool builtin = project.scene.body.source == BodySource::builtin;
+    if (name == "body.set_pose" && !builtin) {
+        name = "body.set_parameters"; // which brings the built-in body back
+    }
+    if (name == "body.set_transform" && builtin) {
+        name = "body.import";
+    }
+    if (name == "body.import") {
+        // Arrangement points belong to the built-in body: such a placement is replaced first.
+        for (const Placement& placed : project.scene.placements) {
+            if (placed.arrangement) {
+                return {"piece.place",
+                        {{"piece", placed.piece.to_string()},
+                         {"position_mm", point3(-500, 500)},
+                         {"rotation_deg", point3(-180, 180)}}};
+            }
         }
-        return {name, {{"source", "mesh"}, {"file", "bodies/form.obj"}, {"scale", 0.001}}};
+        return {name, {{"file", index(2) == 0 ? "bodies/form.obj" : "bodies/form.glb"}}};
+    }
+    if (name == "body.set_transform") {
+        return {name,
+                {{"position_mm", point3(-100, 100)},
+                 {"rotation_deg", point3(-180, 180)},
+                 {"scale", uniform(0.5, 2)}}};
+    }
+    if (name == "body.set_parameters") {
+        return {name, {{"parameters", {{"height", uniform(0, 1)}}}}};
+    }
+    if (name == "body.fit") {
+        return {name,
+                {{"parameters", {{"height", uniform(0, 1)}, {"weight", uniform(0, 1)}}},
+                 {"measurements", {{"waist", uniform(600, 900)}, {"hip", uniform(800, 1200)}}}}};
+    }
+    if (name == "body.set_pose") {
+        const std::vector<const char*> poses{"a", "t", "relaxed"};
+        return {name, {{"pose", poses[index(3)]}}};
     }
     if (name == "scene.set_simulation") {
         const std::vector<const char*> qualities{"draft", "normal", "fine"};
@@ -601,9 +658,13 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
     if (name == "piece.place") {
         json args{{"piece", piece},
                   {"position_mm", point3(-500, 500)},
-                  {"rotation_deg", point3(-180, 180)}};
+                  {"rotation_deg", point3(-180, 180)},
+                  {"layer", static_cast<int>(index(10))}};
         if (index(2) == 0) {
             args["wrap_radius_mm"] = uniform(100, 300);
+        }
+        if (builtin && index(2) == 0) {
+            args["arrangement"] = std::string(arrangement_names[index(arrangement_names.size())]);
         }
         return {name, args};
     }
@@ -699,6 +760,18 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
     if (name == "dart.delete" && !p.darts.empty()) {
         return {name, {{"piece", piece}, {"dart", pick(p.darts)}}};
     }
+    if (name == "dart.set_width" && !p.darts.empty()) {
+        const Dart& d = p.darts[index(p.darts.size())];
+        const auto at = [&p](const Uuid& id) {
+            return std::find_if(p.outline.begin(), p.outline.end(),
+                                [&id](const Node& n) { return n.id == id; })
+                ->position;
+        };
+        return {name,
+                {{"piece", piece},
+                 {"dart", d.id.to_string()},
+                 {"width_mm", distance(at(d.leg_a), at(d.leg_b)) * uniform(0.7, 1.3)}}};
+    }
     if (name.starts_with("dart.")) {
         // A dart a fifth of the edge wide, its apex inside the piece (left of the edge).
         const Node& a = p.outline[straight];
@@ -729,10 +802,19 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
     if (name == "internal.delete" && !p.internals.empty()) {
         return {name, {{"piece", piece}, {"internal", pick(p.internals)}}};
     }
-    if (name.starts_with("internal.")) {
+    const auto fold_line = std::find_if(p.internals.begin(), p.internals.end(),
+                                        [](const Path& l) { return l.kind == PathKind::fold; });
+    if (name == "path.set_fold" && fold_line != p.internals.end()) {
+        return {name,
+                {{"piece", piece},
+                 {"path", fold_line->id.to_string()},
+                 {"fold_angle_deg", uniform(-180, 180)},
+                 {"fold_strength", uniform(0.05, 20)}}};
+    }
+    if (name.starts_with("internal.") || name == "path.set_fold") {
         return {"internal.add",
                 {{"piece", piece},
-                 {"kind", "mark"},
+                 {"kind", name == "path.set_fold" || index(2) == 0 ? "fold" : "mark"},
                  {"points", json::array({near(node.position, 30), near(node.position, 30)})}}};
     }
     if (name == "point.move" && !p.points.empty()) {
@@ -1087,11 +1169,10 @@ TEST_CASE("ADR 0005, FR-SEW-05, FR-SEW-09, FR-SIM-06: each drape command undoes 
     undoable(doc, "piece.freeze", {{"piece", back}, {"frozen", false}});
     CHECK(doc.project().scene.frozen.empty());
 
-    undoable(doc, "scene.set_body", {{"source", "mesh"}, {"file", "bodies/form.obj"}});
+    undoable(doc, "body.import", {{"file", "bodies/form.obj"}});
     CHECK(doc.project().scene.body.scale == 0.001);
-    undoable(doc, "scene.set_body",
-             {{"source", "mesh"}, {"file", "bodies/form.obj"}, {"scale", 0.01}});
-    undoable(doc, "scene.set_body", {{"source", "default"}});
+    undoable(doc, "body.import", {{"file", "bodies/form.obj"}, {"scale", 0.01}});
+    undoable(doc, "body.set_parameters", {{"parameters", json::object()}});
     CHECK(doc.project().scene.body == Body{});
 
     undoable(doc, "scene.set_simulation",
@@ -1154,16 +1235,11 @@ TEST_CASE("ADR 0005: drape commands refuse bad arguments and changes nothing") {
               {{"piece", nobody}, {"position_mm", xyz(0, 0, 0)}, {"rotation_deg", xyz(0, 0, 0)}}) ==
           "command.error.not_found");
     CHECK(key("piece.freeze", {{"piece", nobody}, {"frozen", true}}) == "command.error.not_found");
-    CHECK(key("scene.set_body", {{"source", "mesh"}}) == "command.error.missing");
-    CHECK(key("scene.set_body", {{"source", "default"}, {"file", "a.obj"}}) ==
-          "command.error.bad_value");
-    CHECK(key("scene.set_body", {{"source", "default"}, {"scale", 1}}) ==
-          "command.error.bad_value");
-    CHECK(key("scene.set_body", {{"source", "mesh"}, {"file", "../a.obj"}}) ==
-          "project.error.bad_value");
-    CHECK(key("scene.set_body", {{"source", "mesh"}, {"file", "a.obj"}, {"scale", 0}}) ==
-          "command.error.bad_value");
-    CHECK(key("scene.set_body", {{"source", "photo"}}) == "command.error.bad_value");
+    CHECK(key("body.import", json::object()) == "command.error.missing");
+    CHECK(key("body.import", {{"file", "../a.obj"}}) == "project.error.bad_value");
+    CHECK(key("body.import", {{"file", "a.stl"}}) == "project.error.bad_value");
+    CHECK(key("body.import", {{"file", "a.obj"}, {"scale", 0}}) == "command.error.bad_value");
+    CHECK(key("body.import", {{"file", 3}}) == "command.error.wrong_type");
     CHECK(key("scene.set_simulation", {{"quality", "ultra"}, {"solver", "auto"}}) ==
           "command.error.bad_value");
     CHECK(key("scene.set_simulation", {{"quality", "fine"}, {"solver", "gpu"}}) ==
@@ -1285,4 +1361,341 @@ TEST_CASE("ADR 0005, FR-PAT-05: a linked partner's pins follow it when its pair 
     ok(doc, "piece.rotate", {{"piece", front}, {"centre", pt(0, 0)}, {"degrees", 30}});
     Message error;
     CHECK(from_json(to_json(doc.project()), error).has_value());
+}
+
+TEST_CASE("FR-AVA-01, FR-AVA-02, FR-AVA-05, FR-AVA-07, ADR 0007: each body command undoes and "
+          "redoes byte-identically") {
+    Document doc = two_pieces();
+    undoable(doc, "body.set_parameters", {{"parameters", {{"height", 0.4}}}});
+    undoable(doc, "body.set_parameters", {{"parameters", {{"weight", 0.75}}}});
+    const Body& shaped = doc.project().scene.body;
+    CHECK(shaped.parameters == std::map<std::string, double>{{"height", 0.4}, {"weight", 0.75}});
+
+    undoable(doc, "body.set_pose", {{"pose", "t"}});
+    CHECK(doc.project().scene.body.pose == Pose::t);
+
+    // A fit stores its targets and its result as one step, replacing both.
+    undoable(
+        doc, "body.fit",
+        {{"parameters", {{"height", 0.1}}}, {"measurements", {{"waist", 700.0}, {"hip", 960.0}}}});
+    const Body& fitted = doc.project().scene.body;
+    CHECK(fitted.parameters == std::map<std::string, double>{{"height", 0.1}});
+    CHECK(fitted.measurements == std::map<std::string, double>{{"hip", 960.0}, {"waist", 700.0}});
+    CHECK(fitted.pose == Pose::t); // kept
+    CHECK(doc.history().back().name == "body.fit");
+
+    // An imported avatar starts untransformed; the gizmo then places it.
+    undoable(doc, "body.import", {{"file", "bodies/avatar.glb"}, {"scale", 0.01}});
+    CHECK(doc.project().scene.body.source == BodySource::mesh);
+    CHECK(doc.project().scene.body.file == "bodies/avatar.glb");
+    CHECK(doc.project().scene.body.scale == 0.01);
+    CHECK_FALSE(doc.project().scene.body.transform.has_value());
+    undoable(doc, "body.set_transform",
+             {{"position_mm", xyz(0, 10, -20)}, {"rotation_deg", xyz(0, 180, 0)}, {"scale", 1.1}});
+    CHECK(doc.project().scene.body.transform == BodyTransform{{0, 10, -20}, {0, 180, 0}, 1.1});
+
+    // Shaping brings the built-in body back, at its defaults apart from what is given.
+    undoable(doc, "body.set_parameters", {{"parameters", {{"height", 0.2}}}});
+    Body expected;
+    expected.parameters = {{"height", 0.2}};
+    CHECK(doc.project().scene.body == expected);
+
+    Message error;
+    const std::optional<Project> read = from_json(to_json(doc.project()), error);
+    REQUIRE_MESSAGE(read.has_value(), error.key);
+    CHECK(*read == doc.project());
+}
+
+TEST_CASE("FR-AVA-01, FR-AVA-05, FR-AVA-07, ADR 0007: body commands refuse bad arguments and "
+          "change nothing") {
+    Document doc = two_pieces();
+    const std::string before = to_json(doc.project());
+    const auto key = [&doc](const std::string& name, const json& args) {
+        return key_of(doc, name, args.dump());
+    };
+    CHECK(key("body.set_parameters", {{"parameters", {{"wingspan", 0.1}}}}) ==
+          "command.error.bad_value");
+    CHECK(key("body.set_parameters", {{"parameters", {{"height", 1.5}}}}) ==
+          "command.error.bad_value");
+    CHECK(key("body.set_parameters", {{"parameters", {{"height", "tall"}}}}) ==
+          "command.error.wrong_type");
+    CHECK(key("body.set_parameters", {{"parameters", json::array()}}) ==
+          "command.error.wrong_type");
+    CHECK(key("body.fit", {{"parameters", json::object()}}) == "command.error.missing");
+    CHECK(key("body.fit", {{"parameters", json::object()}, {"measurements", {{"chest", 900}}}}) ==
+          "command.error.bad_value");
+    CHECK(key("body.fit", {{"parameters", json::object()}, {"measurements", {{"waist", 0.5}}}}) ==
+          "command.error.bad_value");
+    CHECK(key("body.set_pose", {{"pose", "sitting"}}) == "command.error.bad_value");
+    CHECK(key("body.set_transform",
+              {{"position_mm", xyz(0, 0, 0)}, {"rotation_deg", xyz(0, 0, 0)}, {"scale", 1}}) ==
+          "command.error.imported_body");
+    ok(doc, "body.import", {{"file", "bodies/form.obj"}});
+    const std::string imported = to_json(doc.project());
+    CHECK(key("body.set_pose", {{"pose", "t"}}) == "command.error.builtin_body");
+    CHECK(key("body.set_transform",
+              {{"position_mm", xyz(0, 0, 0)}, {"rotation_deg", xyz(0, 0, 0)}, {"scale", 0}}) ==
+          "command.error.bad_value");
+    CHECK(key("body.set_transform",
+              {{"position_mm", xyz(0, 0, 0)}, {"rotation_deg", xyz(0, 400, 0)}, {"scale", 1}}) ==
+          "command.error.bad_value");
+    CHECK(to_json(doc.project()) == imported);
+    REQUIRE(doc.undo());
+    CHECK(to_json(doc.project()) == before);
+
+    // An arrangement point needs the built-in body: importing with one in use is refused.
+    const std::string front = id_of(doc.project().pieces[0]);
+    ok(doc, "piece.place",
+       {{"piece", front},
+        {"position_mm", xyz(0, 0, 20)},
+        {"rotation_deg", xyz(0, 0, 0)},
+        {"arrangement", "front_bodice"}});
+    CHECK(key("body.import", {{"file", "bodies/form.obj"}}) == "project.error.bad_value");
+}
+
+TEST_CASE("FR-SEW-06, FR-SEW-07, FR-SEW-08, FR-SEW-10, FR-AVA-06, ADR 0007: each construction "
+          "command undoes and redoes byte-identically") {
+    Document doc = two_pieces();
+    const std::string front = id_of(doc.project().pieces[0]);
+    const std::string seam = doc.project().seams[0].id.to_string();
+
+    // FR-SEW-06: stiffness on any seam, a fold only once it is welded; replaced as a whole.
+    undoable(doc, "seam.set_properties", {{"seam", seam}, {"stiffness", 5}});
+    CHECK(doc.project().seams[0].stiffness == 5.0);
+    CHECK(key_of(doc, "seam.set_properties", json{{"seam", seam}, {"fold_angle_deg", 90}}.dump()) ==
+          "project.error.bad_value");
+    ok(doc, "seam.set_welded", {{"seam", seam}, {"welded", true}});
+    undoable(doc, "seam.set_properties",
+             {{"seam", seam}, {"fold_angle_deg", -45}, {"fold_strength", 2}});
+    const Seam& folded = doc.project().seams[0];
+    CHECK(folded.stiffness == 1.0);
+    CHECK(folded.fold_angle_deg == -45.0);
+    CHECK(folded.fold_strength == 2.0);
+
+    // FR-SEW-07: a fold line's rest angle and strength.
+    ok(doc, "internal.add",
+       {{"piece", front}, {"kind", "fold"}, {"points", json::array({pt(50, 10), pt(50, 190)})}});
+    const std::string line = doc.project().pieces[0].internals[0].id.to_string();
+    undoable(doc, "path.set_fold",
+             {{"piece", front}, {"path", line}, {"fold_angle_deg", 90}, {"fold_strength", 3}});
+    CHECK(doc.project().pieces[0].internals[0].fold_angle_deg == 90.0);
+    undoable(doc, "path.set_fold", {{"piece", front}, {"path", line}});
+    CHECK_FALSE(doc.project().pieces[0].internals[0].fold_strength.has_value());
+
+    // FR-SEW-08: an elastic along the top edge, changed, deleted.
+    const std::string top = node_id(doc.project().pieces[0], 2);
+    const json run{{"piece", front},
+                   {"from", {{"edge", top}, {"fraction", 0.0}}},
+                   {"to", {{"edge", top}, {"fraction", 1.0}}}};
+    undoable(doc, "elastic.add", {{"run", run}, {"ratio", 0.7}});
+    REQUIRE(doc.project().elastics.size() == 1);
+    CHECK(doc.project().elastics[0].ratio == 0.7);
+    CHECK(doc.project().elastics[0].strength_n == 20.0);
+    const std::string elastic = doc.project().elastics[0].id.to_string();
+    undoable(doc, "elastic.set", {{"elastic", elastic}, {"strength_n", 35}});
+    CHECK(doc.project().elastics[0].strength_n == 35.0);
+    CHECK(doc.project().elastics[0].ratio == 0.7);
+    json half = run;
+    half["to"]["fraction"] = 0.5;
+    undoable(doc, "elastic.set", {{"elastic", elastic}, {"run", half}, {"ratio", 0.9}});
+    CHECK(doc.project().elastics[0].run.to.fraction == 0.5);
+    undoable(doc, "elastic.delete", {{"elastic", elastic}});
+    CHECK(doc.project().elastics.empty());
+
+    // FR-SEW-10 and FR-AVA-06: a layer and an arrangement point.
+    undoable(doc, "piece.place",
+             {{"piece", front},
+              {"position_mm", xyz(0, 10, 15)},
+              {"rotation_deg", xyz(0, 0, 0)},
+              {"arrangement", "back_bodice"},
+              {"layer", 3}});
+    CHECK(doc.project().scene.placements[0].arrangement == "back_bodice");
+    CHECK(doc.project().scene.placements[0].layer == 3);
+
+    Message error;
+    const std::optional<Project> read = from_json(to_json(doc.project()), error);
+    REQUIRE_MESSAGE(read.has_value(), error.key);
+    CHECK(*read == doc.project());
+}
+
+TEST_CASE("FR-SEW-06, FR-SEW-07, FR-SEW-08, FR-SEW-10, ADR 0007: construction commands refuse bad "
+          "arguments and change nothing") {
+    Document doc = two_pieces();
+    const std::string front = id_of(doc.project().pieces[0]);
+    const std::string seam = doc.project().seams[0].id.to_string();
+    const std::string nobody = "0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b4a3f2e";
+    ok(doc, "internal.add",
+       {{"piece", front}, {"kind", "mark"}, {"points", json::array({pt(50, 10), pt(50, 190)})}});
+    const std::string mark = doc.project().pieces[0].internals[0].id.to_string();
+    const std::string before = to_json(doc.project());
+    const auto key = [&doc](const std::string& name, const json& args) {
+        return key_of(doc, name, args.dump());
+    };
+    const std::string top = node_id(doc.project().pieces[0], 2);
+    const json run{{"piece", front},
+                   {"from", {{"edge", top}, {"fraction", 0.0}}},
+                   {"to", {{"edge", top}, {"fraction", 1.0}}}};
+
+    CHECK(key("seam.set_properties", {{"seam", nobody}}) == "command.error.not_found");
+    CHECK(key("seam.set_properties", {{"seam", seam}, {"stiffness", 0.01}}) ==
+          "command.error.bad_value");
+    CHECK(key("seam.set_properties", {{"seam", seam}, {"stiffness", 25}}) ==
+          "command.error.bad_value");
+    CHECK(key("seam.set_properties", {{"seam", seam}, {"fold_angle_deg", 200}}) ==
+          "command.error.bad_value");
+    CHECK(key("seam.set_properties", {{"seam", seam}, {"fold_strength", "x"}}) ==
+          "command.error.wrong_type");
+    CHECK(key("path.set_fold", {{"piece", front}, {"path", mark}, {"fold_angle_deg", 10}}) ==
+          "command.error.bad_value"); // not a fold line
+    CHECK(key("path.set_fold", {{"piece", front}, {"path", nobody}}) == "command.error.not_found");
+    CHECK(key("path.set_fold", {{"piece", nobody}, {"path", mark}}) == "command.error.not_found");
+    CHECK(key("elastic.add", {{"run", run}}) == "command.error.missing");
+    CHECK(key("elastic.add", {{"run", run}, {"ratio", 0.2}}) == "command.error.bad_value");
+    CHECK(key("elastic.add", {{"run", run}, {"ratio", 0.5}, {"strength_n", 0}}) ==
+          "command.error.bad_value");
+    CHECK(key("elastic.add", {{"run", run}, {"ratio", 0.5}, {"strength_n", 1001}}) ==
+          "project.error.bad_value");
+    CHECK(key("elastic.add", {{"run", json::array({run})}, {"ratio", 0.5}}) ==
+          "command.error.wrong_type");
+    json short_run = run;
+    short_run["to"]["fraction"] = 0.00001;
+    CHECK(key("elastic.add", {{"run", short_run}, {"ratio", 0.5}}) == "project.error.seam");
+    json elsewhere = run;
+    elsewhere["piece"] = nobody;
+    CHECK(key("elastic.add", {{"run", elsewhere}, {"ratio", 0.5}}) == "command.error.not_found");
+    CHECK(key("elastic.delete", {{"elastic", nobody}}) == "command.error.not_found");
+    CHECK(key("elastic.set", {{"elastic", nobody}, {"ratio", 0.5}}) == "command.error.not_found");
+    CHECK(key("piece.place", {{"piece", front},
+                              {"position_mm", xyz(0, 0, 0)},
+                              {"rotation_deg", xyz(0, 0, 0)},
+                              {"arrangement", "hat"}}) == "command.error.bad_value");
+    CHECK(key("piece.place", {{"piece", front},
+                              {"position_mm", xyz(0, 0, 0)},
+                              {"rotation_deg", xyz(0, 0, 0)},
+                              {"layer", 10}}) == "command.error.bad_value");
+    CHECK(key("piece.place", {{"piece", front},
+                              {"position_mm", xyz(0, 0, 0)},
+                              {"rotation_deg", xyz(0, 0, 0)},
+                              {"layer", 1.5}}) == "command.error.wrong_type");
+    CHECK(to_json(doc.project()) == before);
+}
+
+TEST_CASE("FR-SEW-08, ADR 0007: elastics go with their piece or path and follow edits to their "
+          "edge, in the same undoable step") {
+    Document doc = two_pieces();
+    const std::string front = id_of(doc.project().pieces[0]);
+    const std::string back = id_of(doc.project().pieces[1]);
+    ok(doc, "internal.add",
+       {{"piece", front}, {"kind", "mark"}, {"points", json::array({pt(20, 20), pt(20, 180)})}});
+    const Path& line = doc.project().pieces[0].internals[0];
+    const std::string line_id = line.id.to_string();
+    const json on_line{{"piece", front},
+                       {"from", {{"edge", line.nodes[0].id.to_string()}, {"fraction", 0.0}}},
+                       {"to", {{"edge", line.nodes[0].id.to_string()}, {"fraction", 1.0}}}};
+    const std::string top = node_id(doc.project().pieces[0], 2);
+    const json on_top{{"piece", front},
+                      {"from", {{"edge", top}, {"fraction", 0.2}}},
+                      {"to", {{"edge", top}, {"fraction", 0.8}}}};
+    const std::string back_top = node_id(doc.project().pieces[1], 2);
+    const json on_back{{"piece", back},
+                       {"from", {{"edge", back_top}, {"fraction", 0.0}}},
+                       {"to", {{"edge", back_top}, {"fraction", 1.0}}}};
+    ok(doc, "elastic.add", {{"run", on_line}, {"ratio", 0.8}});
+    ok(doc, "elastic.add", {{"run", on_top}, {"ratio", 0.8}});
+    ok(doc, "elastic.add", {{"run", on_back}, {"ratio", 0.8}});
+    REQUIRE(doc.project().elastics.size() == 3);
+
+    // Splitting the edge keeps the elastic on the same stretch of cloth (60 mm of the top).
+    ok(doc, "node.insert", {{"piece", front}, {"node", top}, {"fraction", 0.5}});
+    const Elastic& moved = doc.project().elastics[1];
+    const Piece& piece = doc.project().pieces[0];
+    const std::optional<std::vector<SegmentSpan>> spans = covered_spans(piece, moved.run);
+    REQUIRE(spans.has_value());
+    const std::optional<TrackSegment> track = find_segment(piece, moved.run.from.edge);
+    REQUIRE(track.has_value());
+    CHECK(spans_length(track->track, *spans) == doctest::Approx(60.0));
+
+    // Deleting the internal line takes its elastic; deleting a piece takes the piece's.
+    const std::string before = to_json(doc.project());
+    ok(doc, "internal.delete", {{"piece", front}, {"internal", line_id}});
+    CHECK(doc.project().elastics.size() == 2);
+    REQUIRE(doc.undo());
+    CHECK(to_json(doc.project()) == before);
+    ok(doc, "piece.delete", {{"piece", front}});
+    REQUIRE(doc.project().elastics.size() == 1);
+    CHECK(doc.project().elastics[0].run.piece == doc.project().pieces[0].id);
+    REQUIRE(doc.undo());
+    CHECK(to_json(doc.project()) == before);
+}
+
+namespace {
+
+// The angle, radians, between u and the unit vector `axis`.
+double angle_to(Vec2 u, Vec2 axis) {
+    return std::acos(std::clamp(dot(u, axis) / std::hypot(u.x, u.y), -1.0, 1.0));
+}
+
+} // namespace
+
+TEST_CASE("FR-PAT-04, ADR 0007: dart.set_width turns both legs about the apex, symmetrically about "
+          "the dart's axis") {
+    Document doc(Project{}, UuidSource(5));
+    ok(doc, "piece.create_rectangle",
+       {{"name", "Skirt"}, {"origin", pt(0, 0)}, {"width", 200}, {"height", 300}});
+    const std::string piece = id_of(last_piece(doc));
+    // An uneven dart on the top edge: its apex is off the centre of its opening.
+    ok(doc, "dart.add",
+       {{"piece", piece},
+        {"edge", node_id(last_piece(doc), 2)},
+        {"fraction", 0.5},
+        {"width", 30},
+        {"apex", pt(110, 180)}});
+    const Dart dart = last_piece(doc).darts[0];
+    const auto position = [&doc](const Uuid& id) {
+        return find_outline_node(doc.project().pieces[0], id)->position;
+    };
+    const Vec2 apex = position(dart.apex);
+    const Vec2 a0 = position(dart.leg_a);
+    const Vec2 b0 = position(dart.leg_b);
+    const double ra = distance(a0, apex);
+    const double rb = distance(b0, apex);
+    REQUIRE(std::abs(ra - rb) > 1.0);
+    const Vec2 u0 = a0 - apex;
+    const Vec2 v0 = b0 - apex;
+    const Vec2 sum = (1.0 / ra) * u0 + (1.0 / rb) * v0;
+    const Vec2 axis = (1.0 / std::hypot(sum.x, sum.y)) * sum;
+
+    for (const double width : {50.0, 20.0, 2.0 * std::abs(ra - rb), 30.0}) {
+        CAPTURE(width);
+        undoable(doc, "dart.set_width",
+                 {{"piece", piece}, {"dart", dart.id.to_string()}, {"width_mm", width}});
+        const Vec2 a = position(dart.leg_a);
+        const Vec2 b = position(dart.leg_b);
+        CHECK(position(dart.apex) == apex);
+        CHECK(std::abs(distance(a, b) - width) < 1e-6);
+        CHECK(std::abs(distance(a, apex) - ra) < 1e-9);
+        CHECK(std::abs(distance(b, apex) - rb) < 1e-9);
+        // Each leg makes the same angle with the axis, on its own side of it.
+        CHECK(std::abs(angle_to(a - apex, axis) - angle_to(b - apex, axis)) < 1e-9);
+        CHECK(cross(axis, a - apex) * cross(axis, u0) > 0.0);
+        CHECK(cross(axis, b - apex) * cross(axis, v0) > 0.0);
+    }
+
+    // Widths the legs cannot reach, and a result that would cut a pin off the cloth.
+    const std::string before = to_json(doc.project());
+    const auto key = [&](double width) {
+        return key_of(
+            doc, "dart.set_width",
+            json{{"piece", piece}, {"dart", dart.id.to_string()}, {"width_mm", width}}.dump());
+    };
+    CHECK(key(ra + rb + 1.0) == "command.error.dart_width");
+    CHECK(key(0.5 * std::abs(ra - rb)) == "command.error.dart_width");
+    CHECK(key(0.0) == "command.error.bad_value");
+    CHECK(key_of(doc, "dart.set_width",
+                 json{{"piece", piece}, {"dart", piece}, {"width_mm", 10}}.dump()) ==
+          "command.error.not_found");
+    ok(doc, "pin.add", {{"at", cloth(piece, 130, 290)}}); // in the dart's mouth once opened wide
+    CHECK(key(100.0) == "project.error.outside_piece");
+    REQUIRE(doc.undo());
+    CHECK(to_json(doc.project()) == before);
 }

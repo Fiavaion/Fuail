@@ -330,6 +330,16 @@ Vec2 outline_centre(const Piece& piece) {
     return 0.5 * (low + high);
 }
 
+Point3 rotate_xyz(Point3 v, Point3 degrees) {
+    const double to_radians = std::numbers::pi / 180.0;
+    const Point3 a{degrees.x * to_radians, degrees.y * to_radians, degrees.z * to_radians};
+    v = {v.x, std::cos(a.x) * v.y - std::sin(a.x) * v.z, std::sin(a.x) * v.y + std::cos(a.x) * v.z};
+    v = {std::cos(a.y) * v.x + std::sin(a.y) * v.z, v.y,
+         -std::sin(a.y) * v.x + std::cos(a.y) * v.z};
+    return {std::cos(a.z) * v.x - std::sin(a.z) * v.y, std::sin(a.z) * v.x + std::cos(a.z) * v.y,
+            v.z};
+}
+
 Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p) {
     const Vec2 local = p - centre;
     Point3 v{local.x, local.y, 0.0};
@@ -338,13 +348,7 @@ Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p) {
         v.x = r * std::sin(local.x / r);
         v.z = r * std::cos(local.x / r) - r;
     }
-    const double to_radians = std::numbers::pi / 180.0;
-    const Point3 a{placement.rotation_deg.x * to_radians, placement.rotation_deg.y * to_radians,
-                   placement.rotation_deg.z * to_radians};
-    v = {v.x, std::cos(a.x) * v.y - std::sin(a.x) * v.z, std::sin(a.x) * v.y + std::cos(a.x) * v.z};
-    v = {std::cos(a.y) * v.x + std::sin(a.y) * v.z, v.y,
-         -std::sin(a.y) * v.x + std::cos(a.y) * v.z};
-    v = {std::cos(a.z) * v.x - std::sin(a.z) * v.y, std::sin(a.z) * v.x + std::cos(a.z) * v.y, v.z};
+    v = rotate_xyz(v, placement.rotation_deg);
     const Point3& t = placement.position_mm;
     return {v.x + t.x, v.y + t.y, v.z + t.z};
 }

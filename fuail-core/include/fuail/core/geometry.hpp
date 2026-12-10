@@ -64,6 +64,11 @@ void reverse_loop(std::vector<Node>& nodes);
 // handles. The origin of the piece's own frame (ADR 0005).
 [[nodiscard]] Vec2 outline_centre(const Piece& piece);
 
+// `v` rotated by `degrees` as extrinsic rotations about the world X, then Y, then Z axes (the
+// matrix Rz * Ry * Rx, each angle anticlockwise looking down its positive axis), as placements and
+// imported avatars are turned (ADRs 0005, 0007).
+[[nodiscard]] Point3 rotate_xyz(Point3 v, Point3 degrees);
+
 // Where pattern-space point p of a piece starts in 3D, mm (ADR 0005). With `centre` the piece's
 // outline_centre(), the local point (x, y) = p - centre is placed at (x, y, 0), the right side of
 // the cloth facing +Z. With a wrap radius R it is bent onto a vertical cylinder first:
