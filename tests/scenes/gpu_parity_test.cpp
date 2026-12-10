@@ -297,6 +297,125 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in bod
           {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.004});
 }
 
+TEST_CASE("NFR-QUAL-04: GPU and CPU agree on body contact, square by square, over one frame") {
+    if (device() == nullptr) {
+        return;
+    }
+    // The poncho checks the GPU's body grid only through a chaotic drape, at tolerances a
+    // misplaced grid could pass. Here 10 mm calico squares lie on the built-in body, tangent to
+    // it, inside its contact band, on smooth patches spread over it, with no gravity: for one
+    // frame only contact and friction move them, by about 2 mm. A CPU run started one float32
+    // step away is the yardstick, as in run_all. Frictionless squares are no test: contact
+    // throws them off at metres a second, and creases and the gaps by the arms are as chaotic.
+    const sim::DistanceGrid& grid = *scene::default_body().body;
+    const auto phi = [&grid](sim::Vec3d p) { return sim::signed_distance(grid, p); };
+    constexpr double spacing = 0.06; // m between squares
+    std::vector<sim::Vec3d> centres;
+    std::vector<sim::Vec3d> normals;
+    for (double y = 0.05; y < 0.8 && centres.size() < 40; y += 0.05) {
+        for (double x = -0.25; x <= 0.25; x += 0.05) {
+            for (double z = -0.15; z <= 0.15; z += 0.05) {
+                sim::Vec3d p{x, y, z};
+                if (std::abs(phi(p)) > 0.03) {
+                    continue;
+                }
+                // Newton's method onto the surface.
+                const auto gradient = [&phi](sim::Vec3d q) {
+                    constexpr double e = 1e-4;
+                    return sim::Vec3d{
+                        (phi({q.x + e, q.y, q.z}) - phi({q.x - e, q.y, q.z})) / (2 * e),
+                        (phi({q.x, q.y + e, q.z}) - phi({q.x, q.y - e, q.z})) / (2 * e),
+                        (phi({q.x, q.y, q.z + e}) - phi({q.x, q.y, q.z - e})) / (2 * e)};
+                };
+                sim::Vec3d g;
+                for (int k = 0; k < 8; ++k) {
+                    g = gradient(p);
+                    const double s = phi(p) / (g.x * g.x + g.y * g.y + g.z * g.z);
+                    p = {p.x - s * g.x, p.y - s * g.y, p.z - s * g.z};
+                }
+                const double gl = std::hypot(g.x, g.y, g.z);
+                const sim::Vec3d nrm{g.x / gl, g.y / gl, g.z / gl};
+                // The square's own axes once placed (see below). Over the square and 10 mm round
+                // it the body stays within 3 mm and its normal within 14 degrees of the centre's:
+                // smooth patches only, no fingers, creases or arms close by.
+                const double ca = std::sqrt(std::max(0.0, 1.0 - nrm.y * nrm.y));
+                const double b = std::atan2(nrm.x, nrm.z);
+                const sim::Vec3d u{std::cos(b), 0.0, -std::sin(b)};
+                const sim::Vec3d v{-nrm.y * std::sin(b), ca, -nrm.y * std::cos(b)};
+                bool smooth = true;
+                for (const double i : {-1.0, -0.5, 0.0, 0.5, 1.0}) {
+                    for (const double j : {-1.0, -0.5, 0.0, 0.5, 1.0}) {
+                        const double h = 0.015; // half the square and 10 mm round it, m
+                        const sim::Vec3d q{p.x + h * (i * u.x + j * v.x),
+                                           p.y + h * (i * u.y + j * v.y),
+                                           p.z + h * (i * u.z + j * v.z)};
+                        const sim::Vec3d gq = gradient(q);
+                        const double turn = (gq.x * nrm.x + gq.y * nrm.y + gq.z * nrm.z) /
+                                            std::hypot(gq.x, gq.y, gq.z);
+                        smooth = smooth && std::abs(phi(q)) < 3e-3 && turn > 0.97;
+                    }
+                }
+                const bool far = std::ranges::all_of(centres, [&](const sim::Vec3d& c) {
+                    return std::hypot(c.x - p.x, c.y - p.y, c.z - p.z) > spacing;
+                });
+                if (std::abs(phi(p)) < 1e-5 && far && smooth && centres.size() < 40) {
+                    centres.push_back(p);
+                    normals.push_back(nrm);
+                }
+            }
+        }
+    }
+    REQUIRE(centres.size() >= 20);
+    UuidSource ids(73);
+    pattern::Project project;
+    for (std::size_t i = 0; i < centres.size(); ++i) {
+        project.pieces.push_back(
+            scene::rectangle(ids, "Square " + std::to_string(i), 0.0, 0.0, 10.0, 10.0));
+        // Extrinsic X then Y turns the piece's normal, +z, to (cos a sin b, -sin a, cos a cos b).
+        const sim::Vec3d& c = centres[i];
+        const sim::Vec3d& nrm = normals[i];
+        const double a = std::asin(-nrm.y) * 180.0 / std::numbers::pi;
+        const double b = std::atan2(nrm.x, nrm.z) * 180.0 / std::numbers::pi;
+        scene::place(project, project.pieces.back().id, {1e3 * c.x, 1e3 * c.y, 1e3 * c.z},
+                     {a, b, 0.0});
+    }
+    scene::Scene s = scene::make_scene(project, 5.0);
+    const std::size_t n = s.sim.mesh.positions.size();
+    sim::StepSettings step = normal_step();
+    step.gravity = {0.0F, 0.0F, 0.0F};
+    std::unique_ptr<sim::ISolver> gpu = sim::make_gpu_solver(*device());
+    std::unique_ptr<sim::ISolver> nudged = sim::make_cpu_solver({.threads = 1});
+    for (sim::ISolver* solver : {gpu.get(), nudged.get()}) {
+        solver->build(s.sim.mesh, s.sim.params, s.sim.constraints);
+    }
+    for (sim::ISolver* solver : {gpu.get(), nudged.get(), s.solver.get()}) {
+        solver->setColliders(scene::default_body());
+    }
+    const std::vector<sim::Vec3f> start = positions(*s.solver, n);
+    std::vector<sim::Vec3f> nudge = start;
+    for (sim::Vec3f& q : nudge) {
+        q.x = std::nextafter(q.x, std::numeric_limits<float>::max());
+    }
+    nudged->writePositions(nudge);
+    for (sim::ISolver* solver : {gpu.get(), nudged.get(), s.solver.get()}) {
+        solver->step(1.0F / 30.0F, step);
+    }
+    const std::vector<sim::Vec3f> cpu = positions(*s.solver, n);
+    const auto [moved_mean, moved_max] = distance(start, cpu);
+    const auto [mean, largest] = distance(cpu, positions(*gpu, n));
+    const auto [cpu_mean, cpu_max] = distance(cpu, positions(*nudged, n));
+    std::printf("parity contact %zu squares, %zu vertices: contact moved them %.3f mm on average, "
+                "%.3f mm at most; GPU-CPU mean %.4f mm, max %.4f mm; CPU nudged one float32 "
+                "step: mean %.4f, max %.4f mm\n",
+                centres.size(), n, moved_mean * 1e3, moved_max * 1e3, mean * 1e3, largest * 1e3,
+                cpu_mean * 1e3, cpu_max * 1e3);
+    // Measured on D3D12 (2026-12-10): GPU 0.046 mm mean, 0.42 mm max; the nudged CPU 0.033 and
+    // 0.63 mm. With the GPU grid read half a cell (2.5 mm) off in x: 3.8 and 19.7 mm.
+    CHECK(moved_max > 1e-3); // contact acted
+    CHECK(mean < 0.1e-3);
+    CHECK(largest < 1e-3);
+}
+
 TEST_CASE("FR-SIM-11: the automatic choice falls back to the CPU solver with the reason") {
     UuidSource ids(37);
     pattern::Project project;
