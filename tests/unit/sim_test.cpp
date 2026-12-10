@@ -528,6 +528,21 @@ TEST_CASE("D10: the build converts to SI and simulates in a garment-local frame"
     CHECK(mass == doctest::Approx(calico.density_g_m2 * 1e-3 * 0.009).epsilon(1e-5));
 }
 
+TEST_CASE("FR-SEW-10, ADR 0008: each piece's layer comes from its placement") {
+    UuidSource ids(9);
+    TwoPieces t = two_pieces(ids);
+    Message error;
+    const auto flat = build_simulation(t.project, t.mesh, error);
+    REQUIRE(flat.has_value());
+    CHECK(flat->mesh.layers == std::vector<std::uint8_t>{0, 0}); // unplaced: layer 0
+    Placement over{t.project.pieces[1].id, {}, {}, std::nullopt};
+    over.layer = 2;
+    t.project.scene.placements.push_back(over);
+    const auto layered = build_simulation(t.project, t.mesh, error);
+    REQUIRE(layered.has_value());
+    CHECK(layered->mesh.layers == std::vector<std::uint8_t>{0, 2});
+}
+
 TEST_CASE("ADR 0005: placement rotates, translates and wraps the pattern plane") {
     UuidSource ids(8);
     TwoPieces t = two_pieces(ids);
@@ -699,6 +714,118 @@ TEST_CASE("FR-SEW-05: sewn vertex pairs become springs, and welded seams get hin
     t.project.scene.placements[0].wrap_radius_mm = 0.0;
     CHECK_FALSE(build_simulation(t.project, t.mesh, error).has_value());
     CHECK(error.key == "sim.error.wrap_radius");
+}
+
+TEST_CASE("FR-SEW-06, FR-SEW-07, FR-SEW-08: the build applies seam stiffness, fold angles and "
+          "elastic") {
+    UuidSource ids(12);
+    TwoPieces t = two_pieces(ids);
+    place_flat(t.project);
+    Message error;
+    const auto plain = build_simulation(t.project, t.mesh, error);
+    REQUIRE(plain.has_value());
+
+    // Seam stiffness: the triangles and hinges with a vertex on the seam line, and only they.
+    Seam& seam = t.project.seams.front();
+    seam.welded = true;
+    const auto welded = build_simulation(t.project, t.mesh, error);
+    REQUIRE(welded.has_value());
+    seam.stiffness = 5.0;
+    seam.fold_angle_deg = 30.0;
+    seam.fold_strength = 2.0;
+    const auto stiff = build_simulation(t.project, t.mesh, error);
+    REQUIRE(stiff.has_value());
+    std::vector<std::uint8_t> on_line(stiff->mesh.positions.size(), 0);
+    for (const SewingPair& p : stiff->constraints.sewing) {
+        on_line[p.a] = 1;
+        on_line[p.b] = 1;
+    }
+    std::size_t touched = 0;
+    for (std::size_t i = 0; i < stiff->mesh.triangles.size(); ++i) {
+        const auto& tri = stiff->mesh.triangles[i];
+        const bool touches = on_line[tri[0]] + on_line[tri[1]] + on_line[tri[2]] > 0;
+        touched += touches ? 1 : 0;
+        const float k = touches ? 5.0F : 1.0F;
+        CHECK(stiff->params.triangles[i].stretch_warp ==
+              doctest::Approx(k * welded->params.triangles[i].stretch_warp));
+        CHECK(stiff->params.triangles[i].shear ==
+              doctest::Approx(k * welded->params.triangles[i].shear));
+    }
+    CHECK(touched > 0);
+    const std::size_t inside = plain->mesh.hinges.size();
+    for (std::size_t i = 0; i < stiff->mesh.hinges.size(); ++i) {
+        const auto& v = stiff->mesh.hinges[i].v;
+        const bool touches = on_line[v[0]] + on_line[v[1]] + on_line[v[2]] + on_line[v[3]] > 0;
+        const bool across = i >= inside;
+        const float k = (touches ? 5.0F : 1.0F) * (across ? 2.0F : 1.0F);
+        CHECK(stiff->params.hinges[i].stiffness ==
+              doctest::Approx(k * welded->params.hinges[i].stiffness));
+        CHECK(std::abs(stiff->params.hinges[i].rest_angle) ==
+              doctest::Approx(across ? 30.0 * std::numbers::pi / 180.0 : 0.0));
+    }
+
+    // Fold lines: along the path only.
+    seam = Seam{seam.id, seam.a, seam.b};
+    Path fold;
+    fold.id = ids.next();
+    fold.kind = PathKind::fold;
+    for (const Vec2 q : {Vec2{50.0, 0.0}, Vec2{50.0, 50.0}}) {
+        Node n;
+        n.id = ids.next();
+        n.position = q;
+        fold.nodes.push_back(n);
+    }
+    fold.fold_angle_deg = 45.0;
+    t.project.pieces[0].internals.push_back(fold);
+    auto mesh = fuail::mesh::mesh_project(t.project, {.particle_distance_mm = 10.0}, error);
+    REQUIRE_MESSAGE(mesh.has_value(), error.key);
+    const auto folded = build_simulation(t.project, *mesh, error);
+    REQUIRE(folded.has_value());
+    // Piece 0 folded 45 degrees about the line towards its wrong side (-z): there, every hinge
+    // along the line is at its rest angle.
+    const auto folded_at = [&](std::uint32_t v) {
+        const Vec2 q = folded->mesh.pattern_mm[v];
+        const double d = std::max(q.x - 50.0, 0.0);
+        const double a = std::numbers::pi / 4.0;
+        return D{50.0 + d * std::cos(a) + std::min(q.x - 50.0, 0.0), q.y, -d * std::sin(a)};
+    };
+    std::size_t along = 0;
+    for (std::size_t i = 0; i < folded->mesh.hinges.size(); ++i) {
+        const auto& v = folded->mesh.hinges[i].v;
+        const bool on_fold = folded->mesh.hinges[i].seam_pairs[0] == no_index &&
+                             v[2] < folded->mesh.piece_vertex_offset[1] &&
+                             std::abs(folded->mesh.pattern_mm[v[2]].x - 50.0) < 1e-6 &&
+                             std::abs(folded->mesh.pattern_mm[v[3]].x - 50.0) < 1e-6;
+        if (!on_fold) {
+            CHECK(folded->params.hinges[i].rest_angle == 0.0F);
+            continue;
+        }
+        ++along;
+        const double there = detail::hinge_angle<double>(
+            {folded_at(v[0]), folded_at(v[1]), folded_at(v[2]), folded_at(v[3])}, nullptr);
+        CHECK(folded->params.hinges[i].rest_angle == doctest::Approx(there).epsilon(1e-5));
+    }
+    CHECK(along >= 4); // a 50 mm line at 10 mm
+
+    // Elastic: links along the run, their rest lengths ratio times its 50 mm.
+    t.project.elastics.push_back({ids.next(),
+                                  SeamRun{t.project.pieces[1].id,
+                                          {t.project.pieces[1].outline[1].id, 0.0},
+                                          {t.project.pieces[1].outline[1].id, 1.0},
+                                          false},
+                                  0.6, 10.0});
+    const auto elastic = build_simulation(t.project, *mesh, error);
+    REQUIRE(elastic.has_value());
+    const auto& links = elastic->constraints.elastics;
+    REQUIRE(links.size() >= 4);
+    double rest = 0.0;
+    for (const ElasticLink& l : links) {
+        rest += l.rest_length;
+        CHECK(l.stiffness * l.rest_length == doctest::Approx(10.0)); // 10 N at 100% stretch
+        CHECK(std::abs(elastic->mesh.pattern_mm[l.a].x - 180.0) < 1e-6);
+        CHECK(std::abs(elastic->mesh.pattern_mm[l.b].x - 180.0) < 1e-6);
+    }
+    CHECK(rest == doctest::Approx(0.6 * 0.05).epsilon(1e-5));
 }
 
 TEST_CASE("FR-SIM-08: quality presets, and Fine is the accurate setting of ADR 0004") {

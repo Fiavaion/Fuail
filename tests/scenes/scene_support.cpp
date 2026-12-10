@@ -164,7 +164,8 @@ double elastica_bending_length(double overhang, double drop) {
     return overhang / std::sqrt(lo * hi);
 }
 
-Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h_mm, Split split) {
+Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h_mm, Split split,
+                           double root_stiffness) {
     Cantilever c;
     const double rigidity = (weft ? fabric.bending_weft_un_m : fabric.bending_warp_un_m) * 1e-6;
     c.bending_length_m = bending_length(rigidity, fabric.density_g_m2 * 1e-3);
@@ -192,6 +193,7 @@ Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h
     }
     project.seams.push_back(edge_seam(ids, project.pieces[0], 1, project.pieces[1], 3));
     project.seams.back().welded = true;
+    project.seams.back().stiffness = root_stiffness;
     if (split != Split::none) {
         project.seams.push_back(edge_seam(ids, project.pieces[1], 1, project.pieces[2], 3));
         project.seams.back().welded = split == Split::welded;

@@ -148,8 +148,9 @@ struct Cantilever {
     std::vector<std::uint32_t> tip{}; // the free edge's vertices
 };
 
+// `root_stiffness` is the clamp seam's stiffness multiplier (FR-SEW-06).
 Cantilever make_cantilever(const fuail::fabric::Parameters& fabric, bool weft, double h_mm,
-                           Split split = Split::none);
+                           Split split = Split::none, double root_stiffness = 1.0);
 
 // The tip's mean drop below the clamp, m.
 double tip_drop(const Cantilever& c);

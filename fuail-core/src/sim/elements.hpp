@@ -370,18 +370,39 @@ void hinge_block(const HingeParams& h, const std::array<V3<T>, 4>& x, std::uint3
 
 // ---- Springs -----------------------------------------------------------------------------------
 //
-// 0.5 k |sum_j c_j x_j - target|²: a sewing pair (c = 1, -1), a pin (barycentric weights, a world
-// target) or a tack (the weights of one point, minus those of the other).
+// 0.5 k (|R| - L)² with R = sum_j c_j x_j - target: a sewing pair (c = 1, -1), a pin (barycentric
+// weights, a world target) or a tack (the weights of one point, minus those of the other), all
+// with rest length L = 0; or an elastic link (c = 1, -1) with its rest length (FR-SEW-08).
 
 template <typename T>
-double spring_energy(T k, V3<T> residual) {
-    return 0.5 * static_cast<double>(k) * static_cast<double>(dot(residual, residual));
+double spring_energy(T k, V3<T> residual, T rest = T(0)) {
+    if (rest == T(0)) {
+        return 0.5 * static_cast<double>(k) * static_cast<double>(dot(residual, residual));
+    }
+    const double stretch = static_cast<double>(length(residual)) - static_cast<double>(rest);
+    return 0.5 * static_cast<double>(k) * stretch * stretch;
 }
 
+// The Hessian in R of 0.5 k (|R| - L)² is k (1 - L/|R|) I + k (L/|R|) n n^T, n = R/|R|; the
+// first part goes negative while the link is slack (|R| < L), so it is clamped at 0 to keep the
+// block positive semi-definite.
 template <typename T>
-void spring_block(T k, T coefficient, V3<T> residual, Block<T>& out) {
-    out.gradient = out.gradient + (k * coefficient) * residual;
-    add_diagonal(out.hessian, k * coefficient * coefficient);
+void spring_block(T k, T coefficient, V3<T> residual, Block<T>& out, T rest = T(0)) {
+    if (rest == T(0)) {
+        out.gradient = out.gradient + (k * coefficient) * residual;
+        add_diagonal(out.hessian, k * coefficient * coefficient);
+        return;
+    }
+    const T len = length(residual);
+    if (!(len > T(0))) {
+        return;
+    }
+    const V3<T> n = (T(1) / len) * residual;
+    const T c2 = coefficient * coefficient;
+    out.gradient = out.gradient + (k * coefficient * (len - rest)) * n;
+    const T iso = k * std::max(T(1) - rest / len, T(0));
+    add_diagonal(out.hessian, c2 * iso);
+    add_outer(out.hessian, c2 * (k - iso), n);
 }
 
 // ---- Contact with a collider -------------------------------------------------------------------

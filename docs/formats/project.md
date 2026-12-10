@@ -87,7 +87,7 @@ are arc-length fractions in [0, 1], not Bézier parameters.
 | `quantity` | integer | pieces to cut, 1 to 1000 |
 | `outline` | array of node | the stitch line: closed, **anticlockwise**, at least 2 nodes, area above 10⁻⁶ mm² |
 | `holes` | array of `{id, nodes}` | closed, **clockwise**, at least 2 nodes, non-zero area |
-| `internals` | array of `{id, kind, closed, nodes, fold_angle_deg?, fold_strength?}` | internal lines and shapes (FR-PAT-03). `kind` is `mark`, `fold`, `pleat`, `placement` or `region`. A path is `closed` exactly when its kind is `region`. At least 2 nodes. Only a `fold` path may have `fold_angle_deg` (−180 to 180), the rest angle of the hinges along it, and `fold_strength` (0.05 to 20), a multiplier on their bending (FR-SEW-07); each is optional |
+| `internals` | array of `{id, kind, closed, nodes, fold_angle_deg?, fold_strength?}` | internal lines and shapes (FR-PAT-03). `kind` is `mark`, `fold`, `pleat`, `placement` or `region`. A path is `closed` exactly when its kind is `region`. At least 2 nodes. Only a `fold` path may have `fold_angle_deg` (−180 to 180), the rest angle of the hinges along it (above 0 the cloth turns towards its wrong side, as a pressed hem does; the right side faces the viewer as the pattern is drawn), and `fold_strength` (0.05 to 20), a multiplier on their bending (FR-SEW-07); each is optional |
 | `points` | array of `{id, kind, p}` | internal points; `kind` is `drill` or `mark` |
 | `notches` | array of `{id, edge, fraction, kind}` | `edge`: an outline node UUID; `fraction` in [0, 1]; `kind` is `slit` or `v` |
 | `darts` | array of `{id, leg_a, apex, leg_b}` | three consecutive outline nodes in outline order (FR-PAT-04) |
@@ -119,7 +119,7 @@ two sides are matched by arc length, so unequal lengths gather or ease (FR-SEW-0
 | `a`, `b` | array of run | at least one run each |
 | `welded` | boolean | the seam keeps bending continuous across it while draping (FR-SEW-05) |
 | `stiffness` | number, optional | 0.05 to 20, default 1: multiplies the membrane stiffness of the triangles and the bending of the hinges that touch the seam line (FR-SEW-06) |
-| `fold_angle_deg` | number, optional | welded seams only: −180 to 180, the rest angle of the hinges across the seam |
+| `fold_angle_deg` | number, optional | welded seams only: −180 to 180, the rest angle of the hinges across the seam, 0 being side `b` continuing side `a`'s plane; above 0 the cloth turns towards side `a`'s wrong side |
 | `fold_strength` | number, optional | welded seams only: 0.05 to 20, a multiplier on the bending of the hinges across the seam |
 
 A **run** is a stretch of one track of one piece: its outline, a hole or an internal path.

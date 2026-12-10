@@ -386,10 +386,13 @@ TEST_CASE("NFR-QUAL-03: two sheets in contact hash the same on two runs of four 
 
 TEST_CASE("FR-SIM-05, FR-SEW-10: a higher layer started 6 mm under a lower one is pushed out over "
           "it (M3 C13)") {
-    // Piece 0 is layer 1 and starts below piece 1, layer 0.
-    scene::Scene s = two_sheets(6.0, 1);
-    s.sim.mesh.layers = {1, 0};
-    s.solver->build(s.sim.mesh, s.sim.params, s.sim.constraints);
+    // Piece 0 is layer 1 by its placement, and starts below piece 1, layer 0.
+    pattern::Project project = two_sheets(6.0, 1).project;
+    for (pattern::Placement& placement : project.scene.placements) {
+        placement.layer = placement.piece == project.pieces[0].id ? 1 : 0;
+    }
+    scene::Scene s = scene::make_scene(project, draft_h(), 1);
+    REQUIRE(s.sim.mesh.layers == std::vector<std::uint8_t>{1, 0});
     sim::ColliderSet colliders;
     colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
     s.solver->setColliders(colliders);

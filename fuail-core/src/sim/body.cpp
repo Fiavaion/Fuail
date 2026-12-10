@@ -580,15 +580,25 @@ std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, 
 
 namespace {
 
-// The built-in body shaped by `values` (one per parameter), in its rest pose; empty if the model
-// cannot shape them.
-BodyMesh shaped_body_mesh(const avatar::BodyModel& model, std::span<const float> values) {
+// The built-in body shaped by `values` (one per parameter) and posed (FR-AVA-05); empty if the
+// model cannot shape or pose it. The A pose is the model's rest pose.
+BodyMesh shaped_body_mesh(const avatar::BodyModel& model, std::span<const float> values,
+                          pattern::Pose pose = pattern::Pose::a) {
     BodyMesh mesh;
     const std::optional<avatar::Shape> shape = model.shape(values);
     if (!shape) {
         return mesh; // empty: build_distance_grid refuses it with sim.error.body_empty
     }
-    for (const avatar::Vec3& v : shape->vertices) {
+    std::vector<avatar::Vec3> vertices = shape->vertices;
+    if (pose != pattern::Pose::a) {
+        const auto rotations = model.pose_rotations(pose == pattern::Pose::t ? "t" : "relaxed");
+        const auto posed = rotations ? model.pose(*shape, *rotations) : std::nullopt;
+        if (!posed) {
+            return mesh;
+        }
+        vertices = posed->vertices;
+    }
+    for (const avatar::Vec3& v : vertices) {
         mesh.positions.push_back({v.x, v.y, v.z});
     }
     mesh.triangles.assign(model.triangles().begin(), model.triangles().end());
@@ -637,7 +647,7 @@ scene_body_mesh(const pattern::Body& body,
                 values[*i] = static_cast<float>(value);
             }
         }
-        return shaped_body_mesh(*model, values);
+        return shaped_body_mesh(*model, values, body.pose);
     }
     const auto found = files.find(body.file);
     if (found == files.end()) {

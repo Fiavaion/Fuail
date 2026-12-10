@@ -174,11 +174,23 @@ struct Tack {
     friend bool operator==(const Tack&, const Tack&) = default;
 };
 
+// A stretch of elastic between two vertices along its run (FR-SEW-08): energy
+// 0.5 stiffness (|x_a - x_b| - rest_length)².
+struct ElasticLink {
+    std::uint32_t a = 0;
+    std::uint32_t b = 0;
+    float rest_length = 0.0F; // m
+    float stiffness = 0.0F;   // N/m
+
+    friend bool operator==(const ElasticLink&, const ElasticLink&) = default;
+};
+
 struct ConstraintSet {
     // Changing the order of `sewing` needs a rebuild: welded hinges name their pairs by index.
     std::vector<SewingPair> sewing{};
     std::vector<Pin> pins{};
     std::vector<Tack> tacks{};
+    std::vector<ElasticLink> elastics{};
     std::vector<std::uint8_t> frozen{}; // per vertex, 1 = held still (FR-SIM-06); empty = none
     float sewing_stiffness = 1e3F;      // N/m, while draping
     float closed_stiffness = 1e5F;      // N/m, a welded pair once closed
@@ -294,8 +306,8 @@ std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, 
 
 // A project's body (scene.body, ADRs 0005 and 0007) as a mesh, the one place the CLI and the app
 // read it: for BodySource::builtin the built-in body compiled into the library
-// (avatar::BodyModel::builtin) shaped by body.parameters, in its rest pose (body.pose is not yet
-// applied); for BodySource::mesh the container entry named by body.file, read as OBJ
+// (avatar::BodyModel::builtin) shaped by body.parameters and posed by body.pose (FR-AVA-05; the A
+// pose is its rest pose); for BodySource::mesh the container entry named by body.file, read as OBJ
 // (io::import_obj_mesh), scaled by body.scale and placed by body.transform. `files` are the
 // container's other entries (pattern::ProjectFile::files). The body's own frame is the world
 // frame. On failure returns nullopt and sets `error`: "sim.error.body_builtin" if the built-in
@@ -411,7 +423,19 @@ struct Model {
 // fabric onto the triangles and hinges (the property sampler), sews every seam and dart vertex
 // pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles. A tack
 // to a body point holds its cloth point to that point like a pin (FR-SEW-09): the body's own
-// frame is the world frame and the body is static in its rest pose.
+// frame is the world frame and the body is static.
+//
+// Construction (ADR 0007): each piece's layer comes from its placement (FR-SEW-10). A seam's
+// stiffness multiplies the membrane and strain-limit stiffness of every triangle, and the bending
+// of every hinge, with a vertex on its seam line; where seams meet, the multiplier that changes
+// the stiffness more applies (FR-SEW-06). A welded seam's fold angle and strength set the rest
+// angle and multiply the bending of the hinges across it, flat being one piece continuing the
+// other's plane; a fold path's do the same for the hinges along it (FR-SEW-07). A fold angle
+// above 0 turns the cloth towards its wrong side (the pattern's -z side; the right side faces +z
+// as the pattern is drawn). An elastic becomes a link between each two consecutive mesh vertices
+// along its run, of rest length ratio times their pattern distance and stiffness
+// strength_n / rest length, so the whole elastic pulls with strength_n at 100% stretch
+// (FR-SEW-08).
 //
 // Bending: each hinge of edge e between triangles of rest areas A1 and A2 gets
 // k = 3 |e|² / (A1 + A2) * beta(psi), where psi is the angle from the warp of the edge's in-plane

@@ -1041,7 +1041,7 @@ private:
                     residual = residual + term.coefficient * x_[term.vertex];
                 }
                 detail::spring_block(s.stiffness, topo_.terms[s.first + inc.local].coefficient,
-                                     residual, out);
+                                     residual, out, s.rest_length);
                 break;
             }
             }
@@ -1102,7 +1102,7 @@ private:
                     const Term& term = topo_.terms[s.first + l];
                     residual = residual + term.coefficient * x_[term.vertex];
                 }
-                e += detail::spring_energy(s.stiffness, residual);
+                e += detail::spring_energy(s.stiffness, residual, s.rest_length);
                 break;
             }
             }
@@ -1182,7 +1182,8 @@ private:
         }
         case Kind::spring:
             return detail::spring_energy(topo_.springs[inc.element].stiffness,
-                                         spring_residual(topo_.springs[inc.element]));
+                                         spring_residual(topo_.springs[inc.element]),
+                                         topo_.springs[inc.element].rest_length);
         }
         return 0.0;
     }
@@ -1434,11 +1435,18 @@ private:
                     q = q + term.coefficient * (x_[term.vertex] - c);
                 }
             }
-            // A spring is a stiffness k on its residual R: gradient k R, Hessian k I on dR = J dq.
+            // A spring is a stiffness k on its residual R (spring_block): gradient and Hessian on
+            // dR = J dq, J = [s I, -[q]x]; the point helper takes the arm q and the weight s.
             const double ks = sp.stiffness;
-            const V f = ks * spring_residual(sp);
-            // J = [s I, -[q]x]: the point helper takes the arm q and the weight s.
-            add(s, q, f, ks, 0.0, V{});
+            const V residual = spring_residual(sp);
+            const double len = detail::length(residual);
+            if (sp.rest_length == 0.0) {
+                add(s, q, ks * residual, ks, 0.0, V{});
+            } else if (len > 0.0) {
+                const V n = (1.0 / len) * residual;
+                const double iso = ks * std::max(1.0 - sp.rest_length / len, 0.0);
+                add(s, q, (ks * (len - sp.rest_length)) * n, iso, ks - iso, n);
+            }
         }
         rigid_g_[r] = g;
         rigid_a_[r] = a;
