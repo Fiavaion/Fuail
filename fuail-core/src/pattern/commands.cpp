@@ -1,5 +1,6 @@
 #include "../fabric/fabric_json.hpp"
 
+#include <fuail/core/body_file.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
 #include <fuail/core/fabric.hpp>
@@ -1617,12 +1618,22 @@ std::optional<Message> set_body_parameters(const Call& c) {
     return std::nullopt;
 }
 
-// Stores a fit as one step (FR-AVA-02): the measurements it aimed at and the parameters it found,
-// both replacing the old ones.
+// Fits the built-in body to measurements and stores the fit as one step (FR-AVA-02): the
+// measurements it aimed at and every parameter it found, both replacing the old ones. The
+// `parameters` given are held at their values; the rest are fitted from their defaults, so the
+// same arguments always give the same body. Measurements the fit cannot meet are kept as targets
+// and shown against the body's own measurements; they are not an error.
 std::optional<Message> fit_body(const Call& c) {
+    const std::map<std::string, double> measurements = c.numbers("measurements");
+    const std::optional<BodyFit> fitted =
+        fit_builtin_body(measurements, c.has("parameters") ? c.numbers("parameters")
+                                                           : std::map<std::string, double>{});
+    if (!fitted) {
+        return c.fail("command.error.body_fit", "measurements");
+    }
     Body body = builtin_body(c);
-    body.parameters = c.numbers("parameters");
-    body.measurements = c.numbers("measurements");
+    body.parameters = fitted->parameters;
+    body.measurements = measurements;
     c.project.scene.body = std::move(body);
     return std::nullopt;
 }
@@ -1695,7 +1706,12 @@ std::vector<Command> body_commands() {
                          .maximum = max_body_parameter};
     return {
         {"body.fit",
-         {parameters,
+         {{.name = "parameters",
+           .type = Type::numbers,
+           .required = false,
+           .choices = parameter_choices(),
+           .minimum = -max_body_parameter,
+           .maximum = max_body_parameter},
           {.name = "measurements",
            .type = Type::numbers,
            .choices = name_choices(measurement_names),

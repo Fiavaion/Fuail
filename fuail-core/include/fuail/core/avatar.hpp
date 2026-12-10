@@ -65,6 +65,12 @@ struct Shape {
     float lift = 0.0F; // metres the body was raised to stand on Y = 0 (minus its lowest Y before)
 };
 
+// Where one joint's skinning moves a rest point v: to rotation * v + translation.
+struct SkinTransform {
+    Mat3 rotation;
+    Vec3 translation; // metres
+};
+
 // A posed body: skinned vertices and the posed joint centres.
 struct Posed {
     std::vector<Vec3> vertices; // metres
@@ -121,6 +127,11 @@ public:
     [[nodiscard]] std::optional<Posed> pose(const Shape& shape,
                                             std::span<const Mat3> rotations) const;
 
+    // Each joint's skinning transform for `shape` posed by `rotations` (as pose()); a vertex
+    // moves to the weighted sum of its influences' transforms. Nullopt if a count is wrong.
+    [[nodiscard]] std::optional<std::vector<SkinTransform>>
+    skin_transforms(const Shape& shape, std::span<const Mat3> rotations) const;
+
 private:
     using Factors = std::vector<std::pair<std::uint32_t, std::uint32_t>>; // (parameter, anchor)
 
@@ -148,6 +159,14 @@ private:
         std::string name;
         std::vector<std::pair<std::uint16_t, Mat3>> rotations; // (joint, rotation)
     };
+
+    // Each joint's skinning rotation (posed frame times the inverse rest frame) and posed head.
+    struct Skinning {
+        std::vector<Mat3> rotations;
+        std::vector<Vec3> heads; // metres
+    };
+    [[nodiscard]] std::optional<Skinning> skinning(const Shape& shape,
+                                                   std::span<const Mat3> rotations) const;
 
     [[nodiscard]] float coefficient(const Factors& factors, std::span<const float> values) const;
 

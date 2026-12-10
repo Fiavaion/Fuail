@@ -587,7 +587,8 @@ std::optional<std::vector<Mat3>> BodyModel::rest_frames(const Shape& shape) cons
     return frames;
 }
 
-std::optional<Posed> BodyModel::pose(const Shape& shape, std::span<const Mat3> rotations) const {
+std::optional<BodyModel::Skinning> BodyModel::skinning(const Shape& shape,
+                                                       std::span<const Mat3> rotations) const {
     const std::optional<std::vector<Mat3>> frames = rest_frames(shape);
     if (!frames || rotations.size() != joints_.size() ||
         shape.vertices.size() != base_vertices_.size()) {
@@ -597,7 +598,7 @@ std::optional<Posed> BodyModel::pose(const Shape& shape, std::span<const Mat3> r
     // transform relative to its parent is F_p^T (F_j, h_j - h_p); the pose rotation applies in
     // the child's own frame.
     std::vector<Mat3> world(joints_.size());
-    Posed out{{}, std::vector<Vec3>(joints_.size())};
+    Skinning out{std::vector<Mat3>(joints_.size()), std::vector<Vec3>(joints_.size())};
     for (std::size_t j = 0; j < joints_.size(); ++j) {
         const Mat3 local = (*frames)[j] * rotations[j];
         const std::int32_t parent = joints_[j].parent;
@@ -611,12 +612,32 @@ std::optional<Posed> BodyModel::pose(const Shape& shape, std::span<const Mat3> r
             out.heads[j] = out.heads[p] + to_parent * (shape.heads[j] - shape.heads[p]);
         }
     }
-    // Skinning transform of each joint: posed frame times the inverse rest frame.
-    std::vector<Mat3> skin(joints_.size());
+    // Skinning rotation of each joint: posed frame times the inverse rest frame.
     for (std::size_t j = 0; j < joints_.size(); ++j) {
-        skin[j] = world[j] * transpose((*frames)[j]);
+        out.rotations[j] = world[j] * transpose((*frames)[j]);
     }
-    out.vertices.resize(shape.vertices.size());
+    return out;
+}
+
+std::optional<std::vector<SkinTransform>>
+BodyModel::skin_transforms(const Shape& shape, std::span<const Mat3> rotations) const {
+    const std::optional<Skinning> skin = skinning(shape, rotations);
+    if (!skin) {
+        return std::nullopt;
+    }
+    std::vector<SkinTransform> out(joints_.size());
+    for (std::size_t j = 0; j < joints_.size(); ++j) {
+        out[j] = {skin->rotations[j], skin->heads[j] - skin->rotations[j] * shape.heads[j]};
+    }
+    return out;
+}
+
+std::optional<Posed> BodyModel::pose(const Shape& shape, std::span<const Mat3> rotations) const {
+    std::optional<Skinning> skin = skinning(shape, rotations);
+    if (!skin) {
+        return std::nullopt;
+    }
+    Posed out{std::vector<Vec3>(shape.vertices.size()), std::move(skin->heads)};
     for (std::size_t v = 0; v < out.vertices.size(); ++v) {
         Vec3 sum;
         for (std::size_t k = 0; k < influences_; ++k) {
@@ -625,7 +646,8 @@ std::optional<Posed> BodyModel::pose(const Shape& shape, std::span<const Mat3> r
                 continue;
             }
             const std::size_t j = skin_joints_[v * influences_ + k];
-            sum = sum + w * (out.heads[j] + skin[j] * (shape.vertices[v] - shape.heads[j]));
+            sum = sum +
+                  w * (out.heads[j] + skin->rotations[j] * (shape.vertices[v] - shape.heads[j]));
         }
         out.vertices[v] = sum;
     }

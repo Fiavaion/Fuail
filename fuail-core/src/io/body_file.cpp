@@ -1,4 +1,5 @@
 #include <fuail/core/body_file.hpp>
+#include <fuail/core/measure.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -6,6 +7,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <set>
 #include <string>
@@ -348,6 +350,29 @@ SizeChart read_size_chart(std::string_view text) {
         chart.rows.push_back(std::move(size));
     }
     return chart;
+}
+
+std::optional<BodyFit> fit_builtin_body(const std::map<std::string, double>& measurements,
+                                        const std::map<std::string, double>& fixed) {
+    static const std::optional<avatar::BodyModel> model = [] {
+        std::string ignored;
+        return avatar::BodyModel::builtin(ignored);
+    }();
+    if (!model) {
+        return std::nullopt;
+    }
+    const std::optional<avatar::FitResult> result = avatar::fit(*model, measurements, fixed);
+    if (!result) {
+        return std::nullopt;
+    }
+    BodyFit out;
+    for (std::size_t p = 0; p < result->values.size(); ++p) {
+        // The fit keeps 1e-4; rounding again drops the float's tail from the stored number.
+        out.parameters[model->parameters()[p].name] =
+            std::round(static_cast<double>(result->values[p]) * 1e4) / 1e4;
+    }
+    out.unmet = result->unmet;
+    return out;
 }
 
 } // namespace fuail::pattern

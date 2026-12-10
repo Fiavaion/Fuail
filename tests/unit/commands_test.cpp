@@ -1374,15 +1374,24 @@ TEST_CASE("FR-AVA-01, FR-AVA-02, FR-AVA-05, FR-AVA-07, ADR 0007: each body comma
     undoable(doc, "body.set_pose", {{"pose", "t"}});
     CHECK(doc.project().scene.body.pose == Pose::t);
 
-    // A fit stores its targets and its result as one step, replacing both.
-    undoable(
-        doc, "body.fit",
-        {{"parameters", {{"height", 0.1}}}, {"measurements", {{"waist", 700.0}, {"hip", 960.0}}}});
-    const Body& fitted = doc.project().scene.body;
-    CHECK(fitted.parameters == std::map<std::string, double>{{"height", 0.1}});
+    // A fit runs on the targets and stores them and its result as one step, replacing both:
+    // every parameter, with the ones given held (FR-AVA-02).
+    const json fit_args{{"parameters", {{"height", 0.1}}},
+                        {"measurements", {{"waist", 700.0}, {"hip", 960.0}}}};
+    undoable(doc, "body.fit", fit_args);
+    const Body fitted = doc.project().scene.body;
+    CHECK(fitted.parameters.size() == body_parameter_names().size());
+    CHECK(fitted.parameters.at("height") == 0.1);
+    CHECK(fitted.parameters.at("weight") != 0.75); // fitted again from its default
     CHECK(fitted.measurements == std::map<std::string, double>{{"hip", 960.0}, {"waist", 700.0}});
     CHECK(fitted.pose == Pose::t); // kept
     CHECK(doc.history().back().name == "body.fit");
+    // The same targets give the same body, whatever it was before; parameters are optional.
+    ok(doc, "body.set_parameters", {{"parameters", {{"gender", 1.0}}}});
+    ok(doc, "body.fit", fit_args);
+    CHECK(doc.project().scene.body == fitted);
+    ok(doc, "body.fit", {{"measurements", {{"height", 1700.0}}}});
+    CHECK(doc.project().scene.body.parameters.at("height") != 0.1);
 
     // An imported avatar starts untransformed; the gizmo then places it.
     undoable(doc, "body.import", {{"file", "bodies/avatar.glb"}, {"scale", 0.01}});

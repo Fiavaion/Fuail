@@ -3,7 +3,8 @@
 A body preset saves the built-in body's shape so it can be shared and reused (PRD FR-AVA-04;
 ADR 0007). A size chart is a table of measurements, one row per size, that can be fitted into a
 preset per row. Both are read and written by `fuail::pattern::to_fubody`, `from_fubody` and
-`read_size_chart` (`fuail-core/include/fuail/core/body_file.hpp`).
+`read_size_chart`, and a row is fitted by `fit_builtin_body`
+(`fuail-core/include/fuail/core/body_file.hpp`).
 
 ## Body preset
 
@@ -54,6 +55,11 @@ A CSV file (RFC 4180: a quoted cell may hold separators, line breaks and `""` fo
   column's unit, or empty when that size has no value for it. Wholly empty rows are skipped.
 
 Every value is converted to millimetres and must be 1 to 3000 mm.
+
+Each row becomes a preset named after its size: its measurements are the fit's targets, and its
+parameters are what the fit finds for them from the default body ([measurements.md](measurements.md),
+The fit), in the A pose. Targets the fit cannot meet are reported as `body.fit` reports them, and
+the preset is still made.
 
 ### Problems
 
