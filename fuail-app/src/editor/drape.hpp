@@ -1,8 +1,15 @@
-// Draping in the app (PRD §2; FR-SIM-06, FR-SIM-08, FR-SIM-11; ADR 0005): the garment built from
-// the project, the body it drapes on, the solver that runs it frame by frame (play, pause, reset),
-// picking a point of the cloth, and grabbing it. Pins and frozen pieces are project data, edited
-// through the editor's commands; a running drape takes them up at once. Grabbing is not project
-// data and is not undoable (ADR 0005). No ImGui or Dawn here, so tests/app can drive it headless.
+// Draping in the app (PRD §2; FR-SIM-06, FR-SIM-07, FR-SIM-08, FR-SIM-11; ADR 0005): the garment
+// built from the project, the body it drapes on, the solver that runs it frame by frame (play,
+// pause, reset), picking a point of the cloth, and grabbing it. Pins and frozen pieces are project
+// data, edited through the editor's commands. Every edit reaches a running drape (FR-SIM-07).
+// Grabbing is not project data and is not undoable (ADR 0005). No ImGui or Dawn here, so tests/app
+// can drive it headless.
+//
+// A CPU solver steps on a worker thread, one frame at a time, so the window stays responsive while
+// a frame takes longer than the window's. Only that thread touches the solver while a frame is in
+// flight; the window shows the last frame completed, and an edit or a grab made meanwhile is
+// applied to the solver between frames. A GPU solver steps on the calling thread, which owns the
+// device (Dawn).
 #pragma once
 
 #include "camera.hpp"
@@ -15,6 +22,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -32,9 +40,11 @@ struct ActiveSolver {
     std::unique_ptr<sim::ISolver> solver{};
     const char* name_key = "app.drape.solver_cpu"; // string-table key: what it runs on
     std::optional<Message> note{};                 // why it is not the one asked for
+    bool gpu = false; // steps on the thread that owns the device, not on a worker thread
 };
 
-// Makes the solver for a project and builds it from the project's model.
+// Makes the solver for a project and builds it from the project's model. A drape keeps it from
+// play() to reset(), to make a new solver when an edit remeshes the garment.
 using SolverFactory = std::function<ActiveSolver(const pattern::Project&, const sim::Model&)>;
 
 // A point of the cloth under a ray.
@@ -49,9 +59,21 @@ class Drape {
 public:
     static constexpr float frame_s = 1.0F / 30.0F;
 
+    Drape() = default;
+    Drape(const Drape&) = delete;
+    Drape& operator=(const Drape&) = delete;
+    Drape(Drape&&) = delete;
+    Drape& operator=(Drape&&) = delete;
+    ~Drape(); // waits for a frame in flight
+
     // Follows the project. While stopped, a change rebuilds the garment where it starts. While
-    // draping, a change to pins, tacks or frozen pieces takes effect at once; any other change
-    // makes the drape stale() until reset().
+    // draping, a change reaches the running solver (FR-SIM-07): one that keeps the mesh (fabric,
+    // seam properties, pins, tacks, elastics, frozen pieces, step settings) as parameter and
+    // constraint updates; one that remeshes (a dart's width, an outline, the particle distance) as
+    // a new solver that carries on from the garment's state, transferred through pattern
+    // coordinates (sim::transfer_positions). A piece whose placement changed starts again at its
+    // new place; a changed body moves under the garment. While a frame is in flight, the change
+    // waits for it.
     void sync(const pattern::Project& project, const Files& files);
 
     // Starts draping from the start, on the solver `make` gives, or carries on after a pause.
@@ -60,15 +82,19 @@ public:
     void pause();
     // Back to where the garment starts, with the project as it is now.
     void reset();
-    // One frame of frame_s while playing.
+    // Once per window frame. A GPU solver steps one frame of frame_s while playing. A CPU solver:
+    // when the frame in flight has finished, it is shown; then, while playing, pending edits are
+    // applied and the next frame starts on the worker thread.
     void advance();
+    // Waits for the frame in flight, if any, and shows it.
+    void wait();
 
     [[nodiscard]] DrapeState state() const { return state_; }
-    [[nodiscard]] bool stale() const { return stale_; }
     [[nodiscard]] const std::optional<Message>& error() const { return error_; }
     [[nodiscard]] const char* solver_name_key() const { return solver_name_key_; }
     [[nodiscard]] const std::optional<Message>& solver_note() const { return solver_note_; }
-    [[nodiscard]] std::optional<sim::SolverStats> stats() const;
+    // As of the last frame shown.
+    [[nodiscard]] const std::optional<sim::SolverStats>& stats() const { return stats_; }
     [[nodiscard]] const sim::QualityPreset& preset() const { return preset_; }
 
     // The garment as drawn: world positions (m) and triangles. revision() changes whenever the
@@ -89,7 +115,8 @@ public:
     // The cloth points held by pins and tacks to the body, where they are now.
     [[nodiscard]] std::vector<Vec3d> pin_points() const;
 
-    // Grabbing (FR-SIM-06): while the drape runs, the grabbed point is pulled to the target.
+    // Grabbing (FR-SIM-06): while the drape runs, the grabbed point is pulled to the target. A
+    // remesh lets go.
     bool grab(const ClothHit& hit);
     void move_grab(Vec3d target);
     void release_grab();
@@ -104,12 +131,19 @@ private:
     };
 
     void rebuild(const pattern::Project& project);
+    [[nodiscard]] bool in_flight() const { return frame_.valid(); }
+    void collect();
+    // With no frame in flight: brings the solver up to date with the body, the project and the
+    // grab.
+    void apply_edits();
+    void apply_project(const pattern::Project& project);
+    void use_solver(ActiveSolver active);
+    void take_stats();
     void apply_constraints();
 
     std::optional<pattern::Project> seen_{}; // as of the last sync
-    pattern::Project built_{};               // what the garment was built from
+    pattern::Project built_{};               // what the solver has taken up
     sim::QualityPreset preset_{};
-    std::optional<mesh::ProjectMesh> mesh_{};
     sim::Model model_{};
     std::vector<sim::Vec3f> positions_{};
     std::uint32_t revision_ = 0;
@@ -121,11 +155,19 @@ private:
     std::optional<sim::ColliderSet> colliders_{};
     std::uint32_t body_revision_ = 0;
 
+    SolverFactory make_{};
     std::unique_ptr<sim::ISolver> solver_{};
+    bool on_worker_ = false;
+    std::future<void> frame_{};         // the frame the worker thread is stepping
+    std::vector<sim::Vec3f> stepped_{}; // its positions, written by the worker
+    std::optional<sim::SolverStats> stats_{};
+    double carried_s_ = 0.0;         // cloth time of the solvers a remesh replaced
+    bool project_dirty_ = false;     // the project changed while draping
+    bool colliders_dirty_ = false;   // the body changed while draping
+    bool constraints_dirty_ = false; // a grab changed while a frame was in flight
     const char* solver_name_key_ = nullptr;
     std::optional<Message> solver_note_{};
     DrapeState state_ = DrapeState::stopped;
-    bool stale_ = false;
     std::optional<Message> error_{};
     std::optional<Grab> grab_{};
 };

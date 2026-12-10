@@ -471,4 +471,37 @@ struct Model {
 [[nodiscard]] std::vector<Vec3d>
 static_support(const Model& model, std::span<const Vec3f> positions, const StepSettings& step);
 
+// Live update (FR-SIM-07, D8). An edit made while the simulation runs is rebuilt into a new Model.
+// When the two models have the same topology, the running solver takes the new one as it is:
+// param_patches() through ISolver::updateParams and the new constraints through
+// ISolver::updateConstraints, so welded pairs that have closed stay closed. Otherwise the solver
+// is built anew from the new model and transfer_positions() carries the garment's state across.
+
+// True when a solver built from `a` can take `b` through updateParams and updateConstraints: the
+// same pieces, vertices (with the same pattern points), triangles, hinges, layers and sewing pairs
+// in the same order. Start positions, element parameters, pins, tacks, elastics and frozen
+// vertices may differ.
+[[nodiscard]] bool same_topology(const Model& a, const Model& b);
+
+// The patches that turn `from` into `to`: one for each triangle, hinge and vertex whose parameters
+// differ, in that order and by index. Throws std::invalid_argument when the two have different
+// numbers of triangles, hinges or vertices.
+[[nodiscard]] std::vector<ElementParamPatch> param_patches(const ElementParams& from,
+                                                           const ElementParams& to);
+
+// Carries a garment's state across a remesh through pattern coordinates (D8). `positions` are the
+// current world positions (m) of the vertices of `from`; the result holds world positions for the
+// vertices of `to`, piece by piece, the pieces matched by UUID:
+// - a piece whose vertices have the same pattern points as before, in the same order, keeps its
+//   positions exactly;
+// - otherwise each vertex takes the position of its pattern point in the old mesh of the same
+//   piece: barycentric in the old triangle that contains it or, for a point outside the old piece
+//   (a dart made narrower, an outline moved out), the position of the nearest point of the old
+//   piece. Not extrapolated: the legs of a narrower dart would cross over each other, past its
+//   closed seam, and contact would then hold them crossed;
+// - a piece that is new takes its start position in `to`.
+// Throws std::invalid_argument when `positions` does not match `from`.
+[[nodiscard]] std::vector<Vec3f>
+transfer_positions(const SimMesh& from, std::span<const Vec3f> positions, const SimMesh& to);
+
 } // namespace fuail::sim

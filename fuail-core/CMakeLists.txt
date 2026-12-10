@@ -96,6 +96,7 @@ add_library(fuail-core STATIC
     src/sim/build.cpp
     src/sim/collision.cpp
     src/sim/cpu_vbd.cpp
+    src/sim/live.cpp
     src/sim/presets.cpp
     src/sim/topology.cpp
     ${table_sources}

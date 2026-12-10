@@ -80,7 +80,10 @@ private:
     bool focused_ = false;
     bool hovered_ = false;
     bool orbiting_ = false;
-    double frame_rate_ = 0.0; // drape frames a second, smoothed
+    double frame_rate_ = 0.0;   // drape frames a second, measured over the last second
+    double rate_seconds_ = 0.0; // wall time and cloth time counted towards the next measurement
+    double rate_cloth_s_ = 0.0;
+    double last_cloth_s_ = 0.0; // cloth time at the last window frame
     // The view's rectangle on screen, as of the last frame drawn.
     float view_x_ = 0.0F;
     float view_y_ = 0.0F;
