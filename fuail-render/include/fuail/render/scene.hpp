@@ -59,6 +59,10 @@ public:
     void update_positions(const Gpu& gpu, Layer layer, std::span<const Point3f> positions);
     // The colour of the side facing the way the triangles wind anticlockwise, and of the other.
     void set_colours(Layer layer, const Colour& front, const Colour& back);
+    // A colour per vertex for both sides, as an overlay shows a value (FR-VIS-03), one for each
+    // of the layer's vertices; empty goes back to the layer's two colours. Kept until the mesh
+    // is replaced.
+    void set_vertex_colours(const Gpu& gpu, Layer layer, std::span<const Colour> colours);
 
     // Draws both layers into the target and submits the work.
     void draw(const Gpu& gpu, const RenderTarget& target, const SceneView& view);
@@ -66,13 +70,14 @@ public:
 private:
     struct Mesh {
         std::vector<std::array<std::uint32_t, 3>> triangles{};
-        std::vector<float> vertices{}; // position and normal, 6 floats each
+        std::vector<float> vertices{}; // position, normal and colour, 9 floats each
         wgpu::Buffer vertex_buffer{};
         wgpu::Buffer index_buffer{};
         wgpu::Buffer uniforms{};
         wgpu::BindGroup bind_group{};
         Colour front{};
         Colour back{};
+        bool per_vertex = false; // the vertices' own colours, not front and back
     };
 
     void upload(const Gpu& gpu, Mesh& mesh, std::span<const Point3f> positions) const;

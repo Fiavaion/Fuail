@@ -41,6 +41,7 @@ add_library(fuail-editor STATIC
     src/editor/drape.cpp
     src/editor/editor.cpp
     src/editor/fabrics.cpp
+    src/editor/overlay.cpp
     src/editor/project_file.cpp
     src/editor/seams.cpp
     src/editor/view.cpp)
