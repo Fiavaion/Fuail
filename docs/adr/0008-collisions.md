@@ -120,8 +120,17 @@ the previous and the new body positions over the substeps.
   energies then restore the cloth.
 
 **Detection on the GPU** uses the same hash grid, built by counting sort with atomics. Each
-vertex keeps a fixed-capacity pair list (32), and overflow is counted and reported in
-`SolverStats`.
+vertex keeps a fixed-capacity pair list, and overflow is counted and reported in
+`SolverStats::pair_overflow`. Where the GPU solver differs from the CPU one:
+- The grid is loose: each item is filed once, in the cell of its box centre, and a query widens
+  by the largest item half-size of its kind.
+- Candidate pairs go to a record buffer of at most one storage binding (128 MB), up to 1024 per
+  vertex; the folded strip and the two sheets peak at about 160 per vertex. Each vertex lists at
+  most 64 kept pairs, not 32: two sheets in contact gave some vertices more than 32.
+- Atomics append in an arbitrary order, so each vertex's list is sorted by pair content before it
+  is used, and the result does not depend on thread timing.
+- The spread fallback runs as up to four Jacobi passes; a pair still too close after the fourth
+  gives every vertex the common move.
 
 ## Consequences
 

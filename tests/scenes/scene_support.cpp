@@ -7,12 +7,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <set>
 #include <string>
 #include <utility>
 
@@ -368,6 +371,148 @@ double travelled(const Slope& s, const std::vector<sim::Vec3f>& x) {
         sum += p.x * s.downhill.x + p.y * s.downhill.y;
     }
     return sum / static_cast<double>(x.size());
+}
+
+namespace {
+
+sim::Vec3d to_d(sim::Vec3f p) {
+    return {p.x, p.y, p.z};
+}
+
+sim::Vec3d sub(sim::Vec3d a, sim::Vec3d b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+sim::Vec3d cross(sim::Vec3d a, sim::Vec3d b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+double dot(sim::Vec3d a, sim::Vec3d b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// Whether segment pq passes through the inside of triangle abc (Möller-Trumbore): a crossing, not
+// a touch at an edge or a corner.
+bool crosses(sim::Vec3d p, sim::Vec3d q, sim::Vec3d a, sim::Vec3d b, sim::Vec3d c) {
+    const sim::Vec3d d = sub(q, p);
+    const sim::Vec3d e1 = sub(b, a);
+    const sim::Vec3d e2 = sub(c, a);
+    const sim::Vec3d s = cross(d, e2);
+    const double det = dot(e1, s);
+    if (std::abs(det) < 1e-18) {
+        return false;
+    }
+    const sim::Vec3d o = sub(p, a);
+    const double u = dot(o, s) / det;
+    const sim::Vec3d r = cross(o, e1);
+    const double v = dot(d, r) / det;
+    const double t = dot(e2, r) / det;
+    constexpr double eps = 1e-9;
+    return u > eps && v > eps && u + v < 1.0 - eps && t > eps && t < 1.0 - eps;
+}
+
+} // namespace
+
+std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& xf) {
+    std::vector<sim::Vec3d> x(xf.size());
+    std::transform(xf.begin(), xf.end(), x.begin(), to_d);
+    std::set<std::pair<std::uint32_t, std::uint32_t>> edges;
+    for (const auto& t : mesh.triangles) {
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t a = t[k];
+            const std::uint32_t b = t[(k + 1) % 3];
+            edges.emplace(std::min(a, b), std::max(a, b));
+        }
+    }
+    struct Box {
+        sim::Vec3d lo, hi;
+    };
+    std::vector<Box> boxes;
+    boxes.reserve(mesh.triangles.size());
+    for (const auto& t : mesh.triangles) {
+        Box box{x[t[0]], x[t[0]]};
+        for (int k = 1; k < 3; ++k) {
+            const sim::Vec3d p = x[t[k]];
+            box.lo = {std::min(box.lo.x, p.x), std::min(box.lo.y, p.y), std::min(box.lo.z, p.z)};
+            box.hi = {std::max(box.hi.x, p.x), std::max(box.hi.y, p.y), std::max(box.hi.z, p.z)};
+        }
+        boxes.push_back(box);
+    }
+    std::size_t count = 0;
+    for (const auto& [a, b] : edges) {
+        const sim::Vec3d p = x[a];
+        const sim::Vec3d q = x[b];
+        const sim::Vec3d lo{std::min(p.x, q.x), std::min(p.y, q.y), std::min(p.z, q.z)};
+        const sim::Vec3d hi{std::max(p.x, q.x), std::max(p.y, q.y), std::max(p.z, q.z)};
+        for (std::size_t k = 0; k < mesh.triangles.size(); ++k) {
+            const Box& box = boxes[k];
+            if (box.lo.x > hi.x || box.hi.x < lo.x || box.lo.y > hi.y || box.hi.y < lo.y ||
+                box.lo.z > hi.z || box.hi.z < lo.z) {
+                continue;
+            }
+            const auto& t = mesh.triangles[k];
+            if (std::find(t.begin(), t.end(), a) != t.end() ||
+                std::find(t.begin(), t.end(), b) != t.end()) {
+                continue;
+            }
+            count += crosses(p, q, x[t[0]], x[t[1]], x[t[2]]) ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+Scene two_sheets(double gap_mm, unsigned threads) {
+    UuidSource ids(67);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Lower", 0.0, 0.0, 400.0, 400.0));
+    project.pieces.push_back(rectangle(ids, "Upper", 0.0, 0.0, 400.0, 400.0));
+    place(project, project.pieces[0].id, {0.0, 180.0, 0.0}, {-90.0, 0.0, 0.0});
+    place(project, project.pieces[1].id, {0.0, 180.0 + gap_mm, 0.0}, {-90.0, 0.0, 0.0});
+    Scene s = make_scene(project, sim::quality_preset(pattern::Quality::draft).particle_distance_mm,
+                         threads);
+    s.solver->setColliders(two_sheets_ball());
+    return s;
+}
+
+sim::ColliderSet two_sheets_ball() {
+    sim::ColliderSet colliders;
+    colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
+    return colliders;
+}
+
+Scene satin_strip() {
+    UuidSource ids(71);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Strip", 0.0, 0.0, 500.0, 100.0));
+    const fabric::Preset* satin = fabric::find_preset("satin");
+    REQUIRE(satin != nullptr);
+    cut_all_from(ids, project, satin->fabric.parameters);
+    return make_scene(project, 10.0);
+}
+
+std::vector<sim::Vec3f> folded_strip(const Scene& s, std::vector<std::uint8_t>& top) {
+    constexpr double flat = 0.23;
+    constexpr double radius = 0.015;
+    constexpr double floor_gap = 0.001;
+    std::vector<sim::Vec3f> folded(s.sim.mesh.positions.size());
+    top.assign(folded.size(), 0);
+    for (std::size_t i = 0; i < folded.size(); ++i) {
+        const double u = 1e-3 * s.sim.mesh.pattern_mm[i].x;
+        const double v = 1e-3 * s.sim.mesh.pattern_mm[i].y;
+        double x = u;
+        double y = floor_gap;
+        if (u > flat + std::numbers::pi * radius) {
+            x = flat - (u - flat - std::numbers::pi * radius);
+            y = floor_gap + 2.0 * radius;
+            top[i] = 1;
+        } else if (u > flat) {
+            const double a = (u - flat) / radius;
+            x = flat + radius * std::sin(a);
+            y = floor_gap + radius * (1.0 - std::cos(a));
+        }
+        folded[i] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(v)};
+    }
+    return folded;
 }
 
 } // namespace scene

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <utility>
 
 namespace fuail::sim::detail {
@@ -278,6 +279,42 @@ ClothTopology build_cloth_topology(const SimMesh& mesh) {
         }
     }
     return topo;
+}
+
+std::vector<std::uint32_t> seam_ids(std::size_t vertices, std::span<const SewingPair> sewing,
+                                    const ClothTopology& topo) {
+    std::vector<std::uint32_t> parent(vertices);
+    std::iota(parent.begin(), parent.end(), 0U);
+    const auto root = [&](std::uint32_t v) {
+        while (parent[v] != v) {
+            parent[v] = parent[parent[v]];
+            v = parent[v];
+        }
+        return v;
+    };
+    const auto join = [&](std::uint32_t a, std::uint32_t b) {
+        const std::uint32_t ra = root(a);
+        const std::uint32_t rb = root(b);
+        parent[std::max(ra, rb)] = std::min(ra, rb);
+    };
+    std::vector<std::uint8_t> sewn(vertices, 0);
+    for (const SewingPair& p : sewing) {
+        sewn[p.a] = 1;
+        sewn[p.b] = 1;
+        join(p.a, p.b);
+    }
+    for (const auto& e : topo.edges) {
+        if (sewn[e[0]] != 0 && sewn[e[1]] != 0) {
+            join(e[0], e[1]);
+        }
+    }
+    std::vector<std::uint32_t> seam(vertices, no_index);
+    for (std::uint32_t v = 0; v < vertices; ++v) {
+        if (sewn[v] != 0) {
+            seam[v] = root(v);
+        }
+    }
+    return seam;
 }
 
 void Detector::prepare(std::span<const Vd> x, const std::vector<std::array<std::uint32_t, 3>>& tris,
