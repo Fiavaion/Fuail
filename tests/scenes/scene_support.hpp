@@ -52,6 +52,10 @@ struct Scene {
     }
 };
 
+// Height in mm by which ADR 0006 raised the built-in default body onto the floor: scenes written
+// in Spike C's frame (origin near the crotch) add it to their y coordinates.
+constexpr double body_lift_mm = 818.36;
+
 // The built-in body in its rest pose as colliders (FR-SIM-03), built once per run; the build time
 // is printed.
 const fuail::sim::ColliderSet& default_body();

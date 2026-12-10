@@ -65,7 +65,7 @@ scene::Scene sheet_on_sphere(unsigned threads) {
 }
 
 // A 700 x 500 mm calico poncho with a neck hole 280 mm across, dropped round the built-in body's
-// neck from just above its shoulders (the body's neck is at about y = 0.76 m, z = 0.05 m).
+// neck from just above its shoulders (the body's neck is at about y = 1.58 m, z = 0.05 m).
 scene::Scene poncho(unsigned threads) {
     UuidSource ids(31);
     pattern::Project project;
@@ -82,7 +82,7 @@ scene::Scene poncho(unsigned threads) {
     }
     piece.holes.push_back(hole);
     project.pieces.push_back(piece);
-    lay_flat(project, {0.0, 765.0, 50.0});
+    lay_flat(project, {0.0, 765.0 + scene::body_lift_mm, 50.0});
     scene::Scene s = scene::make_scene(project, mesh_h(), threads);
     s.solver->setColliders(scene::default_body());
     return s;
@@ -90,8 +90,9 @@ scene::Scene poncho(unsigned threads) {
 
 // A point just in front of the built-in body's chest, mm in the body's frame: 3 mm forward of the
 // vertex of the rest-pose mesh farthest forward within 30 mm of the centre line at a height of
-// 0.5 m. Off the skin, so the grid's interpolation (a fraction of a millimetre) cannot put the
-// point inside the body, where the tack and the contact would pull against each other.
+// 0.5 m above Spike C's origin. Off the skin, so the grid's interpolation (a fraction of a
+// millimetre) cannot put the point inside the body, where the tack and the contact would pull
+// against each other.
 pattern::Point3 chest_point() {
     std::string error;
     const std::optional<avatar::BodyModel> model = avatar::BodyModel::builtin(error);
@@ -99,7 +100,8 @@ pattern::Point3 chest_point() {
     const sim::BodyMesh body = sim::rest_body_mesh(*model);
     sim::Vec3f front{0.0F, 0.0F, -1.0F};
     for (const sim::Vec3f& p : body.positions) {
-        if (std::abs(p.x) < 0.03F && std::abs(p.y - 0.5F) < 0.03F && p.z > front.z) {
+        if (std::abs(p.x) < 0.03F && std::abs(p.y - (0.5F + 1e-3F * scene::body_lift_mm)) < 0.03F &&
+            p.z > front.z) {
             front = p;
         }
     }

@@ -288,7 +288,7 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in bod
     }
     piece.holes.push_back(hole);
     project.pieces.push_back(piece);
-    lay_flat(project, {0.0, 765.0, 50.0});
+    lay_flat(project, {0.0, 765.0 + scene::body_lift_mm, 50.0});
     scene::Scene s = scene::make_scene(project, draft_h());
     const Parity p = run_all(s, scene::default_body(), normal_step(), 0.005, 12.0);
     // Chaotic as the drape: nudged CPU runs differ by 11 to 19 mm on average, 85 mm at most, and
@@ -312,7 +312,8 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on body contact, square by square, ove
     constexpr double spacing = 0.06; // m between squares
     std::vector<sim::Vec3d> centres;
     std::vector<sim::Vec3d> normals;
-    for (double y = 0.05; y < 0.8 && centres.size() < 40; y += 0.05) {
+    const double lift = 1e-3 * scene::body_lift_mm; // the torso, 0.05 to 0.8 m in Spike C's frame
+    for (double y = lift + 0.05; y < lift + 0.8 && centres.size() < 40; y += 0.05) {
         for (double x = -0.25; x <= 0.25; x += 0.05) {
             for (double z = -0.15; z <= 0.15; z += 0.05) {
                 sim::Vec3d p{x, y, z};

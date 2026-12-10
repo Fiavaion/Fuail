@@ -25,8 +25,8 @@ using namespace fuail::app::editor;
 namespace {
 
 // Two 350 x 250 mm calico pieces laid flat, side by side front to back, welded along the edge where
-// they meet (x along the body's width, the seam at z = 0), 1050 mm up: above the built-in body's
-// head (about 1000 mm), so they fall onto it and drape like a cloth thrown over it.
+// they meet (x along the body's width, the seam at z = 0), 1868 mm up: above the built-in body's
+// head (about 1838 mm), so they fall onto it and drape like a cloth thrown over it.
 constexpr const char* garment_script[] = {
     R"({"id": "a0000000-0000-4000-8000-000000000001", "name": "Front", "origin": [0, 0],
         "width": 350, "height": 250,
@@ -65,10 +65,10 @@ pattern::Document garment() {
         R"({"seam": "c0000000-0000-4000-8000-000000000001", "welded": true})");
     // Rotated -90 degrees about X: pattern +y runs to world -z and the right side faces up.
     run(doc, "piece.place",
-        R"({"piece": "a0000000-0000-4000-8000-000000000001", "position_mm": [0, 1050, 125],
+        R"({"piece": "a0000000-0000-4000-8000-000000000001", "position_mm": [0, 1868, 125],
             "rotation_deg": [-90, 0, 0]})");
     run(doc, "piece.place",
-        R"({"piece": "b0000000-0000-4000-8000-000000000001", "position_mm": [0, 1050, -125],
+        R"({"piece": "b0000000-0000-4000-8000-000000000001", "position_mm": [0, 1868, -125],
             "rotation_deg": [-90, 0, 0]})");
     run(doc, "scene.set_simulation", R"({"quality": "draft", "solver": "cpu"})");
     return doc;
@@ -87,7 +87,7 @@ double distance(Vec3d a, Vec3d b) {
 
 // A ray straight down onto the garment at (x, z), m.
 Ray down_at(double x, double z) {
-    return {{x, 2.0, z}, {0.0, -1.0, 0.0}};
+    return {{x, 3.0, z}, {0.0, -1.0, 0.0}};
 }
 
 } // namespace
@@ -102,7 +102,7 @@ TEST_CASE("C13, FR-SIM-06: a sewn garment drapes on the body; play, pause and re
     CHECK_FALSE(drape.body().triangles.empty());
     const std::vector<sim::Vec3f> start = drape.positions();
     for (const sim::Vec3f& p : start) {
-        CHECK(std::abs(p.y - 1.05F) < 1e-3F); // where the placements put them
+        CHECK(std::abs(p.y - 1.868F) < 1e-3F); // where the placements put them
     }
 
     REQUIRE(drape.play(cpu_solver));
@@ -125,8 +125,8 @@ TEST_CASE("C13, FR-SIM-06: a sewn garment drapes on the body; play, pause and re
     const std::optional<ClothHit> top = drape.pick(down_at(0.0, 0.0));
     REQUIRE(top);
     MESSAGE("middle of the garment at y = " << top->world.y << " m; lowest point " << lowest);
-    CHECK(top->world.y > 0.85);
-    CHECK(top->world.y < 1.04);
+    CHECK(top->world.y > 1.668);
+    CHECK(top->world.y < 1.858);
     CHECK(lowest < top->world.y - 0.1);
     Message error;
     const auto body = sim::scene_colliders(doc.project().scene.body, {}, error);

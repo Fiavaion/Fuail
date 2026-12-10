@@ -43,7 +43,8 @@ scene::Scene poncho(double width_mm, double height_mm, double h_mm, unsigned thr
     }
     piece.holes.push_back(hole);
     project.pieces.push_back(piece);
-    scene::place(project, project.pieces[0].id, {0.0, 765.0, 50.0}, {-90.0, 0.0, 0.0});
+    scene::place(project, project.pieces[0].id, {0.0, 765.0 + scene::body_lift_mm, 50.0},
+                 {-90.0, 0.0, 0.0});
     return scene::make_scene(project, h_mm, threads);
 }
 

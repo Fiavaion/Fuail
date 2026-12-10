@@ -215,6 +215,7 @@ TEST_CASE("FR-SIM-03, D11: the built-in body in its rest pose is a triangle mesh
         hi = std::max(hi, p.y);
     }
     CHECK(hi - lo == doctest::Approx(1.838).epsilon(0.01)); // metres, Spike C
+    CHECK(std::abs(lo) < 1e-6F);                            // on the floor (ADR 0006)
 }
 
 TEST_CASE("FR-SIM-03, NFR-PLAT-05: the built-in body is compiled in, the same as its file") {
@@ -235,14 +236,15 @@ TEST_CASE("FR-SIM-03, ADR 0005: the scene's body becomes colliders") {
     std::map<std::string, std::vector<std::uint8_t>> files;
     Message error;
 
-    // The default: the built-in body in its rest pose, in the world frame (neck at y = 0.76 m).
+    // The default: the built-in body in its rest pose, standing on y = 0 (ADR 0006).
     const auto builtin = scene_colliders(Body{}, files, error);
     REQUIRE_MESSAGE(builtin.has_value(), error.key);
     REQUIRE(builtin->body != nullptr);
     CHECK(builtin->planes.empty());
     CHECK(builtin->spheres.empty());
-    CHECK(signed_distance(*builtin->body, {0.0, 0.5, 0.05}) < 0.0); // the chest
-    CHECK(signed_distance(*builtin->body, {0.0, 1.2, 0.0}) > 0.15); // above the head
+    CHECK(signed_distance(*builtin->body, {0.0, 1.32, 0.05}) < 0.0); // the chest
+    CHECK(signed_distance(*builtin->body, {0.0, 2.02, 0.0}) > 0.15); // above the head
+    CHECK(signed_distance(*builtin->body, {0.0, -0.05, 0.0}) > 0.0); // below the floor
     const auto builtin_mesh = scene_body_mesh(Body{}, files, error);
     REQUIRE_MESSAGE(builtin_mesh.has_value(), error.key);
     CHECK_FALSE(builtin_mesh->triangles.empty());
