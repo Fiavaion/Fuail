@@ -17,7 +17,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -231,22 +230,6 @@ Gap surface_gap(const scene::Scene& s, std::size_t index, sim::Vec3f p,
     return gap;
 }
 
-// FNV-1a over the bytes of every position.
-std::uint64_t hash(const std::vector<sim::Vec3f>& x) {
-    std::uint64_t h = 1469598103934665603ULL;
-    for (const sim::Vec3f& p : x) {
-        for (const float c : {p.x, p.y, p.z}) {
-            std::uint32_t bits = 0;
-            std::memcpy(&bits, &c, sizeof bits);
-            for (int b = 0; b < 4; ++b) {
-                h ^= (bits >> (8 * b)) & 0xFFU;
-                h *= 1099511628211ULL;
-            }
-        }
-    }
-    return h;
-}
-
 constexpr float frame = 1.0F / 30.0F;
 
 } // namespace
@@ -379,7 +362,7 @@ TEST_CASE("NFR-QUAL-03: two sheets in contact hash the same on two runs of four 
             s.solver->step(frame, normal_step());
         }
         REQUIRE(s.solver->stats().vertex_triangle_pairs > 0U);
-        value = hash(s.positions());
+        value = scene::hash(s.positions());
     }
     CHECK(h[0] == h[1]);
 }

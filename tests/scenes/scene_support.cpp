@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -145,6 +146,21 @@ double elastica_drop_steps(double ratio, int steps) {
 }
 
 } // namespace
+
+std::uint64_t hash(const std::vector<sim::Vec3f>& x) {
+    std::uint64_t h = 1469598103934665603ULL;
+    for (const sim::Vec3f& p : x) {
+        for (const float c : {p.x, p.y, p.z}) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &c, sizeof bits);
+            for (int b = 0; b < 4; ++b) {
+                h ^= (bits >> (8 * b)) & 0xFFU;
+                h *= 1099511628211ULL;
+            }
+        }
+    }
+    return h;
+}
 
 double elastica_drop(double ratio) {
     return elastica_drop_steps(ratio, 4000);
