@@ -127,6 +127,37 @@ TEST_CASE("D6: hinge gradient matches finite differences, with stiffening and a 
     }
 }
 
+TEST_CASE("FR-SEW-07: a fold pressed near 180 degrees that turns past it is a small turn") {
+    // Wings 0.1 rad either side of folded flat: the angle is +-(pi - 0.1), past +-pi from the
+    // other side of a 170-degree rest. Pick the wing that puts it at -(pi - 0.1).
+    std::array<D, 4> x{D{0.005, 0.006, 0.0}, D{}, D{0.0, 0.0, 0.0}, D{0.01, 0.0, 0.0}};
+    for (const double beta : {0.1, -0.1}) {
+        x[1] = D{0.005, 0.006 * std::cos(beta), 0.006 * std::sin(beta)};
+        if (detail::hinge_angle<double>(x, nullptr) < 0.0) {
+            break;
+        }
+    }
+    const double theta = detail::hinge_angle<double>(x, nullptr);
+    REQUIRE(theta == doctest::Approx(-(std::numbers::pi - 0.1)).epsilon(1e-9));
+    HingeParams h;
+    h.stiffness = 2e-5F;
+    h.stiffening = 0.7F;
+    h.rest_angle = static_cast<float>(std::numbers::pi - 0.17);
+    const double d = theta - h.rest_angle + 2.0 * std::numbers::pi; // about 0.27 rad
+    CHECK(detail::hinge_turn(theta, h.rest_angle) == doctest::Approx(d));
+    CHECK(detail::hinge_energy(h, x) ==
+          doctest::Approx(0.5 * h.stiffness * (d * d + 0.5 * h.stiffening * d * d * d * d)));
+    for (std::size_t l = 0; l < 4; ++l) {
+        check_gradient<4>(
+            x, l, [&](const std::array<D, 4>& p) { return detail::hinge_energy(h, p); },
+            [&](const std::array<D, 4>& p) {
+                detail::Block<double> b;
+                detail::hinge_block(h, p, static_cast<std::uint32_t>(l), 1.0, b);
+                return b;
+            });
+    }
+}
+
 TEST_CASE("FR-SEW-05, FR-SEW-09: spring gradient matches finite differences") {
     // A tack: weights (0.2, 0.5, 0.3) on one triangle minus (0.6, 0.4) on two vertices of another.
     const std::array<double, 5> c{0.2, 0.5, 0.3, -0.6, -0.4};

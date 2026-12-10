@@ -338,9 +338,18 @@ T hinge_angle(const std::array<V3<T>, 4>& p, std::array<V3<T>, 4>* gradient) {
     return theta;
 }
 
+// The hinge's turn from its rest angle, in [-pi, pi]: the angle wraps at +-pi, so a fold pressed
+// near 180 degrees that turns past it is a small turn, not nearly a full one.
+template <typename T>
+T hinge_turn(T theta, double rest_angle) {
+    constexpr T two_pi = T(6.283185307179586);
+    const T d = theta - T(rest_angle);
+    return d - two_pi * std::round(d / two_pi);
+}
+
 template <typename T>
 double hinge_energy(const HingeParams& h, const std::array<V3<T>, 4>& x) {
-    const double d = static_cast<double>(hinge_angle<T>(x, nullptr)) - h.rest_angle;
+    const double d = static_cast<double>(hinge_turn<T>(hinge_angle<T>(x, nullptr), h.rest_angle));
     return 0.5 * h.stiffness * (d * d + 0.5 * h.stiffening * d * d * d * d);
 }
 
@@ -351,7 +360,7 @@ void hinge_block(const HingeParams& h, const std::array<V3<T>, 4>& x, std::uint3
                  Block<T>& out, const std::array<V3<T>, 4>* dx = nullptr, T beta_over_h = T(0),
                  Block<T>* damping = nullptr) {
     std::array<V3<T>, 4> g;
-    const T d = hinge_angle(x, &g) - T(h.rest_angle);
+    const T d = hinge_turn(hinge_angle(x, &g), h.rest_angle);
     const T k = scale * T(h.stiffness);
     const T s = h.stiffening;
     const T tangent = k * (T(1) + T(3) * s * d * d);

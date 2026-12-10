@@ -37,6 +37,7 @@ const WHOLE_STEP2: f32 = 1e-10;
 const CLOSED_DISTANCE: f32 = 1e-4; // m (sim.hpp, closed_distance_m)
 const AIR_DENSITY: f32 = 1.2;      // kg/m³ (elements.hpp)
 const LINE_SEARCH: u32 = 8u;       // attempts, halving the step each time
+const TWO_PI: f32 = 6.2831853071795865;
 
 struct Globals {
     g_h: vec4<f32>,       // gravity xyz (m/s²), substep h (s)
@@ -310,8 +311,14 @@ fn hinge_angle(p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>, p3: vec3<f32>) -> An
     return a;
 }
 
+// The hinge's turn from its rest angle, wrapped to [-pi, pi] as in elements.hpp.
+fn hinge_turn(theta: f32, rest: f32) -> f32 {
+    let d = theta - rest;
+    return d - TWO_PI * round(d / TWO_PI);
+}
+
 fn hinge_energy(hb: u32, p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>, p3: vec3<f32>) -> f32 {
-    let d = hinge_angle(p0, p1, p2, p3).theta - tf(hb + 8u);
+    let d = hinge_turn(hinge_angle(p0, p1, p2, p3).theta, tf(hb + 8u));
     return 0.5 * tf(hb + 6u) * (d * d + 0.5 * tf(hb + 7u) * d * d * d * d);
 }
 
@@ -1724,7 +1731,7 @@ fn add_hinge(e: u32, local: u32) {
         return;
     }
     var g = array<vec3<f32>, 4>(a.g0, a.g1, a.g2, a.g3);
-    let d = a.theta - tf(hb + 8u);
+    let d = hinge_turn(a.theta, tf(hb + 8u));
     let k = scale * tf(hb + 6u);
     let s = tf(hb + 7u);
     let tangent = k * (1.0 + 3.0 * s * d * d);
