@@ -8,6 +8,7 @@
 // the vertex and thread counts.
 #include "scene_support.hpp"
 
+#include <fuail/core/body_file.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/project_json.hpp>
@@ -249,5 +250,50 @@ TEST_CASE("FR-APP-06: write the sample garment goldens" * doctest::skip()) {
         write_golden(sample, d);
         std::printf("wrote %s: %zu vertices settled after %d frames\n",
                     golden_path(sample.name).string().c_str(), d.settled.size(), d.frames);
+    }
+}
+
+// Arrangement points (FR-AVA-06, M3 criterion C6): the sample T-shirt's pieces placed only by
+// naming their arrangement points (the front and back bodice, each upper arm; no offsets, no
+// rotations, each point's own wrap radius) start with every cloth vertex outside the body by at
+// least the fabric's thickness, on five adult bodies fitted to size-chart rows (height, bust,
+// waist and hip, mm) from a small woman to a large man. The sample is one size, cut for the
+// default body (1838 mm tall): on a body much smaller than women's 10 its bodice corners reach
+// past the shoulders to the hanging arms, which only a graded pattern avoids.
+TEST_CASE("FR-AVA-06: the T-shirt's pieces start clear of the body at their arrangement points "
+          "at five body sizes (M3 C6)") {
+    const std::map<std::string, double> sizes[] = {
+        {{"height", 1630}, {"bust", 860}, {"waist", 680}, {"hip", 920}},    // women 10
+        {{"height", 1660}, {"bust", 960}, {"waist", 780}, {"hip", 1020}},   // women 14
+        {{"height", 1700}, {"bust", 1180}, {"waist", 1020}, {"hip", 1240}}, // women 22
+        {{"height", 1770}, {"bust", 980}, {"waist", 840}, {"hip", 980}},    // men M
+        {{"height", 1860}, {"bust", 1260}, {"waist", 1160}, {"hip", 1170}}, // men XXL
+    };
+    const char* const points[] = {"front_bodice", "back_bodice", "upper_arm_l", "upper_arm_r"};
+    for (const std::map<std::string, double>& size : sizes) {
+        pattern::Project project = load_sample("t_shirt");
+        const std::optional<pattern::BodyFit> fitted = pattern::fit_builtin_body(size);
+        REQUIRE(fitted.has_value());
+        project.scene.body.parameters = fitted->parameters;
+        REQUIRE(project.pieces.size() == std::size(points));
+        project.scene.placements.clear();
+        for (std::size_t i = 0; i < project.pieces.size(); ++i) {
+            pattern::Placement placement{project.pieces[i].id, {}, {}, std::nullopt};
+            placement.arrangement = points[i];
+            project.scene.placements.push_back(placement);
+        }
+        REQUIRE(project.fabrics.size() == 1);
+        const double thickness_m = 1e-3 * project.fabrics[0].fabric.parameters.thickness_mm;
+        Message error;
+        const std::optional<sim::ColliderSet> body =
+            sim::scene_colliders(project.scene.body, {}, error);
+        REQUIRE_MESSAGE(body.has_value(), error.key);
+        const sim::QualityPreset preset = sim::simulation_settings(project.scene.simulation);
+        const scene::Scene s =
+            scene::make_scene(std::move(project), preset.particle_distance_mm, 0);
+        const double least = scene::min_distance(s, *body);
+        std::printf("height %.0f mm, bust %.0f mm: least clearance %.1f mm\n", size.at("height"),
+                    size.at("bust"), 1e3 * least);
+        CHECK(least >= thickness_m);
     }
 }

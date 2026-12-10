@@ -128,15 +128,23 @@ body, like a girth:
 
 - the **surface point** is where a ray from the loop's centre, in the plane, leaves the loop going
   outwards;
+- the **span** is the stretch of body a piece placed there covers: for the front and back bodice,
+  from the height of `hip_back` to the shoulders (the mean height of the acromions); for the sides,
+  from `waist_front` to `bust_l`; for the front and back waist, from `hip_back` to `waist_front`;
+  for a limb, from its distal joint three quarters of the way to its proximal one (further up, a
+  cut across the limb takes in the torso); for the collar, its own section. The span is cut by 13
+  evenly spaced sections square to the point's own;
 - the **clearance** is a base clearance (20 mm on the torso and thighs, 15 mm on the arms and
-  neck) plus how far the loop's hull reaches beyond the surface point outwards (the depth of a
-  hollow such as the cleavage), so that a flat piece clears the bust;
+  neck) plus how far any loop across the span reaches beyond the surface point outwards (a hollow
+  such as the cleavage, or a belly, the shoulder blades or the buttocks), so that a flat piece
+  starts clear of all of them;
 - the **origin** is the surface point pushed out by the clearance along **z**, the outward
   direction in the section's plane;
 - **y** is up (for a limb: along the limb, towards the body), made square to z; **x** = y × z;
-- the **wrap radius** is a²/b plus the base clearance, with a the loop's half-width across x and b
-  its half-depth along z: the radius of curvature at the end of an ellipse of that width and
-  depth, so a piece wrapped round it stays outside such a body.
+- the **wrap radius** is that of the smallest circle through the origin, centred on the line back
+  from it along z, that keeps every point of the loops across the span at least half the base
+  clearance inside it. A piece wrapped round it (about the frame's y) starts outside the body
+  across its span; how far the piece itself reaches beyond the span is up to the pattern.
 
 | Name | Section | Outwards |
 |---|---|---|

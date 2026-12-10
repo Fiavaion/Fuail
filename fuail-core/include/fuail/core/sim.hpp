@@ -418,7 +418,9 @@ struct Model {
 // Turns a project and its mesh (mesh_project's, for this project) into solver input. Everything
 // comes from the project (ADR 0005): each piece's fabric through the assignments (the default
 // fabric when it has none), its warp from its grainline (pattern +x without one), where it starts
-// from its placement (flat at the origin without one; pattern::place_point), and the frozen
+// from its placement (flat at the origin without one; pattern::place_point; with an arrangement
+// point, an offset in that point's frame on the scene's built-in body, avatar::arrangement_frame,
+// whose wrap radius applies when the placement gives none: FR-AVA-06), and the frozen
 // pieces, welded seams, pins and tacks. It places every piece, converts to SI, samples each
 // fabric onto the triangles and hinges (the property sampler), sews every seam and dart vertex
 // pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles. A tack

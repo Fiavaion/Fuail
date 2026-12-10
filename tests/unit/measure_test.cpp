@@ -448,9 +448,11 @@ TEST_CASE("FR-AVA-06, C6: arrangement points lie on the body and follow its shap
                                  f->x.x * f->y.y - f->x.y * f->y.x};
             CHECK(dot(x_cross_y, f->z) > 0.999F);
             CHECK(f->y.y > 0.3F);
-            // The origin less the clearance is a surface point; the origin stands clear.
+            // The origin less the clearance is a surface point; the origin stands clear, by the
+            // base clearance plus whatever juts out further over a torso point's span (the bust,
+            // the shoulder blades, the buttocks below the back waist).
             CHECK(f->clearance >= 0.015F);
-            CHECK(f->clearance < 0.08F);
+            CHECK(f->clearance < 0.12F);
             CHECK(f->wrap_radius > 0.03F);
             CHECK(surface_distance(shape.vertices, surface_point(*f)) < 0.002);
             CHECK(surface_distance(shape.vertices, f->origin) > 0.01);
@@ -475,13 +477,14 @@ TEST_CASE("FR-AVA-06, C6: arrangement points lie on the body and follow its shap
         CHECK_MESSAGE(frames.back().at(name).origin.y > frames.front().at(name).origin.y + 0.1F,
                       name);
     }
-    // A larger waist moves the waist points out.
+    // A larger waist moves the waist points' surface points out (the back origin stays clear of
+    // the buttocks below, which the waist hardly changes).
     const Shape narrow = shape_of(values_with({{"measure-waist-circ", -1.0F}}));
     const Shape wide = shape_of(values_with({{"measure-waist-circ", 1.0F}}));
-    CHECK(arrangement_frame(model(), wide, "waist_front")->origin.z >
-          arrangement_frame(model(), narrow, "waist_front")->origin.z + 0.005F);
-    CHECK(arrangement_frame(model(), wide, "waist_back")->origin.z <
-          arrangement_frame(model(), narrow, "waist_back")->origin.z - 0.005F);
+    CHECK(surface_point(*arrangement_frame(model(), wide, "waist_front")).z >
+          surface_point(*arrangement_frame(model(), narrow, "waist_front")).z + 0.005F);
+    CHECK(surface_point(*arrangement_frame(model(), wide, "waist_back")).z <
+          surface_point(*arrangement_frame(model(), narrow, "waist_back")).z - 0.005F);
     CHECK_FALSE(arrangement_frame(model(), narrow, "shoulder").has_value());
 }
 

@@ -4,14 +4,28 @@
 
 #include "elements.hpp"
 
+#include <fuail/core/avatar.hpp>
+#include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace fuail::sim::detail {
+
+// The built-in body's parameter values for a scene body: body.parameters by name over the
+// model's defaults (validate() allows only the model's own names).
+[[nodiscard]] std::vector<float> builtin_values(const avatar::BodyModel& model,
+                                                const pattern::Body& body);
+
+// The joint rotations of a pose (FR-AVA-05): empty for the A pose, which is the model's rest
+// pose; nullopt if the model lacks the pose.
+[[nodiscard]] std::optional<std::vector<avatar::Mat3>>
+pose_rotations(const avatar::BodyModel& model, pattern::Pose pose);
 
 // True when the grid's sizes, spacing and samples agree: what build_distance_grid makes.
 inline bool valid(const DistanceGrid& g) {

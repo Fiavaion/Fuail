@@ -1,9 +1,11 @@
 // From the project and its mesh to solver input (ADR 0004, ADR 0005): placement, SI conversion
 // (D10), the property sampler (D6) and the constraints (FR-SEW-05, FR-SEW-09, FR-SIM-06).
+#include "body.hpp"
 #include "elements.hpp"
 
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
+#include <fuail/core/measure.hpp>
 #include <fuail/core/sewing.hpp>
 #include <fuail/core/sim.hpp>
 
@@ -54,9 +56,57 @@ Frame grain_frame(const std::optional<pattern::Grainline>& grainline) {
 }
 
 // Pattern point (mm) to world (m) through the placement (ADR 0005), about the piece's centre.
-Vec3d place(const pattern::Placement& placement, Vec2 centre, Vec2 q) {
+// With an arrangement point's frame (FR-AVA-06, ADR 0007) the placed point is an offset in that
+// frame: origin + [x y z] * offset.
+Vec3d place(const pattern::Placement& placement, const avatar::ArrangementFrame* frame, Vec2 centre,
+            Vec2 q) {
     const pattern::Point3 p = pattern::place_point(placement, centre, q);
-    return {p.x * mm, p.y * mm, p.z * mm};
+    const Vec3d local{p.x * mm, p.y * mm, p.z * mm};
+    if (frame == nullptr) {
+        return local;
+    }
+    const auto axis = [](const avatar::Vec3& v, double s) {
+        return Vec3d{s * v.x, s * v.y, s * v.z};
+    };
+    const Vec3d o = axis(frame->origin, 1.0);
+    const Vec3d x = axis(frame->x, local.x);
+    const Vec3d y = axis(frame->y, local.y);
+    const Vec3d z = axis(frame->z, local.z);
+    return {o.x + x.x + y.x + z.x, o.y + x.y + y.y + z.y, o.z + x.z + y.z + z.z};
+}
+
+// The arrangement point frames of the placements that name one (FR-AVA-06), on the scene's
+// built-in body as shaped and posed (validate() allows arrangement points on no other body).
+// Nullopt, with "sim.error.body_builtin", if the body cannot be read, shaped or posed there.
+std::optional<std::map<Uuid, avatar::ArrangementFrame>>
+arrangement_frames(const pattern::Scene& scene, Message& error) {
+    std::map<Uuid, avatar::ArrangementFrame> frames;
+    std::optional<avatar::BodyModel> model;
+    std::optional<avatar::Shape> shape;
+    std::optional<std::vector<avatar::Mat3>> pose;
+    for (const pattern::Placement& placement : scene.placements) {
+        if (!placement.arrangement) {
+            continue;
+        }
+        if (!model) {
+            std::string reason;
+            model = avatar::BodyModel::builtin(reason);
+            if (model) {
+                shape = model->shape(detail::builtin_values(*model, scene.body));
+                pose = detail::pose_rotations(*model, scene.body.pose);
+            }
+        }
+        const std::optional<avatar::ArrangementFrame> frame =
+            model && shape && pose
+                ? avatar::arrangement_frame(*model, *shape, *placement.arrangement, *pose)
+                : std::nullopt;
+        if (!frame) {
+            error = Message{"sim.error.body_builtin", {}};
+            return std::nullopt;
+        }
+        frames[placement.piece] = *frame;
+    }
+    return frames;
 }
 
 // beta(psi) of the header comment, in N·m, for an edge (du, dv) in the grain frame.
@@ -315,6 +365,10 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             return std::nullopt;
         }
     }
+    const auto frames = arrangement_frames(scene, error);
+    if (!frames) {
+        return std::nullopt;
+    }
     const std::set<Uuid> frozen(scene.frozen.begin(), scene.frozen.end());
     const pattern::Placement unplaced{}; // flat at the origin (ADR 0005)
 
@@ -350,12 +404,17 @@ std::optional<Model> build_simulation(const pattern::Project& project,
         out.piece_vertex_offset.push_back(p.vertex_offset);
         out.piece_triangle_offset.push_back(p.triangle_offset);
         const auto placed = placements.find(piece.id);
-        const pattern::Placement& placement =
-            placed == placements.end() ? unplaced : *placed->second;
+        pattern::Placement placement = placed == placements.end() ? unplaced : *placed->second;
         out.layers.push_back(static_cast<std::uint8_t>(placement.layer)); // 0 to max_layer
+        const auto arranged = frames->find(piece.id);
+        const avatar::ArrangementFrame* frame =
+            arranged == frames->end() ? nullptr : &arranged->second;
+        if (frame != nullptr && !placement.wrap_radius_mm) {
+            placement.wrap_radius_mm = frame->wrap_radius / mm; // the point's own wrap radius
+        }
         const Vec2 centre = pattern::outline_centre(piece);
         for (const Vec2 q : m.positions) {
-            world.push_back(place(placement, centre, q));
+            world.push_back(place(placement, frame, centre, q));
             out.pattern_mm.push_back(q);
         }
         for (const auto& t : m.triangles) {

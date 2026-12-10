@@ -578,6 +578,33 @@ std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, 
     return moved;
 }
 
+namespace detail {
+
+std::vector<float> builtin_values(const avatar::BodyModel& model, const pattern::Body& body) {
+    std::vector<float> values = model.default_values();
+    for (const auto& [name, value] : body.parameters) {
+        if (const std::optional<std::size_t> i = model.find_parameter(name)) {
+            values[*i] = static_cast<float>(value);
+        }
+    }
+    return values;
+}
+
+std::optional<std::vector<avatar::Mat3>> pose_rotations(const avatar::BodyModel& model,
+                                                        pattern::Pose pose) {
+    switch (pose) {
+    case pattern::Pose::a:
+        return std::vector<avatar::Mat3>{};
+    case pattern::Pose::t:
+        return model.pose_rotations("t");
+    case pattern::Pose::relaxed:
+        return model.pose_rotations("relaxed");
+    }
+    return std::nullopt;
+}
+
+} // namespace detail
+
 namespace {
 
 // The built-in body shaped by `values` (one per parameter) and posed (FR-AVA-05); empty if the
@@ -590,9 +617,12 @@ BodyMesh shaped_body_mesh(const avatar::BodyModel& model, std::span<const float>
         return mesh; // empty: build_distance_grid refuses it with sim.error.body_empty
     }
     std::vector<avatar::Vec3> vertices = shape->vertices;
-    if (pose != pattern::Pose::a) {
-        const auto rotations = model.pose_rotations(pose == pattern::Pose::t ? "t" : "relaxed");
-        const auto posed = rotations ? model.pose(*shape, *rotations) : std::nullopt;
+    const auto rotations = detail::pose_rotations(model, pose);
+    if (!rotations) {
+        return mesh;
+    }
+    if (!rotations->empty()) {
+        const auto posed = model.pose(*shape, *rotations);
         if (!posed) {
             return mesh;
         }
@@ -640,14 +670,7 @@ scene_body_mesh(const pattern::Body& body,
             error = Message{"sim.error.body_builtin", {}};
             return std::nullopt;
         }
-        // Parameters by name; validate() allows only the model's own names.
-        std::vector<float> values = model->default_values();
-        for (const auto& [name, value] : body.parameters) {
-            if (const std::optional<std::size_t> i = model->find_parameter(name)) {
-                values[*i] = static_cast<float>(value);
-            }
-        }
-        return shaped_body_mesh(*model, values, body.pose);
+        return shaped_body_mesh(*model, detail::builtin_values(*model, body), body.pose);
     }
     const auto found = files.find(body.file);
     if (found == files.end()) {

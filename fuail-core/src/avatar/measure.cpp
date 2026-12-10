@@ -517,20 +517,32 @@ struct ArrangementSpec {
     D3 outward;   // the frame's z, before projecting into the plane
     D3 frame_up;  // the frame's y, before making it normal to z
     double base_clearance = 0.0;
+    // The stretch of body a piece placed there covers, as two positions along `normal`: the
+    // wrap clears the body's loops across it (the torso's level loops, or a limb's), not just the
+    // point's own loop.
+    std::pair<double, double> span{};
 };
 
 constexpr double torso_clearance = 0.02;
+constexpr int span_levels = 12;     // loops through a point's span, less one
+constexpr double limb_reach = 0.75; // how far up a limb its span runs
 constexpr double limb_clearance = 0.015;
 
 std::optional<ArrangementSpec> arrangement_spec(const Anatomy& a, std::string_view name) {
-    const auto torso = [&a](double y, D3 outward) {
-        return ArrangementSpec{{0.0, y, 0.0}, up, torso_reference(a, y),
-                               outward,       up, torso_clearance};
+    const double shoulder_level = 0.5 * (a.acromion_l.y + a.acromion_r.y);
+    const auto torso = [&a](double y, D3 outward, double low, double high) {
+        return ArrangementSpec{
+            {0.0, y, 0.0},       up, torso_reference(a, y), outward, up, torso_clearance,
+            std::pair{low, high}};
     };
+    // A limb point's span runs from the distal joint three quarters of the way to the proximal
+    // one: further up, a cut across the limb starts to take in the torso.
     const auto limb = [](D3 proximal, D3 distal, D3 outward, double clearance) {
         const D3 middle = 0.5 * (proximal + distal);
         const D3 axis = unit(proximal - distal);
-        return ArrangementSpec{middle, axis, middle, outward, axis, clearance};
+        const std::pair span{dot(distal, axis),
+                             dot(distal + limb_reach * (proximal - distal), axis)};
+        return ArrangementSpec{middle, axis, middle, outward, axis, clearance, span};
     };
     const D3 front{0.0, 0.0, 1.0};
     const D3 back{0.0, 0.0, -1.0};
@@ -538,26 +550,27 @@ std::optional<ArrangementSpec> arrangement_spec(const Anatomy& a, std::string_vi
     const D3 right{-1.0, 0.0, 0.0};
     const double side_level = 0.5 * (a.bust_l.y + a.waist_front.y);
     if (name == "front_bodice") {
-        return torso(a.bust_l.y, front);
+        return torso(a.bust_l.y, front, a.hip_back.y, shoulder_level);
     }
     if (name == "back_bodice") {
-        return torso(a.bust_l.y, back);
+        return torso(a.bust_l.y, back, a.hip_back.y, shoulder_level);
     }
     if (name == "side_l") {
-        return torso(side_level, left);
+        return torso(side_level, left, a.waist_front.y, a.bust_l.y);
     }
     if (name == "side_r") {
-        return torso(side_level, right);
+        return torso(side_level, right, a.waist_front.y, a.bust_l.y);
     }
     if (name == "waist_front") {
-        return torso(a.waist_front.y, front);
+        return torso(a.waist_front.y, front, a.hip_back.y, a.waist_front.y);
     }
     if (name == "waist_back") {
-        return torso(a.waist_front.y, back);
+        return torso(a.waist_front.y, back, a.hip_back.y, a.waist_front.y);
     }
     if (name == "collar") {
         const D3 neck_axis{0.0, a.nape.y, 0.5 * (a.nape.z + a.neck_front.z)};
-        return ArrangementSpec{a.nape, up, neck_axis, back, up, limb_clearance};
+        return ArrangementSpec{
+            a.nape, up, neck_axis, back, up, limb_clearance, {a.nape.y, a.nape.y}};
     }
     if (name == "upper_arm_l") {
         return limb(a.upperarm_l, a.lowerarm_l, left, limb_clearance);
@@ -952,23 +965,44 @@ std::optional<ArrangementFrame> arrangement_frame(const BodyModel& model, const 
     if (!exit) {
         return std::nullopt;
     }
-    // The loop's extent: how far its hull reaches out along d past the surface point (a hollow
-    // such as the cleavage), and its half-width and half-depth for the wrap radius.
-    double front = -std::numeric_limits<double>::infinity();
-    double rear = std::numeric_limits<double>::infinity();
-    double widest = -std::numeric_limits<double>::infinity();
-    double narrowest = std::numeric_limits<double>::infinity();
-    for (const D3& p : loop) {
-        front = std::max(front, dot(p - centre, d));
-        rear = std::min(rear, dot(p - centre, d));
-        widest = std::max(widest, dot(p - centre, e));
-        narrowest = std::min(narrowest, dot(p - centre, e));
+    // The loops the wrap must clear: this one and those across its span, each point as (along e,
+    // along d) offsets from the centre.
+    std::vector<std::pair<double, double>> around;
+    const auto add_loop = [&](const std::vector<D3>& points) {
+        for (const D3& p : points) {
+            around.emplace_back(dot(p - centre, e), dot(p - centre, d));
+        }
+    };
+    add_loop(loop);
+    const auto [low, high] = spec->span;
+    for (int k = 0; k <= span_levels && high > low; ++k) {
+        const double h = low + (high - low) * k / span_levels;
+        const D3 level = centre + (h - dot(centre, n)) * n;
+        const Section other = cut(model, shape, level, n);
+        if (!other.points.empty()) {
+            add_loop(points_of(other, nearest_component(other, level)));
+        }
     }
-    const double half_width = 0.5 * (widest - narrowest);
-    const double half_depth = 0.5 * (front - rear);
-    const double clearance = (front - *exit) + spec->base_clearance;
+    // The origin stands the base clearance beyond the furthest any of them reaches out along d (a
+    // hollow such as the cleavage, or a belly below the bust). The wrap is the smallest circle
+    // through the origin, centred on the line back from it along d, that keeps every loop point
+    // at least half the base clearance inside it: for a point e across and delta behind the
+    // origin, r >= (e^2 + delta^2 - m^2) / (2 (delta - m)), with delta >= 2m.
+    double front = 0.0;
+    for (const auto& [across, out] : around) {
+        front = std::max(front, out);
+    }
+    const double reach = front + spec->base_clearance;
+    const double margin = 0.5 * spec->base_clearance;
+    double wrap = reach;
+    for (const auto& [across, out] : around) {
+        const double delta = reach - out;
+        wrap = std::max(wrap, (across * across + delta * delta - margin * margin) /
+                                  (2.0 * (delta - margin)));
+    }
+    const double clearance = reach - *exit;
     const D3 surface = centre + *exit * d;
-    D3 origin = surface + clearance * d;
+    D3 origin = centre + reach * d;
     D3 z = d;
     D3 y = unit(spec->frame_up - dot(spec->frame_up, z) * z);
     if (!pose.empty()) {
@@ -993,13 +1027,12 @@ std::optional<ArrangementFrame> arrangement_frame(const BodyModel& model, const 
         y = unit(y - dot(y, z) * z);
     }
     const D3 x = cross(y, z);
-    return ArrangementFrame{
-        to_f(origin),
-        to_f(x),
-        to_f(y),
-        to_f(z),
-        static_cast<float>(clearance),
-        static_cast<float>(half_width * half_width / half_depth + spec->base_clearance)};
+    return ArrangementFrame{to_f(origin),
+                            to_f(x),
+                            to_f(y),
+                            to_f(z),
+                            static_cast<float>(clearance),
+                            static_cast<float>(wrap)};
 }
 
 } // namespace fuail::avatar
