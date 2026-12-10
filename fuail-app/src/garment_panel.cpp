@@ -273,6 +273,7 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
         if (target_.valid() && renderer_ready_) {
             render::SceneView view;
             view.view_projection = camera_.view_projection(aspect);
+            view.eye = to_render(camera_.eye());
             // Lights move with the camera, so the side in view is always lit: the key from
             // above left and in front, the fill from the right.
             const Vec3d back = add({}, camera_.forward(), -1.0);

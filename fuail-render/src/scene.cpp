@@ -19,6 +19,7 @@ struct Uniforms {
     fill: vec4f,
     front: vec4f, // rgb, w the ambient light
     back: vec4f,
+    eye: vec4f,   // xyz the eye, w how far to draw this mesh nearer it
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -29,7 +30,10 @@ struct Varyings {
 
 @vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> Varyings {
     var out: Varyings;
-    out.position = u.view_projection * vec4f(position, 1.0);
+    let to_eye = u.eye.xyz - position;
+    let len = length(to_eye);
+    let pulled = position + select(vec3f(0.0), (u.eye.w / len) * to_eye, len > u.eye.w);
+    out.position = u.view_projection * vec4f(pulled, 1.0);
     out.normal = normal;
     return out;
 }
@@ -54,6 +58,7 @@ struct Uniforms {
     std::array<float, 4> fill{};
     std::array<float, 4> front{};
     std::array<float, 4> back{};
+    std::array<float, 4> eye{};
 };
 
 std::array<float, 4> light(const Light& l) {
@@ -242,13 +247,16 @@ void SceneRenderer::draw(const Gpu& gpu, const RenderTarget& target, const Scene
         return;
     }
     resize(gpu, target.width(), target.height());
-    for (const Mesh& mesh : meshes_) {
+    for (std::size_t layer = 0; layer < meshes_.size(); ++layer) {
+        const Mesh& mesh = meshes_[layer];
         Uniforms u;
         u.view_projection = view.view_projection;
         u.key = light(view.key);
         u.fill = light(view.fill);
         u.front = colour(mesh.front, view.ambient);
         u.back = colour(mesh.back, 0.0F);
+        u.eye = {view.eye.x, view.eye.y, view.eye.z,
+                 layer == static_cast<std::size_t>(Layer::garment) ? garment_pull_m : 0.0F};
         gpu.queue().WriteBuffer(mesh.uniforms, 0, &u, sizeof(u));
     }
 

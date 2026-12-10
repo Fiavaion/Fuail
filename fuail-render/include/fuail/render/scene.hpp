@@ -2,6 +2,12 @@
 // a fill and an ambient light, depth and 4x multisampling, into a RenderTarget. Cloth is
 // double-sided: its right side and its wrong side take their own colours. Full PBR and sheen are
 // M4. The garment's positions are replaced every frame; normals are computed here.
+//
+// The garment is drawn `garment_pull_m` nearer the eye along each view ray: the same pixels, but it
+// wins the depth test against the body up to that far in front of it. The solver keeps cloth
+// within its thickness of the body (docs/formats/simulation.md), so a flat triangle of cloth
+// across a curved shoulder would otherwise let the skin show through between its corners. At 1 mm
+// the bust points still showed through the T-shirt sample's 10 mm triangles; at 2 mm nothing did.
 #pragma once
 
 #include <fuail/render/gpu.hpp>
@@ -31,6 +37,7 @@ struct Light {
 
 struct SceneView {
     std::array<float, 16> view_projection{}; // column by column, WebGPU depth 0 to 1
+    Point3f eye{};                           // world, where view_projection looks from
     Light key{};
     Light fill{};
     float ambient = 0.0F;
@@ -40,6 +47,7 @@ struct SceneView {
 class SceneRenderer {
 public:
     static constexpr std::uint32_t samples = 4;
+    static constexpr float garment_pull_m = 2e-3F;
 
     // Creates the pipeline. False, with `error` set, on failure.
     bool init(const Gpu& gpu, std::string& error);
