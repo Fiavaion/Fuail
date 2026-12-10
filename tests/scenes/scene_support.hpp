@@ -65,6 +65,9 @@ const fuail::sim::ColliderSet& default_body();
 // Meshes the project at h, builds it and makes a CPU solver with this many threads.
 Scene make_scene(fuail::pattern::Project project, double h_mm, unsigned threads = 1);
 
+// FNV-1a over the bytes of every position: equal for bit-identical runs (NFR-QUAL-03).
+std::uint64_t hash(const std::vector<fuail::sim::Vec3f>& x);
+
 // Adds `fabric` to the project and assigns it to every piece (FR-FAB-02).
 void cut_all_from(fuail::UuidSource& ids, fuail::pattern::Project& project,
                   const fuail::fabric::Parameters& fabric);
