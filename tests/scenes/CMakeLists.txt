@@ -46,7 +46,8 @@ target_link_libraries(fuail-gpu-scene-tests PRIVATE fuail::core fuail::sim_gpu f
     doctest::doctest_with_main)
 target_include_directories(fuail-gpu-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-gpu-scene-tests PRIVATE
-    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar")
+    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
+    FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples")
 fuail_first_party_options(fuail-gpu-scene-tests)
 target_compile_options(fuail-gpu-scene-tests PRIVATE
     "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
@@ -59,7 +60,8 @@ target_link_libraries(fuail-gpu-bench PRIVATE fuail::core fuail::sim_gpu fuail::
     doctest::doctest_with_main)
 target_include_directories(fuail-gpu-bench PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-gpu-bench PRIVATE
-    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar")
+    FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
+    FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples")
 fuail_first_party_options(fuail-gpu-bench)
 target_compile_options(fuail-gpu-bench PRIVATE
     "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
