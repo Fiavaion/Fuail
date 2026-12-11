@@ -555,31 +555,39 @@ fn segment_parameter(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> f32 {
 
 // The closest point of a degenerate triangle: the nearest of its three edges.
 fn closest_on_edges(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> TriPoint {
-    var corner = array<vec3<f32>, 3>(a, b, c);
+    // Edge by edge without a local array (see add_hinge).
     var best = TriPoint(vec3<f32>(1.0, 0.0, 0.0), 4u);
+    let s0 = segment_parameter(p, a, b);
+    let s1 = segment_parameter(p, b, c);
+    let s2 = segment_parameter(p, c, a);
+    let e0 = p - (a + s0 * (b - a));
+    let e1 = p - (b + s1 * (c - b));
+    let e2 = p - (c + s2 * (a - c));
     var best_d2 = BIG;
-    for (var k = 0u; k < 3u; k++) {
-        let k1 = (k + 1u) % 3u;
-        let u = corner[k];
-        let w = corner[k1];
-        let s = segment_parameter(p, u, w);
-        let q = u + s * (w - u);
-        let d2 = dot(p - q, p - q);
-        if (d2 < best_d2) {
-            best_d2 = d2;
-            var wt = vec3<f32>(0.0);
-            wt[k] = 1.0 - s;
-            wt[k1] = s;
-            best.w = wt;
-            best.feature = 1u + k;
-            if (s <= 0.0) {
-                best.feature = 4u + k;
-            } else if (s >= 1.0) {
-                best.feature = 4u + k1;
-            }
-        }
+    if (dot(e0, e0) < best_d2) {
+        best_d2 = dot(e0, e0);
+        best = on_edge(s0, vec3<f32>(1.0 - s0, s0, 0.0), 0u);
+    }
+    if (dot(e1, e1) < best_d2) {
+        best_d2 = dot(e1, e1);
+        best = on_edge(s1, vec3<f32>(0.0, 1.0 - s1, s1), 1u);
+    }
+    if (dot(e2, e2) < best_d2) {
+        best = on_edge(s2, vec3<f32>(s2, 0.0, 1.0 - s2), 2u);
     }
     return best;
+}
+
+// The point at parameter s along edge k (from corner k to corner k + 1), weights w: the edge, or
+// a corner at either end.
+fn on_edge(s: f32, w: vec3<f32>, k: u32) -> TriPoint {
+    if (s <= 0.0) {
+        return TriPoint(w, 4u + k);
+    }
+    if (s >= 1.0) {
+        return TriPoint(w, 4u + (k + 1u) % 3u);
+    }
+    return TriPoint(w, 1u + k);
 }
 
 // The point of triangle (a, b, c) closest to p (Ericson 5.1.5), as collision.cpp. FXC inlines
@@ -869,23 +877,26 @@ fn pair_geo(r: u32) -> PairGeo {
     let kind = rec_kind(r);
     // The cloth points, and the triangle's corners, relative to the query point: the cloth vertex
     // v0, or a bf pair's body vertex.
-    let nc = cloth_count(kind);
-    var p: array<Pos, 4>;
-    for (var j = 0u; j < nc; j++) {
-        p[j] = pair_pos(rec_v(r, j));
-    }
-    var origin = p[0];
+    // Four named points, not a local array (see add_hinge).
+    let p0 = pair_pos(rec_v(r, 0u));
+    var origin = p0;
     if (kind == BF) {
         origin = body_end(rec_v(r, 3u));
     }
-    var q: array<vec3<f32>, 4>;
-    for (var j = 0u; j < nc; j++) {
-        q[j] = diff(p[j], origin);
-    }
+    let q0 = diff(p0, origin);
+    var q1 = vec3<f32>(0.0);
+    var q2 = vec3<f32>(0.0);
+    var q3 = vec3<f32>(0.0);
     if (kind == VB) {
         let v = body_tri(rec_v(r, 1u));
-        for (var j = 0u; j < 3u; j++) {
-            q[j + 1u] = diff(body_end(v[j]), origin);
+        q1 = diff(body_end(v.x), origin);
+        q2 = diff(body_end(v.y), origin);
+        q3 = diff(body_end(v.z), origin);
+    } else {
+        q1 = diff(pair_pos(rec_v(r, 1u)), origin);
+        q2 = diff(pair_pos(rec_v(r, 2u)), origin);
+        if (kind != BF) {
+            q3 = diff(pair_pos(rec_v(r, 3u)), origin);
         }
     }
     var delta = vec3<f32>(0.0);
@@ -893,13 +904,13 @@ fn pair_geo(r: u32) -> PairGeo {
     var sgn = 1.0;
     var one_sided = kind != VF && kind != EE;
     if (kind == EE) {
-        let st = closest_on_segments(vec3<f32>(0.0), q[1], q[2], q[3]);
+        let st = closest_on_segments(vec3<f32>(0.0), q1, q2, q3);
         if (!(st.x > 0.0 && st.x < 1.0 && st.y > 0.0 && st.y < 1.0)) {
             return g;
         }
-        delta = st.x * q[1] - (q[2] + st.y * (q[3] - q[2]));
+        delta = st.x * q1 - (q2 + st.y * (q3 - q2));
         g.c = vec4<f32>(1.0 - st.x, st.x, -(1.0 - st.y), -st.y);
-        let n = cross(q[1], q[3] - q[2]);
+        let n = cross(q1, q3 - q2);
         let len = length(n);
         if (len > 0.0) {
             fallback = (1.0 / len) * n;
@@ -907,10 +918,10 @@ fn pair_geo(r: u32) -> PairGeo {
     } else {
         // VF and VB: the triangle q1 q2 q3 against v0; BF: the cloth triangle q0 q1 q2 against
         // the body vertex.
-        let first = select(1u, 0u, kind == BF);
-        let a = q[first];
-        let b = q[first + 1u];
-        let c = q[first + 2u];
+        let bf = kind == BF;
+        let a = select(q1, q0, bf);
+        let b = select(q2, q1, bf);
+        let c = select(q3, q2, bf);
         let t = closest_on_triangle(vec3<f32>(0.0), a, b, c);
         var on = t.w.x * a + t.w.y * b + t.w.z * c;
         if (t.feature == 0u) {
@@ -973,12 +984,17 @@ fn pair_geo(r: u32) -> PairGeo {
     return g;
 }
 
+// Component j of v, selected rather than indexed (see add_hinge).
+fn component(v: vec4<f32>, j: u32) -> f32 {
+    return select(select(v.w, v.z, j == 2u), select(v.y, v.x, j == 0u), j < 2u);
+}
+
 // The pair's sliding over the substep: its points' relative displacement.
 fn sliding(r: u32, g: PairGeo) -> vec3<f32> {
     var u = -g.motion;
     for (var j = 0u; j < cloth_count(rec_kind(r)); j++) {
         let k = rec_v(r, j);
-        u += g.c[j] * diff(pair_pos(k), prevp(k));
+        u += component(g.c, j) * diff(pair_pos(k), prevp(k));
     }
     return u;
 }
@@ -1029,7 +1045,7 @@ fn add_pairs(i: u32) {
         let k = e >> 2u;
         let r = kept_rec(k);
         let g = pair_geo(r);
-        let c = g.c[e & 3u];
+        let c = component(g.c, e & 3u);
         let share = concurrent(r, i);
         if (g.near) {
             eg -= (kc * (pair_radius(r) - g.d) * c) * g.n;
@@ -1267,7 +1283,16 @@ fn gather_partials(b: u32, lid: u32, count: u32) {
         red[lid][k] = 0.0;
     }
     let bb = bbase(b);
-    for (var c = T[bb + 2u] + lid; c < T[bb + 3u]; c += WG) {
+    let last = T[bb + 3u];
+    // Four chunks at a time, whose loads do not wait on one another: one workgroup reads them all.
+    var c = T[bb + 2u] + lid;
+    for (; c + 3u * WG < last; c += 4u * WG) {
+        for (var k = 0u; k < count; k++) {
+            red[lid][k] += (W[27u * c + k] + W[27u * (c + WG) + k]) +
+                           (W[27u * (c + 2u * WG) + k] + W[27u * (c + 3u * WG) + k]);
+        }
+    }
+    for (; c < last; c += WG) {
         for (var k = 0u; k < count; k++) {
             red[lid][k] += W[27u * c + k];
         }
@@ -1454,8 +1479,9 @@ fn add_body_pairs(i: u32, b: u32, c: vec3<f32>) {
         for (var j = 0u; j < cloth_count(rec_kind(r)); j++) {
             let v = rec_v(r, j);
             if (body_of(v) == b) {
-                s += g.c[j];
-                qp += g.c[j] * (xv(v) - c);
+                let cj = component(g.c, j);
+                s += cj;
+                qp += cj * (xv(v) - c);
             }
         }
         if (g.near) {
@@ -1807,26 +1833,29 @@ fn add_hinge(e: u32, local: u32) {
     if (scale == 0.0) {
         return;
     }
-    var v = array<u32, 4>(T[hb], T[hb + 1u], T[hb + 2u], T[hb + 3u]);
-    let a = hinge_angle(xv(v[0]), xv(v[1]), xv(v[2]), xv(v[3]));
+    // No local arrays: FXC keeps a dynamically indexed one in slow indexable memory.
+    let v0 = T[hb];
+    let v1 = T[hb + 1u];
+    let v2 = T[hb + 2u];
+    let v3 = T[hb + 3u];
+    let a = hinge_angle(xv(v0), xv(v1), xv(v2), xv(v3));
     if (!a.ok) {
         // A degenerate hinge has no gradient (elements.hpp, hinge_angle): it adds nothing.
         return;
     }
-    var g = array<vec3<f32>, 4>(a.g0, a.g1, a.g2, a.g3);
     let d = hinge_turn(a.theta, tf(hb + 8u));
     let k = scale * tf(hb + 6u);
     let s = tf(hb + 7u);
     let tangent = k * (1.0 + 3.0 * s * d * d);
-    let gi = g[local];
+    let gi = select(select(a.g3, a.g2, local == 2u), select(a.g1, a.g0, local == 0u), local < 2u);
     eg += (k * (d + s * d * d * d)) * gi;
     eh += outer(tangent, gi);
     let beta = tf(hb + 9u) / G.g_h.w;
     if (beta > 0.0) {
-        var rate = 0.0;
-        for (var j = 0u; j < 4u; j++) {
-            rate += dot(g[j], xv(v[j]) - prev(v[j]));
-        }
+        var rate = dot(a.g0, xv(v0) - prev(v0));
+        rate += dot(a.g1, xv(v1) - prev(v1));
+        rate += dot(a.g2, xv(v2) - prev(v2));
+        rate += dot(a.g3, xv(v3) - prev(v3));
         dg += (beta * tangent * rate) * gi;
         dh += outer(beta * tangent, gi);
     }

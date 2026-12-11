@@ -60,16 +60,22 @@ constexpr std::uint32_t record_words = 6;  // vbd.wgsl, R
 constexpr std::uint32_t records_per_vertex =
     1024; // at most: one binding holds them (see make_contact_buffers)
 constexpr std::uint32_t kept_per_vertex = 16;
-constexpr std::uint32_t stride_groups = 256; // grid-stride passes: at most this many workgroups
-constexpr std::uint32_t scan_block = 256;    // buckets per workgroup of the offsets' scan
-constexpr double body_depth = 0.02;          // m, vbd.wgsl DEPTH_BODY (ProximitySettings)
-constexpr float unbounded = 3.0e38F;         // vbd.wgsl, BIG
+// Grid-stride passes over records, whose count only the GPU knows: this many workgroups (more
+// cost more in the iterations that do not detect). Over vertices and items, one thread each up
+// to the dispatch limit.
+constexpr std::uint32_t record_groups = 256;
+constexpr std::uint32_t max_groups = 65535; // WebGPU's default maxComputeWorkgroupsPerDimension
+constexpr std::uint32_t scan_block = 256;   // buckets per workgroup of the offsets' scan
+constexpr double body_depth = 0.02;         // m, vbd.wgsl DEPTH_BODY (ProximitySettings)
+constexpr float unbounded = 3.0e38F;        // vbd.wgsl, BIG
 // Record sizes in Topo, words (vbd.wgsl).
 constexpr std::uint32_t triangle_words = 16;
 constexpr std::uint32_t hinge_words = 10;
 constexpr std::uint32_t vertex_words = 9;
 constexpr std::uint32_t body_words = 8;
 constexpr std::uint32_t chunk_words = 4;
+// A timed step's dispatches per query set: two timestamps each, 4096 a set (WebGPU's limit).
+constexpr std::uint32_t timed_per_set = 2048;
 // Element indices in incidence entries keep 27 bits, body items 29.
 constexpr std::uint32_t max_element = (1U << 27U) - 1U;
 
@@ -139,7 +145,7 @@ std::uint32_t groups(std::size_t count) {
 
 // Workgroups of a grid-stride pass over `count` items.
 std::uint32_t strided(std::size_t count) {
-    return std::min(groups(count), stride_groups);
+    return std::min(groups(count), max_groups);
 }
 
 // The smallest power of two of at least twice `items`, and at least 64: a hash table's size.
@@ -414,10 +420,14 @@ void put_body(std::vector<Vec4>& c, const detail::Obstacle& o) {
 
 class GpuSolver final : public ISolver {
 public:
-    explicit GpuSolver(const wgpu::Device& device)
-        : device_(device), queue_(device.GetQueue()), instance_(device.GetAdapter().GetInstance()) {
+    GpuSolver(const wgpu::Device& device, PassTimes* times)
+        : device_(device), queue_(device.GetQueue()), instance_(device.GetAdapter().GetInstance()),
+          times_(times) {
         if (device_.GetLimits(&limits_) != wgpu::Status::Success) {
             throw std::runtime_error("could not read the device's limits");
+        }
+        if (times_ != nullptr && !device_.HasFeature(wgpu::FeatureName::TimestampQuery)) {
+            throw std::invalid_argument("sim: the device has no timestamp queries");
         }
         device_.PushErrorScope(wgpu::ErrorFilter::Validation);
         create_pipelines();
@@ -559,7 +569,7 @@ public:
         bind_group_ = nullptr;
         write_globals();
         const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
-        const wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+        wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
         dispatch(pass, latch_, groups(pairs_), 0, plain_slot());
         pass.End();
         const wgpu::CommandBuffer commands = encoder.Finish();
@@ -620,6 +630,10 @@ public:
 
         const std::uint32_t vgroups = groups(n_);
         const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
+        if (times_ != nullptr) {
+            timing_encoder_ = encoder;
+            timed_.clear();
+        }
         wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
         const auto bodies = u32(topo_cpu_.bodies.size());
         const std::uint64_t body_offset =
@@ -648,7 +662,7 @@ public:
                 const auto slot = static_cast<std::uint32_t>(it);
                 if (contact) {
                     detect(pass, slot, self);
-                    dispatch(pass, lag_pairs_, stride_groups, 0, slot);
+                    dispatch(pass, lag_pairs_, record_groups, 0, slot);
                 }
                 // Lags friction for every vertex and gathers the rigid step's system.
                 dispatch(pass, rigid_gather_, packed_.chunks, 0, slot);
@@ -679,9 +693,15 @@ public:
         }
         pass.End();
         encoder.CopyBufferToBuffer(flags_, 0, counters_readback_, 0, flag_counters * 4);
+        if (times_ != nullptr) {
+            resolve_times(encoder);
+        }
         const wgpu::CommandBuffer commands = encoder.Finish();
         queue_.Submit(1, &commands);
         map_read(counters_readback_, flag_counters * 4, counters_.data());
+        if (times_ != nullptr) {
+            add_times();
+        }
         max_speed_ = std::bit_cast<float>(counters_[0]);
         if (moving) {
             body_.now = body_.target;
@@ -829,7 +849,9 @@ private:
             descriptor.layout = pipeline_layout;
             descriptor.compute.module = module;
             descriptor.compute.entryPoint = entry;
-            return device_.CreateComputePipeline(&descriptor);
+            wgpu::ComputePipeline made = device_.CreateComputePipeline(&descriptor);
+            entry_names_.emplace_back(made.Get(), entry);
+            return made;
         };
         predict_ = pipeline("predict");
         start_energy_ = pipeline("start_energy");
@@ -865,9 +887,9 @@ private:
     }
 
     // One proximity detection (ADR 0008), which runs only when plan, at loop slot `slot`, says so.
-    void detect(const wgpu::ComputePassEncoder& pass, std::uint32_t slot, bool self) {
+    void detect(wgpu::ComputePassEncoder& pass, std::uint32_t slot, bool self) {
         const std::size_t items = std::size_t{packed_.tb4[2]} + packed_.tb4[3] + body_tris();
-        const std::uint32_t blocks = std::min(globals_.tables[3], stride_groups);
+        const std::uint32_t blocks = std::min(globals_.tables[3], max_groups);
         dispatch(pass, plan_, 1, 0, slot);
         dispatch(pass, prep_, strided(std::max<std::size_t>(n_, items)), 0, slot);
         dispatch(pass, count_, strided(items), 0, slot);
@@ -880,11 +902,11 @@ private:
             dispatch(pass, edges_, strided(packed_.tb4[2]), 0, slot);
         }
         for (std::uint32_t k = 0; k < spread_passes; ++k) {
-            dispatch(pass, spread_, stride_groups, spread_slot(k), slot);
+            dispatch(pass, spread_, record_groups, spread_slot(k), slot);
         }
         dispatch(pass, reference_, strided(n_), 0, slot);
-        dispatch(pass, bound_, stride_groups, 0, slot);
-        dispatch(pass, keep_, stride_groups, 0, slot);
+        dispatch(pass, bound_, record_groups, 0, slot);
+        dispatch(pass, keep_, record_groups, 0, slot);
         dispatch(pass, finalize_, strided(n_), 0, slot);
     }
 
@@ -1155,7 +1177,7 @@ private:
         bind_group_ = device_.CreateBindGroup(&descriptor);
     }
 
-    void dispatch(const wgpu::ComputePassEncoder& pass, const wgpu::ComputePipeline& pipeline,
+    void dispatch(wgpu::ComputePassEncoder& pass, const wgpu::ComputePipeline& pipeline,
                   std::uint32_t workgroups, std::uint32_t colour_slot,
                   std::uint32_t iteration_slot) {
         if (workgroups == 0) {
@@ -1167,9 +1189,78 @@ private:
         const std::array<std::uint32_t, 2> offsets{
             static_cast<std::uint32_t>(colour_slot * slot_bytes),
             static_cast<std::uint32_t>((colours_ + iteration_slot) * slot_bytes)};
+        if (!timing_encoder_) {
+            pass.SetPipeline(pipeline);
+            pass.SetBindGroup(0, bind_group_, offsets.size(), offsets.data());
+            pass.DispatchWorkgroups(workgroups);
+            return;
+        }
+        // Timed: the dispatch in a pass of its own, between two timestamps.
+        const std::size_t k = timed_.size();
+        if (k / timed_per_set >= query_sets_.size()) {
+            wgpu::QuerySetDescriptor descriptor;
+            descriptor.type = wgpu::QueryType::Timestamp;
+            descriptor.count = 2 * timed_per_set;
+            query_sets_.push_back(device_.CreateQuerySet(&descriptor));
+        }
+        const auto it = std::find_if(entry_names_.begin(), entry_names_.end(),
+                                     [&](const auto& e) { return e.first == pipeline.Get(); });
+        timed_.push_back(static_cast<std::uint32_t>(it - entry_names_.begin()));
+        wgpu::PassTimestampWrites writes;
+        writes.querySet = query_sets_[k / timed_per_set];
+        writes.beginningOfPassWriteIndex = u32(2 * (k % timed_per_set));
+        writes.endOfPassWriteIndex = writes.beginningOfPassWriteIndex + 1;
+        wgpu::ComputePassDescriptor descriptor;
+        descriptor.timestampWrites = &writes;
+        pass.End();
+        pass = timing_encoder_.BeginComputePass(&descriptor);
         pass.SetPipeline(pipeline);
         pass.SetBindGroup(0, bind_group_, offsets.size(), offsets.data());
         pass.DispatchWorkgroups(workgroups);
+        pass.End();
+        pass = timing_encoder_.BeginComputePass();
+    }
+
+    // Copies this step's timestamps to the readback buffer, once the step's passes are encoded.
+    void resolve_times(const wgpu::CommandEncoder& encoder) {
+        const std::uint64_t set_bytes = 2 * timed_per_set * sizeof(std::uint64_t);
+        const std::uint64_t bytes = query_sets_.size() * set_bytes;
+        if (!times_resolve_ || times_resolve_.GetSize() < bytes) {
+            times_resolve_ = make_buffer(
+                bytes, wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc, "fuail times");
+            times_readback_ =
+                make_buffer(bytes, wgpu::BufferUsage::MapRead, "fuail times readback");
+        }
+        for (std::size_t s = 0; s * timed_per_set < timed_.size(); ++s) {
+            const std::size_t in_set =
+                std::min<std::size_t>(timed_.size() - s * timed_per_set, timed_per_set);
+            encoder.ResolveQuerySet(query_sets_[s], 0, u32(2 * in_set), times_resolve_,
+                                    s * set_bytes);
+        }
+        encoder.CopyBufferToBuffer(times_resolve_, 0, times_readback_, 0, bytes);
+        timing_encoder_ = nullptr;
+    }
+
+    // Adds this step's dispatch times to times_, by entry point.
+    void add_times() {
+        std::vector<std::uint64_t> ticks(2 * timed_per_set * query_sets_.size());
+        map_read(times_readback_, ticks.size() * sizeof(std::uint64_t), ticks.data());
+        for (std::size_t k = 0; k < timed_.size(); ++k) {
+            const std::string& entry = entry_names_[timed_[k]].second;
+            auto row = std::find_if(times_->rows.begin(), times_->rows.end(),
+                                    [&](const PassTimes::Row& r) { return r.entry == entry; });
+            if (row == times_->rows.end()) {
+                times_->rows.push_back({entry, 0, 0.0});
+                row = times_->rows.end() - 1;
+            }
+            const std::size_t at =
+                2 * (k / timed_per_set) * timed_per_set + 2 * (k % timed_per_set);
+            const std::uint64_t begin = ticks[at];
+            const std::uint64_t end = ticks[at + 1];
+            ++row->dispatches;
+            row->ms += end > begin ? static_cast<double>(end - begin) * 1e-6 : 0.0;
+        }
+        ++times_->steps;
     }
 
     wgpu::Device device_;
@@ -1186,6 +1277,14 @@ private:
         flags_, contact_work_, records_;
     wgpu::Buffer positions_readback_, counters_readback_, body_stage_;
     wgpu::BindGroup bind_group_;
+    // Timing (make_timed_gpu_solver): each pipeline's entry point, and while a step is encoded
+    // its encoder and each timed dispatch's entry, by index into entry_names_.
+    PassTimes* times_ = nullptr;
+    std::vector<std::pair<WGPUComputePipeline, std::string>> entry_names_;
+    wgpu::CommandEncoder timing_encoder_;
+    std::vector<std::uint32_t> timed_;
+    std::vector<wgpu::QuerySet> query_sets_;
+    wgpu::Buffer times_resolve_, times_readback_;
 
     SimMesh mesh_;
     ElementParams params_;
@@ -1213,7 +1312,11 @@ private:
 } // namespace
 
 std::unique_ptr<ISolver> make_gpu_solver(const wgpu::Device& device) {
-    return std::make_unique<GpuSolver>(device);
+    return std::make_unique<GpuSolver>(device, nullptr);
+}
+
+std::unique_ptr<ISolver> make_timed_gpu_solver(const wgpu::Device& device, PassTimes& times) {
+    return std::make_unique<GpuSolver>(device, &times);
 }
 
 SolverSelection select_solver(pattern::SolverChoice choice, const wgpu::Device& device,

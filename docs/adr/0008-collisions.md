@@ -172,6 +172,10 @@ vertex keeps a fixed-capacity pair list, and overflow is counted and reported in
   is used, and the result does not depend on thread timing.
 - The spread fallback runs as up to four Jacobi passes; a pair still too close after the fourth
   gives every vertex the common move.
+- A later detection in a substep keeps each vertex's query radius from the substep start, where
+  the CPU solver searches the base radius. The larger radius is still conservative; with the
+  base radius the GPU's two-sheet layer scene re-crossed from one of four nudged starts and the
+  poncho on the body did not come to rest, for a reason not yet found.
 
 ## Consequences
 
