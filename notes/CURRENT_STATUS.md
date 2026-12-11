@@ -1,6 +1,6 @@
 # Current Status
 
-**Last updated:** 2026-12-10
+**Last updated:** 2026-12-11
 **Phase / focus:** M3 avatar and collisions (`docs/milestones/m3-avatar-collisions.md`), on
 `m3/avatar-collisions`, rounds 1 to 3 merged, round 4 (samples and scenes) under way. M2 is built
 and reviewed on `m2/drape-core`; PR #15 to `main` waits for the owner. The owner asked on
@@ -19,9 +19,13 @@ with a CC0 corpus (C7), the Avatar panel with tapes, presets in one undo, a work
 state transfer through pattern coordinates, the CPU solver on a worker thread. C12's "edit's own
 displacement" is read as the move once the edited garment rests again. Strain and pressure
 overlays with a viridis legend and a readout (C15; pressure from static equilibrium, computed off
-the window thread). In progress: GPU collisions (C16), collision detection speed (CPU frames of
-the T-shirt took 30 to 90 s, about 96% of it in detection), shirt and lined jacket with the layer
-scene (C9), knife-pleated skirt with the pleat and pushed-in scenes (C10, C11).
+the window thread). GPU collisions (C16), the base-radius re-detection with an in-query nearest
+rule, and the start-of-sim pull-out are merged; unit 224/224 and GPU scenes 10/10 pass at 1e4ff82.
+Open (2026-12-11): the shirt and lined jacket samples do not close their seams (widest sewn gap
+124 mm and 327 mm) and end 1 to 5 mm inside the body; the lining passes through the shell (C9)
+because seam collision exclusion spans a whole seam network; the pleated skirt's pull-out crosses
+its layers (368 crossings, C11). Two slices are fixing these (`m3/seam-locality`,
+`m3/sample-seams`). GPU frame time is about 295 ms at 31k vertices against the 33 ms target.
 
 ## M2 round 4 and the gate in one paragraph
 Buckling (per-class compression ratios) and the gathered seam (C11); T-shirt and circle skirt
