@@ -112,12 +112,25 @@ the previous and the new body positions over the substeps.
   races.
 
 **Pull out of the body (FR-SIM-05):**
-- An explicit pass, run when a simulation starts and on demand, for cloth vertices more than
-  `depth_body` inside the body.
+- An explicit pass (`sim::pull_out_of_body`), run when a simulation starts in the app and in
+  `fuail-cli simulate`, never on a live update that keeps the garment's state (FR-SIM-07).
 - Inside is decided by the generalised winding number of the body mesh, M2's robust test,
   evaluated per vertex instead of on a grid.
-- It moves each such vertex to the nearest surface point plus r along the pseudo-normal; the
-  energies then restore the cloth.
+- Each vertex has an offset: its cloth–body contact distance r, plus its piece's layer
+  (FR-SEW-10) times a layer gap of twice the garment's largest r. Its height h is its signed
+  distance less its offset; D is the deepest shortfall, the largest −h.
+- Every vertex with h < D moves along the direction from its nearest surface point, outwards, to
+  height (h + D) / 2: heights from −D to D are squeezed into 0 to D. The map is strictly
+  increasing, so the cloth keeps its order through the body wherever neighbouring points share a
+  nearest direction: a higher layer stays over a lower one, and a piece stays over another of its
+  own layer. A garment with nothing below its offsets
+  does not move. The energies then restore the cloth.
+- Rejected: moving each inside vertex to the nearest surface point plus one clearance. It
+  flattens everything inside onto one surface: the knife-pleated skirt (three layers) came out
+  with about 15,000 cloth crossings. A clearance that grows with the layer fixes layer order but
+  still flattens pieces of one layer that a push stacks (the pleats' faces, pushed in along their
+  own normals, overlap at the corners: 1,268 crossings), and a depth threshold lets a lower layer
+  pulled from deep inside land outside a higher one left a little way in.
 
 **Detection on the GPU** uses the same hash grid, built by counting sort with atomics. Each
 vertex keeps a fixed-capacity pair list, and overflow is counted and reported in

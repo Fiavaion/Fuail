@@ -547,6 +547,7 @@
   "cli.saved": "Sábháladh {path} ({commands} ordú rite).",
   "cli.simulate.clearance": "An pointe den bhall éadaigh is gaire don chorp: {distance} mm (laistigh den chorp faoi bhun 0).",
   "cli.simulate.progress": "  fráma {frame} as {frames}: {seconds} s d'am an éadaigh, an pointe is tapúla {speed} mm/s",
+  "cli.simulate.pulled": "Bogadh {vertices} pointe amach as an gcorp, nó amach ó dhromchla an choirp, roimh an gcéad fhráma.",
   "cli.simulate.quality.draft": "dréacht",
   "cli.simulate.quality.fine": "mín",
   "cli.simulate.quality.normal": "gnáth",

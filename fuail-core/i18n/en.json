@@ -547,6 +547,7 @@
   "cli.saved": "Saved {path} ({commands} commands run).",
   "cli.simulate.clearance": "Closest point of the garment to the body: {distance} mm (below 0 is inside the body).",
   "cli.simulate.progress": "  frame {frame} of {frames}: {seconds} s of cloth time, fastest point {speed} mm/s",
+  "cli.simulate.pulled": "Moved {vertices} points out of the body, or clear of its surface, before the first frame.",
   "cli.simulate.quality.draft": "draft",
   "cli.simulate.quality.fine": "fine",
   "cli.simulate.quality.normal": "normal",

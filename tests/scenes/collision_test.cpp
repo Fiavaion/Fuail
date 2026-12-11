@@ -309,19 +309,51 @@ TEST_CASE("FR-SIM-03: a ball swept through a hanging sheet pushes it aside and s
     CHECK(worst == 0U);
 }
 
-TEST_CASE("FR-SIM-05: pull out of the body moves only points deeper than the depth, to the "
-          "clearance outside (M3 C14)") {
-    const sim::BodyDistance body(ball(0.1));
-    std::vector<sim::Vec3f> points = {
-        {0.0F, 0.0F, 0.03F},  // 70 mm inside
-        {0.0F, 0.095F, 0.0F}, // 5 mm inside: shallower than the depth
-        {0.2F, 0.0F, 0.0F},   // outside
-    };
-    const std::vector<sim::Vec3f> before = points;
-    const std::size_t moved = sim::pull_out_of_body(body, points, 0.02, 0.001);
-    CHECK(moved == 1U);
-    const double out = body.signed_distance({points[0].x, points[0].y, points[0].z});
-    CHECK(out == doctest::Approx(0.001).epsilon(0.01));
-    CHECK(points[1] == before[1]);
-    CHECK(points[2] == before[2]);
+TEST_CASE("FR-SIM-05, FR-SEW-10: pull out of the body keeps layers in order: two layered sheets "
+          "pushed through the body come out with the higher layer outside, uncrossed (M3 C14)") {
+    // Two calico sheets laid flat through the top of a ball of radius 150 mm: the lower (layer 0)
+    // 30 mm below its top, the upper (layer 1) 5 mm above the lower.
+    UuidSource ids(79);
+    pattern::Project project;
+    project.pieces.push_back(piece(ids, "Lower", 400.0, 400.0));
+    project.pieces.push_back(piece(ids, "Upper", 400.0, 400.0));
+    lay_flat(project, 0, {0.0, 120.0, 0.0});
+    lay_flat(project, 1, {0.0, 125.0, 0.0});
+    project.scene.placements[1].layer = 1;
+    const scene::Scene s = scene::make_scene(project, draft_h());
+    const sim::BodyDistance body(ball(0.15));
+    std::vector<sim::Vec3f> x = s.positions();
+    REQUIRE(scene::crossings(s.sim.mesh, x) == 0U);
+    std::array<std::size_t, 2> inside_count{};
+    for (std::size_t v = 0; v < x.size(); ++v) {
+        const bool inside = body.signed_distance({x[v].x, x[v].y, x[v].z}) < 0.0;
+        inside_count[v < s.sim.mesh.piece_vertex_offset[1] ? 0 : 1] += inside ? 1 : 0;
+    }
+    REQUIRE(inside_count[0] > 0U);
+    REQUIRE(inside_count[1] > 0U);
+
+    const double min_contact = normal_step().min_contact_distance;
+    const std::size_t moved = sim::pull_out_of_body(body, s.sim, min_contact, x);
+    // Each vertex's offset is its cloth-body contact distance r (calico's thickness or the
+    // floor), plus for the upper sheet the layer gap of 2 r. The two sheets are meshed alike, so
+    // vertex i of one lies over vertex i of the other.
+    const double r = std::max(static_cast<double>(s.sim.params.vertices[0].thickness), min_contact);
+    const std::uint32_t n = s.sim.mesh.piece_vertex_offset[1];
+    REQUIRE(2 * n == x.size());
+    double least = std::numeric_limits<double>::infinity();
+    double least_apart = std::numeric_limits<double>::infinity();
+    for (std::uint32_t v = 0; v < n; ++v) {
+        const double lower = body.signed_distance({x[v].x, x[v].y, x[v].z});
+        const double upper = body.signed_distance({x[n + v].x, x[n + v].y, x[n + v].z});
+        least = std::min({least, lower, upper});
+        least_apart = std::min(least_apart, upper - lower);
+    }
+    const std::size_t crossed = scene::crossings(s.sim.mesh, x);
+    std::printf("layered pull-out: %zu and %zu vertices inside, %zu moved; nearest the body %.3f "
+                "mm; the upper sheet at least %.3f mm further out; %zu crossings\n",
+                inside_count[0], inside_count[1], moved, 1e3 * least, 1e3 * least_apart, crossed);
+    CHECK(moved >= inside_count[0] + inside_count[1]);
+    CHECK(least == doctest::Approx(r).epsilon(0.01)); // the deepest vertex lands at its offset
+    CHECK(least_apart > 0.0);                         // the higher layer stays outside
+    CHECK(crossed == 0U);
 }

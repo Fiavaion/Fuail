@@ -1,23 +1,28 @@
 // Recovery from an interpenetrated start (FR-SIM-05, FR-SIM-04, FR-APP-06; M3 criterion C11),
 // headless on the CPU solver (D22). Each sample project starts with its pieces pushed into the
-// built-in body: every placement is moved 40 mm inwards along its normal. A placement's normal is
-// its local +Z, the right side's normal at the piece's centre, flat or wrapped (ADR 0005,
+// built-in body: piece by piece, in mesh order, each placement is moved inwards along its normal
+// by the largest of 40, 30, 20 and 10 mm that pushes no cloth through other cloth, given the
+// pushes before it (none if every one would). The criterion is about pieces through the
+// body, not through each other: pushing neighbouring pieces in along their own normals can cross
+// them (the circle skirt's gores at 40 mm), so the start has no cloth crossing. A placement's
+// normal is its local +Z, the right side's normal at the piece's centre, flat or wrapped (ADR 0005,
 // pattern::place_point); "inwards" is whichever way along it brings the piece nearer the body,
-// read from the body's exact signed distance at the piece's mean vertex moved 40 mm either way.
+// read from the body's exact signed distance at the piece's mean vertex moved the push either way.
 // The move is made in the placement's own coordinates, so it is the same for a placement at an
 // arrangement point, whose frame is orthonormal.
 //
-// The run starts as a simulation does (ADR 0008): the pull-out pass moves every vertex more than
-// the solver's body depth (20 mm) inside the body to just outside it; the contact energies, the
-// signed body pairs and the layer-ordered push-out then restore the garment. It passes when, within
-// 600 frames (20 s), the garment has settled (M2 C10's reading: no vertex faster than 5 mm/s over
-// 10 frames) and then has no vertex inside the body and no cloth edge crossing a cloth triangle.
+// The run starts as a simulation does (ADR 0008): the pull-out pass (sim::pull_out_of_body) moves
+// the cloth out of the body in order, layer over layer, and must leave no vertex inside the body
+// and no cloth crossing; the contact energies and the layer-ordered push-out then restore the
+// garment. It passes when, within 600 frames (20 s), the garment has settled (M2 C10's reading: no
+// vertex faster than 5 mm/s over 10 frames) and then has no vertex inside the body and no cloth
+// edge crossing a cloth triangle, the two vertices of a sewing pair counting as one.
 //
 // Each sample runs at the quality listed with it (FR-SIM-08): Draft where the garment's pieces are
 // wide enough for a 20 mm mesh, to keep the CPU runs short; Normal for the pleated skirt, whose
-// fold layers are 18 to 35 mm wide (at Draft, one or two triangles across, the folds cannot form).
+// fold layers are 18 to 35 mm wide (at Draft, one or two triangles across, the folds cannot form),
+// and for the shirt and the lined jacket, at the quality their samples were settled at (M2 C10).
 // Data-driven over the sample names; each run prints its wall time.
-#include "collision.hpp"
 #include "scene_support.hpp"
 
 #include <fuail/core/geometry.hpp>
@@ -27,6 +32,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <limits>
@@ -40,14 +46,16 @@ namespace {
 
 using namespace fuail;
 
-constexpr double push_mm = 40.0;
+constexpr std::array<double, 4> pushes_mm{40.0, 30.0, 20.0, 10.0};
 constexpr int max_frames = 600; // 20 s
 constexpr int calm_frames = 10;
 constexpr double rest_speed = 0.005; // m/s
 constexpr float frame_s = 1.0F / 30.0F;
 
-// The project with every placement moved push_mm inwards along its normal.
-pattern::Project pushed_in(pattern::Project project, const sim::BodyDistance& body) {
+// The project with every placement moved inwards along its normal, by push_mm[i] for the piece
+// with mesh index i.
+pattern::Project pushed_in(pattern::Project project, const sim::BodyDistance& body,
+                           const std::vector<double>& push_mm) {
     const sim::QualityPreset preset = sim::simulation_settings(project.scene.simulation);
     const scene::Scene s = scene::make_scene(project, preset.particle_distance_mm, 1);
     const std::vector<sim::Vec3f> x = s.positions();
@@ -57,6 +65,7 @@ pattern::Project pushed_in(pattern::Project project, const sim::BodyDistance& bo
     }
     for (pattern::Placement& placement : project.scene.placements) {
         const std::size_t i = index.at(placement.piece);
+        const double push = push_mm.at(i);
         sim::Vec3d centre;
         const auto first = s.sim.mesh.piece_vertex_offset[i];
         const auto last = s.sim.mesh.piece_vertex_offset[i + 1];
@@ -81,18 +90,51 @@ pattern::Project pushed_in(pattern::Project project, const sim::BodyDistance& bo
         }
         const double len = std::hypot(normal.x, normal.y, normal.z);
         REQUIRE(len > 0.0);
-        const double m = 1e-3 * push_mm / len;
+        const double m = 1e-3 * push / len;
         const double along = body.signed_distance(
             {centre.x + m * normal.x, centre.y + m * normal.y, centre.z + m * normal.z});
         const double against = body.signed_distance(
             {centre.x - m * normal.x, centre.y - m * normal.y, centre.z - m * normal.z});
         const double sign = along < against ? 1.0 : -1.0;
         const pattern::Point3 local = pattern::rotate_xyz({0.0, 0.0, 1.0}, placement.rotation_deg);
-        placement.position_mm = {placement.position_mm.x + sign * push_mm * local.x,
-                                 placement.position_mm.y + sign * push_mm * local.y,
-                                 placement.position_mm.z + sign * push_mm * local.z};
+        placement.position_mm = {placement.position_mm.x + sign * push * local.x,
+                                 placement.position_mm.y + sign * push * local.y,
+                                 placement.position_mm.z + sign * push * local.z};
     }
     return project;
+}
+
+// The crossings between piece i and the other pieces at x, the other pieces being uncrossed: the
+// exact count of scene::crossings over piece i's triangles and those of every other piece whose
+// box comes within 1 mm of piece i's.
+std::size_t crossings_with(const scene::Scene& s, std::size_t i, const std::vector<sim::Vec3f>& x) {
+    const sim::SimMesh& mesh = s.sim.mesh;
+    const auto box = [&](std::size_t piece) {
+        std::array<sim::Vec3f, 2> b{x[mesh.piece_vertex_offset[piece]],
+                                    x[mesh.piece_vertex_offset[piece]]};
+        for (auto v = mesh.piece_vertex_offset[piece]; v < mesh.piece_vertex_offset[piece + 1];
+             ++v) {
+            b[0] = {std::min(b[0].x, x[v].x), std::min(b[0].y, x[v].y), std::min(b[0].z, x[v].z)};
+            b[1] = {std::max(b[1].x, x[v].x), std::max(b[1].y, x[v].y), std::max(b[1].z, x[v].z)};
+        }
+        return b;
+    };
+    const auto mine = box(i);
+    sim::SimMesh near = mesh;
+    near.triangles.clear();
+    for (std::size_t piece = 0; piece < mesh.pieces.size(); ++piece) {
+        const auto other = box(piece);
+        constexpr float slack = 0.001F;
+        if (other[0].x > mine[1].x + slack || other[1].x < mine[0].x - slack ||
+            other[0].y > mine[1].y + slack || other[1].y < mine[0].y - slack ||
+            other[0].z > mine[1].z + slack || other[1].z < mine[0].z - slack) {
+            continue;
+        }
+        near.triangles.insert(near.triangles.end(),
+                              mesh.triangles.begin() + mesh.piece_triangle_offset[piece],
+                              mesh.triangles.begin() + mesh.piece_triangle_offset[piece + 1]);
+    }
+    return scene::crossings(near, x, s.sim.constraints.sewing);
 }
 
 void check_pushed_in(const std::string& name, pattern::Quality quality) {
@@ -100,10 +142,47 @@ void check_pushed_in(const std::string& name, pattern::Quality quality) {
     const sim::BodyDistance body(*colliders.body);
     pattern::Project sample = scene::load_sample(name);
     sample.scene.simulation.quality = quality;
-    pattern::Project project = pushed_in(std::move(sample), body);
-    const sim::QualityPreset preset = sim::simulation_settings(project.scene.simulation);
-    scene::Scene s = scene::make_scene(std::move(project), preset.particle_distance_mm, 0);
+    const sim::QualityPreset preset = sim::simulation_settings(sample.scene.simulation);
+    // Piece by piece, the largest push that crosses no cloth, given the pushes chosen before it.
+    // A push moves a piece rigidly, so each candidate's positions come from the garment with
+    // every piece pushed by it.
+    const scene::Scene unpushed = scene::make_scene(sample, preset.particle_distance_mm, 1);
+    const std::size_t pieces = unpushed.sim.mesh.pieces.size();
+    std::vector<std::vector<sim::Vec3f>> candidate;
+    for (const double push : pushes_mm) {
+        candidate.push_back(
+            scene::make_scene(pushed_in(sample, body, std::vector<double>(pieces, push)),
+                              preset.particle_distance_mm, 1)
+                .positions());
+    }
+    std::vector<sim::Vec3f> trial = unpushed.positions();
+    for (const std::vector<sim::Vec3f>& c : candidate) {
+        REQUIRE(c.size() == trial.size());
+    }
+    std::vector<double> push_mm(pieces, 0.0);
+    for (std::size_t i = 0; i < pieces; ++i) {
+        const auto first = unpushed.sim.mesh.piece_vertex_offset[i];
+        const auto last = unpushed.sim.mesh.piece_vertex_offset[i + 1];
+        const std::vector<sim::Vec3f> kept(trial.begin() + first, trial.begin() + last);
+        for (std::size_t k = 0; k < pushes_mm.size(); ++k) {
+            std::copy(candidate[k].begin() + first, candidate[k].begin() + last,
+                      trial.begin() + first);
+            if (crossings_with(unpushed, i, trial) == 0U) {
+                push_mm[i] = pushes_mm[k];
+                break;
+            }
+            std::copy(kept.begin(), kept.end(), trial.begin() + first);
+        }
+    }
+    scene::Scene s =
+        scene::make_scene(pushed_in(sample, body, push_mm), preset.particle_distance_mm, 0);
     s.solver->setColliders(colliders);
+    const std::size_t crossed_at_start =
+        scene::crossings(s.sim.mesh, s.positions(), s.sim.constraints.sewing);
+    std::string pushes;
+    for (const double push : push_mm) {
+        pushes += (pushes.empty() ? "" : " ") + std::to_string(static_cast<int>(push));
+    }
 
     std::vector<sim::Vec3f> x = s.positions();
     const auto inside = [&](const std::vector<sim::Vec3f>& at) {
@@ -114,21 +193,24 @@ void check_pushed_in(const std::string& name, pattern::Quality quality) {
         return count;
     };
     const std::size_t inside_at_start = inside(x);
-    // Pulled out to the cloth-body contact distance (ADR 0008): the thickest fabric's, at least
-    // the solver's floor.
-    double clearance = preset.step.min_contact_distance;
-    for (const sim::VertexParams& v : s.sim.params.vertices) {
-        clearance = std::max(clearance, static_cast<double>(v.thickness));
-    }
-    const std::size_t pulled =
-        sim::pull_out_of_body(body, x, sim::detail::ProximitySettings{}.depth_obstacle, clearance);
-    s.solver->writePositions(x);
-    // Pushing pieces in can also push them through each other (neighbouring pieces move along
-    // different normals); reported, since the run must untangle these too.
-    const std::size_t crossed_at_start = scene::crossings(s.sim.mesh, x, s.sim.constraints.sewing);
-    std::printf("%s pushed in 40 mm: %zu crossing edge-triangle pairs after the pull-out pass\n",
-                name.c_str(), crossed_at_start);
+    std::printf("%s pushed in by piece (mm): %s; %zu vertices, %zu inside the body and %zu "
+                "crossing edge-triangle pairs at the start\n",
+                name.c_str(), pushes.c_str(), x.size(), inside_at_start, crossed_at_start);
     std::fflush(stdout);
+    REQUIRE(crossed_at_start == 0U); // no push left the cloth uncrossed
+    REQUIRE(inside_at_start > 0U);   // the push did put the garment into the body
+    const std::size_t pulled =
+        sim::pull_out_of_body(body, s.sim, preset.step.min_contact_distance, x);
+    s.solver->writePositions(x);
+    const std::size_t inside_after_pull = inside(x);
+    const std::size_t crossed_after_pull =
+        scene::crossings(s.sim.mesh, x, s.sim.constraints.sewing);
+    std::printf("%s: the pull-out pass moved %zu vertices; %zu inside the body and %zu crossing "
+                "edge-triangle pairs after it\n",
+                name.c_str(), pulled, inside_after_pull, crossed_after_pull);
+    std::fflush(stdout);
+    CHECK(inside_after_pull == 0U);
+    CHECK(crossed_after_pull == 0U);
 
     const auto started = std::chrono::steady_clock::now();
     std::vector<std::vector<sim::Vec3f>> ring(calm_frames, x);
@@ -150,12 +232,9 @@ void check_pushed_in(const std::string& name, pattern::Quality quality) {
         std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     const std::size_t inside_at_end = inside(x);
     const std::size_t crossed = scene::crossings(s.sim.mesh, x, s.sim.constraints.sewing);
-    std::printf("%s pushed in 40 mm: %zu vertices on %u threads, %zu inside the body at the start, "
-                "%zu pulled out; settled after %d frames in %.1f s wall time; %zu inside the body "
-                "and %zu crossing edge-triangle pairs at the end\n",
-                name.c_str(), x.size(), s.solver->stats().threads, inside_at_start, pulled, settled,
-                wall, inside_at_end, crossed);
-    CHECK(inside_at_start > 0U); // the push did put the garment into the body
+    std::printf("%s pushed in: %u threads; settled after %d frames in %.1f s wall time; %zu "
+                "inside the body and %zu crossing edge-triangle pairs at the end\n",
+                name.c_str(), s.solver->stats().threads, settled, wall, inside_at_end, crossed);
     CHECK(settled > 0);
     CHECK(inside_at_end == 0U);
     CHECK(crossed == 0U);
@@ -163,16 +242,16 @@ void check_pushed_in(const std::string& name, pattern::Quality quality) {
 
 } // namespace
 
-// The samples so far; the shirt and the lined jacket join the list when they land.
-TEST_CASE("FR-SIM-05, FR-APP-06: each sample started 40 mm into the body recovers and settles "
-          "clear of it, untangled (M3 C11)") {
+TEST_CASE("FR-SIM-05, FR-APP-06: each sample started up to 40 mm into the body recovers and "
+          "settles clear of it, untangled (M3 C11)") {
     struct Case {
         const char* name;
         pattern::Quality quality;
     };
     for (const Case& c :
          {Case{"t_shirt", pattern::Quality::draft}, Case{"circle_skirt", pattern::Quality::draft},
-          Case{"pleated_skirt", pattern::Quality::normal}}) {
+          Case{"pleated_skirt", pattern::Quality::normal}, Case{"shirt", pattern::Quality::normal},
+          Case{"lined_jacket", pattern::Quality::normal}}) {
         SUBCASE(c.name) {
             check_pushed_in(c.name, c.quality);
         }

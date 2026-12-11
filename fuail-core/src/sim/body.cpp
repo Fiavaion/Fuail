@@ -32,6 +32,7 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -557,23 +558,53 @@ Vec3d BodyDistance::closest_point(Vec3d world) const {
     return {q.x, q.y, q.z};
 }
 
-std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, double depth_m,
-                             double clearance_m) {
+std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, double min_contact_m,
+                             std::span<Vec3f> points) {
+    const SimMesh& mesh = model.mesh;
+    if (points.size() != mesh.positions.size() ||
+        model.params.vertices.size() != mesh.positions.size()) {
+        throw std::invalid_argument(
+            "pull_out_of_body: one point and one vertex parameter per vertex");
+    }
+    const auto contact = [&](std::size_t v) {
+        return std::max(static_cast<double>(model.params.vertices.at(v).thickness), min_contact_m);
+    };
+    double gap = 0.0;
+    for (std::size_t v = 0; v < points.size(); ++v) {
+        gap = std::max(gap, 2.0 * contact(v));
+    }
+    // Each vertex's height above its offset, and the deepest shortfall D.
+    std::vector<double> offset(points.size());
+    std::vector<double> height(points.size());
+    double depth = 0.0;
+    for (std::size_t piece = 0; piece + 1 < mesh.piece_vertex_offset.size(); ++piece) {
+        const double layer = mesh.layers.empty() ? 0.0 : mesh.layers.at(piece);
+        for (std::uint32_t v = mesh.piece_vertex_offset[piece];
+             v < mesh.piece_vertex_offset[piece + 1]; ++v) {
+            offset[v] = contact(v) + layer * gap;
+            height[v] = body.signed_distance({points[v].x, points[v].y, points[v].z}) - offset[v];
+            depth = std::max(depth, -height[v]);
+        }
+    }
+    // Heights in [-D, D] are squeezed into [0, D]: h' = (h + D) / 2. Strictly increasing, so
+    // every vertex keeps its order with the cloth beside it, layer over layer and piece over piece.
     std::size_t moved = 0;
-    for (Vec3f& point : points) {
-        const Vec3d p{point.x, point.y, point.z};
-        if (!(body.signed_distance(p) < -depth_m)) {
+    for (std::size_t v = 0; v < points.size(); ++v) {
+        if (!(depth > 0.0) || !(height[v] < depth)) {
             continue;
         }
+        const Vec3d p{points[v].x, points[v].y, points[v].z};
         const Vec3d q = body.closest_point(p);
-        const V out{q.x - p.x, q.y - p.y, q.z - p.z};
+        // Outwards: from the surface towards an outside point, away from an inside one.
+        const double sign = height[v] + offset[v] < 0.0 ? -1.0 : 1.0;
+        const V out{sign * (p.x - q.x), sign * (p.y - q.y), sign * (p.z - q.z)};
         const double len = length(out);
         if (!(len > 0.0)) {
             continue;
         }
-        const double s = clearance_m / len;
-        point = {static_cast<float>(q.x + s * out.x), static_cast<float>(q.y + s * out.y),
-                 static_cast<float>(q.z + s * out.z)};
+        const double s = (offset[v] + 0.5 * (height[v] + depth)) / len;
+        points[v] = {static_cast<float>(q.x + s * out.x), static_cast<float>(q.y + s * out.y),
+                     static_cast<float>(q.z + s * out.z)};
         ++moved;
     }
     return moved;
