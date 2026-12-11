@@ -137,6 +137,13 @@ bool Drape::play(const SolverFactory& make) {
     }
     make_ = make;
     use_solver(make_(built_, model_));
+    // A fresh start (FR-SIM-05, ADR 0008): the garment is first pulled out of the body, in
+    // order, layer over layer. Not on a live update, which keeps the garment's state.
+    const sim::BodyDistance distance(*colliders_->body);
+    if (sim::pull_out_of_body(distance, model_, preset_.step.min_contact_distance, positions_) >
+        0) {
+        solver_->writePositions(positions_);
+    }
     error_.reset();
     state_ = DrapeState::playing;
     return true;

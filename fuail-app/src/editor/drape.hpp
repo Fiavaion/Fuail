@@ -76,8 +76,9 @@ public:
     // waits for it.
     void sync(const pattern::Project& project, const Files& files);
 
-    // Starts draping from the start, on the solver `make` gives, or carries on after a pause.
-    // False, with error() set, when there is nothing to drape or the body cannot be used.
+    // Starts draping from the start, on the solver `make` gives, the garment first pulled out of
+    // the body (sim::pull_out_of_body, FR-SIM-05), or carries on after a pause. False, with error()
+    // set, when there is nothing to drape or the body cannot be used.
     bool play(const SolverFactory& make);
     void pause();
     // Back to where the garment starts, with the project as it is now.

@@ -545,10 +545,11 @@ public:
 
     // Drapes the project (FR-APP-09): meshes it at its quality's particle distance, or the
     // project's override, builds it (ADR 0005) and steps `frames` frames of 1/30 s on the
-    // project's body (FR-SIM-03), with its simulation settings (FR-SIM-02, FR-SIM-08);
-    // `quality` and `solver_choice` replace the project's own. Reports progress once per
-    // simulated second, a summary and the garment's least distance to the body, and writes the
-    // draped garment to `export_path` as OBJ in world axes (FR-EXP-01).
+    // project's body (FR-SIM-03), with its simulation settings (FR-SIM-02, FR-SIM-08), after
+    // pulling the garment out of the body (FR-SIM-05); `quality` and `solver_choice` replace the
+    // project's own. Reports how many points the pull-out moved, progress once per simulated
+    // second, a summary and the garment's least distance to the body, and writes the draped
+    // garment to `export_path` as OBJ in world axes (FR-EXP-01).
     int simulate(const std::string& path, int frames, std::optional<pattern::Quality> quality,
                  std::optional<pattern::SolverChoice> solver_choice,
                  const std::optional<std::string>& export_path, fuail::io::ObjOptions options,
@@ -617,6 +618,18 @@ public:
                                  {"threads", std::to_string(solver->stats().threads)},
                                  {"adapter", gpu.adapter_name()}})
                   << '\n';
+        // A fresh start (FR-SIM-05, ADR 0008): the garment is first pulled out of the body, in
+        // order, layer over layer.
+        const fuail::sim::BodyDistance distance(*body->body);
+        std::vector<fuail::sim::Vec3f> x(model->mesh.positions.size());
+        solver->readPositions(x);
+        const std::size_t pulled =
+            fuail::sim::pull_out_of_body(distance, *model, preset.step.min_contact_distance, x);
+        if (pulled > 0) {
+            solver->writePositions(x);
+        }
+        std::cout << tr_.format("cli.simulate.pulled", {{"vertices", std::to_string(pulled)}})
+                  << '\n';
         const auto started = std::chrono::steady_clock::now();
         for (int f = 1; f <= frames; ++f) {
             solver->step(frame_s, preset.step);
@@ -640,10 +653,8 @@ public:
                   << '\n';
         // The draped positions, world metres, and how close they come to the body: below 0, a
         // point is inside it.
-        std::vector<fuail::sim::Vec3f> x(model->mesh.positions.size());
         solver->readPositions(x);
         double clearance = std::numeric_limits<double>::infinity();
-        const fuail::sim::BodyDistance distance(*body->body);
         for (const fuail::sim::Vec3f& p : x) {
             clearance = std::min(clearance, distance.signed_distance({p.x, p.y, p.z}));
         }

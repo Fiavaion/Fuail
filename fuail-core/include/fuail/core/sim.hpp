@@ -295,11 +295,6 @@ private:
     std::unique_ptr<const Impl> impl_;
 };
 
-// Pull out of the body (FR-SIM-05): moves every point more than `depth_m` inside the body to its
-// nearest surface point and then `clearance_m` beyond it. Returns how many moved.
-std::size_t pull_out_of_body(const BodyDistance& body, std::span<Vec3f> points, double depth_m,
-                             double clearance_m);
-
 // The built-in body (D11) at its default parameters in its rest pose. The body's own frame is the
 // world frame. Empty (refused by build_distance_grid) if the model cannot shape its defaults.
 [[nodiscard]] BodyMesh rest_body_mesh(const avatar::BodyModel& model);
@@ -473,6 +468,20 @@ struct Model {
 // (FR-VIS-03).
 [[nodiscard]] std::vector<Vec3d>
 static_support(const Model& model, std::span<const Vec3f> positions, const StepSettings& step);
+
+// Pull out of the body (FR-SIM-05, ADR 0008), run when a simulation starts, not on a live update
+// that keeps the garment's state. `points` are the world positions (m) of the vertices of `model`.
+// Each vertex has an offset from the body: its cloth-body contact distance, max(thickness,
+// `min_contact_m`), plus its piece's layer (FR-SEW-10) times a layer gap of twice the garment's
+// largest contact distance. Its height h is its signed distance from the body less its offset,
+// and D is the largest of -h. When D > 0, every vertex with h < D moves along the direction from
+// its nearest surface point (outwards) to the height (h + D) / 2: heights from -D to D are
+// squeezed into 0 to D. The map is strictly increasing, so the cloth keeps its order, a higher
+// layer over a lower one and a piece over another of its layer, and every vertex ends at or above
+// its offset. Returns how many moved. Throws std::invalid_argument when `points` does not match
+// the model.
+std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, double min_contact_m,
+                             std::span<Vec3f> points);
 
 // Live update (FR-SIM-07, D8). An edit made while the simulation runs is rebuilt into a new Model.
 // When the two models have the same topology, the running solver takes the new one as it is:

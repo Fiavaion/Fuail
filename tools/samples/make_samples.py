@@ -666,8 +666,8 @@ def shirt():
 # the front edges, the neckline and the hem, so shell and lining make one closed bag open at the
 # armholes, where the lining hangs free. The lining's seams to the shell are not welded, so it
 # turns in at those edges. The sleeves are unlined. The shell is layer 2 and the lining layer 1
-# (FR-SEW-10), so the jacket goes over the shirt (layer 0). No viscose lining preset exists yet
-# (FR-FAB-03, M4): the lining is cut from the satin preset, the nearest in weight and bending.
+# (FR-SEW-10), so the jacket goes over the shirt (layer 0). The lining is cut from the viscose
+# lining preset (FR-FAB-03).
 JACKET = {
     "half_chest": 275.0,
     "half_hem": 285.0,
@@ -743,7 +743,7 @@ def lined_jacket():
                           "a": [part_run(shell, ids, label)], "b": [part_run(lining, ids, label)],
                           "welded": False})
     wool = fabric(ids, "wool_suiting")
-    lining_fabric = fabric(ids, "satin")
+    lining_fabric = fabric(ids, "viscose_lining")
     shell_pieces = [left_front, right_front, back, left, right]
     lining_pieces = [lining_left, lining_right, lining_back]
     assignments = {q["id"]: wool["id"] for q in shell_pieces}

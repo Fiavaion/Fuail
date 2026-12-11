@@ -307,7 +307,7 @@ endif()
 cli(1 fabric-check "${WORK}/library/broken.fufab")
 cli(1 fabric-check "${WORK}/absent")
 cli(0 fabric-check "${PRESETS}")
-if(NOT out MATCHES "6 fabric files are valid, 0 have problems")
+if(NOT out MATCHES "7 fabric files are valid, 0 have problems")
     message(FATAL_ERROR "the shipped presets must all be valid:\n${out}")
 endif()
 
