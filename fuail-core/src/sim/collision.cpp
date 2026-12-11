@@ -2,7 +2,6 @@
 #include "collision.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -155,13 +154,6 @@ SegmentPoints closest_on_segments(Vd p0, Vd p1, Vd q0, Vd q1) {
     return {s, t};
 }
 
-namespace {
-
-constexpr int pack_bits = 10; // per axis, of a cell relative to the grid's origin
-constexpr std::int64_t pack_span = std::int64_t{1} << pack_bits;
-
-} // namespace
-
 HashGrid::Cell HashGrid::cell_of(Vd p) const {
     return {static_cast<std::int64_t>(std::floor(p.x * inverse_cell_)),
             static_cast<std::int64_t>(std::floor(p.y * inverse_cell_)),
@@ -171,65 +163,6 @@ HashGrid::Cell HashGrid::cell_of(Vd p) const {
 std::uint32_t HashGrid::nested_bucket(int level, const Cell& c) const {
     return (hash(c[0], c[1], c[2]) + static_cast<std::uint32_t>(level) * 0x9E3779B9U) &
            nested_mask_;
-}
-
-bool HashGrid::packs(const Cell& c) const {
-    for (std::size_t a = 0; a < 3; ++a) {
-        if (c[a] < origin_[a] || c[a] - origin_[a] >= pack_span) {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::uint32_t HashGrid::pack(const Cell& c) const {
-    std::uint32_t key = 0;
-    for (std::size_t a = 0; a < 3; ++a) {
-        key |= static_cast<std::uint32_t>(c[a] - origin_[a]) << (pack_bits * a);
-    }
-    return key + 2;
-}
-
-HashGrid::Cell HashGrid::unpack(std::uint32_t key) const {
-    key -= 2;
-    Cell c{};
-    for (std::size_t a = 0; a < 3; ++a) {
-        c[a] = origin_[a] + static_cast<std::int64_t>((key >> (pack_bits * a)) & (pack_span - 1));
-    }
-    return c;
-}
-
-// Records that cell c is occupied and hashes to `bucket`. A bucket holding one cell keeps it
-// packed; one holding more has each listed in `shared` (with repeats, removed once all are in).
-// Workers may call it at once: the bucket ends the same whatever the order.
-void HashGrid::occupy(std::uint32_t bucket, const Cell& c, Part& part) {
-    std::atomic_ref<std::uint32_t> o(occupancy_[bucket]);
-    std::uint32_t seen = o.load(std::memory_order_relaxed);
-    if (packed_) {
-        const std::uint32_t key = pack(c);
-        while (seen == no_cell) {
-            if (o.compare_exchange_weak(seen, key, std::memory_order_relaxed)) {
-                return;
-            }
-        }
-        if (seen == key) {
-            return;
-        }
-        while (seen != shared_cell) {
-            if (o.compare_exchange_weak(seen, shared_cell, std::memory_order_relaxed)) {
-                part.shared.push_back({bucket, unpack(seen)});
-                break;
-            }
-        }
-    } else {
-        o.store(shared_cell, std::memory_order_relaxed);
-    }
-    // Neighbouring items cover the same cells: a cell just listed is not listed again.
-    Shared& recent = part.recent[hash(c[0], c[1], c[2]) & (part.recent.size() - 1)];
-    if (recent.bucket != bucket || recent.cell != c) {
-        recent = {bucket, c};
-        part.shared.push_back(recent);
-    }
 }
 
 void HashGrid::build(std::span<const Box> boxes, double cell, unsigned w, unsigned count,
@@ -243,27 +176,15 @@ void HashGrid::build(std::span<const Box> boxes, double cell, unsigned w, unsign
         parts_.resize(count);
     }
     sync();
-    // Each worker's items: their cells, extents and levels (each item in the level whose cells
-    // are at least its extent, so it covers at most 2 a side).
-    const std::size_t i0 = n * w / count;
-    const std::size_t i1 = n * (w + 1) / count;
+    // Each worker's items: their cells and levels (each item in the level whose cells are at
+    // least its extent, so it covers at most 2 a side).
     Part& part = parts_[w];
-    part = Part{std::move(part.shared), std::move(part.recent)};
-    part.shared.clear();
-    // Empty slots hold cell 0 in the last bucket, never a real entry: cell 0 hashes to bucket 0.
-    part.recent.assign(4096, Shared{std::numeric_limits<std::uint32_t>::max(), {}});
-    for (std::size_t i = i0; i < i1; ++i) {
+    part = Part{};
+    for (std::size_t i = n * w / count; i < n * (w + 1) / count; ++i) {
         Range& r = ranges_[i];
         r = {cell_of(boxes[i].lo), cell_of(boxes[i].hi)};
-        part.total += static_cast<std::size_t>((r.hi[0] - r.lo[0] + 1) * (r.hi[1] - r.lo[1] + 1) *
-                                               (r.hi[2] - r.lo[2] + 1));
-        for (std::size_t a = 0; a < 3; ++a) {
-            part.origin[a] = std::min(part.origin[a], r.lo[a]);
-            part.top[a] = std::max(part.top[a], r.hi[a]);
-        }
         const std::int64_t extent =
             std::max({r.hi[0] - r.lo[0], r.hi[1] - r.lo[1], r.hi[2] - r.lo[2]}) + 1;
-        part.extent = std::max(part.extent, extent - 1);
         int l = 0;
         while ((std::int64_t{1} << l) < extent) {
             ++l;
@@ -276,78 +197,18 @@ void HashGrid::build(std::span<const Box> boxes, double cell, unsigned w, unsign
     }
     sync();
     if (w == 0) {
-        std::size_t total = 0;
         std::size_t entries = 0;
-        Cell top = parts_[0].top;
-        origin_ = parts_[0].origin;
         levels_ = 0;
-        extent_ = 0;
         for (const Part& p : parts_) {
-            total += p.total;
             entries += p.entries;
             levels_ |= p.levels;
-            extent_ = std::max(extent_, p.extent);
-            for (std::size_t a = 0; a < 3; ++a) {
-                origin_[a] = std::min(origin_[a], p.origin[a]);
-                top[a] = std::max(top[a], p.top[a]);
-            }
         }
-        // The per-cell table's size, which the order follows: twice its entries, a power of 2.
-        std::size_t size = 16;
-        while (size < 2 * total) {
-            size *= 2;
-        }
-        mask_ = static_cast<std::uint32_t>(size - 1);
-        packed_ = n > 0 && top[0] - origin_[0] < pack_span && top[1] - origin_[1] < pack_span &&
-                  top[2] - origin_[2] < pack_span;
-        occupancy_.resize(size);
-        occupied_.resize((size + 63) / 64);
         std::size_t nested = 16;
         while (nested < 2 * entries) {
             nested *= 2;
         }
         nested_mask_ = static_cast<std::uint32_t>(nested - 1);
         nested_items_.resize(entries);
-    }
-    sync();
-    const std::size_t size = std::size_t{mask_} + 1;
-    std::fill(occupancy_.begin() + static_cast<std::ptrdiff_t>(size * w / count),
-              occupancy_.begin() + static_cast<std::ptrdiff_t>(size * (w + 1) / count), no_cell);
-    sync();
-    for (std::size_t i = i0; i < i1; ++i) {
-        const Range& r = ranges_[i];
-        for (std::int64_t z = r.lo[2]; z <= r.hi[2]; ++z) {
-            for (std::int64_t y = r.lo[1]; y <= r.hi[1]; ++y) {
-                for (std::int64_t x = r.lo[0]; x <= r.hi[0]; ++x) {
-                    occupy(hash(x, y, z) & mask_, {x, y, z}, part);
-                }
-            }
-        }
-    }
-    std::sort(part.shared.begin(), part.shared.end());
-    part.shared.erase(std::unique(part.shared.begin(), part.shared.end()), part.shared.end());
-    sync();
-    const std::size_t words = occupied_.size();
-    for (std::size_t k = words * w / count; k < words * (w + 1) / count; ++k) {
-        std::uint64_t bits = 0;
-        for (std::size_t j = 0; j < 64 && 64 * k + j < size; ++j) {
-            bits |= std::uint64_t{occupancy_[64 * k + j] != no_cell} << j;
-        }
-        occupied_[k] = bits;
-    }
-    sync();
-    if (w == 0) {
-        shared_.clear();
-        for (const Part& p : parts_) {
-            shared_.insert(shared_.end(), p.shared.begin(), p.shared.end());
-        }
-        std::sort(shared_.begin(), shared_.end());
-        shared_.erase(std::unique(shared_.begin(), shared_.end()), shared_.end());
-        for (std::size_t k = 0; k < shared_.size(); ++k) {
-            if (k == 0 || shared_[k].bucket != shared_[k - 1].bucket) {
-                occupancy_[shared_[k].bucket] = shared_run | static_cast<std::uint32_t>(k);
-            }
-        }
         // The nested grids, item by item.
         const auto each = [&](const auto& f) {
             for (std::uint32_t i = 0; i < n; ++i) {
@@ -373,16 +234,9 @@ void HashGrid::build(std::span<const Box> boxes, double cell, unsigned w, unsign
     sync();
 }
 
-void HashGrid::region(const Box& box, Scratch& s) const {
-    s.lo = cell_of(box.lo);
-    s.hi = cell_of(box.hi);
-    s.empty = !built_ || s.hi[0] < s.lo[0] || s.hi[1] < s.lo[1] || s.hi[2] < s.lo[2];
-}
-
 std::span<const std::uint64_t> HashGrid::query(const Box& box, Scratch& s,
                                                std::uint32_t first) const {
     s.found.clear();
-    s.empty = true;
     if (!built_) {
         return {};
     }
@@ -394,16 +248,16 @@ std::span<const std::uint64_t> HashGrid::query(const Box& box, Scratch& s,
         std::fill(s.seen.begin(), s.seen.end(), 0);
         s.stamp = 1;
     }
-    region(box, s);
-    if (s.empty) {
+    const Cell lo = cell_of(box.lo);
+    const Cell hi = cell_of(box.hi);
+    if (hi[0] < lo[0] || hi[1] < lo[1] || hi[2] < lo[2]) {
         return {};
     }
-    const Cell lo = s.lo;
-    const Cell hi = s.hi;
     const std::int64_t nx = hi[0] - lo[0] + 1;
     const std::int64_t ny = hi[1] - lo[1] + 1;
-    // Items with a cell in the query: first sighted at the corner of the overlap nearest the
-    // scan's start.
+    // Items with a cell in the query, keyed by the first such cell in scan order. A bucket also
+    // holds items of other cells that hash to it: their cells miss the query's and they are
+    // skipped.
     for (int l = 0; l < 64; ++l) {
         if ((levels_ >> l & 1U) == 0) {
             continue;
@@ -714,16 +568,20 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                             r.pair.side * dot(p - on, cross(x[t[1]] - x[t[0]], x[t[2]] - x[t[0]]));
                     }
                 }
-                // In the per-cell table's order, so the first of equally near triangles wins.
-                triangles_.order(s.cloth, std::span<Hit>(s.hits),
-                                 [](Hit& h) -> std::uint64_t& { return h.key; });
+                // In the scan order of the triangles' first cells in the query.
                 std::sort(s.hits.begin(), s.hits.end(),
                           [](const Hit& a, const Hit& b) { return a.key < b.key; });
-                double nearest_other = infinity; // the nearest triangle of another layer
+                // The nearest triangle of another layer, the lowest-numbered of equally near ones.
+                double nearest_other = infinity;
+                auto nearest_f = no_index;
                 double nearest_side = 1.0;
                 for (const Hit& hit : s.hits) {
-                    if (hit.record.pair.side != 0 && hit.record.distance < nearest_other) {
+                    const auto f = static_cast<std::uint32_t>(hit.key);
+                    if (hit.record.pair.side != 0 &&
+                        (hit.record.distance < nearest_other ||
+                         (hit.record.distance == nearest_other && f < nearest_f))) {
                         nearest_other = hit.record.distance;
+                        nearest_f = f;
                         nearest_side = hit.side;
                     }
                     s.records[0].push_back(hit.record);
@@ -748,8 +606,8 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                     (data.predicted.empty() ? 0.0 : 3.0 * length(data.predicted[i]));
                 double best = infinity;
                 std::uint32_t best_f = no_index;
-                // The nearest triangle sighted, the lowest-numbered of equally near ones, in any
-                // order.
+                // The nearest triangle within the reach, the lowest-numbered of equally near ones,
+                // in any order: what a query finds beyond the reach never wins.
                 const auto consider = [&](std::uint32_t f) {
                     const auto& t = obstacle.triangles[f];
                     const TrianglePoint c = closest_on_triangle(
@@ -757,34 +615,24 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                     const Vd on = c.w[0] * obstacle.end[t[0]] + c.w[1] * obstacle.end[t[1]] +
                                   c.w[2] * obstacle.end[t[2]];
                     const double d = length(p - on);
-                    if (d < best || (d == best && f < best_f)) {
+                    if (d < reach && (d < best || (d == best && f < best_f))) {
                         best = d;
                         best_f = f;
                     }
                 };
                 // Near triangles first: one with no cell within `near` of p is farther than that,
-                // so the whole reach is searched only when none nearer turns up.
+                // so the whole reach is searched only when none nearer turns up. Every triangle
+                // within the reach has a cell in its query.
                 const double near = std::min(reach, 2.0 * obstacle_cell_);
                 nearest_first(
                     obstacle_, obstacle_.query(box_of({p}, near), s.obstacle), p, s.nearest,
                     [&] { return best; }, consider);
-                const Box all = box_of({p}, reach);
-                if (best < near - 1e-6 * obstacle_cell_) {
-                    obstacle_.region(all, s.obstacle);
-                } else {
+                if (!(best < near - 1e-6 * obstacle_cell_)) {
                     nearest_first(
-                        obstacle_, obstacle_.query(all, s.obstacle), p, s.nearest,
+                        obstacle_, obstacle_.query(box_of({p}, reach), s.obstacle), p, s.nearest,
                         [&] { return best; }, consider);
                 }
-                // A triangle sighted only through a collision has no cell in the query, so it
-                // cannot be nearer than one found nearer than that, and one beyond the reach
-                // makes no pair: only where the query's cells end within the reach (by rounding)
-                // are the collisions looked through.
-                const auto within = [&] { return std::min(best, reach); };
-                if (!(within() < obstacle_.outside(p, s.obstacle))) {
-                    obstacle_.colliding(s.obstacle, p, within, consider);
-                }
-                if (best_f != no_index && best < reach) {
+                if (best_f != no_index) {
                     Record r;
                     r.pair.kind = PairKind::vb;
                     r.pair.v = {i, no_index, no_index, no_index};
@@ -845,9 +693,7 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                                             data.friction_cloth[b[0]] + data.friction_cloth[b[1]]);
                     }
                 }
-                // In the per-cell table's order.
-                edges_.order(s.cloth, std::span<Hit>(s.hits),
-                             [](Hit& h) -> std::uint64_t& { return h.key; });
+                // In the scan order of the edges' first cells in the query.
                 std::sort(s.hits.begin(), s.hits.end(),
                           [](const Hit& x, const Hit& y) { return x.key < y.key; });
                 for (const Hit& hit : s.hits) {
@@ -867,14 +713,16 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                 double best = infinity;
                 std::uint32_t best_f = no_index;
                 double best_signed = 0.0;
-                // The nearest triangle sighted, the lowest-numbered of equally near ones, in any
-                // order.
+                // The nearest triangle within the query (its depth plus the triangle's query
+                // radius, as the grid's boxes are), the lowest-numbered of equally near ones, in
+                // any order: what a query finds beyond that never wins.
                 const auto consider = [&](std::uint32_t f) {
                     const auto& t = tris[f];
                     const TrianglePoint c = closest_on_triangle(q, x[t[0]], x[t[1]], x[t[2]]);
                     const Vd on = c.w[0] * x[t[0]] + c.w[1] * x[t[1]] + c.w[2] * x[t[2]];
                     const double d = length(on - q);
-                    if (d < best || (d == best && f < best_f)) {
+                    if (d < settings.depth_obstacle_face + triangle_query_[f] &&
+                        (d < best || (d == best && f < best_f))) {
                         best = d;
                         best_f = f;
                         best_signed = dot(on - q, normal) >= 0.0 ? d : -d;
@@ -884,11 +732,6 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                     triangles_,
                     triangles_.query(box_of({q}, settings.depth_obstacle_face), s.cloth), q,
                     s.nearest, [&] { return best; }, consider);
-                // As for the body above: a triangle sighted only through a collision is farther
-                // than the query's cells reach.
-                if (!(best < triangles_.outside(q, s.cloth))) {
-                    triangles_.colliding(s.cloth, q, [&] { return best; }, consider);
-                }
                 if (best_f == no_index || !(best_signed > -settings.depth_obstacle_face) ||
                     !(best_signed < triangle_query_[best_f])) {
                     continue;

@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -52,33 +51,19 @@ struct SegmentPoints {
 };
 [[nodiscard]] SegmentPoints closest_on_segments(Vd p0, Vd p1, Vd q0, Vd q1);
 
-// A uniform hash grid over boxes, which reports what a plain per-cell table would. That table
-// holds each item in the bucket of every cell its box covers, and a query scans the query box's
-// cells, z, y then x, each bucket in item order, an item counting at its first sighting. It also
-// sights items whose cells only share a bucket with a query cell (a collision of the hash). Its
-// entries flood when a few boxes span thousands of cells, so this grid holds none per cell:
-// items are found through nested grids of cells 1, 2, 4... cells wide, each item in the level
-// where it covers at most 2 cells a side, and each bucket records which occupied cells hash to
-// it. A query reports the items with a cell in the query box, each keyed by the scan index of the
-// first such cell; the collisions (query cells whose bucket another occupied cell shares) add
-// the rest, through colliding() and order(). Results depend only on the boxes and the query.
+// A uniform hash grid over boxes. Items are found through nested grids of cells 1, 2, 4... cells
+// wide, each item in the level where it covers at most 2 cells a side, so a few boxes spanning
+// thousands of cells do not flood it. A query reports the items with a cell in the query box's
+// cells and no other: items that only share a bucket with a query cell (a collision of the hash)
+// are left out, so what it finds depends only on the boxes and the query.
 class HashGrid {
 public:
     using Cell = std::array<std::int64_t, 3>;
-    // A query cell, by its scan index, that shares its bucket with occupied cell `cell`.
-    struct Collision {
-        std::int64_t index = 0;
-        Cell cell{};
-    };
     // One per thread.
     struct Scratch {
         std::vector<std::uint32_t> seen;
         std::uint32_t stamp = 0;
         std::vector<std::uint64_t> found;
-        std::vector<Collision> near;
-        Cell lo{}; // the last query's cells
-        Cell hi{};
-        bool empty = true;
     };
 
     // Every worker w of `count` calls it together; `sync` waits for all of them.
@@ -87,104 +72,17 @@ public:
     [[nodiscard]] std::size_t items() const { return ranges_.size(); }
 
     // The items from `first` on with a cell in `box`'s cells, each once as (key << 32) | item,
-    // key the scan index of its first cell in the query, in no particular order. Valid until the
-    // next query with `s`.
+    // key the scan index (z, y then x) of its first cell in the query, in no particular order.
+    // Valid until the next query with `s`.
     std::span<const std::uint64_t> query(const Box& box, Scratch& s, std::uint32_t first = 0) const;
-
-    // Sets s to the cells of `box`, for colliding(), without finding items.
-    void region(const Box& box, Scratch& s) const;
 
     // How far p is from item's box at least, m.
     [[nodiscard]] double gap(Vd p, std::uint32_t item) const { return gap(p, ranges_[item]); }
-
-    // Calls f(item), perhaps more than once, for each item sighted through the last query's
-    // collisions whose cells come within within() of p; within() is read before each item. The
-    // cells hold an item's box, so an item left out is farther than within() from p.
-    template <typename W, typename F>
-    void colliding(const Scratch& s, Vd p, W&& within, F&& f) const {
-        scan(s, std::numeric_limits<std::int64_t>::max(), [&](const Collision& c) {
-            Range around{c.cell, c.cell};
-            for (std::size_t a = 0; a < 3; ++a) {
-                around.lo[a] -= extent_;
-                around.hi[a] += extent_;
-            }
-            if (gap(p, around) > within()) {
-                return;
-            }
-            containing(c.cell, [&](std::uint32_t item) {
-                if (!(gap(p, ranges_[item]) > within())) {
-                    f(item);
-                }
-            });
-        });
-    }
-
-    // How near p an item with no cell among the last query's may come at least, m: such an
-    // item is sighted only through a collision.
-    [[nodiscard]] double outside(Vd p, const Scratch& s) const {
-        if (s.empty) {
-            return 0.0;
-        }
-        const double cell = 1.0 / inverse_cell_;
-        const std::array<double, 3> at{p.x, p.y, p.z};
-        double least = std::numeric_limits<double>::infinity();
-        for (std::size_t a = 0; a < 3; ++a) {
-            least = std::min({least, at[a] - static_cast<double>(s.lo[a]) * cell,
-                              static_cast<double>(s.hi[a] + 1) * cell - at[a]});
-        }
-        return least - 1e-6 * cell;
-    }
-
-    // Lowers each key(t) for t in `found` (as query() made them) to the scan index at which the
-    // per-cell table first sights the item: an earlier collision whose occupied cell is the
-    // item's. Sorting by the keys then gives that table's order.
-    // Only collisions before an item's first cell in the query and inside its cells count.
-    template <typename T, typename Key>
-    void order(Scratch& s, std::span<T> found, Key&& key) const {
-        if (found.empty()) {
-            return;
-        }
-        Range around = ranges_[static_cast<std::uint32_t>(key(found[0]))];
-        std::int64_t until = 0;
-        for (T& t : found) {
-            const Range& r = ranges_[static_cast<std::uint32_t>(key(t))];
-            for (std::size_t a = 0; a < 3; ++a) {
-                around.lo[a] = std::min(around.lo[a], r.lo[a]);
-                around.hi[a] = std::max(around.hi[a], r.hi[a]);
-            }
-            until = std::max(until, static_cast<std::int64_t>(key(t) >> 32));
-        }
-        s.near.clear();
-        scan(s, until, [&](const Collision& c) {
-            if (contains(around, c.cell)) {
-                s.near.push_back(c);
-            }
-        });
-        for (T& t : found) {
-            std::uint64_t& k = key(t);
-            const auto item = static_cast<std::uint32_t>(k);
-            const auto first = static_cast<std::int64_t>(k >> 32);
-            for (const Collision& c : s.near) {
-                if (c.index >= first) {
-                    break;
-                }
-                if (contains(ranges_[item], c.cell)) {
-                    k = static_cast<std::uint64_t>(c.index) << 32 | item;
-                    break;
-                }
-            }
-        }
-    }
 
 private:
     struct Range {
         Cell lo{};
         Cell hi{};
-    };
-    struct Shared {
-        std::uint32_t bucket = 0;
-        Cell cell{};
-        auto operator<=>(const Shared&) const = default;
     };
 
     [[nodiscard]] Cell cell_of(Vd p) const;
@@ -194,47 +92,6 @@ private:
                static_cast<std::uint32_t>(z) * 83492791U;
     }
     [[nodiscard]] std::uint32_t nested_bucket(int level, const Cell& c) const;
-    [[nodiscard]] bool packs(const Cell& c) const;
-    [[nodiscard]] std::uint32_t pack(const Cell& c) const;
-    [[nodiscard]] Cell unpack(std::uint32_t key) const;
-    struct Part;
-    void occupy(std::uint32_t bucket, const Cell& c, Part& part);
-    // Calls f(collision) for the last query's collisions at scan indices below `until`, in scan
-    // order.
-    template <typename F>
-    void scan(const Scratch& s, std::int64_t until, F&& f) const {
-        if (s.empty) {
-            return;
-        }
-        std::int64_t index = 0;
-        for (std::int64_t z = s.lo[2]; z <= s.hi[2]; ++z) {
-            for (std::int64_t y = s.lo[1]; y <= s.hi[1]; ++y) {
-                for (std::int64_t x = s.lo[0]; x <= s.hi[0]; ++x, ++index) {
-                    if (index >= until) {
-                        return;
-                    }
-                    const std::uint32_t b = hash(x, y, z) & mask_;
-                    if ((occupied_[b >> 6] >> (b & 63U) & 1U) == 0) {
-                        continue;
-                    }
-                    const std::uint32_t o = occupancy_[b];
-                    const Cell c{x, y, z};
-                    if ((o & shared_run) == 0) {
-                        if (!packs(c) || pack(c) != o) {
-                            f(Collision{index, unpack(o)});
-                        }
-                        continue;
-                    }
-                    for (std::size_t k = o & ~shared_run;
-                         k < shared_.size() && shared_[k].bucket == b; ++k) {
-                        if (shared_[k].cell != c) {
-                            f(Collision{index, shared_[k].cell});
-                        }
-                    }
-                }
-            }
-        }
-    }
     // The distance from p to the cells of r, less a margin far above rounding, m.
     [[nodiscard]] double gap(Vd p, const Range& r) const {
         const double cell = 1.0 / inverse_cell_;
@@ -248,62 +105,18 @@ private:
         }
         return std::sqrt(sum) - 1e-6 * cell;
     }
-    [[nodiscard]] static bool contains(const Range& r, const Cell& c) {
-        return r.lo[0] <= c[0] && c[0] <= r.hi[0] && r.lo[1] <= c[1] && c[1] <= r.hi[1] &&
-               r.lo[2] <= c[2] && c[2] <= r.hi[2];
-    }
-    // Calls f(item) for every item whose cells include c.
-    template <typename F>
-    void containing(const Cell& c, F&& f) const {
-        for (int l = 0; l < 64; ++l) {
-            if ((levels_ >> l & 1U) == 0) {
-                continue;
-            }
-            const std::uint32_t b = nested_bucket(l, {c[0] >> l, c[1] >> l, c[2] >> l});
-            for (std::uint32_t k = nested_offset_[b]; k < nested_offset_[b + 1]; ++k) {
-                if (contains(ranges_[nested_items_[k]], c)) {
-                    f(nested_items_[k]);
-                }
-            }
-        }
-    }
-
-    // Occupancy of a bucket: no occupied cell hashes to it, one (packed), or several, listed in
-    // shared_ from the index under shared_run (shared_cell while building).
-    static constexpr std::uint32_t no_cell = 0;
-    static constexpr std::uint32_t shared_cell = 1;
-    static constexpr std::uint32_t shared_run = 0x80000000U;
 
     bool built_ = false;
     double inverse_cell_ = 1.0;
-    std::uint32_t mask_ = 0; // of the per-cell table the order follows
-    // What each worker found of its items while building.
+    // What each worker found of its items while building: nested-grid entries and levels.
     struct Part {
-        std::vector<Shared> shared;
-        std::vector<Shared> recent; // the cells last listed, by hash
-        std::size_t total = 0;      // cells
-        std::size_t entries = 0;    // in the nested grids
-        Cell origin{std::numeric_limits<std::int64_t>::max(),
-                    std::numeric_limits<std::int64_t>::max(),
-                    std::numeric_limits<std::int64_t>::max()};
-        Cell top{std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::min(),
-                 std::numeric_limits<std::int64_t>::min()};
-        std::int64_t extent = 0;
+        std::size_t entries = 0;
         std::uint64_t levels = 0;
     };
     std::vector<Part> parts_;
     std::vector<std::uint8_t> level_;
     std::vector<std::uint32_t> fill_;
     std::vector<Range> ranges_;
-    std::int64_t extent_ = 0; // the most cells an item spans along an axis, less one
-    // Per bucket of that table: no occupied cell, one (packed relative to origin_, plus 2), or
-    // several (shared_run and where shared_ lists them).
-    std::vector<std::uint32_t> occupancy_;
-    std::vector<std::uint64_t> occupied_; // a bit per bucket: is any cell there
-
-    std::vector<Shared> shared_;
-    Cell origin_{};
-    bool packed_ = false; // every occupied cell packs
     // The nested grids: items by (level, cell of the level), in one hashed table.
     std::uint64_t levels_ = 0; // bit l: some item is in level l
     std::uint32_t nested_mask_ = 0;

@@ -2537,7 +2537,7 @@ fn near_cloth(i: u32) {
     }
 }
 
-// Vertex i's nearest body triangle within reach.
+// Vertex i's nearest body triangle within reach; a farther one in the cells visited never wins.
 fn near_body(i: u32) {
     let x0 = xp(i);
     let p = rounded(x0);
@@ -2567,7 +2567,7 @@ fn near_body(i: u32) {
                     let cc = diff(body_end(v.z), x0);
                     let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
                     let d = length(tp.w.x * a + tp.w.y * bb + tp.w.z * cc);
-                    if (d < best || (d == best && f < best_f)) {
+                    if (d < reach && (d < best || (d == best && f < best_f))) {
                         best = d;
                         best_f = f;
                     }
@@ -2575,12 +2575,13 @@ fn near_body(i: u32) {
             }
         }
     }
-    if (best_f != NONE && best < reach) {
+    if (best_f != NONE) {
         put_record(VB, 0u, true, BIG, vec4<u32>(i, best_f, NONE, NONE));
     }
 }
 
-// Body vertex j through the nearest cloth triangle.
+// Body vertex j through the nearest cloth triangle within the query (its depth plus the triangle's
+// query radius); a farther one in the cells visited never wins.
 fn near_face(j: u32) {
     let q0 = body_end(j);
     let p = rounded(q0);
@@ -2607,7 +2608,8 @@ fn near_face(j: u32) {
                     let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
                     let on = tp.w.x * a + tp.w.y * bb + tp.w.z * cc;
                     let d = length(on);
-                    if (d < best || (d == best && f < best_f)) {
+                    let tq = max(predq(t.x).w, max(predq(t.y).w, predq(t.z).w));
+                    if (d < DEPTH_FACE + tq && (d < best || (d == best && f < best_f))) {
                         best = d;
                         best_f = f;
                         best_signed = select(-d, d, dot(on, normal) >= 0.0);
