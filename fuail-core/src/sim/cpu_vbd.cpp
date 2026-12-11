@@ -514,6 +514,12 @@ public:
                     if (truncated_.load(std::memory_order_relaxed) >= redetect_at ||
                         (it > 0 && settings.collision_period > 0 &&
                          it % settings.collision_period == 0)) {
+                        // A later detection's reference move is zero, so every vertex searches the
+                        // base radius (ADR 0008).
+                        for (std::size_t i = v0; i < v1; ++i) {
+                            query_[i] = query_base;
+                        }
+                        w.sync();
                         detect(t, count, false);
                     }
                     for (std::size_t i = v0; i < v1; ++i) {
@@ -1567,7 +1573,7 @@ private:
     std::vector<double> thickness_;            // per vertex, m
     std::vector<double> friction_cloth_;       // per vertex
     std::vector<double> friction_body_;        // per vertex
-    std::vector<double> query_;                // per vertex, this detection's query radius, m
+    std::vector<double> query_;                // per vertex, the last detection's query radius, m
     std::vector<V> xc_;                        // positions committed for contact partners to read
     std::vector<V> x_detect_;                  // positions at the last detection
     std::vector<V> predicted_;                 // each vertex's inertial move over the substep
