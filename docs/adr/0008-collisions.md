@@ -71,9 +71,20 @@ the previous and the new body positions over the substeps.
   outer side of the lower-layer triangle (the pattern's anticlockwise winding gives the outer
   normal, ADR 0005), to a depth of `depth_layer = 10 mm`. This is the layer-ordered push-out of
   FR-SIM-05. It acts all the time, so layers stay ordered.
+- The side is taken from the cloth's pseudo-normal at the closest feature, as VB's is from the
+  body's: the face normal on the face; on an edge, the sum of the unit normals of the two
+  triangles sharing it (the face's alone on the border); at a corner, the unit normals of the
+  triangles round it weighted by their angles. A face normal alone is wrong for a vertex beyond
+  a sharp fold of the other layer: there its closest point is on the fold's edge, and the two
+  triangles sharing that edge disagree about its side. Which of the two counted was decided by
+  rounding (they are equally near; the edge's owner carries the pair). On the GPU, a vertex lying
+  on a fold of the lower layer was so taken to be on the wrong side, freed, and pushed through
+  the fold by the owner's pair; the fold then stood through the upper layer for good, every
+  vertex round it on the right side of its nearest triangle. The pseudo-normal gives the same
+  side from either triangle.
 - Same-layer VF and all EE pairs are unsigned.
 - At each detection a vertex is **on the wrong side** when the nearest triangle of another layer
-  says so by its face normal. Its pairs with other layers then do not limit its bound, and edges
+  says so by its pseudo-normal. Its pairs with other layers then do not limit its bound, and edges
   through it make no EE pairs with other layers, so it is free to cross back. Between vertices on
   the right side, pairs across layers limit the bounds like any other, so ordered layers never
   pass through each other, edge through edge included.

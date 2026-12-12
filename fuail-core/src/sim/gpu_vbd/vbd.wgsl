@@ -49,7 +49,7 @@ struct Globals {
     tb1: vec4<u32>,       // springs, terms, incidence offsets, incidence entries
     tb2: vec4<u32>,       // node offsets, node vertices, colour nodes, bodies
     tb3: vec4<u32>,       // body vertices, body items, chunks, body vertex count
-    tb4: vec4<u32>,       // cloth edges, triangle ownership, edge count, triangle count
+    tb4: vec4<u32>,       // cloth edges, triangle ownership and neighbours, edge and triangle counts
     tb5: vec4<u32>,       // seam offsets, seams, -, -
     work: vec4<u32>,      // W: body states; F: changes, closed flags; W: the common move
     ct: vec4<f32>,        // query base, least contact distance, cloth cell, body cell (m)
@@ -702,6 +702,7 @@ fn rec_side(r: u32) -> f32 {
     return select(select(0.0, 1.0, s == 1u), -1.0, s == 2u);
 }
 fn rec_keep(r: u32) -> bool { return ((R[rbase(r)] >> 4u) & 1u) != 0u; }
+fn rec_tri(r: u32) -> u32 { return R[rbase(r)] >> 5u; } // VF: the cloth triangle
 fn rec_dist(r: u32) -> f32 { return bitcast<f32>(R[rbase(r) + 1u]); }
 fn rec_v(r: u32, j: u32) -> u32 { return R[rbase(r) + 2u + j]; }
 // The cloth vertices of a pair of this kind: v0 to v(count - 1).
@@ -803,6 +804,51 @@ fn pair_pos(k: u32) -> Pos {
     return xp(k);
 }
 
+// The cloth's pseudo-normal at feature `feature` of triangle f, whose corners relative to
+// `origin` are a, b, c; every other vertex is read where pair_pos reads it (collision.hpp,
+// cloth_pseudo_normal). Not unit.
+fn cloth_pseudo(f: u32, feature: u32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>,
+                origin: Pos) -> vec3<f32> {
+    let face = unit_or_zero(cross(b - a, c - a));
+    if (feature == 0u) {
+        return face;
+    }
+    if (feature <= 3u) {
+        let g = T[G.tb4.y + 4u * f + feature];
+        if (g == NONE) {
+            return face;
+        }
+        let o = tri_v(g);
+        let oa = diff(pair_pos(o.x), origin);
+        return face + unit_or_zero(cross(diff(pair_pos(o.y), origin) - oa,
+                                         diff(pair_pos(o.z), origin) - oa));
+    }
+    let v = tri_v(f)[feature - 4u];
+    let pv = pair_pos(v);
+    var n = vec3<f32>(0.0);
+    for (var k = T[G.tb1.z + v]; k < T[G.tb1.z + v + 1u]; k++) {
+        let packed = incidence(k);
+        if (((packed >> 3u) & 3u) != 0u) {
+            continue; // not a triangle
+        }
+        let t = tri_v(packed >> 5u);
+        let corner = packed & 7u;
+        let u = diff(pair_pos(t[(corner + 1u) % 3u]), pv);
+        let w = diff(pair_pos(t[(corner + 2u) % 3u]), pv);
+        let lu = length(u);
+        let lw = length(w);
+        if (lu > 0.0 && lw > 0.0) {
+            n += acos(clamp(dot(u, w) / (lu * lw), -1.0, 1.0)) * unit_or_zero(cross(u, w));
+        }
+    }
+    return n;
+}
+
+fn unit_or_zero(v: vec3<f32>) -> vec3<f32> {
+    let len = length(v);
+    return select(vec3<f32>(0.0), (1.0 / len) * v, len > 0.0);
+}
+
 // A pair's geometry (collision.hpp, evaluate), every distance taken from differences of two-part
 // positions about one of the pair's points.
 struct PairGeo {
@@ -891,6 +937,11 @@ fn pair_geo(r: u32) -> PairGeo {
             }
             if (rec_side_code(r) != 0u) {
                 one_sided = true;
+                let pseudo = cloth_pseudo(rec_tri(r), t.feature, a, b, c, origin);
+                let lp = length(pseudo);
+                if (lp > 0.0) {
+                    fallback = (1.0 / lp) * pseudo;
+                }
                 fallback = rec_side(r) * fallback;
                 sgn = select(-1.0, 1.0, dot(delta, fallback) >= 0.0);
             }
@@ -2510,15 +2561,15 @@ fn fill(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
     }
 }
 
-// Appends a record; one without room is counted.
-fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>) {
+// Appends a record; one without room is counted. tri is a VF record's cloth triangle, else 0.
+fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>, tri: u32) {
     let r = atomicAdd(&F[F_RECORDS], 1u);
     if (r >= G.cb.z) {
         atomicAdd(&F[F_OVERFLOW], 1u);
         return;
     }
     let b = rbase(r);
-    R[b] = kind | (side << 2u) | (select(0u, 1u, keep) << 4u);
+    R[b] = kind | (side << 2u) | (select(0u, 1u, keep) << 4u) | (tri << 5u);
     R[b + 1u] = bitcast<u32>(d);
     R[b + 2u] = v.x;
     R[b + 3u] = v.y;
@@ -2528,6 +2579,7 @@ fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>) {
 
 // Vertex i's vertex-triangle pairs and its wrong-side flag (collision.cpp, Detector::detect).
 fn near_cloth(i: u32) {
+    pm_mode = 0u;
     let x0 = xp(i);
     let p = rounded(x0);
     let q = predq(i).w;
@@ -2561,7 +2613,7 @@ fn near_cloth(i: u32) {
                         continue;
                     }
                     // Ownership bits (gpu_solver.cpp): edge k is bit k, corner k bit 3 + k.
-                    let own = T[G.tb4.y + f];
+                    let own = T[G.tb4.y + 4u * f];
                     let feature = tp.feature;
                     let keep = feature == 0u || (feature <= 3u && ((own >> (feature - 1u)) & 1u) != 0u) ||
                                (feature >= 4u && ((own >> (feature - 1u)) & 1u) != 0u);
@@ -2573,10 +2625,10 @@ fn near_cloth(i: u32) {
                             nearest = d;
                             nearest_f = f;
                             nearest_side = select(-1.0, 1.0, side == 1u) *
-                                           dot(-on, cross(bb - a, cc - a));
+                                           dot(-on, cloth_pseudo(f, feature, a, bb, cc, x0));
                         }
                     }
-                    put_record(VF, side, keep, d, vec4<u32>(i, t.x, t.y, t.z));
+                    put_record(VF, side, keep, d, vec4<u32>(i, t.x, t.y, t.z), f);
                 }
             }
         }
@@ -2626,7 +2678,7 @@ fn near_body(i: u32) {
         }
     }
     if (best_f != NONE) {
-        put_record(VB, 0u, true, BIG, vec4<u32>(i, best_f, NONE, NONE));
+        put_record(VB, 0u, true, BIG, vec4<u32>(i, best_f, NONE, NONE), 0u);
     }
 }
 
@@ -2674,7 +2726,7 @@ fn near_face(j: u32) {
     let t = tri_v(best_f);
     let tq = max(predq(t.x).w, max(predq(t.y).w, predq(t.z).w));
     if (best_signed > -DEPTH_FACE && best_signed < tq) {
-        put_record(BF, 0u, true, BIG, vec4<u32>(t.x, t.y, t.z, j));
+        put_record(BF, 0u, true, BIG, vec4<u32>(t.x, t.y, t.z, j), 0u);
     }
 }
 
@@ -2748,7 +2800,7 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
                             continue;
                         }
                         let keep = st.x > 0.0 && st.x < 1.0 && st.y > 0.0 && st.y < 1.0;
-                        put_record(EE, 0u, keep, d, vec4<u32>(a.x, a.y, o.x, o.y));
+                        put_record(EE, 0u, keep, d, vec4<u32>(a.x, a.y, o.x, o.y), 0u);
                     }
                 }
             }

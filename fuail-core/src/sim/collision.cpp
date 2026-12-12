@@ -369,6 +369,38 @@ ClothTopology build_cloth_topology(const SimMesh& mesh) {
             topo.triangle_edges[t][k] = it->second;
         }
     }
+    // The triangles on either side of each edge: its owner, and the other one that holds it.
+    topo.neighbour.assign(mesh.triangles.size(), {no_index, no_index, no_index});
+    for (std::uint32_t t = 0; t < mesh.triangles.size(); ++t) {
+        for (std::uint32_t k = 0; k < 3; ++k) {
+            const std::uint32_t owner = topo.edge_owner[topo.triangle_edges[t][k]];
+            if (owner == t) {
+                continue;
+            }
+            topo.neighbour[t][k] = owner;
+            for (std::uint32_t j = 0; j < 3; ++j) {
+                if (topo.triangle_edges[owner][j] == topo.triangle_edges[t][k]) {
+                    topo.neighbour[owner][j] = t;
+                }
+            }
+        }
+    }
+    topo.ring_offset.assign(mesh.positions.size() + 1, 0);
+    for (const auto& t : mesh.triangles) {
+        for (const std::uint32_t v : t) {
+            ++topo.ring_offset[v + 1];
+        }
+    }
+    for (std::size_t v = 0; v < mesh.positions.size(); ++v) {
+        topo.ring_offset[v + 1] += topo.ring_offset[v];
+    }
+    topo.ring.resize(topo.ring_offset.back());
+    std::vector<std::uint32_t> fill(topo.ring_offset.begin(), topo.ring_offset.end() - 1);
+    for (std::uint32_t t = 0; t < mesh.triangles.size(); ++t) {
+        for (std::uint32_t k = 0; k < 3; ++k) {
+            topo.ring[fill[mesh.triangles[t][k]]++] = t << 2U | k;
+        }
+    }
     return topo;
 }
 
@@ -547,6 +579,7 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                     r.distance = d;
                     r.pair.kind = PairKind::vf;
                     r.pair.v = {i, t[0], t[1], t[2]};
+                    r.pair.triangle = f;
                     const auto feature = static_cast<std::size_t>(c.feature);
                     r.keep = feature == 0 ||
                              (feature <= 3 &&
@@ -559,8 +592,10 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                         // One-sided between layers (ADR 0008).
                         r.pair.side = data.layer[i] > data.layer[t[0]] ? 1 : -1;
                         r.pair.depth = settings.depth_layer;
-                        hit.side =
-                            r.pair.side * dot(p - on, cross(x[t[1]] - x[t[0]], x[t[2]] - x[t[0]]));
+                        hit.side = r.pair.side *
+                                   dot(p - on,
+                                       cloth_pseudo_normal(topo, tris, f, c.feature,
+                                                           [&x](std::uint32_t k) { return x[k]; }));
                     }
                 }
                 // In the scan order of the triangles' first cells in the query.

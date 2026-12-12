@@ -343,7 +343,7 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
     }
     p.chunks = u32(chunks.size());
     // The cloth's edges, and per triangle which of its edges (bit k) and corners (bit 3 + k) it
-    // owns (collision.hpp, ClothTopology).
+    // owns and the triangle across each edge (collision.hpp, ClothTopology).
     p.tb4[0] = at();
     for (const auto& e : cloth.edges) {
         w.insert(w.end(), {e[0], e[1]});
@@ -356,6 +356,7 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
             own |= cloth.vertex_owner[mesh.triangles[f][k]] == f ? 1U << (3 + k) : 0U;
         }
         w.push_back(own);
+        w.insert(w.end(), cloth.neighbour[f].begin(), cloth.neighbour[f].end());
     }
     p.tb4[2] = u32(cloth.edges.size());
     p.tb4[3] = u32(mesh.triangles.size());
