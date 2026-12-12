@@ -357,3 +357,64 @@ TEST_CASE("FR-SIM-05, FR-SEW-10: pull out of the body keeps layers in order: two
     CHECK(least_apart > 0.0);                         // the higher layer stays outside
     CHECK(crossed == 0U);
 }
+
+TEST_CASE("FR-SIM-04, FR-SEW-10: a lined panel whose shell and lining are each seamed down the "
+          "middle and sewn together at the hem keeps the shell's seam on the lining") {
+    // The shell (layer 1) and the lining (layer 0) are each two 150 x 300 mm calico halves sewn
+    // edge to edge down the middle, the shell laid 5 mm over the lining with the two middle
+    // seams one over the other, and the shell's hem sewn to the lining's. Draped over a ball of
+    // radius 150 mm, the shell's middle seam lies on the lining's: the two seams are joined only
+    // through the hem, 150 mm away along the cloth, so they collide like any other cloth.
+    UuidSource ids(83);
+    pattern::Project project;
+    for (const char* name : {"Shell left", "Shell right", "Lining left", "Lining right"}) {
+        project.pieces.push_back(piece(ids, name, 150.0, 300.0));
+    }
+    const auto& p = project.pieces;
+    const auto whole = [](const pattern::Piece& piece, std::size_t e) {
+        return pattern::SeamRun{piece.id, {piece.outline[e].id, 0.0}, {piece.outline[e].id, 1.0}};
+    };
+    project.seams.push_back(scene::edge_seam(ids, p[0], 1, p[1], 3));
+    project.seams.push_back(scene::edge_seam(ids, p[2], 1, p[3], 3));
+    project.seams.push_back({ids.next(), {whole(p[0], 0)}, {whole(p[2], 0)}});
+    project.seams.push_back({ids.next(), {whole(p[1], 0)}, {whole(p[3], 0)}});
+    lay_flat(project, 0, {-75.0, 160.0, 0.0});
+    lay_flat(project, 1, {75.0, 160.0, 0.0});
+    lay_flat(project, 2, {-75.0, 155.0, 0.0});
+    lay_flat(project, 3, {75.0, 155.0, 0.0});
+    project.scene.placements[0].layer = 1;
+    project.scene.placements[1].layer = 1;
+    scene::Scene s = scene::make_scene(project, draft_h());
+    s.solver->setColliders(scene::two_sheets_ball());
+    const auto& sewing = s.sim.constraints.sewing;
+    REQUIRE(scene::crossings(s.sim.mesh, s.positions(), sewing) == 0U);
+    std::size_t worst = 0;
+    for (int f = 0; f < 60; ++f) {
+        s.solver->step(frame, normal_step());
+        worst = std::max(worst, scene::crossings(s.sim.mesh, s.positions(), sewing));
+    }
+    // Over the top of the ball, where the cloth is nearly level, every shell vertex rests on the
+    // lining, more than 0.2 mm above it (the contact distance is 0.5 mm).
+    const auto x = s.positions();
+    const std::uint32_t lining = s.sim.mesh.piece_vertex_offset[2];
+    std::size_t under = 0;
+    std::size_t over_top = 0;
+    double lowest = std::numeric_limits<double>::infinity();
+    for (std::uint32_t v = 0; v < lining; ++v) {
+        if (std::hypot(x[v].x, x[v].z) > 0.075) {
+            continue;
+        }
+        const Gap left = surface_gap(s, 2, x[v], x);
+        const Gap right = surface_gap(s, 3, x[v], x);
+        const double above = left.distance < right.distance ? left.above : right.above;
+        ++over_top;
+        lowest = std::min(lowest, above);
+        under += above > 0.0002 ? 0 : 1;
+    }
+    std::printf("lined panel: %zu shell vertices over the top of the ball, %zu not resting on "
+                "the lining, the lowest %.2f mm above it; worst crossings %zu\n",
+                over_top, under, 1e3 * lowest, worst);
+    REQUIRE(over_top > 0U);
+    CHECK(under == 0U);
+    CHECK(worst == 0U);
+}

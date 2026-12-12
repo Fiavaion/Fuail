@@ -67,7 +67,7 @@ constexpr float unbounded = 3.0e38F;         // vbd.wgsl, BIG
 // Record sizes in Topo, words (vbd.wgsl).
 constexpr std::uint32_t triangle_words = 16;
 constexpr std::uint32_t hinge_words = 10;
-constexpr std::uint32_t vertex_words = 10;
+constexpr std::uint32_t vertex_words = 9;
 constexpr std::uint32_t body_words = 8;
 constexpr std::uint32_t chunk_words = 4;
 // Element indices in incidence entries keep 27 bits, body items 29.
@@ -84,6 +84,7 @@ struct Globals {
     std::array<std::uint32_t, 4> tb2{};
     std::array<std::uint32_t, 4> tb3{};
     std::array<std::uint32_t, 4> tb4{};
+    std::array<std::uint32_t, 4> tb5{};
     std::array<std::uint32_t, 4> work{};
     std::array<float, 4> ct{};
     std::array<std::uint32_t, 4> cf{};
@@ -94,7 +95,7 @@ struct Globals {
     std::array<std::uint32_t, 4> kk1{};
     std::array<std::uint32_t, 4> kr{};
 };
-static_assert(sizeof(Globals) == 304 && std::is_trivially_copyable_v<Globals>);
+static_assert(sizeof(Globals) == 320 && std::is_trivially_copyable_v<Globals>);
 
 using Vec4 = std::array<float, 4>;
 
@@ -172,6 +173,7 @@ struct Packed {
     std::array<std::uint32_t, 4> tb2{};
     std::array<std::uint32_t, 4> tb3{};
     std::array<std::uint32_t, 4> tb4{}; // edges, triangle ownership, edge and triangle counts
+    std::array<std::uint32_t, 4> tb5{}; // seam neighbour offsets and neighbours
     std::uint32_t chunks = 0;
     bool any_movable = false;
 };
@@ -237,7 +239,7 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
         r[5] = hg.seam_pairs[1];
         put_hinge_params(r + 6, params.hinges[h]);
     }
-    // Per vertex: its node's colour, its piece's layer and its seam (ADR 0008).
+    // Per vertex: its node's colour and its piece's layer (ADR 0008).
     std::vector<std::uint32_t> colour(n, 0);
     for (std::uint32_t c = 0; c + 1 < topo.colour_offset.size(); ++c) {
         for (std::uint32_t k = topo.colour_offset[c]; k < topo.colour_offset[c + 1]; ++k) {
@@ -255,7 +257,6 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
             layer[i] = mesh.layers[piece];
         }
     }
-    const std::vector<std::uint32_t> seam = detail::seam_ids(n, constraints.sewing, cloth);
     p.tb0[2] = at();
     for (std::size_t i = 0; i < n; ++i) {
         std::uint32_t* r = grow(vertex_words);
@@ -265,7 +266,6 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
         r[6] = topo.node_of[i];
         r[7] = colour[i];
         r[8] = layer[i];
-        r[9] = seam[i];
     }
     p.tb0[3] = at();
     for (const SewingPair& s : constraints.sewing) {
@@ -359,6 +359,11 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
     }
     p.tb4[2] = u32(cloth.edges.size());
     p.tb4[3] = u32(mesh.triangles.size());
+    const detail::SeamNeighbours seam = detail::seam_neighbours(topo, cloth);
+    p.tb5[0] = at();
+    w.insert(w.end(), seam.offset.begin(), seam.offset.end());
+    p.tb5[1] = at();
+    w.insert(w.end(), seam.vertices.begin(), seam.vertices.end());
     if (w.empty()) {
         w.push_back(0);
     }
@@ -1057,6 +1062,7 @@ private:
         globals_.tb2 = packed_.tb2;
         globals_.tb3 = packed_.tb3;
         globals_.tb4 = packed_.tb4;
+        globals_.tb5 = packed_.tb5;
         globals_.work[0] = packed_.chunks * partials_per_chunk;
         globals_.work[1] = flag_counters;
         globals_.work[2] = flag_counters + changes_capacity;
