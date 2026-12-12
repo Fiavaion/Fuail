@@ -120,12 +120,20 @@ the previous and the new body positions over the substeps.
 - Each vertex has an offset: its cloth–body contact distance r, plus its piece's layer
   (FR-SEW-10) times a layer gap of twice the garment's largest r. Its height h is its signed
   distance less its offset; D is the deepest shortfall, the largest −h.
-- Every vertex with h < D moves along the direction from its nearest surface point, outwards, to
-  height (h + D) / 2: heights from −D to D are squeezed into 0 to D. The map is strictly
-  increasing, so the cloth keeps its order through the body wherever neighbouring points share a
-  nearest direction: a higher layer stays over a lower one, and a piece stays over another of its
-  own layer. A garment with nothing below its offsets
-  does not move. The energies then restore the cloth.
+- Every vertex with h < D has a lift of (D − h) / 2 along the direction from its nearest surface
+  point, outwards: heights from −D to D are squeezed into 0 to D. Every vertex then moves by the
+  lifts averaged over a ball of radius 8 D round it (weight (1 − r²/ρ²)²), and the pass repeats
+  with the new D until every vertex is within 1 µm of its offset or above it (at most 32
+  passes). The averaged move changes slowly over the cloth, so the flat triangles between the
+  moved vertices keep their order: a higher layer stays over a lower one, and a piece stays over
+  another of its own layer. A garment with nothing below its offsets does not move. The energies
+  then restore the cloth.
+- Why averaged: the lifts alone change direction wherever the nearest surface point jumps, and
+  size wherever the cloth meets the body at an angle. Pieces that start fractions of a
+  millimetre apart (the pleats' faces, pushed in along their own normals, overlap at the
+  corners about 0.25 mm apart) then cross: moving each vertex by its own lift left the
+  knife-pleated skirt with 368 crossings, averaging the directions alone over 2 D with 268,
+  averaging the lifts over 2 D with 57, over 8 D with none.
 - Rejected: moving each inside vertex to the nearest surface point plus one clearance. It
   flattens everything inside onto one surface: the knife-pleated skirt (three layers) came out
   with about 15,000 cloth crossings. A clearance that grows with the layer fixes layer order but

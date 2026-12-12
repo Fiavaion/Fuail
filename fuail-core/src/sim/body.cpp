@@ -558,6 +558,67 @@ Vec3d BodyDistance::closest_point(Vec3d world) const {
     return {q.x, q.y, q.z};
 }
 
+namespace {
+
+// The pull-out pass repeats until no vertex is more than this short of its offset (m), at most
+// this many times.
+constexpr double pull_out_tolerance_m = 1e-6;
+constexpr int pull_out_passes = 32;
+// Each pass averages the lifts over a ball of this many times the deepest shortfall.
+constexpr double pull_out_spread = 8.0;
+
+// Points grouped by cubic cells of one size, to find those within a cell's size of a point.
+class Cells {
+public:
+    Cells(std::span<const V> x, double size) : x_(x), size_(size), sorted_(x.size()) {
+        for (std::uint32_t v = 0; v < x.size(); ++v) {
+            sorted_[v] = {key(cell(x[v].x), cell(x[v].y), cell(x[v].z)), v};
+        }
+        std::sort(sorted_.begin(), sorted_.end());
+    }
+
+    // Calls f(j, r²) for every point j within the cell size of p, r its distance over the size,
+    // in the order of the points.
+    template <class F>
+    void near(V p, const F& f) const {
+        const std::int64_t ci = cell(p.x);
+        const std::int64_t cj = cell(p.y);
+        const std::int64_t ck = cell(p.z);
+        for (std::int64_t i = ci - 1; i <= ci + 1; ++i) {
+            for (std::int64_t j = cj - 1; j <= cj + 1; ++j) {
+                for (std::int64_t k = ck - 1; k <= ck + 1; ++k) {
+                    const std::int64_t wanted = key(i, j, k);
+                    auto it = std::lower_bound(sorted_.begin(), sorted_.end(),
+                                               std::pair{wanted, std::uint32_t{0}});
+                    for (; it != sorted_.end() && it->first == wanted; ++it) {
+                        const V d = x_[it->second] - p;
+                        const double r2 = dot(d, d) / (size_ * size_);
+                        if (r2 < 1.0) {
+                            f(it->second, r2);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+private:
+    [[nodiscard]] std::int64_t cell(double c) const {
+        return static_cast<std::int64_t>(std::floor(c / size_));
+    }
+
+    static std::int64_t key(std::int64_t i, std::int64_t j, std::int64_t k) {
+        constexpr std::int64_t span = std::int64_t{1} << 20;
+        return ((i & (span - 1)) << 40) | ((j & (span - 1)) << 20) | (k & (span - 1));
+    }
+
+    std::span<const V> x_;
+    double size_;
+    std::vector<std::pair<std::int64_t, std::uint32_t>> sorted_;
+};
+
+} // namespace
+
 std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, double min_contact_m,
                              std::span<Vec3f> points) {
     const SimMesh& mesh = model.mesh;
@@ -569,45 +630,86 @@ std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, doubl
     const auto contact = [&](std::size_t v) {
         return std::max(static_cast<double>(model.params.vertices.at(v).thickness), min_contact_m);
     };
+    const std::size_t n = points.size();
     double gap = 0.0;
-    for (std::size_t v = 0; v < points.size(); ++v) {
+    for (std::size_t v = 0; v < n; ++v) {
         gap = std::max(gap, 2.0 * contact(v));
     }
-    // Each vertex's height above its offset, and the deepest shortfall D.
-    std::vector<double> offset(points.size());
-    std::vector<double> height(points.size());
-    double depth = 0.0;
+    std::vector<double> offset(n);
     for (std::size_t piece = 0; piece + 1 < mesh.piece_vertex_offset.size(); ++piece) {
         const double layer = mesh.layers.empty() ? 0.0 : mesh.layers.at(piece);
         for (std::uint32_t v = mesh.piece_vertex_offset[piece];
              v < mesh.piece_vertex_offset[piece + 1]; ++v) {
             offset[v] = contact(v) + layer * gap;
-            height[v] = body.signed_distance({points[v].x, points[v].y, points[v].z}) - offset[v];
+        }
+    }
+    std::vector<V> x(n);
+    for (std::size_t v = 0; v < n; ++v) {
+        x[v] = {points[v].x, points[v].y, points[v].z};
+    }
+    std::vector<V> lift(n);
+    std::vector<std::uint8_t> moved(n, 0);
+    for (int pass = 0; pass < pull_out_passes; ++pass) {
+        // Each vertex's height h above its offset and the deepest shortfall D. Heights in
+        // [-D, D] are squeezed into [0, D]: a vertex's own lift is (D - h) / 2 along its outward
+        // direction, from its nearest surface point towards it outside, away from it inside.
+        std::vector<double> height(n);
+        double depth = 0.0;
+        for (std::size_t v = 0; v < n; ++v) {
+            height[v] = body.signed_distance({x[v].x, x[v].y, x[v].z}) - offset[v];
             depth = std::max(depth, -height[v]);
         }
-    }
-    // Heights in [-D, D] are squeezed into [0, D]: h' = (h + D) / 2. Strictly increasing, so
-    // every vertex keeps its order with the cloth beside it, layer over layer and piece over piece.
-    std::size_t moved = 0;
-    for (std::size_t v = 0; v < points.size(); ++v) {
-        if (!(depth > 0.0) || !(height[v] < depth)) {
-            continue;
+        if (!(depth > pull_out_tolerance_m)) {
+            break;
         }
-        const Vec3d p{points[v].x, points[v].y, points[v].z};
-        const Vec3d q = body.closest_point(p);
-        // Outwards: from the surface towards an outside point, away from an inside one.
-        const double sign = height[v] + offset[v] < 0.0 ? -1.0 : 1.0;
-        const V out{sign * (p.x - q.x), sign * (p.y - q.y), sign * (p.z - q.z)};
-        const double len = length(out);
-        if (!(len > 0.0)) {
-            continue;
+        for (std::size_t v = 0; v < n; ++v) {
+            lift[v] = V{};
+            if (!(height[v] < depth)) {
+                continue;
+            }
+            const Vec3d q = body.closest_point({x[v].x, x[v].y, x[v].z});
+            const V d = x[v] - V{q.x, q.y, q.z};
+            const double len = length(d);
+            if (len > 0.0) {
+                const double sign = height[v] + offset[v] < 0.0 ? -1.0 : 1.0;
+                lift[v] = (sign * 0.5 * (depth - height[v]) / len) * d;
+            }
         }
-        const double s = (offset[v] + 0.5 * (height[v] + depth)) / len;
-        points[v] = {static_cast<float>(q.x + s * out.x), static_cast<float>(q.y + s * out.y),
-                     static_cast<float>(q.z + s * out.z)};
-        ++moved;
+        // Every vertex moves by the lifts averaged over a ball of radius 8 D round it. Cloth
+        // started close to other cloth (the layers of a fold, pieces overlapping at a corner,
+        // fractions of a millimetre apart) only stays uncrossed if neighbouring points move
+        // almost alike: the averaged field changes slowly enough over a triangle that the flat
+        // triangles between the moved vertices keep their order, layer over layer and piece over
+        // piece. The lifts themselves change direction wherever the nearest surface point jumps
+        // and size wherever the cloth meets the body at an angle, and moved the knife-pleated
+        // skirt's stacked faces through each other. Averaging lifts the deepest vertices short of
+        // their offsets; the next pass, with a smaller D, carries on.
+        const Cells cells(x, pull_out_spread * depth);
+        std::vector<V> step(n);
+        for (std::size_t v = 0; v < n; ++v) {
+            V sum{};
+            double weight = 0.0;
+            cells.near(x[v], [&](std::uint32_t j, double r2) {
+                const double w = (1.0 - r2) * (1.0 - r2);
+                sum = sum + w * lift[j];
+                weight += w;
+            });
+            step[v] = (1.0 / weight) * sum;
+        }
+        for (std::size_t v = 0; v < n; ++v) {
+            if (length(step[v]) > 0.0) {
+                x[v] = x[v] + step[v];
+                moved[v] = 1;
+            }
+        }
     }
-    return moved;
+    for (std::size_t v = 0; v < n; ++v) {
+        if (moved[v] != 0) {
+            points[v] = {static_cast<float>(x[v].x), static_cast<float>(x[v].y),
+                         static_cast<float>(x[v].z)};
+        }
+    }
+    return static_cast<std::size_t>(std::count(moved.begin(), moved.end(), std::uint8_t{1}));
 }
 
 namespace detail {
