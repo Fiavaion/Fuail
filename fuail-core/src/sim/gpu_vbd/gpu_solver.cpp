@@ -551,6 +551,7 @@ public:
         topo_ = make_buffer(packed_.words.size() * 4, wgpu::BufferUsage::Storage, "fuail topology",
                             packed_.words.data());
         colours_ = u32(topo_cpu_.colour_offset.size() - 1);
+        plan_colour_passes();
         // W: the rigid step's partials and body states, then the common move and its partials.
         const std::size_t rigid = std::size_t{packed_.chunks} * partials_per_chunk +
                                   topo_cpu_.bodies.size() * body_state_floats;
@@ -677,10 +678,14 @@ public:
                 }
                 for (std::uint32_t c = 0; c < colours_; ++c) {
                     const std::uint32_t nodes =
-                        groups(topo_cpu_.colour_offset[c + 1] - topo_cpu_.colour_offset[c]);
-                    dispatch(pass, colour_, nodes, c, slot);
+                        topo_cpu_.colour_offset[c + 1] - topo_cpu_.colour_offset[c];
+                    // Pass 0 only when a node has more than one vertex.
+                    for (std::uint32_t p = colour_passes_[c] > 1 ? 0 : 1; p <= colour_passes_[c];
+                         ++p) {
+                        dispatch(pass, colour_, nodes, colour_slot_[c] + p, slot);
+                    }
                     if (contact) {
-                        dispatch(pass, commit_, nodes, c, slot);
+                        dispatch(pass, commit_, groups(nodes), colour_slot_[c], slot);
                     }
                 }
                 // The last iteration's Chebyshev step runs in finish.
@@ -910,6 +915,30 @@ private:
         dispatch(pass, finalize_, strided(n_), 0, slot);
     }
 
+    // Each colour's passes (vbd.wgsl, colour_solve), a workgroup per node: 0 to its largest node's
+    // vertex count, and a loop slot for each.
+    void plan_colour_passes() {
+        colour_slot_.assign(colours_, 0);
+        colour_passes_.assign(colours_, 0);
+        colour_slots_ = 0;
+        for (std::uint32_t c = 0; c < colours_; ++c) {
+            const std::uint32_t begin = topo_cpu_.colour_offset[c];
+            const std::uint32_t end = topo_cpu_.colour_offset[c + 1];
+            if (end - begin > limits_.maxComputeWorkgroupsPerDimension) {
+                throw std::invalid_argument("sim: the mesh is too large for the GPU solver");
+            }
+            std::uint32_t largest = 1;
+            for (std::uint32_t k = begin; k < end; ++k) {
+                const std::uint32_t node = topo_cpu_.colour_nodes[k];
+                largest = std::max(largest,
+                                   topo_cpu_.node_offset[node + 1] - topo_cpu_.node_offset[node]);
+            }
+            colour_slot_[c] = colour_slots_;
+            colour_passes_[c] = largest;
+            colour_slots_ += largest + 1;
+        }
+    }
+
     [[nodiscard]] std::uint32_t body_vertices() const { return u32(body_.obstacle.end.size()); }
     [[nodiscard]] std::uint32_t body_tris() const { return u32(body_.obstacle.triangles.size()); }
 
@@ -1093,35 +1122,38 @@ private:
         queue_.WriteBuffer(globals_buffer_, 0, &globals_, sizeof(Globals));
     }
 
-    // Loop slots: one per colour, then one per iteration, then record_slot(), plain_slot(),
+    // Loop slots: one per colour pass, then one per iteration, then record_slot(), plain_slot(),
     // start_slot() and one per spread pass.
     [[nodiscard]] std::uint32_t plain_slot() const { return u32(loop_iterations_) + 1; }
     [[nodiscard]] std::uint32_t record_slot() const { return u32(loop_iterations_); }
     [[nodiscard]] std::uint32_t start_slot() const { return u32(loop_iterations_) + 2; }
     // Spread pass k's slot, counted from the first slot (a colour slot).
     [[nodiscard]] std::uint32_t spread_slot(std::uint32_t k) const {
-        return colours_ + u32(loop_iterations_) + 3 + k;
+        return colour_slots_ + u32(loop_iterations_) + 3 + k;
     }
 
     void write_loop(int iterations, float rho) {
         if (iterations == loop_iterations_ && rho == loop_rho_ && loop_) {
             return;
         }
-        const std::size_t end = std::size_t{colours_} + static_cast<std::size_t>(iterations);
+        const std::size_t end = std::size_t{colour_slots_} + static_cast<std::size_t>(iterations);
         const std::size_t slots = end + 3 + spread_passes;
         std::vector<std::uint8_t> bytes(slots * slot_bytes, 0);
         const auto put = [&bytes](std::size_t slot, std::array<std::uint32_t, 4> v) {
             std::memcpy(bytes.data() + slot * slot_bytes, v.data(), sizeof v);
         };
         for (std::uint32_t c = 0; c < colours_; ++c) {
-            put(c, {topo_cpu_.colour_offset[c],
-                    topo_cpu_.colour_offset[c + 1] - topo_cpu_.colour_offset[c], 0, 0});
+            for (std::uint32_t p = 0; p <= colour_passes_[c]; ++p) {
+                put(colour_slot_[c] + p,
+                    {topo_cpu_.colour_offset[c],
+                     topo_cpu_.colour_offset[c + 1] - topo_cpu_.colour_offset[c], p, 0});
+            }
         }
         // Omega in double, as the CPU solver computes it.
         double omega = 1.0;
         for (int it = 0; it < iterations; ++it) {
             omega = chebyshev_omega(it + 1, rho, omega);
-            put(colours_ + static_cast<std::size_t>(it),
+            put(colour_slots_ + static_cast<std::size_t>(it),
                 {static_cast<std::uint32_t>(it), bits(static_cast<float>(omega)),
                  rho > 0.0F ? 1U : 0U, 0});
         }
@@ -1188,7 +1220,7 @@ private:
         }
         const std::array<std::uint32_t, 2> offsets{
             static_cast<std::uint32_t>(colour_slot * slot_bytes),
-            static_cast<std::uint32_t>((colours_ + iteration_slot) * slot_bytes)};
+            static_cast<std::uint32_t>((colour_slots_ + iteration_slot) * slot_bytes)};
         if (!timing_encoder_) {
             pass.SetPipeline(pipeline);
             pass.SetBindGroup(0, bind_group_, offsets.size(), offsets.data());
@@ -1301,6 +1333,9 @@ private:
     std::uint32_t n_ = 0;
     std::uint32_t pairs_ = 0;
     std::uint32_t colours_ = 0;
+    std::uint32_t colour_slots_ = 0;             // loop slots of the colours' passes
+    std::vector<std::uint32_t> colour_slot_{};   // colour c's pass p is slot colour_slot_[c] + p
+    std::vector<std::uint32_t> colour_passes_{}; // its passes are 0 (or 1) to colour_passes_[c]
     int loop_iterations_ = -1;
     float loop_rho_ = 0.0F;
     double mean_edge_ = 0.0; // of the cloth at rest, m
