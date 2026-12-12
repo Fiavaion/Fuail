@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <limits>
 #include <map>
 #include <utility>
@@ -373,30 +372,20 @@ ClothTopology build_cloth_topology(const SimMesh& mesh) {
     return topo;
 }
 
-SeamNeighbours seam_neighbours(const Topology& topo, const ClothTopology& cloth) {
-    const std::size_t n = topo.node_of.size();
-    std::vector<std::vector<std::uint32_t>> adjacent(n);
-    for (const auto& e : cloth.edges) {
-        adjacent[e[0]].push_back(e[1]);
-        adjacent[e[1]].push_back(e[0]);
+SeamLines seam_lines(std::size_t vertices, std::span<const SewingPair> sewing) {
+    std::vector<std::vector<std::uint32_t>> seams(vertices);
+    for (const SewingPair& p : sewing) {
+        seams[p.a].push_back(p.seam);
+        seams[p.b].push_back(p.seam);
     }
-    SeamNeighbours out;
-    out.offset.reserve(n + 1);
+    SeamLines out;
+    out.offset.reserve(vertices + 1);
     out.offset.push_back(0);
-    for (std::uint32_t v = 0; v < n; ++v) {
-        const std::uint32_t node = topo.node_of[v];
-        const std::size_t first = out.vertices.size();
-        for (std::uint32_t k = topo.node_offset[node]; k < topo.node_offset[node + 1]; ++k) {
-            const std::uint32_t partner = topo.node_vertices[k];
-            if (partner != v) {
-                out.vertices.insert(out.vertices.end(), adjacent[partner].begin(),
-                                    adjacent[partner].end());
-            }
-        }
-        const auto begin = out.vertices.begin() + static_cast<std::ptrdiff_t>(first);
-        std::sort(begin, out.vertices.end());
-        out.vertices.erase(std::unique(begin, out.vertices.end()), out.vertices.end());
-        out.offset.push_back(static_cast<std::uint32_t>(out.vertices.size()));
+    for (auto& s : seams) {
+        std::sort(s.begin(), s.end());
+        s.erase(std::unique(s.begin(), s.end()), s.end());
+        out.seams.insert(out.seams.end(), s.begin(), s.end());
+        out.offset.push_back(static_cast<std::uint32_t>(out.seams.size()));
     }
     return out;
 }
@@ -507,14 +496,24 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
     const auto mean = [&](std::span<const double> values, const std::array<std::uint32_t, 3>& t) {
         return (values[t[0]] + values[t[1]] + values[t[2]]) / 3.0;
     };
-    // One point of the cloth, or beside each other across a seam: the triangles on either side of
-    // a seam meet along it, so no pair between them.
-    const auto beside = [&](std::uint32_t a, std::uint32_t b) {
-        return std::binary_search(data.seam_beside.begin() + data.seam_offset[a],
-                                  data.seam_beside.begin() + data.seam_offset[a + 1], b);
-    };
+    // One point of the cloth, or along one seam: both sides of a seam lie along its line, and an
+    // eased or gathered side slides along the other's, so no pair between them.
     const auto joined = [&](std::uint32_t a, std::uint32_t b) {
-        return data.node[a] == data.node[b] || beside(a, b) || beside(b, a);
+        if (data.node[a] == data.node[b]) {
+            return true;
+        }
+        const auto first = data.seams.begin();
+        auto i = first + data.seam_offset[a];
+        auto j = first + data.seam_offset[b];
+        const auto i_end = first + data.seam_offset[a + 1];
+        const auto j_end = first + data.seam_offset[b + 1];
+        while (i != i_end && j != j_end) {
+            if (*i == *j) {
+                return true;
+            }
+            (*i < *j) ? ++i : ++j;
+        }
+        return false;
     };
 
     // Vertex-triangle and vertex-obstacle pairs, vertex by vertex.

@@ -173,7 +173,7 @@ struct Packed {
     std::array<std::uint32_t, 4> tb2{};
     std::array<std::uint32_t, 4> tb3{};
     std::array<std::uint32_t, 4> tb4{}; // edges, triangle ownership, edge and triangle counts
-    std::array<std::uint32_t, 4> tb5{}; // seam neighbour offsets and neighbours
+    std::array<std::uint32_t, 4> tb5{}; // seam offsets, seams
     std::uint32_t chunks = 0;
     bool any_movable = false;
 };
@@ -359,11 +359,11 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
     }
     p.tb4[2] = u32(cloth.edges.size());
     p.tb4[3] = u32(mesh.triangles.size());
-    const detail::SeamNeighbours seam = detail::seam_neighbours(topo, cloth);
+    const detail::SeamLines seam = detail::seam_lines(n, constraints.sewing);
     p.tb5[0] = at();
     w.insert(w.end(), seam.offset.begin(), seam.offset.end());
     p.tb5[1] = at();
-    w.insert(w.end(), seam.vertices.begin(), seam.vertices.end());
+    w.insert(w.end(), seam.seams.begin(), seam.seams.end());
     if (w.empty()) {
         w.push_back(0);
     }

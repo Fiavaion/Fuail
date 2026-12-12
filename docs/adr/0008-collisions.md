@@ -39,10 +39,11 @@ kinematic triangle mesh whose positions the caller may update every frame.
 - Each pair is found within a query radius `r_q`.
 - Pairs that share a vertex are skipped. Sewn vertices count as the same vertex: a union-find
   over the sewing pairs, so closed seams do not repel themselves.
-- Nor do two vertices beside each other across a seam: one a mesh neighbour of the other's sewing
-  partner. The triangles on either side of a seam meet along it, so the pairs between them are
-  skipped. The exclusion is local: cloth joined to a seam only far along the cloth, such as a
-  lining's side seam and the shell's side seam joined at the hem, collides as usual.
+- Nor do two vertices sewn by one seam or dart (each sewing pair carries its seam's number): both
+  sides lie along its line, and an eased or gathered side slides along the other side's line on
+  its way to its partner. The exclusion stops at the seam: cloth joined to it only through another
+  seam, such as a lining's side seam and the shell's side seam joined by the hem seam, collides as
+  usual, except at the corners sewn by both.
 
 **Contact distance:**
 - Cloth–cloth: `r = max((t_a + t_b) / 2, r_min)`, where t is the fabric's thickness (D7) and

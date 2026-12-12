@@ -50,7 +50,7 @@ struct Globals {
     tb2: vec4<u32>,       // node offsets, node vertices, colour nodes, bodies
     tb3: vec4<u32>,       // body vertices, body items, chunks, body vertex count
     tb4: vec4<u32>,       // cloth edges, triangle ownership, edge count, triangle count
-    tb5: vec4<u32>,       // seam neighbour offsets, seam neighbours, -, -
+    tb5: vec4<u32>,       // seam offsets, seams, -, -
     work: vec4<u32>,      // W: body states; F: changes, closed flags; W: the common move
     ct: vec4<f32>,        // query base, least contact distance, cloth cell, body cell (m)
     cf: vec4<u32>,        // contact on, self-collision on, clamps before redetection, period
@@ -472,19 +472,29 @@ const F_CHANGED: u32 = 15u;   // per spread pass, 1 when it replaced a reference
 
 fn contact_on() -> bool { return G.cf.x != 0u; }
 
-// b is beside a's seam partners (collision.hpp, SeamNeighbours).
-fn beside(a: u32, b: u32) -> bool {
-    for (var k = T[G.tb5.x + a]; k < T[G.tb5.x + a + 1u]; k++) {
-        if (T[G.tb5.y + k] == b) {
+// One point of the cloth, or sewn by one seam (collision.hpp, SeamLines; both lists sorted): no
+// pair between them.
+fn joined(a: u32, b: u32) -> bool {
+    if (node_of(a) == node_of(b)) {
+        return true;
+    }
+    var i = T[G.tb5.x + a];
+    var j = T[G.tb5.x + b];
+    let i_end = T[G.tb5.x + a + 1u];
+    let j_end = T[G.tb5.x + b + 1u];
+    while (i < i_end && j < j_end) {
+        let si = T[G.tb5.y + i];
+        let sj = T[G.tb5.y + j];
+        if (si == sj) {
             return true;
+        }
+        if (si < sj) {
+            i++;
+        } else {
+            j++;
         }
     }
     return false;
-}
-
-// One point of the cloth, or beside each other across a seam: no pair between them.
-fn joined(a: u32, b: u32) -> bool {
-    return node_of(a) == node_of(b) || beside(a, b) || beside(b, a);
 }
 
 // The body this substep (C, after the planes and spheres).

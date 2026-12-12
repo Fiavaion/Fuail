@@ -359,7 +359,7 @@ public:
         }
         const detail::ClothVertexData data{topo_.node_of,
                                            seam_.offset,
-                                           seam_.vertices,
+                                           seam_.seams,
                                            layer_,
                                            thickness_,
                                            friction_cloth_,
@@ -932,7 +932,7 @@ private:
         rigid_.assign(topo_.bodies.size(), RigidMotion{});
         vertex_terms_.assign(most_vertices, 0.0);
         element_terms_.assign(most_elements, 0.0);
-        seam_ = detail::seam_neighbours(topo_, cloth_topo_);
+        seam_ = detail::seam_lines(x_.size(), constraints_.sewing);
         vertex_colour_.assign(x_.size(), 0);
         for (std::uint32_t c = 0; c + 1 < topo_.colour_offset.size(); ++c) {
             for (std::uint32_t k = topo_.colour_offset[c]; k < topo_.colour_offset[c + 1]; ++k) {
@@ -1579,7 +1579,7 @@ private:
     std::vector<V> x_detect_;                  // positions at the last detection
     std::vector<V> predicted_;                 // each vertex's inertial move over the substep
     std::vector<std::uint32_t> vertex_colour_; // the colour of each vertex's node
-    detail::SeamNeighbours seam_;              // which vertices meet at a seam
+    detail::SeamLines seam_;                   // the seams each vertex is sewn by
     V common_{};                               // their mean
     double mean_edge_ = 0.0;                   // of the mesh at rest, m
     std::vector<double> pair_mu_lambda_;       // per pair, mu times the lagged normal force, N

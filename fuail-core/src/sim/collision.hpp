@@ -7,7 +7,6 @@
 #pragma once
 
 #include "elements.hpp"
-#include "topology.hpp"
 
 #include <fuail/core/sim.hpp>
 
@@ -300,15 +299,15 @@ struct ClothTopology {
 };
 [[nodiscard]] ClothTopology build_cloth_topology(const SimMesh& mesh);
 
-// Per vertex, the vertices beside its seam partners: the mesh neighbours of the other vertices of
-// its node, sorted. Vertex i's are vertices[offset[i], offset[i + 1]); a vertex sewn to nothing
-// has none. Two vertices where one is beside the other's partners meet at the seam, as do the
-// triangles on either side of it, and do not collide (ADR 0008).
-struct SeamNeighbours {
+// Per vertex, the seams and darts it is sewn by (SewingPair::seam), sorted: vertex i's are
+// seams[offset[i], offset[i + 1]); a vertex sewn to nothing has none. Two vertices with a seam in
+// common do not collide: both sides of a seam lie along its line (ADR 0008). A corner where two
+// seams meet is on both, but the cloth along one seam still collides with the cloth along another.
+struct SeamLines {
     std::vector<std::uint32_t> offset;
-    std::vector<std::uint32_t> vertices;
+    std::vector<std::uint32_t> seams;
 };
-[[nodiscard]] SeamNeighbours seam_neighbours(const Topology& topo, const ClothTopology& cloth);
+[[nodiscard]] SeamLines seam_lines(std::size_t vertices, std::span<const SewingPair> sewing);
 
 struct ProximitySettings {
     double min_contact = 5e-4;    // r_min, m
@@ -322,8 +321,8 @@ struct ProximitySettings {
 // Per cloth vertex, what detection needs.
 struct ClothVertexData {
     std::span<const std::uint32_t> node;        // sewn vertices share a node and never collide
-    std::span<const std::uint32_t> seam_offset; // SeamNeighbours::offset
-    std::span<const std::uint32_t> seam_beside; // SeamNeighbours::vertices: these never collide
+    std::span<const std::uint32_t> seam_offset; // SeamLines::offset
+    std::span<const std::uint32_t> seams;       // SeamLines::seams: one in common, no pair
     std::span<const std::uint8_t> layer;        // per vertex
     std::span<const double> thickness;          // m
     std::span<const double> friction_cloth;     // mu against cloth
