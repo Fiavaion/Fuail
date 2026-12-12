@@ -274,6 +274,9 @@ json scene_json(const Scene& scene) {
         if (p.wrap_radius_mm) {
             j["wrap_radius_mm"] = *p.wrap_radius_mm;
         }
+        if (p.bend) {
+            j["bend"] = {{"height_mm", p.bend->height_mm}, {"radius_mm", p.bend->radius_mm}};
+        }
         if (p.arrangement) {
             j["arrangement"] = *p.arrangement;
         }
@@ -492,7 +495,7 @@ public:
     Placement placement(const json& p, const std::string& at) {
         Placement out;
         const bool read = version >= 4 ? keys(p, at, {"piece", "position_mm", "rotation_deg"},
-                                              {"wrap_radius_mm", "arrangement", "layer"})
+                                              {"wrap_radius_mm", "bend", "arrangement", "layer"})
                                        : keys(p, at, {"piece", "position_mm", "rotation_deg"},
                                               {"wrap_radius_mm"});
         if (read) {
@@ -500,6 +503,14 @@ public:
             out.position_mm = point3(p["position_mm"], at + ".position_mm");
             out.rotation_deg = point3(p["rotation_deg"], at + ".rotation_deg");
             out.wrap_radius_mm = optional_number(p, "wrap_radius_mm", at);
+            if (p.contains("bend")) {
+                const json& b = p["bend"];
+                const std::string b_at = at + ".bend";
+                if (keys(b, b_at, {"height_mm", "radius_mm"})) {
+                    out.bend = Bend{number(b["height_mm"], b_at + ".height_mm"),
+                                    number(b["radius_mm"], b_at + ".radius_mm")};
+                }
+            }
             if (p.contains("arrangement")) {
                 out.arrangement = text(p["arrangement"], at + ".arrangement");
             }

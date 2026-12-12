@@ -32,7 +32,7 @@ given in the body frame (each placement's `position_mm`, each pin's `world_mm`, 
     applied after `scale` (rotation as in placements, extrinsic X, Y, Z).
   - A skinned import is used in its bind pose. Its skeleton is kept for M6.
 
-**`scene.placements[]`** gain two optional keys:
+**`scene.placements[]`** gain three optional keys:
 - `arrangement`, the name of an arrangement point (FR-AVA-06). When it is set, `position_mm` and
   `rotation_deg` are offsets in that point's frame:
   - its origin is on the body surface, pushed out by the point's clearance;
@@ -43,6 +43,17 @@ given in the body frame (each placement's `position_mm`, each pin's `world_mm`, 
   shape changes, so a placed piece moves with the body.
 - `layer`, an integer 0 to 9, default 0 (FR-SEW-10). A higher layer starts and stays outside a
   lower one wherever they overlap (ADR 0008).
+- `bend`, `{height_mm, radius_mm}` (FR-AVA-06), added 2026-12-12: after the wrap, the part of
+  the piece above `height_mm` in its own frame turns back over a horizontal axis onto a cylinder
+  of `radius_mm`, keeping lengths along y (formula: `docs/formats/project.md`). The lined jacket
+  needed it. Its shell and lining fronts and backs started flat or wrapped round a vertical
+  cylinder, stacked front to back, so the lining's shoulders lay between the shell's front and
+  back shoulder edges, which started about 400 mm apart. The sewing pull, capped at 3 N, could not
+  drag them through the lining against about 5 N of layer contact, and the shoulder seams stayed
+  290 to 385 mm open. Tilting the pieces only traded shoulder gap for side-seam gap, or started
+  them inside the chest. A bend lets each front and back start folded over the shoulder, shell
+  outside lining, with the shoulder seams already close on top. It is general: any piece that
+  hangs over a ledge of the body can start that way.
 
 **Seams** gain:
 - `stiffness`, a multiplier 0.05 to 20, default 1 (FR-SEW-06). It multiplies the membrane
@@ -82,7 +93,8 @@ default body plus a name. A size chart is a CSV file:
 - `dart.set_width` (FR-PAT-04; it moves the leg nodes symmetrically about the dart's axis and
   keeps the apex).
 
-`piece.place` gains the arrangement and layer arguments.
+`piece.place` gains the arrangement, layer, `bend_height_mm` and `bend_radius_mm` arguments
+(the last two given together or not at all).
 
 ## Consequences
 

@@ -44,10 +44,10 @@ them add them, with a schema bump and a migration in the reader.
 Older schemas still load, and save as schema 4:
 
 - **Schema 3** (ADR 0005) had no `elastics`, no seam `stiffness` or fold, no fold angle or
-  strength on fold lines, no placement `arrangement` or `layer`, and a `default` body with no
-  other keys and a `mesh` body with no `transform`. It reads with no elastics, seams of stiffness
-  1 without a fold, fold lines without an angle or strength, every placement on layer 0 with no
-  arrangement point, the built-in body at its default parameters with no measurements in the A
+  strength on fold lines, no placement `arrangement`, `layer` or `bend`, and a `default` body
+  with no other keys and a `mesh` body with no `transform`. It reads with no elastics, seams of
+  stiffness 1 without a fold, fold lines without an angle or strength, every placement on layer 0
+  with no arrangement point or bend, the built-in body at its default parameters with no measurements in the A
   pose, and an imported body untransformed. Schema 4 also moves the built-in body's origin to the
   floor (ADR 0006), so when the body is `default` every y given in the body's frame gains
   818.36 mm, the depth of the default body's lowest point below the old origin: each placement's
@@ -211,12 +211,19 @@ is the one implementation:
 2. **Wrap.** With `wrap_radius_mm` R, the point moves onto a vertical cylinder (axis parallel to
    +Y): x' = R sin(x / R), z' = R cos(x / R) − R, y unchanged. The centre stays at the origin and
    the sides curve back towards −Z, round a body behind the piece; lengths along x are kept.
-3. **Rotation.** By `rotation_deg` [a, b, c] as extrinsic rotations about the fixed world axes:
+3. **Bend.** With `bend` {h, R}, the part of the piece above local height h turns back over a
+   horizontal axis (parallel to x) onto a cylinder of radius R: for y > h, with s = y − h,
+   y' = h + R sin(s / R) and z' = z − R (1 − cos(s / R)), x unchanged. Below h nothing moves; the
+   bend is continuous at h, curves towards −Z (over the top of a body behind the piece, as a
+   front or back folds over the shoulder) and keeps lengths along y. A point πR/2 above h lies R
+   above h and R behind where it started.
+4. **Rotation.** By `rotation_deg` [a, b, c] as extrinsic rotations about the fixed world axes:
    first a about X, then b about Y, then c about Z (the matrix Rz(c) · Ry(b) · Rx(a)), each
    anticlockwise looking down its positive axis towards the origin.
-4. **Translation** by `position_mm`.
+5. **Translation** by `position_mm`.
 
-A piece with no placement is placed as if by the identity: no wrap, no rotation, no translation.
+A piece with no placement is placed as if by the identity: no wrap, no bend, no rotation, no
+translation.
 The simulation build (`sim::build_simulation`, `simulation.md`) places pieces this way. A tack
 to a body point holds its cloth point to that point of the body in its rest pose, whose frame is
 the world frame.
@@ -227,6 +234,7 @@ the world frame.
 | `position_mm` | 3D point | |
 | `rotation_deg` | 3D triple | XYZ Euler angles, each −360 to 360 |
 | `wrap_radius_mm` | number, optional | above 0, at most 10,000 |
+| `bend` | object, optional | `{height_mm, radius_mm}`: `height_mm` −10,000 to 10,000 in the piece's own frame, `radius_mm` above 0, at most 10,000. An arrangement aid (FR-AVA-06): see step 3 above |
 | `arrangement` | string, optional | built-in body only: an arrangement point (FR-AVA-06), one of `front_bodice`, `back_bodice`, `side_l`, `side_r`, `upper_arm_l`, `upper_arm_r`, `forearm_l`, `forearm_r`, `collar`, `waist_front`, `waist_back`, `thigh_l`, `thigh_r`. `position_mm` and `rotation_deg` are then offsets in that point's frame: its origin on the body surface pushed out by the point's clearance, +Z out of the body along the surface normal, +Y up. The point's own wrap radius applies when `wrap_radius_mm` is absent, and the frame follows the body's shape. How each point is found: [measurements.md](measurements.md), Arrangement points |
 | `layer` | integer, optional | 0 to 9, default 0 (FR-SEW-10): where pieces overlap, a higher layer starts and stays outside a lower one |
 

@@ -464,6 +464,12 @@ void check_scene(Checker& check, const Project& project) {
             (!(*p.wrap_radius_mm > 0.0) || !(*p.wrap_radius_mm <= max_wrap_radius_mm))) {
             check.fail(problem("project.error.bad_value", at + ".wrap_radius_mm"));
         }
+        if (p.bend && !(std::abs(p.bend->height_mm) <= max_bend_mm)) {
+            check.fail(problem("project.error.bad_value", at + ".bend.height_mm"));
+        }
+        if (p.bend && (!(p.bend->radius_mm > 0.0) || !(p.bend->radius_mm <= max_bend_mm))) {
+            check.fail(problem("project.error.bad_value", at + ".bend.radius_mm"));
+        }
         // Arrangement points belong to the built-in body (FR-AVA-06).
         if (p.arrangement && (scene.body.source != BodySource::builtin ||
                               std::find(arrangement_names.begin(), arrangement_names.end(),

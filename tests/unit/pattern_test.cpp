@@ -149,6 +149,7 @@ Project sample_project(std::uint64_t seed = 7) {
     project.pieces[0].internals[0].fold_angle_deg = 90.0;
     project.pieces[0].internals[0].fold_strength = 4.0;
     project.scene.placements[1].layer = 2;
+    project.scene.placements[1].bend = Bend{15.0, 40.0}; // FR-AVA-06
     const Uuid bottom = band.outline[0].id;
     project.elastics.push_back(
         {ids.next(), {band.id, {bottom, 0.1}, {bottom, 0.9}, false}, 0.8, 15.0});
@@ -703,6 +704,15 @@ TEST_CASE("ADR 0005, FR-SEW-09, FR-SIM-02: pins, tacks and the scene are validat
     CHECK(key(wrap) == "project.error.bad_value");
     wrap.scene.placements[0].wrap_radius_mm = 10'001.0;
     CHECK(key(wrap) == "project.error.bad_value");
+    Project bend = sample_project(); // FR-AVA-06
+    bend.scene.placements[1].bend = Bend{0.0, 0.0};
+    CHECK(key(bend) == "project.error.bad_value");
+    CHECK(path(bend) == "scene.placements[1].bend.radius_mm");
+    bend.scene.placements[1].bend = Bend{-10'001.0, 40.0};
+    CHECK(key(bend) == "project.error.bad_value");
+    CHECK(path(bend) == "scene.placements[1].bend.height_mm");
+    bend.scene.placements[1].bend = Bend{nan, 40.0};
+    CHECK(key(bend) == "project.error.bad_value");
 
     for (const char* name : {"", "../form.obj", "bodies//form.obj", "C:/form.obj",
                              "bodies\\form.obj", "project.json", "bodies/\xC0\xAF.obj"}) {
@@ -871,6 +881,44 @@ TEST_CASE("ADR 0005: place_point maps the piece's frame into 3D") {
     CHECK(near(place_point(band, both, {101, -80}), {0, 1, 0}));
 }
 
+TEST_CASE("FR-AVA-06, ADR 0007: a bend turns the top of a piece back over a horizontal axis") {
+    const Project project = sample_project();
+    const Piece& band = project.pieces[1]; // (0,-100)-(200,-60), centred on (100,-80)
+    const double h = 5.0;
+    const double r = 4.0;
+    const Placement bent{band.id, {}, {}, std::nullopt, Bend{h, r}};
+    const Placement flat{band.id, {}, {}, std::nullopt};
+    const auto at = [&](const Placement& p, double x, double y) {
+        return place_point(band, p, {100 + x, -80 + y});
+    };
+    // Below the bend height nothing moves; the bend starts continuously at h.
+    for (const double y : {-20.0, 0.0, h}) {
+        CAPTURE(y);
+        CHECK(at(bent, 30, y) == at(flat, 30, y));
+    }
+    const Point3 above = at(bent, 30, h + 1e-9);
+    CHECK(std::abs(above.y - h) < 1e-8);
+    CHECK(std::abs(above.z) < 1e-8);
+    // A quarter turn up, the point lies R above h and R behind, towards -Z; x is untouched.
+    const Point3 quarter = at(bent, 30, h + std::numbers::pi * r / 2.0);
+    CHECK(quarter.x == doctest::Approx(30.0));
+    CHECK(quarter.y == doctest::Approx(h + r).epsilon(1e-12));
+    CHECK(quarter.z == doctest::Approx(-r).epsilon(1e-12));
+    // Lengths along y are kept: each point lies on the circle about (h, -R) at arc length y - h.
+    for (const double s : {0.5, 2.0, 6.0, 10.0}) {
+        const Point3 q = at(bent, -12, h + s);
+        CAPTURE(s);
+        CHECK(std::hypot(q.y - h, q.z + r) == doctest::Approx(r).epsilon(1e-12));
+        CHECK(r * std::atan2(q.y - h, q.z + r) == doctest::Approx(s).epsilon(1e-12));
+    }
+    // After a wrap the bend moves every x alike, so the wrapped curve keeps its shape.
+    const Placement both{band.id, {}, {}, 150.0, Bend{h, r}};
+    const Point3 wrapped = at(Placement{band.id, {}, {}, 150.0}, 60, h + 3.0);
+    const Point3 folded = at(both, 60, h + 3.0);
+    CHECK(folded.x == doctest::Approx(wrapped.x));
+    CHECK(folded.z - wrapped.z == doctest::Approx(-r * (1.0 - std::cos(3.0 / r))));
+}
+
 namespace {
 
 // The project with nothing schema 4 added: no elastics, seams of stiffness 1 without folds, fold
@@ -890,6 +938,7 @@ Project schema3_content(Project project) {
     }
     for (Placement& p : project.scene.placements) {
         p.layer = 0;
+        p.bend.reset();
         p.arrangement.reset();
     }
     if (project.scene.body.source == BodySource::builtin) {
@@ -1205,6 +1254,23 @@ TEST_CASE("ADR 0007, NFR-QUAL-05: the reader rejects bad schema 4 values with a 
             "project.error.wrong_type");
     rejects(changed(builtin, [](J f) { f["scene"]["placements"][0]["layer"] = 12; }),
             "project.error.bad_value");
+    // A bend (FR-AVA-06) is an object of exactly a height and a radius.
+    rejects(changed(builtin, [](J f) { f["scene"]["placements"][0]["bend"] = 40; }),
+            "project.error.wrong_type");
+    rejects(changed(builtin, [](J f) { f["scene"]["placements"][0]["bend"] = {{"height_mm", 1}}; }),
+            "project.error.missing");
+    rejects(changed(builtin,
+                    [](J f) {
+                        f["scene"]["placements"][0]["bend"] = {
+                            {"height_mm", 1}, {"radius_mm", 40}, {"angle", 3}};
+                    }),
+            "project.error.unknown_field");
+    rejects(changed(builtin,
+                    [](J f) {
+                        f["scene"]["placements"][0]["bend"] = {{"height_mm", 1},
+                                                               {"radius_mm", "40"}};
+                    }),
+            "project.error.wrong_type");
     rejects(changed(mesh, [](J f) { f["scene"]["body"]["parameters"] = json::object(); }),
             "project.error.unknown_field");
     rejects(changed(mesh, [](J f) { f["scene"]["body"]["transform"].erase("scale"); }),

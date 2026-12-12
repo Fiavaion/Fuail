@@ -1161,6 +1161,14 @@ TEST_CASE("ADR 0005, FR-SEW-05, FR-SEW-09, FR-SIM-06: each drape command undoes 
     REQUIRE(doc.project().scene.placements.size() == 1);
     CHECK(doc.project().scene.placements[0].rotation_deg == Point3{0, 180, 0});
     CHECK_FALSE(doc.project().scene.placements[0].wrap_radius_mm.has_value());
+    // A bend over the shoulder (FR-AVA-06): its height and radius go together.
+    undoable(doc, "piece.place",
+             {{"piece", front},
+              {"position_mm", xyz(0, 1050, 140)},
+              {"rotation_deg", xyz(0, 0, 0)},
+              {"bend_height_mm", 80},
+              {"bend_radius_mm", 60}});
+    CHECK(doc.project().scene.placements[0].bend == Bend{80, 60});
 
     undoable(doc, "piece.freeze", {{"piece", back}, {"frozen", true}});
     CHECK(doc.project().scene.frozen == std::vector<Uuid>{doc.project().pieces[1].id});
@@ -1235,6 +1243,15 @@ TEST_CASE("ADR 0005: drape commands refuse bad arguments and changes nothing") {
                               {"position_mm", xyz(0, 0, 0)},
                               {"rotation_deg", xyz(0, 0, 0)},
                               {"wrap_radius_mm", 0}}) == "command.error.bad_value");
+    CHECK(key("piece.place", {{"piece", front},
+                              {"position_mm", xyz(0, 0, 0)},
+                              {"rotation_deg", xyz(0, 0, 0)},
+                              {"bend_height_mm", 80}}) == "command.error.missing");
+    CHECK(key("piece.place", {{"piece", front},
+                              {"position_mm", xyz(0, 0, 0)},
+                              {"rotation_deg", xyz(0, 0, 0)},
+                              {"bend_height_mm", 80},
+                              {"bend_radius_mm", 0}}) == "command.error.bad_value");
     CHECK(key("piece.place",
               {{"piece", nobody}, {"position_mm", xyz(0, 0, 0)}, {"rotation_deg", xyz(0, 0, 0)}}) ==
           "command.error.not_found");

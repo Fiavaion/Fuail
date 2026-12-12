@@ -1566,6 +1566,14 @@ std::optional<Message> place_piece(const Call& c) {
     }
     Placement placement{p->id, c.point3("position_mm"), c.point3("rotation_deg"),
                         c.optional_number("wrap_radius_mm")};
+    // A bend needs both its height and its radius.
+    if (c.has("bend_height_mm") != c.has("bend_radius_mm")) {
+        return c.fail("command.error.missing",
+                      c.has("bend_height_mm") ? "bend_radius_mm" : "bend_height_mm");
+    }
+    if (c.has("bend_height_mm")) {
+        placement.bend = Bend{c.number("bend_height_mm"), c.number("bend_radius_mm")};
+    }
     if (c.has("arrangement")) {
         placement.arrangement = c.text("arrangement");
     }
@@ -1915,6 +1923,17 @@ std::vector<Command> scene_commands() {
            .required = false,
            .minimum = 0.0,
            .maximum = max_wrap_radius_mm,
+           .exclusive = true},
+          {.name = "bend_height_mm",
+           .type = Type::number,
+           .required = false,
+           .minimum = -max_bend_mm,
+           .maximum = max_bend_mm},
+          {.name = "bend_radius_mm",
+           .type = Type::number,
+           .required = false,
+           .minimum = 0.0,
+           .maximum = max_bend_mm,
            .exclusive = true},
           {.name = "arrangement",
            .type = Type::choice,

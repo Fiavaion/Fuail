@@ -348,6 +348,13 @@ Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p) {
         v.x = r * std::sin(local.x / r);
         v.z = r * std::cos(local.x / r) - r;
     }
+    if (placement.bend && local.y > placement.bend->height_mm) {
+        const double h = placement.bend->height_mm;
+        const double r = placement.bend->radius_mm;
+        const double s = local.y - h;
+        v.y = h + r * std::sin(s / r);
+        v.z -= r - r * std::cos(s / r);
+    }
     v = rotate_xyz(v, placement.rotation_deg);
     const Point3& t = placement.position_mm;
     return {v.x + t.x, v.y + t.y, v.z + t.z};
