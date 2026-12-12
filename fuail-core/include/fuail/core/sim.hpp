@@ -139,11 +139,13 @@ struct VertexPatch {
 using ElementParamPatch = std::variant<TrianglePatch, HingePatch, VertexPatch>;
 
 // Two vertices sewn together by a zero-rest-length spring (FR-SEW-05). A welded pair stiffens
-// once it has closed to within closed_distance_m, and stays stiff.
+// once it has closed to within closed_distance_m, and stays stiff. `seam` numbers the seam or dart
+// that made the pair: the cloth along one seam does not collide with itself (ADR 0008).
 struct SewingPair {
     std::uint32_t a = 0;
     std::uint32_t b = 0;
     bool welded = false;
+    std::uint32_t seam = 0;
 
     friend bool operator==(const SewingPair&, const SewingPair&) = default;
 };

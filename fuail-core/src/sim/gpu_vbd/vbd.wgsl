@@ -50,6 +50,7 @@ struct Globals {
     tb2: vec4<u32>,       // node offsets, node vertices, colour nodes, bodies
     tb3: vec4<u32>,       // body vertices, body items, chunks, body vertex count
     tb4: vec4<u32>,       // cloth edges, triangle ownership, edge count, triangle count
+    tb5: vec4<u32>,       // seam offsets, seams, -, -
     work: vec4<u32>,      // W: body states; F: changes, closed flags; W: the common move
     ct: vec4<f32>,        // query base, least contact distance, cloth cell, body cell (m)
     cf: vec4<u32>,        // contact on, self-collision on, clamps before redetection, period
@@ -143,8 +144,8 @@ fn predq(i: u32) -> vec4<f32> { return S[16u * nv() + i]; }
 fn tf(k: u32) -> f32 { return bitcast<f32>(T[k]); }
 
 // Vertex record: mass, thickness, friction against colliders and the body, friction against cloth,
-// frozen, body, node, colour, layer, seam.
-fn vbase(i: u32) -> u32 { return G.tb0.z + 10u * i; }
+// frozen, body, node, colour, layer.
+fn vbase(i: u32) -> u32 { return G.tb0.z + 9u * i; }
 fn mass(i: u32) -> f32 { return tf(vbase(i)); }
 fn thickness(i: u32) -> f32 { return tf(vbase(i) + 1u); }
 fn friction_mu(i: u32) -> f32 { return tf(vbase(i) + 2u); }
@@ -154,7 +155,6 @@ fn body_of(i: u32) -> u32 { return T[vbase(i) + 5u]; }
 fn node_of(i: u32) -> u32 { return T[vbase(i) + 6u]; }
 fn colour_of(i: u32) -> u32 { return T[vbase(i) + 7u]; }
 fn layer_of(i: u32) -> u32 { return T[vbase(i) + 8u]; }
-fn seam_of(i: u32) -> u32 { return T[vbase(i) + 9u]; }
 
 // Triangle record (16 words): v0 v1 v2 drag | rest[4] | area warp weft shear |
 // compression limit limit_stiffness damping.
@@ -472,8 +472,29 @@ const F_CHANGED: u32 = 15u;   // per spread pass, 1 when it replaced a reference
 
 fn contact_on() -> bool { return G.cf.x != 0u; }
 
-fn same_node(a: u32, b: u32) -> bool {
-    return node_of(a) == node_of(b) || (seam_of(a) != NONE && seam_of(a) == seam_of(b));
+// One point of the cloth, or sewn by one seam (collision.hpp, SeamLines; both lists sorted): no
+// pair between them.
+fn joined(a: u32, b: u32) -> bool {
+    if (node_of(a) == node_of(b)) {
+        return true;
+    }
+    var i = T[G.tb5.x + a];
+    var j = T[G.tb5.x + b];
+    let i_end = T[G.tb5.x + a + 1u];
+    let j_end = T[G.tb5.x + b + 1u];
+    while (i < i_end && j < j_end) {
+        let si = T[G.tb5.y + i];
+        let sj = T[G.tb5.y + j];
+        if (si == sj) {
+            return true;
+        }
+        if (si < sj) {
+            i++;
+        } else {
+            j++;
+        }
+    }
+    return false;
 }
 
 // The body this substep (C, after the planes and spheres).
@@ -2504,7 +2525,7 @@ fn near_cloth(i: u32) {
                         continue;
                     }
                     let t = tri_v(f);
-                    if (same_node(i, t.x) || same_node(i, t.y) || same_node(i, t.z)) {
+                    if (joined(i, t.x) || joined(i, t.y) || joined(i, t.z)) {
                         continue;
                     }
                     let a = diff(xp(t.x), x0);
@@ -2687,8 +2708,8 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
                             continue;
                         }
                         let o = edge_v(e2);
-                        if (same_node(a.x, o.x) || same_node(a.x, o.y) || same_node(a.y, o.x) ||
-                            same_node(a.y, o.y)) {
+                        if (joined(a.x, o.x) || joined(a.x, o.y) || joined(a.y, o.x) ||
+                            joined(a.y, o.y)) {
                             continue;
                         }
                         if (layer_of(a.x) != layer_of(o.x) &&

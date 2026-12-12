@@ -5,7 +5,6 @@
 #include <cmath>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <utility>
 
 namespace fuail::sim::detail {
@@ -373,40 +372,22 @@ ClothTopology build_cloth_topology(const SimMesh& mesh) {
     return topo;
 }
 
-std::vector<std::uint32_t> seam_ids(std::size_t vertices, std::span<const SewingPair> sewing,
-                                    const ClothTopology& topo) {
-    std::vector<std::uint32_t> parent(vertices);
-    std::iota(parent.begin(), parent.end(), 0U);
-    const auto root = [&](std::uint32_t v) {
-        while (parent[v] != v) {
-            parent[v] = parent[parent[v]];
-            v = parent[v];
-        }
-        return v;
-    };
-    const auto join = [&](std::uint32_t a, std::uint32_t b) {
-        const std::uint32_t ra = root(a);
-        const std::uint32_t rb = root(b);
-        parent[std::max(ra, rb)] = std::min(ra, rb);
-    };
-    std::vector<std::uint8_t> sewn(vertices, 0);
+SeamLines seam_lines(std::size_t vertices, std::span<const SewingPair> sewing) {
+    std::vector<std::vector<std::uint32_t>> seams(vertices);
     for (const SewingPair& p : sewing) {
-        sewn[p.a] = 1;
-        sewn[p.b] = 1;
-        join(p.a, p.b);
+        seams[p.a].push_back(p.seam);
+        seams[p.b].push_back(p.seam);
     }
-    for (const auto& e : topo.edges) {
-        if (sewn[e[0]] != 0 && sewn[e[1]] != 0) {
-            join(e[0], e[1]);
-        }
+    SeamLines out;
+    out.offset.reserve(vertices + 1);
+    out.offset.push_back(0);
+    for (auto& s : seams) {
+        std::sort(s.begin(), s.end());
+        s.erase(std::unique(s.begin(), s.end()), s.end());
+        out.seams.insert(out.seams.end(), s.begin(), s.end());
+        out.offset.push_back(static_cast<std::uint32_t>(out.seams.size()));
     }
-    std::vector<std::uint32_t> seam(vertices, no_index);
-    for (std::uint32_t v = 0; v < vertices; ++v) {
-        if (sewn[v] != 0) {
-            seam[v] = root(v);
-        }
-    }
-    return seam;
+    return out;
 }
 
 void Detector::prepare(std::span<const Vd> x, const std::vector<std::array<std::uint32_t, 3>>& tris,
@@ -515,10 +496,24 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
     const auto mean = [&](std::span<const double> values, const std::array<std::uint32_t, 3>& t) {
         return (values[t[0]] + values[t[1]] + values[t[2]]) / 3.0;
     };
-    // Vertices of one seam meet along it: no pair between them, whichever is sewn to which.
-    const auto same_node = [&](std::uint32_t a, std::uint32_t b) {
-        return data.node[a] == data.node[b] ||
-               (data.seam[a] != no_index && data.seam[a] == data.seam[b]);
+    // One point of the cloth, or along one seam: both sides of a seam lie along its line, and an
+    // eased or gathered side slides along the other's, so no pair between them.
+    const auto joined = [&](std::uint32_t a, std::uint32_t b) {
+        if (data.node[a] == data.node[b]) {
+            return true;
+        }
+        const auto first = data.seams.begin();
+        auto i = first + data.seam_offset[a];
+        auto j = first + data.seam_offset[b];
+        const auto i_end = first + data.seam_offset[a + 1];
+        const auto j_end = first + data.seam_offset[b + 1];
+        while (i != i_end && j != j_end) {
+            if (*i == *j) {
+                return true;
+            }
+            (*i < *j) ? ++i : ++j;
+        }
+        return false;
     };
 
     // Vertex-triangle and vertex-obstacle pairs, vertex by vertex.
@@ -537,7 +532,7 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                 for (const std::uint64_t key : triangles_.query(box_of({p}, q), s.cloth)) {
                     const auto f = static_cast<std::uint32_t>(key);
                     const auto& t = tris[f];
-                    if (same_node(i, t[0]) || same_node(i, t[1]) || same_node(i, t[2])) {
+                    if (joined(i, t[0]) || joined(i, t[1]) || joined(i, t[2])) {
                         continue;
                     }
                     const TrianglePoint c = closest_on_triangle(p, x[t[0]], x[t[1]], x[t[2]]);
@@ -662,8 +657,8 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                     const auto e2 = static_cast<std::uint32_t>(key);
                     {
                         const auto& b = topo.edges[e2];
-                        if (same_node(a[0], b[0]) || same_node(a[0], b[1]) ||
-                            same_node(a[1], b[0]) || same_node(a[1], b[1])) {
+                        if (joined(a[0], b[0]) || joined(a[0], b[1]) || joined(a[1], b[0]) ||
+                            joined(a[1], b[1])) {
                             continue;
                         }
                         if (data.layer[a[0]] != data.layer[b[0]] &&

@@ -299,11 +299,15 @@ struct ClothTopology {
 };
 [[nodiscard]] ClothTopology build_cloth_topology(const SimMesh& mesh);
 
-// Each sewn vertex's seam, else no_index: the connected sets of sewn vertices, joined by sewing and
-// by mesh edges with both ends sewn, so a seam line and the line sewn to it are one seam. Vertices
-// of one seam meet along it and do not collide (ADR 0008).
-[[nodiscard]] std::vector<std::uint32_t>
-seam_ids(std::size_t vertices, std::span<const SewingPair> sewing, const ClothTopology& topo);
+// Per vertex, the seams and darts it is sewn by (SewingPair::seam), sorted: vertex i's are
+// seams[offset[i], offset[i + 1]); a vertex sewn to nothing has none. Two vertices with a seam in
+// common do not collide: both sides of a seam lie along its line (ADR 0008). A corner where two
+// seams meet is on both, but the cloth along one seam still collides with the cloth along another.
+struct SeamLines {
+    std::vector<std::uint32_t> offset;
+    std::vector<std::uint32_t> seams;
+};
+[[nodiscard]] SeamLines seam_lines(std::size_t vertices, std::span<const SewingPair> sewing);
 
 struct ProximitySettings {
     double min_contact = 5e-4;    // r_min, m
@@ -316,13 +320,14 @@ struct ProximitySettings {
 
 // Per cloth vertex, what detection needs.
 struct ClothVertexData {
-    std::span<const std::uint32_t> node;    // sewn vertices share a node and never collide
-    std::span<const std::uint32_t> seam;    // each sewn vertex's seam, else no_index
-    std::span<const std::uint8_t> layer;    // per vertex
-    std::span<const double> thickness;      // m
-    std::span<const double> friction_cloth; // mu against cloth
-    std::span<const double> friction_body;  // mu against the obstacle
-    std::span<const double> query;          // per-vertex query radius, m
+    std::span<const std::uint32_t> node;        // sewn vertices share a node and never collide
+    std::span<const std::uint32_t> seam_offset; // SeamLines::offset
+    std::span<const std::uint32_t> seams;       // SeamLines::seams: one in common, no pair
+    std::span<const std::uint8_t> layer;        // per vertex
+    std::span<const double> thickness;          // m
+    std::span<const double> friction_cloth;     // mu against cloth
+    std::span<const double> friction_body;      // mu against the obstacle
+    std::span<const double> query;              // per-vertex query radius, m
     // Per vertex, its predicted move until the next detection; empty for none. Bounds then limit
     // the move's departure from the prediction, so cloth falling as one is not held back
     // (ADR 0008). Each prediction departs from `common` by at most a third of the vertex's query

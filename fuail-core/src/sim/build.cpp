@@ -498,7 +498,9 @@ std::optional<Model> build_simulation(const pattern::Project& project,
         return pieces[piece_index.at(r.piece)].vertex_offset + r.vertex;
     };
     // `seam` is null for a dart.
+    std::uint32_t seam_number = 0;
     const auto add_sewn = [&](const mesh::SewnPairs& sewn, bool welded, const pattern::Seam* seam) {
+        const std::uint32_t number = seam_number++;
         std::vector<std::uint32_t> pair_index; // per mesher pair: its sewing pair, or none
         for (const mesh::VertexPair& vp : sewn.pairs) {
             const std::uint32_t a = global(vp.a);
@@ -508,7 +510,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
                 continue;
             }
             pair_index.push_back(static_cast<std::uint32_t>(constraints.sewing.size()));
-            constraints.sewing.push_back({a, b, welded});
+            constraints.sewing.push_back({a, b, welded, number});
         }
         if (!welded) {
             return;

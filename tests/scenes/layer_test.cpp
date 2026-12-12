@@ -12,7 +12,8 @@
 // to the solver, which carries it from where it was over the frame.
 //
 // At the end: no cloth vertex inside the body (exact signed distance below zero) and no cloth edge
-// crossing a cloth triangle, within or between the garments (scene::crossings, as C8).
+// crossing a cloth triangle, within or between the garments (scene::crossings, as C8, with the two
+// vertices of a sewing pair as one: the triangles on either side of a seam meet there).
 //
 // Draft quality (20 mm, 3 substeps of 8 iterations): at Normal the two garments make about 25,000
 // vertices, some 5 s of CPU time a frame on the development laptop, over an hour for the 15 s.
@@ -208,7 +209,7 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
                 "elbow rises from %.0f mm to %.0f mm\n",
                 s.sim.mesh.positions.size(), s.solver->stats().threads,
                 1e3 * arms.elbow_height(0.0), 1e3 * arms.elbow_height(raise_deg));
-    REQUIRE(scene::crossings(s.sim.mesh, s.positions()) == 0U);
+    REQUIRE(scene::crossings(s.sim.mesh, s.positions(), s.sim.constraints.sewing) == 0U);
 
     const auto started = std::chrono::steady_clock::now();
     const auto report = [&](const char* when, const sim::BodyMesh& body) {
@@ -217,7 +218,7 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
         std::printf(
             "%s (%.0f s wall): %zu vertices inside the body, %zu crossings\n", when,
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(),
-            inside(x, distance), scene::crossings(s.sim.mesh, x));
+            inside(x, distance), scene::crossings(s.sim.mesh, x, s.sim.constraints.sewing));
     };
     const sim::ColliderSet& rest = scene::default_body();
     s.solver->setColliders(rest);
@@ -242,7 +243,7 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
     const auto x = s.positions();
     const sim::BodyDistance distance(body);
     const std::size_t in = inside(x, distance);
-    const std::size_t crossed = scene::crossings(s.sim.mesh, x);
+    const std::size_t crossed = scene::crossings(s.sim.mesh, x, s.sim.constraints.sewing);
     const double wall =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     std::printf("layer test end, 10 s: %zu vertices inside the body, %zu crossings; %.0f s wall "
