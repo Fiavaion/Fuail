@@ -193,8 +193,17 @@ vertex keeps a fixed-capacity pair list, and overflow is counted and reported in
   most 64 kept pairs, not 32: two sheets in contact gave some vertices more than 32.
 - Atomics append in an arbitrary order, so each vertex's list is sorted by pair content before it
   is used, and the result does not depend on thread timing.
+- Records are appended as they are found, so a vertex's one-sided pair is known only once its
+  search ends. The vertex then stores that record and its wrong-side flag, and a pass over the
+  records settles the rest: its other pairs with other layers become unsigned, or are dropped
+  when it is on the wrong side. Each piece's facing and each corner's border flag ride in spare
+  bits of the triangle's ownership word.
 - The spread fallback runs as up to four Jacobi passes; a pair still too close after the fourth
   gives every vertex the common move.
+- A later detection in a substep keeps each vertex's query radius from the substep start, where
+  the CPU solver searches the base radius. The larger radius is still conservative; with the
+  base radius the GPU's two-sheet layer scene re-crossed from one of four nudged starts and the
+  poncho on the body did not come to rest, for a reason not yet found.
 
 ## Consequences
 

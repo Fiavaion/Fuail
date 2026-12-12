@@ -7,7 +7,10 @@
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 
+#include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 #include <webgpu/webgpu_cpp.h>
 
 namespace fuail::sim {
@@ -21,6 +24,24 @@ namespace fuail::sim {
 // shaders do not compile on the device; build() and setColliders() throw std::invalid_argument
 // where the CPU solver does, and also when the mesh or the body grid exceeds the device's limits.
 [[nodiscard]] std::unique_ptr<ISolver> make_gpu_solver(const wgpu::Device& device);
+
+// GPU time by entry point, summed over the steps of a timed solver (NFR-PERF-01, benches only).
+struct PassTimes {
+    struct Row {
+        std::string entry; // the WGSL entry point
+        std::uint64_t dispatches = 0;
+        double ms = 0.0; // GPU time between its passes' start and end timestamps
+    };
+    std::vector<Row> rows{};
+    int steps = 0;
+};
+
+// The GPU solver, timing every dispatch of step() with timestamp queries into `times`. Each
+// dispatch gets a compute pass of its own, so a timed step is slower than an untimed one; the
+// times show where a step's GPU time goes. The device must have FeatureName::TimestampQuery
+// (render::GpuOptions::timestamps); without it this throws std::invalid_argument.
+[[nodiscard]] std::unique_ptr<ISolver> make_timed_gpu_solver(const wgpu::Device& device,
+                                                             PassTimes& times);
 
 // The solver a simulation runs on (FR-SIM-11), built from the model.
 struct SolverSelection {

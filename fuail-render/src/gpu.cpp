@@ -132,6 +132,16 @@ GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
     }
 
     wgpu::DeviceDescriptor device_descriptor;
+    static constexpr wgpu::FeatureName timestamp_query[] = {wgpu::FeatureName::TimestampQuery};
+    static constexpr const char* unquantised[] = {"timestamp_quantization"};
+    wgpu::DawnTogglesDescriptor device_toggles;
+    if (options.timestamps && adapter_.HasFeature(wgpu::FeatureName::TimestampQuery)) {
+        device_descriptor.requiredFeatureCount = std::size(timestamp_query);
+        device_descriptor.requiredFeatures = timestamp_query;
+        device_toggles.disabledToggleCount = std::size(unquantised);
+        device_toggles.disabledToggles = unquantised;
+        device_descriptor.nextInChain = &device_toggles;
+    }
     device_descriptor.SetUncapturedErrorCallback(
         [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message, Gpu* self) {
             self->errors_.push_back(describe(type) + " error: " + to_string(message));
