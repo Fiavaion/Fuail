@@ -150,6 +150,7 @@ constexpr Sample t_shirt{"t_shirt", 900, 5.0, 20.0};
 constexpr Sample circle_skirt{"circle_skirt", 900, 5.0, 20.0};
 constexpr Sample shirt{"shirt", 900, 5.0, 20.0};
 constexpr Sample lined_jacket{"lined_jacket", 900, 5.0, 20.0};
+constexpr Sample pleated_skirt{"pleated_skirt", 900, 5.0, 20.0};
 
 void check_sample(const Sample& sample) {
     Drape d = drape(sample.name, sample.max_frames);
@@ -255,6 +256,12 @@ TEST_CASE("FR-APP-06, FR-SIM-03, FR-SEW-10: the sample lined jacket settles on t
     check_sample(lined_jacket);
 }
 
+TEST_CASE("FR-APP-06, FR-SIM-03, FR-SEW-07: the sample knife-pleated skirt settles on the "
+          "built-in body from its arranged start at Normal quality, clear of the body, its seams "
+          "closed (M2 C10)") {
+    check_sample(pleated_skirt);
+}
+
 // Writes tests/golden/garments/<sample>.json from this build's drape. Run only to regenerate them
 // (tests/golden/garments/README.md), with doctest's --no-skip; -sc=<sample> writes one.
 TEST_CASE("FR-APP-06: write the sample garment goldens" * doctest::skip()) {
@@ -276,6 +283,9 @@ TEST_CASE("FR-APP-06: write the sample garment goldens" * doctest::skip()) {
     }
     SUBCASE("lined_jacket") {
         write(lined_jacket);
+    }
+    SUBCASE("pleated_skirt") {
+        write(pleated_skirt);
     }
 }
 

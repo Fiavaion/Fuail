@@ -815,11 +815,10 @@ PLEAT = {
     "depth_ratio": 0.5,        # each fold's depth, as a share of the face's width at that height
     "layer_gap": 1.5,          # between stacked layers at the start
     "lap": 5.0,                # the back layer runs this far past the outer fold before the face
-    # The pressed folds' rest angle, degrees (180 lies flat). Contact holds the layers flat on
-    # each other; the rest angle only presses them together. Nearer 180 the hinge angle, which the
-    # solver reads in (-180, 180], flips past 180 when contact presses a fold flat, and the folds
-    # never settle (at 150 and 170 the fastest point still moved at 280 to 520 mm/s after 10 s).
-    "fold_angle": 120.0,
+    # The pressed folds' rest angle, degrees: 180 folds the cloth flat back on itself, as pressing
+    # a pleat does, and contact keeps the layers the layer gap apart. (A smaller angle asks every
+    # fold to open, and the pleats push out like an accordion.)
+    "fold_angle": 180.0,
     "fold_strength": 2.0,
     # How far out from its waist side every side of the hem lies, mm: enough to clear the seat,
     # hips and thighs of the built-in body down to the hem (measured from its rest-pose mesh, with

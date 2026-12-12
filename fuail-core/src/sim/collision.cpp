@@ -394,6 +394,16 @@ ClothTopology build_cloth_topology(const SimMesh& mesh) {
     for (std::size_t v = 0; v < mesh.positions.size(); ++v) {
         topo.ring_offset[v + 1] += topo.ring_offset[v];
     }
+    topo.facing.assign(mesh.triangles.size(), 1);
+    topo.border.assign(mesh.positions.size(), 0);
+    for (std::uint32_t t = 0; t < mesh.triangles.size(); ++t) {
+        for (std::uint32_t k = 0; k < 3; ++k) {
+            if (topo.neighbour[t][k] == no_index) {
+                topo.border[mesh.triangles[t][k]] = 1;
+                topo.border[mesh.triangles[t][(k + 1) % 3]] = 1;
+            }
+        }
+    }
     topo.ring.resize(topo.ring_offset.back());
     std::vector<std::uint32_t> fill(topo.ring_offset.begin(), topo.ring_offset.end() - 1);
     for (std::uint32_t t = 0; t < mesh.triangles.size(); ++t) {
@@ -402,6 +412,36 @@ ClothTopology build_cloth_topology(const SimMesh& mesh) {
         }
     }
     return topo;
+}
+
+void face_pieces(ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x,
+                 const BodyDistance& body) {
+    topo.facing.assign(mesh.triangles.size(), 1);
+    if (!layered(mesh)) {
+        return; // no pair is one-sided
+    }
+    const Vd origin{mesh.origin.x, mesh.origin.y, mesh.origin.z};
+    for (std::size_t p = 0; p + 1 < mesh.piece_triangle_offset.size(); ++p) {
+        double sum = 0.0;
+        for (std::uint32_t f = mesh.piece_triangle_offset[p]; f < mesh.piece_triangle_offset[p + 1];
+             ++f) {
+            const auto& t = mesh.triangles[f];
+            const Vd area = cross(x[t[1]] - x[t[0]], x[t[2]] - x[t[0]]);
+            const Vd c = (1.0 / 3.0) * (x[t[0]] + x[t[1]] + x[t[2]]) + origin;
+            const Vec3d world{c.x, c.y, c.z};
+            const Vec3d on = body.closest_point(world);
+            const Vd away = c - Vd{on.x, on.y, on.z};
+            const double d = length(away);
+            if (d > 0.0) {
+                const double out = body.signed_distance(world) < 0.0 ? -1.0 : 1.0;
+                sum += (out / d) * dot(area, away);
+            }
+        }
+        if (sum < 0.0) {
+            std::fill(topo.facing.begin() + mesh.piece_triangle_offset[p],
+                      topo.facing.begin() + mesh.piece_triangle_offset[p + 1], std::int8_t{-1});
+        }
+    }
 }
 
 SeamLines seam_lines(std::size_t vertices, std::span<const SewingPair> sewing) {
@@ -559,12 +599,20 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
             const double q = data.query[i];
             wrong_[i] = 0;
             if (settings.self) {
-                const std::size_t first = s.records[0].size();
                 s.hits.clear();
+                // How near the cloth of another layer joined to the vertex by a seam comes.
+                double nearest_joined = infinity;
                 for (const std::uint64_t key : triangles_.query(box_of({p}, q), s.cloth)) {
                     const auto f = static_cast<std::uint32_t>(key);
                     const auto& t = tris[f];
                     if (joined(i, t[0]) || joined(i, t[1]) || joined(i, t[2])) {
+                        if (data.layer[i] != data.layer[t[0]]) {
+                            const TrianglePoint c =
+                                closest_on_triangle(p, x[t[0]], x[t[1]], x[t[2]]);
+                            nearest_joined = std::min(
+                                nearest_joined, length(p - (c.w[0] * x[t[0]] + c.w[1] * x[t[1]] +
+                                                            c.w[2] * x[t[2]])));
+                        }
                         continue;
                     }
                     const TrianglePoint c = closest_on_triangle(p, x[t[0]], x[t[1]], x[t[2]]);
@@ -589,9 +637,10 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                                              settings.min_contact);
                     r.pair.mu = 0.5 * (data.friction_cloth[i] + mean(data.friction_cloth, t));
                     if (data.layer[i] != data.layer[t[0]]) {
-                        // One-sided between layers (ADR 0008).
+                        // Between layers: one-sided for the nearest of them only (below).
                         r.pair.side = data.layer[i] > data.layer[t[0]] ? 1 : -1;
                         r.pair.depth = settings.depth_layer;
+                        hit.border = on_border(topo, tris, f, c.feature);
                         hit.side = r.pair.side *
                                    dot(p - on,
                                        cloth_pseudo_normal(topo, tris, f, c.feature,
@@ -602,30 +651,44 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                 std::sort(s.hits.begin(), s.hits.end(),
                           [](const Hit& a, const Hit& b) { return a.key < b.key; });
                 // The nearest triangle of another layer, the lowest-numbered of equally near ones.
-                double nearest_other = infinity;
-                auto nearest_f = no_index;
-                double nearest_side = 1.0;
+                const Hit* nearest = nullptr;
                 for (const Hit& hit : s.hits) {
-                    const auto f = static_cast<std::uint32_t>(hit.key);
                     if (hit.record.pair.side != 0 &&
-                        (hit.record.distance < nearest_other ||
-                         (hit.record.distance == nearest_other && f < nearest_f))) {
-                        nearest_other = hit.record.distance;
-                        nearest_f = f;
-                        nearest_side = hit.side;
+                        (nearest == nullptr || hit.record.distance < nearest->record.distance ||
+                         (hit.record.distance == nearest->record.distance &&
+                          hit.key < nearest->key))) {
+                        nearest = &hit;
                     }
-                    s.records[0].push_back(hit.record);
                 }
-                // A vertex on the wrong side of the nearest other layer must be free to cross
-                // back: its pairs with other layers do not limit its bound, and edges through it
-                // make no pairs with other layers.
-                if (nearest_side < 0.0) {
-                    wrong_[i] = 1;
-                    for (std::size_t k = first; k < s.records[0].size(); ++k) {
-                        if (s.records[0][k].pair.side != 0) {
-                            s.records[0][k].distance = infinity;
+                // Only the closest point of the other layers says which side of them the vertex
+                // is on (by its pseudo-normal); another triangle's normal says nothing for a
+                // vertex beside that triangle, and a feature on the border has the vertex beside
+                // the cloth. So the nearest pair alone is one-sided, unless it is on the border
+                // or a seam joins the vertex to cloth of another layer nearer still (a seam
+                // between layers, as a pleat's folds are: there the vertex is beside the other
+                // layer, and the triangles at the seam make no pairs with it); the vertex's other
+                // pairs with other layers are plain contact. A vertex on the wrong side must be
+                // free to cross back: its nearest pair does not limit its bound, its other pairs
+                // with other layers are dropped, and edges through it make no pairs with other
+                // layers.
+                const bool sided = nearest != nullptr && !nearest->border &&
+                                   nearest->record.distance < nearest_joined;
+                const bool wrong = sided && nearest->side < 0.0;
+                wrong_[i] = wrong ? 1 : 0;
+                for (const Hit& hit : s.hits) {
+                    Record r = hit.record;
+                    if (r.pair.side != 0) {
+                        if (sided && &hit == nearest) {
+                            if (wrong) {
+                                r.distance = infinity;
+                            }
+                        } else if (wrong) {
+                            continue;
+                        } else {
+                            r.pair.side = 0;
                         }
                     }
+                    s.records[0].push_back(r);
                 }
             }
             if (!obstacle.empty()) {
