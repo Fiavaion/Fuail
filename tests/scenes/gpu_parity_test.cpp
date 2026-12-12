@@ -100,7 +100,8 @@ double settle(sim::ISolver& solver, const sim::StepSettings& step, double rest_s
 struct Parity {
     double cpu_settled_s = 0.0;
     double gpu_settled_s = 0.0;
-    double mean_m = 0.0; // GPU against CPU
+    double nudged_settled_s = 0.0; // the CPU run started one float32 step away
+    double mean_m = 0.0;           // GPU against CPU
     double max_m = 0.0;
     double cpu_mean_m = 0.0; // CPU against CPU started one float32 step away
     double cpu_max_m = 0.0;
@@ -159,8 +160,9 @@ Parity run_all(scene::Scene& s, const sim::ColliderSet& colliders, const sim::St
     std::uint32_t nudged_overflow = 0;
     std::thread cpu_run(
         [&] { p.cpu_settled_s = settle(*s.solver, step, rest_speed, max_seconds, cpu_overflow); });
-    std::thread nudged_run(
-        [&] { settle(*nudged, step, rest_speed, max_seconds, nudged_overflow); });
+    std::thread nudged_run([&] {
+        p.nudged_settled_s = settle(*nudged, step, rest_speed, max_seconds, nudged_overflow);
+    });
     p.gpu_settled_s = settle(*gpu, step, rest_speed, max_seconds, p.overflow);
     cpu_run.join();
     nudged_run.join();
@@ -365,9 +367,10 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in bod
     project.pieces.push_back(piece);
     lay_flat(project, {0.0, 765.0 + scene::body_lift_mm, 50.0});
     scene::Scene s = scene::make_scene(project, draft_h());
-    const Parity p = run_all(s, scene::default_body(), normal_step(), 0.005, 12.0);
+    const Parity p = run_all(s, scene::default_body(), normal_step(), 0.005, 20.0);
     // Chaotic as the drape: nudged CPU runs differ by 11 to 19 mm on average, 85 mm at most, and
-    // settle up to 3 mm apart in height.
+    // settle up to 3 mm apart in height. The CPU comes to rest after about 11 s, so 20 s leaves
+    // room for a run that rounding sends a different way.
     check("poncho", p, s.sim.mesh.positions.size(),
           {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.004});
 }
