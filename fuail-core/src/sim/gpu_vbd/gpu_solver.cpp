@@ -219,6 +219,19 @@ void put_vertex_params(std::uint32_t* w, const VertexParams& v) {
     w[3] = bits(v.friction_cloth);
 }
 
+// Triangle f's ownership word (vbd.wgsl, own_word): edge k owned is bit k and corner k bit 3 + k;
+// bit 6 says the triangle's piece faces the body back to front; a border corner k is bit 7 + k.
+std::uint32_t ownership(const SimMesh& mesh, const detail::ClothTopology& cloth, std::uint32_t f) {
+    std::uint32_t own = cloth.facing[f] < 0 ? 1U << 6 : 0U;
+    for (std::uint32_t k = 0; k < 3; ++k) {
+        const std::uint32_t v = mesh.triangles[f][k];
+        own |= cloth.edge_owner[cloth.triangle_edges[f][k]] == f ? 1U << k : 0U;
+        own |= cloth.vertex_owner[v] == f ? 1U << (3 + k) : 0U;
+        own |= cloth.border[v] != 0 ? 1U << (7 + k) : 0U;
+    }
+    return own;
+}
+
 Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSet& constraints,
             const std::vector<std::uint8_t>& frozen, const detail::Topology& topo,
             const detail::ClothTopology& cloth) {
@@ -348,20 +361,15 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
         w.insert(w.end(), r.begin(), r.end());
     }
     p.chunks = u32(chunks.size());
-    // The cloth's edges, and per triangle which of its edges (bit k) and corners (bit 3 + k) it
-    // owns and the triangle across each edge (collision.hpp, ClothTopology).
+    // The cloth's edges, and per triangle its ownership word and the triangle across each edge
+    // (collision.hpp, ClothTopology).
     p.tb4[0] = at();
     for (const auto& e : cloth.edges) {
         w.insert(w.end(), {e[0], e[1]});
     }
     p.tb4[1] = at();
     for (std::uint32_t f = 0; f < mesh.triangles.size(); ++f) {
-        std::uint32_t own = 0;
-        for (std::uint32_t k = 0; k < 3; ++k) {
-            own |= cloth.edge_owner[cloth.triangle_edges[f][k]] == f ? 1U << k : 0U;
-            own |= cloth.vertex_owner[mesh.triangles[f][k]] == f ? 1U << (3 + k) : 0U;
-        }
-        w.push_back(own);
+        w.push_back(ownership(mesh, cloth, f));
         w.insert(w.end(), cloth.neighbour[f].begin(), cloth.neighbour[f].end());
     }
     p.tb4[2] = u32(cloth.edges.size());
@@ -497,7 +505,9 @@ public:
         set_body();
         upload_colliders();
         flags_ = nullptr; // a new mesh's seams all start open
+        faced_ = false;
         updateConstraints(constraints);
+        face_pieces();
     }
 
     void updateParams(std::span<const ElementParamPatch> patches) override {
@@ -581,6 +591,33 @@ public:
         colliders_ = colliders;
         set_body();
         upload_colliders();
+        face_pieces();
+    }
+
+    // Which way each piece faces the body (collision.hpp, face_pieces), as the CPU solver: once
+    // per build, from the cloth where it is when a body is first there.
+    void face_pieces() {
+        if (faced_ || !colliders_.body || !detail::layered(mesh_) ||
+            cloth_.facing.size() != mesh_.triangles.size()) {
+            return;
+        }
+        const std::vector<Vec4> x = read_x();
+        std::vector<detail::Vd> local(n_);
+        for (std::size_t i = 0; i < n_; ++i) {
+            const Vec4& h = x[i];
+            const Vec4& l = x[n_ + i];
+            local[i] = {static_cast<double>(h[0]) + l[0], static_cast<double>(h[1]) + l[1],
+                        static_cast<double>(h[2]) + l[2]};
+        }
+        const BodyDistance body(*colliders_.body);
+        detail::face_pieces(cloth_, mesh_, local, body);
+        faced_ = true;
+        const std::uint32_t first = packed_.tb4[1];
+        for (std::uint32_t f = 0; f < mesh_.triangles.size(); ++f) {
+            packed_.words[first + 4 * f] = ownership(mesh_, cloth_, f);
+        }
+        queue_.WriteBuffer(topo_, std::uint64_t{first} * 4, &packed_.words[first],
+                           mesh_.triangles.size() * 4 * 4);
     }
 
     void step(float dt, const StepSettings& settings) override {
@@ -722,13 +759,7 @@ public:
         if (n_ == 0) {
             return;
         }
-        const std::size_t bytes = 2 * std::size_t{n_} * sizeof(Vec4); // x's h and l
-        const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
-        encoder.CopyBufferToBuffer(state_, 0, positions_readback_, 0, bytes);
-        const wgpu::CommandBuffer commands = encoder.Finish();
-        queue_.Submit(1, &commands);
-        std::vector<Vec4> x(2 * std::size_t{n_});
-        map_read(positions_readback_, bytes, x.data());
+        const std::vector<Vec4> x = read_x();
         const Vec3d& o = mesh_.origin;
         for (std::size_t i = 0; i < n_; ++i) {
             const Vec4& h = x[i];
@@ -736,6 +767,18 @@ public:
             out[i] = {static_cast<float>(o.x + h[0] + l[0]), static_cast<float>(o.y + h[1] + l[1]),
                       static_cast<float>(o.z + h[2] + l[2])};
         }
+    }
+
+    // x's two parts, h for every vertex then l.
+    [[nodiscard]] std::vector<Vec4> read_x() const {
+        const std::size_t bytes = 2 * std::size_t{n_} * sizeof(Vec4);
+        const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
+        encoder.CopyBufferToBuffer(state_, 0, positions_readback_, 0, bytes);
+        const wgpu::CommandBuffer commands = encoder.Finish();
+        queue_.Submit(1, &commands);
+        std::vector<Vec4> x(2 * std::size_t{n_});
+        map_read(positions_readback_, bytes, x.data());
+        return x;
     }
 
     void writePositions(std::span<const Vec3f> positions) override {
@@ -884,6 +927,7 @@ private:
         fill_ = pipeline("fill");
         near_ = pipeline("near");
         edges_ = pipeline("edges");
+        sides_ = pipeline("sides");
         spread_ = pipeline("spread");
         reference_ = pipeline("reference");
         bound_ = pipeline("bound");
@@ -905,6 +949,7 @@ private:
         dispatch(pass, near_, strided(std::size_t{n_} + body_vertices()), 0, slot);
         if (self) {
             dispatch(pass, edges_, strided(packed_.tb4[2]), 0, slot);
+            dispatch(pass, sides_, record_groups, 0, slot);
         }
         for (std::uint32_t k = 0; k < spread_passes; ++k) {
             dispatch(pass, spread_, record_groups, spread_slot(k), slot);
@@ -1303,8 +1348,8 @@ private:
     wgpu::ComputePipeline predict_, start_energy_, start_choose_, start_clamp_, rigid_gather_,
         rigid_solve_, rigid_energy_, rigid_apply_, rigid_move_, snapshot_, colour_, commit_,
         chebyshev_, finish_, latch_, lag_pairs_, common_partials_, plan_, prep_, count_,
-        scan_blocks_, scan_sums_, scan_offsets_, fill_, near_, edges_, spread_, reference_, bound_,
-        keep_, finalize_;
+        scan_blocks_, scan_sums_, scan_offsets_, fill_, near_, edges_, sides_, spread_, reference_,
+        bound_, keep_, finalize_;
     wgpu::Buffer globals_buffer_, loop_, state_, topo_, colliders_buffer_, contact_atomics_, work_,
         flags_, contact_work_, records_;
     wgpu::Buffer positions_readback_, counters_readback_, body_stage_;
@@ -1323,6 +1368,7 @@ private:
     ConstraintSet constraints_;
     ColliderSet colliders_;
     detail::ClothTopology cloth_;
+    bool faced_ = false; // cloth_.facing set from the body since the last build
     BodyState body_;
     std::size_t body_region_bytes_ = 0;
     bool body_region_moving_ = false; // the colliders hold a moving step's last substep

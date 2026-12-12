@@ -538,6 +538,37 @@ Scene two_sheets(double gap_mm, unsigned threads) {
     return s;
 }
 
+// A ball of radius r (m) at the origin as a body mesh, its triangles anticlockwise from outside.
+sim::BodyMesh ball_body(double r) {
+    constexpr int rings = 16;
+    constexpr int sectors = 32;
+    sim::BodyMesh mesh;
+    mesh.positions.push_back({0.0F, static_cast<float>(r), 0.0F});
+    for (int j = 1; j < rings; ++j) {
+        const double polar = std::numbers::pi * j / rings;
+        for (int k = 0; k < sectors; ++k) {
+            const double a = 2.0 * std::numbers::pi * k / sectors;
+            mesh.positions.push_back({static_cast<float>(r * std::sin(polar) * std::cos(a)),
+                                      static_cast<float>(r * std::cos(polar)),
+                                      static_cast<float>(r * std::sin(polar) * std::sin(a))});
+        }
+    }
+    mesh.positions.push_back({0.0F, static_cast<float>(-r), 0.0F});
+    const auto at = [](int j, int k) {
+        return static_cast<std::uint32_t>(1 + (j - 1) * sectors + (k % sectors));
+    };
+    const auto south = static_cast<std::uint32_t>(mesh.positions.size() - 1);
+    for (int k = 0; k < sectors; ++k) {
+        mesh.triangles.push_back({0, at(1, k + 1), at(1, k)});
+        for (int j = 1; j + 1 < rings; ++j) {
+            mesh.triangles.push_back({at(j, k), at(j, k + 1), at(j + 1, k)});
+            mesh.triangles.push_back({at(j, k + 1), at(j + 1, k + 1), at(j + 1, k)});
+        }
+        mesh.triangles.push_back({south, at(rings - 1, k), at(rings - 1, k + 1)});
+    }
+    return mesh;
+}
+
 sim::ColliderSet two_sheets_ball() {
     sim::ColliderSet colliders;
     colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});

@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -657,5 +658,55 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on a higher layer pushed ou
     CHECK(r.overflow == 0U);
     CHECK(r.crossings == 0U);
     // Chaotic: the nudged CPU differs by 19 mm on average, 78 mm at most.
+    CHECK(r.mean_m < 0.04);
+}
+
+TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a lower layer placed wrong side out on a "
+          "body, as a pleat's under layer is (ADR 0008)") {
+    if (device() == nullptr || software_skip()) {
+        return;
+    }
+    // As collision_test.cpp: the lower sheet turned over, its right side towards the ball, which
+    // is a body mesh, so the GPU must take each piece's outside from the body. Crossings while the
+    // sheets fold over the ball; in the last 1.5 s, none.
+    pattern::Project project = scene::two_sheets(6.0, 1).project;
+    for (pattern::Placement& placement : project.scene.placements) {
+        const bool lower = placement.piece == project.pieces[0].id;
+        placement.layer = lower ? 0 : 1;
+        if (lower) {
+            placement.rotation_deg = {90.0, 0.0, 0.0};
+        }
+    }
+    scene::Scene s = scene::make_scene(project, draft_h(), 1);
+    REQUIRE(s.sim.mesh.layers == std::vector<std::uint8_t>{0, 1});
+    Message error;
+    const std::optional<sim::ColliderSet> colliders =
+        sim::body_colliders(scene::ball_body(0.15), error);
+    REQUIRE(colliders.has_value());
+    const ContactRun r = run_contact(s, *colliders, s.positions(), 90, 45);
+    report("turned", r, r.gpu.size());
+    // The upper sheet's centre above the lower one's.
+    const auto centre = [&s, &r](std::size_t piece) {
+        std::uint32_t best = 0;
+        double best_d = std::numeric_limits<double>::infinity();
+        for (auto i = s.sim.mesh.piece_vertex_offset[piece];
+             i < s.sim.mesh.piece_vertex_offset[piece + 1]; ++i) {
+            const double d =
+                std::hypot(s.sim.mesh.pattern_mm[i].x - 200.0, s.sim.mesh.pattern_mm[i].y - 200.0);
+            if (d < best_d) {
+                best_d = d;
+                best = i;
+            }
+        }
+        return r.gpu[best].y;
+    };
+    const double above = centre(1) - centre(0);
+    std::printf("parity turned GPU: the upper sheet's centre %.2f mm above the lower one's\n",
+                1e3 * above);
+    // Two vertices, not the gap to the lower surface: contact holds them within a thickness
+    // (0.35 mm) of each other, so the check is only that the upper one is above.
+    CHECK(above > 0.0);
+    CHECK(r.overflow == 0U);
+    CHECK(r.crossings == 0U);
     CHECK(r.mean_m < 0.04);
 }

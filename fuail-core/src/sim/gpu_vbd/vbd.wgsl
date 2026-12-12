@@ -700,7 +700,8 @@ fn closest_on_segments(p0: vec3<f32>, p1: vec3<f32>, q0: vec3<f32>, q1: vec3<f32
     return vec2<f32>(s, t);
 }
 
-// Records (6 words): kind | side << 2 | keep << 4 (side 0 unsigned, 1 above, 2 below); the distance
+// Records (6 words): kind | side << 2 | keep << 4 (side 0 unsigned, 1 above, 2 below, 3 dropped:
+// a pair with another layer that the `sides` pass took out, ADR 0008) | tri << 5; the distance
 // at detection (f32 bits, BIG for body pairs); v0 to v3 as in collision.hpp's ContactPair, but a
 // vb pair keeps its body triangle in v1 and a bf pair its body vertex in v3.
 fn rbase(r: u32) -> u32 { return G.kr.x + 6u * r; }
@@ -814,11 +815,11 @@ fn pair_pos(k: u32) -> Pos {
 }
 
 // The cloth's pseudo-normal at feature `feature` of triangle f, whose corners relative to
-// `origin` are a, b, c; every other vertex is read where pair_pos reads it (collision.hpp,
-// cloth_pseudo_normal). Not unit.
+// `origin` are a, b, c, each face normal turned to point away from the body; every other vertex
+// is read where pair_pos reads it (collision.hpp, cloth_pseudo_normal). Not unit.
 fn cloth_pseudo(f: u32, feature: u32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>,
                 origin: Pos) -> vec3<f32> {
-    let face = unit_or_zero(cross(b - a, c - a));
+    let face = facing(f) * unit_or_zero(cross(b - a, c - a));
     if (feature == 0u) {
         return face;
     }
@@ -829,8 +830,8 @@ fn cloth_pseudo(f: u32, feature: u32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>,
         }
         let o = tri_v(g);
         let oa = diff(pair_pos(o.x), origin);
-        return face + unit_or_zero(cross(diff(pair_pos(o.y), origin) - oa,
-                                         diff(pair_pos(o.z), origin) - oa));
+        return face + facing(g) * unit_or_zero(cross(diff(pair_pos(o.y), origin) - oa,
+                                                     diff(pair_pos(o.z), origin) - oa));
     }
     let v = tri_v(f)[feature - 4u];
     let pv = pair_pos(v);
@@ -840,14 +841,16 @@ fn cloth_pseudo(f: u32, feature: u32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>,
         if (((packed >> 3u) & 3u) != 0u) {
             continue; // not a triangle
         }
-        let t = tri_v(packed >> 5u);
+        let ring_f = packed >> 5u;
+        let t = tri_v(ring_f);
         let corner = packed & 7u;
         let u = diff(pair_pos(t[(corner + 1u) % 3u]), pv);
         let w = diff(pair_pos(t[(corner + 2u) % 3u]), pv);
         let lu = length(u);
         let lw = length(w);
         if (lu > 0.0 && lw > 0.0) {
-            n += acos(clamp(dot(u, w) / (lu * lw), -1.0, 1.0)) * unit_or_zero(cross(u, w));
+            n += (facing(ring_f) * acos(clamp(dot(u, w) / (lu * lw), -1.0, 1.0))) *
+                 unit_or_zero(cross(u, w));
         }
     }
     return n;
@@ -876,6 +879,9 @@ fn pair_geo(r: u32) -> PairGeo {
     g.c = vec4<f32>(0.0);
     g.motion = vec3<f32>(0.0);
     let kind = rec_kind(r);
+    if (rec_side_code(r) == 3u) {
+        return g; // dropped
+    }
     // The cloth points, and the triangle's corners, relative to the query point: the cloth vertex
     // v0, or a bf pair's body vertex.
     // Four named points, not a local array (see add_hinge).
@@ -2516,6 +2522,23 @@ fn tri_v(f: u32) -> vec3<u32> {
     return vec3<u32>(T[tb], T[tb + 1u], T[tb + 2u]);
 }
 
+// Triangle f's ownership word (gpu_solver.cpp, ownership): edge k owned is bit k and corner k bit
+// 3 + k; bit 6 says the triangle's piece faces the body back to front; corner k on the cloth's
+// border is bit 7 + k.
+fn own_word(f: u32) -> u32 { return T[G.tb4.y + 4u * f]; }
+fn facing(f: u32) -> f32 { return select(1.0, -1.0, ((own_word(f) >> 6u) & 1u) != 0u); }
+
+// Whether feature `feature` of triangle f lies on the cloth's border (collision.hpp, on_border).
+fn on_border(f: u32, feature: u32) -> bool {
+    if (feature == 0u) {
+        return false;
+    }
+    if (feature <= 3u) {
+        return T[G.tb4.y + 4u * f + feature] == NONE;
+    }
+    return ((own_word(f) >> (3u + feature)) & 1u) != 0u;
+}
+
 // Vertex j's query radius: at the substep start's prep, from its predicted move; else as prep
 // stored it.
 fn query_of(j: u32, in_prep: bool) -> f32 {
@@ -2732,11 +2755,12 @@ fn fill(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
 }
 
 // Appends a record; one without room is counted. tri is a VF record's cloth triangle, else 0.
-fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>, tri: u32) {
+// The record written, or NONE when the list is full.
+fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>, tri: u32) -> u32 {
     let r = atomicAdd(&F[F_RECORDS], 1u);
     if (r >= G.cb.z) {
         atomicAdd(&F[F_OVERFLOW], 1u);
-        return;
+        return NONE;
     }
     let b = rbase(r);
     R[b] = kind | (side << 2u) | (select(0u, 1u, keep) << 4u) | (tri << 5u);
@@ -2745,9 +2769,12 @@ fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>, tri: u32) 
     R[b + 3u] = v.y;
     R[b + 4u] = v.z;
     R[b + 5u] = v.w;
+    return r;
 }
 
-// Vertex i's vertex-triangle pairs and its wrong-side flag (collision.cpp, Detector::detect).
+// Vertex i's vertex-triangle pairs (collision.cpp, Detector::detect), and its word in K: bit 0
+// set when it is on the wrong side of the nearest other layer, and above it 1 + the record of its
+// one-sided pair, 0 when none is (the `sides` pass reads it).
 fn near_cloth(i: u32) {
     pm_mode = 0u;
     let x0 = xp(i);
@@ -2758,6 +2785,9 @@ fn near_cloth(i: u32) {
     var nearest = BIG;
     var nearest_f = NONE;
     var nearest_side = 1.0;
+    var nearest_r = NONE;
+    var nearest_border = false;
+    var nearest_joined = BIG; // how near cloth of another layer joined to i by a seam comes
     for (var z = lo.z; z <= hi.z; z++) {
         for (var y = lo.y; y <= hi.y; y++) {
             for (var x = lo.x; x <= hi.x; x++) {
@@ -2769,12 +2799,17 @@ fn near_cloth(i: u32) {
                         continue;
                     }
                     let t = tri_v(f);
-                    if (joined(i, t.x) || joined(i, t.y) || joined(i, t.z)) {
-                        continue;
-                    }
                     let a = diff(xp(t.x), x0);
                     let bb = diff(xp(t.y), x0);
                     let cc = diff(xp(t.z), x0);
+                    if (joined(i, t.x) || joined(i, t.y) || joined(i, t.z)) {
+                        if (layer_of(i) != layer_of(t.x)) {
+                            let tj = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
+                            nearest_joined = min(nearest_joined,
+                                                 length(tj.w.x * a + tj.w.y * bb + tj.w.z * cc));
+                        }
+                        continue;
+                    }
                     let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
                     let on = tp.w.x * a + tp.w.y * bb + tp.w.z * cc;
                     let d = length(on);
@@ -2787,25 +2822,54 @@ fn near_cloth(i: u32) {
                     let feature = tp.feature;
                     let keep = feature == 0u || (feature <= 3u && ((own >> (feature - 1u)) & 1u) != 0u) ||
                                (feature >= 4u && ((own >> (feature - 1u)) & 1u) != 0u);
-                    var side = 0u;
-                    if (layer_of(i) != layer_of(t.x)) {
-                        // One-sided between layers (ADR 0008).
-                        side = select(2u, 1u, layer_of(i) > layer_of(t.x));
-                        if (d < nearest || (d == nearest && f < nearest_f)) {
-                            nearest = d;
-                            nearest_f = f;
-                            nearest_side = select(-1.0, 1.0, side == 1u) *
-                                           dot(-on, cloth_pseudo(f, feature, a, bb, cc, x0));
-                        }
+                    // Between layers: one-sided for the nearest of them only (the `sides` pass).
+                    let side = select(0u, select(2u, 1u, layer_of(i) > layer_of(t.x)),
+                                      layer_of(i) != layer_of(t.x));
+                    let r = put_record(VF, side, keep, d, vec4<u32>(i, t.x, t.y, t.z), f);
+                    if (side != 0u && (d < nearest || (d == nearest && f < nearest_f))) {
+                        nearest = d;
+                        nearest_f = f;
+                        nearest_r = r;
+                        nearest_border = on_border(f, feature);
+                        nearest_side = select(-1.0, 1.0, side == 1u) *
+                                       dot(-on, cloth_pseudo(f, feature, a, bb, cc, x0));
                     }
-                    put_record(VF, side, keep, d, vec4<u32>(i, t.x, t.y, t.z), f);
                 }
             }
         }
     }
-    // A vertex on the wrong side of the nearest other layer must be free to cross back.
-    if (nearest_side < 0.0) {
-        K[G.kk1.x + i] = 1u;
+    // Only the nearest other layer's closest point says which side of it the vertex is on, unless
+    // that point is on the border or seam-joined cloth of another layer is nearer still
+    // (collision.cpp). A vertex on the wrong side must be free to cross back.
+    if (nearest_r != NONE && !nearest_border && nearest < nearest_joined) {
+        K[G.kk1.x + i] = ((nearest_r + 1u) << 1u) | select(0u, 1u, nearest_side < 0.0);
+    }
+}
+
+// Settles the side of each vertex-triangle pair between layers from its vertex's word in K
+// (near_cloth): the vertex's one-sided pair keeps its side; when the vertex is on the wrong side
+// its other pairs with other layers are dropped, otherwise they are plain contact.
+@compute @workgroup_size(64)
+fn sides(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+         @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var r = id.x; r < records(); r += groups.x * WG) {
+        if (rec_kind(r) != VF || rec_side_code(r) == 0u) {
+            continue;
+        }
+        let w = K[G.kk1.x + rec_v(r, 0u)];
+        if ((w >> 1u) == r + 1u) {
+            continue;
+        }
+        let b = rbase(r);
+        let cleared = R[b] & ~(3u << 2u);
+        if ((w & 1u) != 0u) {
+            R[b] = (cleared | (3u << 2u)) & ~(1u << 4u); // dropped, and not kept
+        } else {
+            R[b] = cleared;
+        }
     }
 }
 
@@ -2921,6 +2985,9 @@ fn near(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
     }
 }
 
+// Whether vertex v is on the wrong side of the nearest other layer (near_cloth).
+fn wrong(v: u32) -> bool { return (K[G.kk1.x + v] & 1u) != 0u; }
+
 // Edge-edge pairs, each once, from its lower-numbered edge, once every vertex's side is known.
 @compute @workgroup_size(64)
 fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
@@ -2936,7 +3003,7 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
         let q1 = max(predq(a.x).w, predq(a.y).w);
         let lo = cells_lo(min(pa, pb), q1, 1u);
         let hi = cells_hi(max(pa, pb), q1, 1u);
-        let wrong_a = K[G.kk1.x + a.x] != 0u || K[G.kk1.x + a.y] != 0u;
+        let wrong_a = wrong(a.x) || wrong(a.y);
         for (var z = lo.z; z <= hi.z; z++) {
             for (var y = lo.y; y <= hi.y; y++) {
                 for (var x = lo.x; x <= hi.x; x++) {
@@ -2957,7 +3024,7 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
                             continue;
                         }
                         if (layer_of(a.x) != layer_of(o.x) &&
-                            (wrong_a || K[G.kk1.x + o.x] != 0u || K[G.kk1.x + o.y] != 0u)) {
+                            (wrong_a || wrong(o.x) || wrong(o.y))) {
                             continue;
                         }
                         let bb = diff(xp(a.y), x0);
@@ -2978,10 +3045,11 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
     }
 }
 
-// The record's distance as it limits the bounds: BIG for a body pair, and for a pair with another
-// layer whose vertex is on the wrong side of it.
+// The record's distance as it limits the bounds: BIG for a body pair, for a dropped pair, and for
+// a one-sided pair whose vertex is on the wrong side of it.
 fn rec_limit(r: u32) -> f32 {
-    if (rec_kind(r) == VF && rec_side_code(r) != 0u && K[G.kk1.x + rec_v(r, 0u)] != 0u) {
+    if (rec_kind(r) == VF && rec_side_code(r) != 0u &&
+        (rec_side_code(r) == 3u || wrong(rec_v(r, 0u)))) {
         return BIG;
     }
     return rec_dist(r);

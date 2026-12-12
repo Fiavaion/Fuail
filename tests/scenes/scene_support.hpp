@@ -223,6 +223,9 @@ double travelled(const Slope& s, const std::vector<fuail::sim::Vec3f>& x);
 Scene two_sheets(double gap_mm, unsigned threads);
 fuail::sim::ColliderSet two_sheets_ball();
 
+// A ball of radius r (m) at the origin as a body mesh, its triangles anticlockwise from outside.
+fuail::sim::BodyMesh ball_body(double r);
+
 // A 500 x 100 mm satin strip meshed at 10 mm, and its positions folded back over itself (M3 C8):
 // along its length 230 mm flat 1 mm above the floor, a fold of radius 15 mm, and the rest back
 // over the first part 30 mm above it. top[i] is 1 for the vertices of the upper part.

@@ -61,37 +61,6 @@ std::uint32_t nearest(const scene::Scene& s, std::size_t index, double u, double
     return best;
 }
 
-// A ball of radius r (m) at the origin as a body mesh, its triangles anticlockwise from outside.
-sim::BodyMesh ball(double r) {
-    constexpr int rings = 16;
-    constexpr int sectors = 32;
-    sim::BodyMesh mesh;
-    mesh.positions.push_back({0.0F, static_cast<float>(r), 0.0F});
-    for (int j = 1; j < rings; ++j) {
-        const double polar = std::numbers::pi * j / rings;
-        for (int k = 0; k < sectors; ++k) {
-            const double a = 2.0 * std::numbers::pi * k / sectors;
-            mesh.positions.push_back({static_cast<float>(r * std::sin(polar) * std::cos(a)),
-                                      static_cast<float>(r * std::cos(polar)),
-                                      static_cast<float>(r * std::sin(polar) * std::sin(a))});
-        }
-    }
-    mesh.positions.push_back({0.0F, static_cast<float>(-r), 0.0F});
-    const auto at = [](int j, int k) {
-        return static_cast<std::uint32_t>(1 + (j - 1) * sectors + (k % sectors));
-    };
-    const auto south = static_cast<std::uint32_t>(mesh.positions.size() - 1);
-    for (int k = 0; k < sectors; ++k) {
-        mesh.triangles.push_back({0, at(1, k + 1), at(1, k)});
-        for (int j = 1; j + 1 < rings; ++j) {
-            mesh.triangles.push_back({at(j, k), at(j, k + 1), at(j + 1, k)});
-            mesh.triangles.push_back({at(j, k + 1), at(j + 1, k + 1), at(j + 1, k)});
-        }
-        mesh.triangles.push_back({south, at(rings - 1, k), at(rings - 1, k + 1)});
-    }
-    return mesh;
-}
-
 sim::ColliderSet with_body(sim::BodyMesh mesh) {
     sim::ColliderSet colliders;
     colliders.body = std::make_shared<const sim::BodyMesh>(std::move(mesh));
@@ -283,7 +252,8 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: a lower layer placed wrong side out, as a pleat
     scene::Scene s = scene::make_scene(project, draft_h(), 1);
     REQUIRE(s.sim.mesh.layers == std::vector<std::uint8_t>{0, 1});
     Message error;
-    const std::optional<sim::ColliderSet> colliders = sim::body_colliders(ball(0.15), error);
+    const std::optional<sim::ColliderSet> colliders =
+        sim::body_colliders(scene::ball_body(0.15), error);
     REQUIRE(colliders.has_value());
     s.solver->setColliders(*colliders);
     // Crossings while the sheets fold over the ball, and once the drape has formed (the last
@@ -313,7 +283,7 @@ TEST_CASE("FR-SIM-03: a ball swept through a hanging sheet pushes it aside and s
     project.pins.push_back({ids.next(), {project.pieces[0].id, {5.0, 295.0}}, std::nullopt});
     project.pins.push_back({ids.next(), {project.pieces[0].id, {295.0, 295.0}}, std::nullopt});
     scene::Scene s = scene::make_scene(project, draft_h());
-    const sim::BodyMesh rest = ball(0.06);
+    const sim::BodyMesh rest = scene::ball_body(0.06);
     // Hang for a second, then sweep the ball from 150 mm behind to 150 mm in front of the sheet,
     // through its centre, at 0.3 m/s.
     for (int f = 0; f < 30; ++f) {
@@ -360,7 +330,7 @@ TEST_CASE("FR-SIM-05, FR-SEW-10: pull out of the body keeps layers in order: two
     lay_flat(project, 1, {0.0, 125.0, 0.0});
     project.scene.placements[1].layer = 1;
     const scene::Scene s = scene::make_scene(project, draft_h());
-    const sim::BodyDistance body(ball(0.15));
+    const sim::BodyDistance body(scene::ball_body(0.15));
     std::vector<sim::Vec3f> x = s.positions();
     REQUIRE(scene::crossings(s.sim.mesh, x) == 0U);
     std::array<std::size_t, 2> inside_count{};
