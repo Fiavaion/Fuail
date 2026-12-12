@@ -266,6 +266,45 @@ TEST_CASE("FR-SIM-05, FR-SEW-10: a higher layer started 6 mm under a lower one i
     CHECK(crossed == 0U);
 }
 
+TEST_CASE("FR-SIM-04, FR-SEW-10: a lower layer placed wrong side out, as a pleat's under layer "
+          "or a facing is, keeps the higher layer outside it on a body (ADR 0008)") {
+    // The two sheets in order, 6 mm apart, the upper one the higher layer, and the lower one
+    // turned over, its right side towards the ball, which is a body mesh. Judged by its normal
+    // alone, the lower sheet's outside would be its underside and each sheet would belong under
+    // the other; its outside is the side away from the body.
+    pattern::Project project = scene::two_sheets(6.0, 1).project;
+    for (pattern::Placement& placement : project.scene.placements) {
+        const bool lower = placement.piece == project.pieces[0].id;
+        placement.layer = lower ? 0 : 1;
+        if (lower) {
+            placement.rotation_deg = {90.0, 0.0, 0.0};
+        }
+    }
+    scene::Scene s = scene::make_scene(project, draft_h(), 1);
+    REQUIRE(s.sim.mesh.layers == std::vector<std::uint8_t>{0, 1});
+    Message error;
+    const std::optional<sim::ColliderSet> colliders = sim::body_colliders(ball(0.15), error);
+    REQUIRE(colliders.has_value());
+    s.solver->setColliders(*colliders);
+    // Crossings while the sheets fold over the ball, and once the drape has formed (the last
+    // 1.5 s).
+    std::size_t passing = 0;
+    std::size_t crossed = 0;
+    for (int f = 0; f < 90; ++f) {
+        s.solver->step(frame, normal_step());
+        const std::size_t now = scene::crossings(s.sim.mesh, s.positions());
+        std::size_t& worst = f < 45 ? passing : crossed;
+        worst = std::max(worst, now);
+    }
+    const auto x = s.positions();
+    const Gap gap = surface_gap(s, 0, x[nearest(s, 1, 200.0, 200.0)], x);
+    std::printf("turned lower layer: the upper layer's centre %.2f mm above it; at most %zu "
+                "crossings in the first 1.5 s and %zu in the last\n",
+                1e3 * gap.above, passing, crossed);
+    CHECK(gap.above > 0.0003);
+    CHECK(crossed == 0U);
+}
+
 TEST_CASE("FR-SIM-03: a ball swept through a hanging sheet pushes it aside and stays out of it") {
     UuidSource ids(73);
     pattern::Project project;

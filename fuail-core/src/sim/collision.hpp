@@ -139,15 +139,53 @@ struct ClothTopology {
     // from ring[ring_offset[v]] to ring[ring_offset[v + 1]].
     std::vector<std::uint32_t> ring_offset;
     std::vector<std::uint32_t> ring;
+    // Per triangle, +1 where its piece's right side (the anticlockwise winding of its pattern,
+    // ADR 0005) faces away from the body and -1 where the piece is placed wrong side out, as a
+    // pleat's under layer or a facing is: the pseudo-normal below takes each triangle's normal
+    // times this, so a lower layer's outside is the side away from the body however its piece
+    // was turned (ADR 0008). +1 everywhere from build_cloth_topology; see face_pieces.
+    std::vector<std::int8_t> facing;
+    // Per vertex, 1 on the cloth's open border: an edge of it is held by one triangle only (a
+    // piece's outline, sewn or not, since each piece is meshed apart).
+    std::vector<std::uint8_t> border;
 };
 [[nodiscard]] ClothTopology build_cloth_topology(const SimMesh& mesh);
+
+// Whether feature f of triangle `tri` lies on the cloth's open border: a border edge, or a
+// vertex on the border. A point whose closest point there is beside the cloth, not over it or
+// under it, so which side of the cloth it is on means nothing (ADR 0008).
+[[nodiscard]] inline bool on_border(const ClothTopology& topo,
+                                    const std::vector<std::array<std::uint32_t, 3>>& tris,
+                                    std::uint32_t tri, Feature f) {
+    if (f == Feature::face) {
+        return false;
+    }
+    if (f <= Feature::edge2) {
+        return topo.neighbour[tri][static_cast<std::size_t>(f) - 1] == no_index;
+    }
+    return topo.border[tris[tri][static_cast<std::size_t>(f) - 4]] != 0;
+}
+
+// Whether the garment's pieces are on two or more layers (FR-SEW-10).
+[[nodiscard]] inline bool layered(const SimMesh& mesh) {
+    return std::adjacent_find(mesh.layers.begin(), mesh.layers.end(), std::not_equal_to<>()) !=
+           mesh.layers.end();
+}
+
+// Sets topo.facing from the body at the cloth positions x (garment-local, m; the garment's origin
+// is mesh.origin): each piece's sign is that of the sum, over its triangles, of the triangle's
+// area vector dotted with the body's outward direction at its centre (from its closest point on
+// the body, reversed inside it). Only a layered garment needs it; on others the facing stays +1.
+void face_pieces(ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x,
+                 const BodyDistance& body);
 
 using Triangles = std::vector<std::array<std::uint32_t, 3>>;
 
 // The cloth's pseudo-normal (Baerentzen and Aanaes 2005) at feature f of triangle `tri`, from the
 // positions x(vertex): the face's unit normal on the face; on an edge, the sum of the unit normals
 // of the two triangles sharing it (the face's alone on the border); at a corner, the unit normals
-// of the triangles round it weighted by their angles there. Not unit. A point whose closest point
+// of the triangles round it weighted by their angles there; each normal times its triangle's
+// facing. Not unit. A point whose closest point
 // is on the feature lies on the same side of it whichever of the feature's triangles is taken,
 // and on the side the cloth there faces, which a face normal alone gets wrong beyond a sharp fold.
 template <typename X>
@@ -158,8 +196,9 @@ template <typename X>
         return len > 0.0 ? (1.0 / len) * n : Vd{};
     };
     const auto unit_normal = [&unit](Vd a, Vd b, Vd c) { return unit(cross(b - a, c - a)); };
+    const auto facing = [&topo](std::uint32_t k) { return static_cast<double>(topo.facing[k]); };
     const auto& t = tris[tri];
-    const Vd face = unit_normal(x(t[0]), x(t[1]), x(t[2]));
+    const Vd face = facing(tri) * unit_normal(x(t[0]), x(t[1]), x(t[2]));
     if (f == Feature::face) {
         return face;
     }
@@ -169,20 +208,22 @@ template <typename X>
             return face;
         }
         const auto& o = tris[other];
-        return face + unit_normal(x(o[0]), x(o[1]), x(o[2]));
+        return face + facing(other) * unit_normal(x(o[0]), x(o[1]), x(o[2]));
     }
     const std::uint32_t v = t[static_cast<std::size_t>(f) - 4];
     const Vd pv = x(v);
     Vd n{};
     for (std::uint32_t k = topo.ring_offset[v]; k < topo.ring_offset[v + 1]; ++k) {
-        const auto& r = tris[topo.ring[k] >> 2U];
+        const std::uint32_t r_tri = topo.ring[k] >> 2U;
+        const auto& r = tris[r_tri];
         const std::uint32_t corner = topo.ring[k] & 3U;
         const Vd u = x(r[(corner + 1) % 3]) - pv;
         const Vd w = x(r[(corner + 2) % 3]) - pv;
         const double lu = length(u);
         const double lw = length(w);
         if (lu > 0.0 && lw > 0.0) {
-            n = n + std::acos(std::clamp(dot(u, w) / (lu * lw), -1.0, 1.0)) * unit(cross(u, w));
+            n = n + facing(r_tri) * std::acos(std::clamp(dot(u, w) / (lu * lw), -1.0, 1.0)) *
+                        unit(cross(u, w));
         }
     }
     return n;
@@ -428,7 +469,8 @@ private:
     // A record found by a query, with the query's order key.
     struct Hit {
         std::uint64_t key = 0;
-        double side = 0.0; // vf between layers: which side of the triangle the vertex is on
+        double side = 0.0;   // vf between layers: which side of the triangle the vertex is on
+        bool border = false; // vf between layers: its closest point is on the cloth's border
         Record record;
     };
     struct Scratch {

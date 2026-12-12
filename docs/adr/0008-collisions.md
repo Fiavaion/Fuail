@@ -68,9 +68,20 @@ the previous and the new body positions over the substeps.
   closest point turns sideways and pushed a draped poncho slowly off the shoulders. Contact at
   cloth edges and corners is left to VB.
 - **VF between pieces of different layers** is one-sided: the higher-layer vertex must be on the
-  outer side of the lower-layer triangle (the pattern's anticlockwise winding gives the outer
-  normal, ADR 0005), to a depth of `depth_layer = 10 mm`. This is the layer-ordered push-out of
-  FR-SIM-05. It acts all the time, so layers stay ordered.
+  outer side of the lower-layer triangle, to a depth of `depth_layer = 10 mm`. This is the
+  layer-ordered push-out of FR-SIM-05. It acts all the time, so layers stay ordered.
+- The outer side is the side away from the body, not the side the triangle's normal points to.
+  The pattern's anticlockwise winding (ADR 0005) gives a piece's right side, and a piece can be
+  placed wrong side out: a knife pleat's under layer, a facing, a piece the student turned over.
+  Taking the normal as the outside there makes the rule contradict itself (each layer belongs
+  under the other), and the layers pass through each other at once: the pleated skirt crossed
+  1662 edge-triangle pairs in its first frame, every pleat's face through its under layer. So
+  each piece has a **facing**, +1 or -1: the sign of the sum, over its triangles, of the
+  triangle's area vector dotted with the body's outward direction at its centre (from its
+  closest point on the body, reversed inside it). The solver sets it once per build, from the
+  first body it is given and the cloth as it then is, so a body that moves later does not turn a
+  piece over; without a body mesh, or with every piece on one layer, every facing is +1. Each
+  triangle's normal is taken times its piece's facing wherever the side is judged.
 - The side is taken from the cloth's pseudo-normal at the closest feature, as VB's is from the
   body's: the face normal on the face; on an edge, the sum of the unit normals of the two
   triangles sharing it (the face's alone on the border); at a corner, the unit normals of the
@@ -82,10 +93,22 @@ the previous and the new body positions over the substeps.
   the fold by the owner's pair; the fold then stood through the upper layer for good, every
   vertex round it on the right side of its nearest triangle. The pseudo-normal gives the same
   side from either triangle.
+- Only a vertex's **nearest** triangle of another layer is one-sided; its other pairs with other
+  layers are unsigned. The pseudo-normal gives the side of the closest point of the whole cloth,
+  not of any triangle nearby: for a vertex beside a triangle, past the end of a layer or round a
+  corner of the pleat stack, that triangle's normal says nothing, and taken one-sided to the
+  10 mm depth it pushed the vertex through the layer. Three pleats of the knife-pleated skirt
+  crossed 776 edge-triangle pairs in 40 frames that way, none with every piece on one layer.
+- Nor is the nearest pair one-sided when its closest feature is on the cloth's border (an edge
+  held by one triangle, or a vertex on one: the vertex is beside the cloth, not over or under
+  it), or when a seam joins the vertex to cloth of another layer nearer still. A pleat's folds
+  are seams between layers, and the triangles at a seam make no pairs with the vertices sewn by
+  it (above), so for a vertex at the seam the nearest triangle that does is a row further in, and
+  its side means nothing.
 - Same-layer VF and all EE pairs are unsigned.
-- At each detection a vertex is **on the wrong side** when the nearest triangle of another layer
-  says so by its pseudo-normal. Its pairs with other layers then do not limit its bound, and edges
-  through it make no EE pairs with other layers, so it is free to cross back. Between vertices on
+- At each detection a vertex is **on the wrong side** when its one-sided pair says so. That pair
+  then does not limit its bound, its other pairs with other layers are dropped, and edges through
+  it make no EE pairs with other layers, so it is free to cross back. Between vertices on
   the right side, pairs across layers limit the bounds like any other, so ordered layers never
   pass through each other, edge through edge included.
 
