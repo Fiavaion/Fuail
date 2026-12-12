@@ -21,6 +21,9 @@ struct GpuOptions {
     bool allow_fallback_adapter = false;
     // When set, the adapter must be able to present to this surface.
     wgpu::Surface compatible_surface;
+    // Ask for timestamp queries, unquantised, where the adapter has them: for benches that time
+    // GPU passes (NFR-PERF-01). Check with device().HasFeature(wgpu::FeatureName::TimestampQuery).
+    bool timestamps = false;
 };
 
 // Owns the instance, adapter and device. Neither copyable nor movable: device callbacks hold

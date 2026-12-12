@@ -233,22 +233,45 @@ sphere and the poncho print `SKIP:` naming the adapter, as they are too slow to 
 `gpu`-labelled CTest case has a timeout (60 s, the parity scenes 1 200 s).
 
 **Performance (NFR-PERF-01), indicative.** `fuail-gpu-bench` (not in CTest) times 30 frames of
-1/30 s, Normal preset, on a poncho dropped round the built-in body's neck, after 5 frames; RTX 3080
-Laptop GPU (D3D12) against the CPU solver on 16 threads of the same laptop.
+1/30 s, Normal preset, on a poncho dropped round the built-in body's neck, after 5 frames, with
+proximity contact on (cloth–cloth and, with the body, cloth–body); RTX 3080 Laptop GPU (D3D12)
+against the CPU solver on 16 threads of the same laptop. Other work shared the laptop, so the CPU
+figures especially are rough.
 
 | Vertices | Body | GPU ms/frame | CPU ms/frame |
 |---|---|---|---|
-| 1 268 | no | 25 | 99 |
-| 1 268 | yes | 47 | 84 |
-| 9 962 | no | 40 | 363 |
-| 9 962 | yes | 67 | 463 |
-| 31 052 | no | 86 | 1 053 |
-| 31 052 | yes | 116 | 1 490 |
+| 1 268 | no | 45 | 224 |
+| 1 268 | yes | 100 | 305 |
+| 9 962 | no | 86 | 920 |
+| 9 962 | yes | 139 | 1 267 |
+| 31 052 | no | 175 | 2 608 |
+| 31 052 | yes | 288 | 4 013 |
 
-NFR-PERF-01 asks for 30 frames per second (33 ms) at 30 000 vertices; the GPU solver gives about
-9. The Normal preset records 716 dispatches a frame (1 + 5 substeps × (2 + 10 × (5 rigid +
-8 colours + 1) − 1 + 2)). Per iteration the rigid step costs most: without it the 31 052-vertex
-poncho on the body takes about 64 ms a frame. Encoding and submitting take about 3 ms a frame.
+NFR-PERF-01 asks for 30 frames per second (33 ms) at 30 000 vertices with body and self-collision;
+the GPU solver gives about 3.5. Where the adapter has timestamp queries the bench also times every
+pass (`make_timed_gpu_solver`, each dispatch in a pass of its own). At 31 052 vertices on the body
+the passes take about 268 ms of GPU time a frame:
+
+| Passes | ms/frame | Dispatches/frame |
+|---|---|---|
+| `colour_solve`: the vertex solves, 8 colours × 50 iterations | 99 | 400 |
+| Detection: `edges` 39, `near` 31, `spread` 19, `bound` 15, `keep` 13, the rest 6 | 123 | 55 × 18 |
+| Rigid step: `rigid_energy` 15, `rigid_solve` 7, `rigid_gather` 6, `rigid_apply` 5 | 33 | 50 × 5 |
+| The rest: substep start, Chebyshev, commits | 12 | |
+
+`colour_solve` runs a workgroup of 32 invocations per node, which split the node's elements and
+contact pairs and add the gradient, Hessian and line-search energies by a fixed-order tree; a thread
+per node took 138 ms. FXC refuses a barrier in a loop that holds the element loops, so each of a
+node's passes is a dispatch of its own and the line search runs in two rounds (its first step, then
+the other seven at once when needed). Two nodes per workgroup of 64 was slower (115 ms). The five
+detections a frame, one per substep, cost about 25 ms each. With fewer iterations the frame takes
+245 ms at 5 × 8 and 204 ms at 5 × 6, against 294 ms at the preset's 5 × 10 in the same run, so
+the iteration count alone does not reach 33 ms. Earlier changes took `edges` and `near` from about
+59 and 36 ms to 32 and 26, and `rigid_solve` and `rigid_apply` from 17 and 16 to 7 and 5: no
+local arrays in the shaders (FXC keeps a dynamically indexed one in slow indexable memory), a
+thread for each vertex and item in the detection passes rather than at most 256 workgroups, and
+the rigid step's partial sums read four chunks at a time, so the loads of its one workgroup per
+body overlap. Timings on this laptop vary by about 20% from run to run.
 
 ## Quality presets (FR-SIM-08) and overrides (FR-SIM-02)
 

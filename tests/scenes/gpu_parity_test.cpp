@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -100,7 +101,8 @@ double settle(sim::ISolver& solver, const sim::StepSettings& step, double rest_s
 struct Parity {
     double cpu_settled_s = 0.0;
     double gpu_settled_s = 0.0;
-    double mean_m = 0.0; // GPU against CPU
+    double nudged_settled_s = 0.0; // the CPU run started one float32 step away
+    double mean_m = 0.0;           // GPU against CPU
     double max_m = 0.0;
     double cpu_mean_m = 0.0; // CPU against CPU started one float32 step away
     double cpu_max_m = 0.0;
@@ -159,8 +161,9 @@ Parity run_all(scene::Scene& s, const sim::ColliderSet& colliders, const sim::St
     std::uint32_t nudged_overflow = 0;
     std::thread cpu_run(
         [&] { p.cpu_settled_s = settle(*s.solver, step, rest_speed, max_seconds, cpu_overflow); });
-    std::thread nudged_run(
-        [&] { settle(*nudged, step, rest_speed, max_seconds, nudged_overflow); });
+    std::thread nudged_run([&] {
+        p.nudged_settled_s = settle(*nudged, step, rest_speed, max_seconds, nudged_overflow);
+    });
     p.gpu_settled_s = settle(*gpu, step, rest_speed, max_seconds, p.overflow);
     cpu_run.join();
     nudged_run.join();
@@ -174,11 +177,13 @@ Parity run_all(scene::Scene& s, const sim::ColliderSet& colliders, const sim::St
     return p;
 }
 
-// Tolerances, in metres: mean and largest vertex distance, and the mean height difference.
+// Tolerances, in metres: mean and largest vertex distance, and the mean height difference; and
+// whether the scene comes to rest, so that each run must.
 struct Tolerance {
     double mean_m = 0.0;
     double max_m = 0.0;
     double height_m = 0.0;
+    bool rests = true;
 };
 
 void check(const char* name, const Parity& p, std::size_t vertices, const Tolerance& tolerance) {
@@ -188,10 +193,13 @@ void check(const char* name, const Parity& p, std::size_t vertices, const Tolera
                 name, vertices, p.cpu_settled_s, p.gpu_settled_s, p.mean_m * 1e3,
                 tolerance.mean_m * 1e3, p.max_m * 1e3, tolerance.max_m * 1e3, p.cpu_mean_m * 1e3,
                 p.cpu_max_m * 1e3);
-    std::printf("parity %-10s mean height GPU-CPU %+.3f mm, nudged CPU-CPU %+.3f mm\n", name,
-                p.height_m * 1e3, p.cpu_height_m * 1e3);
-    CHECK_MESSAGE(p.cpu_settled_s > 0.0, name << ": the CPU run did not come to rest");
-    CHECK_MESSAGE(p.gpu_settled_s > 0.0, name << ": the GPU run did not come to rest");
+    std::printf("parity %-10s mean height GPU-CPU %+.3f mm, nudged CPU-CPU %+.3f mm; nudged CPU "
+                "settled %5.2f s\n",
+                name, p.height_m * 1e3, p.cpu_height_m * 1e3, p.nudged_settled_s);
+    if (tolerance.rests) {
+        CHECK_MESSAGE(p.cpu_settled_s > 0.0, name << ": the CPU run did not come to rest");
+        CHECK_MESSAGE(p.gpu_settled_s > 0.0, name << ": the GPU run did not come to rest");
+    }
     CHECK(p.mean_m < tolerance.mean_m);
     CHECK(p.max_m < tolerance.max_m);
     CHECK(std::abs(p.height_m) < tolerance.height_m);
@@ -365,11 +373,16 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in bod
     project.pieces.push_back(piece);
     lay_flat(project, {0.0, 765.0 + scene::body_lift_mm, 50.0});
     scene::Scene s = scene::make_scene(project, draft_h());
-    const Parity p = run_all(s, scene::default_body(), normal_step(), 0.005, 12.0);
+    // The poncho never quite comes to rest on either solver: its corners keep swinging in towards
+    // the body at up to 1 mm a frame, and contacts at the neck kick a vertex at up to 200 mm/s
+    // now and then. A run that has had 10 frames under 5 mm/s has had them by chance (the CPU
+    // after 11.3 s, then up to 200 mm/s again), so every run goes the full 12 s and is compared
+    // there, with no settle check.
+    const Parity p = run_all(s, scene::default_body(), normal_step(), 0.0, 12.0);
     // Chaotic as the drape: nudged CPU runs differ by 11 to 19 mm on average, 85 mm at most, and
     // settle up to 3 mm apart in height.
     check("poncho", p, s.sim.mesh.positions.size(),
-          {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.004});
+          {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.004, .rests = false});
 }
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on body contact, square by square, over one frame") {
@@ -645,5 +658,55 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on a higher layer pushed ou
     CHECK(r.overflow == 0U);
     CHECK(r.crossings == 0U);
     // Chaotic: the nudged CPU differs by 19 mm on average, 78 mm at most.
+    CHECK(r.mean_m < 0.04);
+}
+
+TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a lower layer placed wrong side out on a "
+          "body, as a pleat's under layer is (ADR 0008)") {
+    if (device() == nullptr || software_skip()) {
+        return;
+    }
+    // As collision_test.cpp: the lower sheet turned over, its right side towards the ball, which
+    // is a body mesh, so the GPU must take each piece's outside from the body. Crossings while the
+    // sheets fold over the ball; in the last 1.5 s, none.
+    pattern::Project project = scene::two_sheets(6.0, 1).project;
+    for (pattern::Placement& placement : project.scene.placements) {
+        const bool lower = placement.piece == project.pieces[0].id;
+        placement.layer = lower ? 0 : 1;
+        if (lower) {
+            placement.rotation_deg = {90.0, 0.0, 0.0};
+        }
+    }
+    scene::Scene s = scene::make_scene(project, draft_h(), 1);
+    REQUIRE(s.sim.mesh.layers == std::vector<std::uint8_t>{0, 1});
+    Message error;
+    const std::optional<sim::ColliderSet> colliders =
+        sim::body_colliders(scene::ball_body(0.15), error);
+    REQUIRE(colliders.has_value());
+    const ContactRun r = run_contact(s, *colliders, s.positions(), 90, 45);
+    report("turned", r, r.gpu.size());
+    // The upper sheet's centre above the lower one's.
+    const auto centre = [&s, &r](std::size_t piece) {
+        std::uint32_t best = 0;
+        double best_d = std::numeric_limits<double>::infinity();
+        for (auto i = s.sim.mesh.piece_vertex_offset[piece];
+             i < s.sim.mesh.piece_vertex_offset[piece + 1]; ++i) {
+            const double d =
+                std::hypot(s.sim.mesh.pattern_mm[i].x - 200.0, s.sim.mesh.pattern_mm[i].y - 200.0);
+            if (d < best_d) {
+                best_d = d;
+                best = i;
+            }
+        }
+        return r.gpu[best].y;
+    };
+    const double above = centre(1) - centre(0);
+    std::printf("parity turned GPU: the upper sheet's centre %.2f mm above the lower one's\n",
+                1e3 * above);
+    // Two vertices, not the gap to the lower surface: contact holds them within a thickness
+    // (0.35 mm) of each other, so the check is only that the upper one is above.
+    CHECK(above > 0.0);
+    CHECK(r.overflow == 0U);
+    CHECK(r.crossings == 0U);
     CHECK(r.mean_m < 0.04);
 }

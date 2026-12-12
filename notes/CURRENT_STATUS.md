@@ -1,6 +1,6 @@
 # Current Status
 
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-12
 **Phase / focus:** M3 avatar and collisions (`docs/milestones/m3-avatar-collisions.md`), on
 `m3/avatar-collisions`, rounds 1 to 3 merged, round 4 (samples and scenes) under way. M2 is built
 and reviewed on `m2/drape-core`; PR #15 to `main` waits for the owner. The owner asked on
@@ -21,11 +21,14 @@ displacement" is read as the move once the edited garment rests again. Strain an
 overlays with a viridis legend and a readout (C15; pressure from static equilibrium, computed off
 the window thread). GPU collisions (C16), the base-radius re-detection with an in-query nearest
 rule, and the start-of-sim pull-out are merged; unit 224/224 and GPU scenes 10/10 pass at 1e4ff82.
-Open (2026-12-11): the shirt and lined jacket samples do not close their seams (widest sewn gap
-124 mm and 327 mm) and end 1 to 5 mm inside the body; the lining passes through the shell (C9)
-because seam collision exclusion spans a whole seam network; the pleated skirt's pull-out crosses
-its layers (368 crossings, C11). Two slices are fixing these (`m3/seam-locality`,
-`m3/sample-seams`). GPU frame time is about 295 ms at 31k vertices against the 33 ms target.
+Since (2026-12-12): layer sides judged by each piece's facing from the body and by the nearest
+other-layer pair only (ADR 0008), on CPU and GPU; the pleated skirt (C10's 24 pleats) settles
+with 0 crossings and has its golden; pleat folds pressed at 180 degrees. GPU vertex solve runs a
+workgroup per node (289 ms a frame at 31k vertices, from 316). The GPU poncho's "never settles"
+was the scene, not the GPU: the CPU also swings again after its chance 10 calm frames, so that
+parity scene now compares at a fixed 12 s. GPU scenes 11/11, unit 224/224 at 51d83b1.
+Open: the lined jacket (start gaps about 200 mm at the side seams, 295 mm widest after 900 frames;
+a new arrangement is being built on `m3/jacket-fold`), then C9 (shirt under jacket).
 
 ## M2 round 4 and the gate in one paragraph
 Buckling (per-class compression ratios) and the gathered seam (C11); T-shirt and circle skirt
@@ -80,16 +83,18 @@ names; corner drags sew the short way; typed start after end refused; NFR-PERF-0
 sewn garment.
 
 ## What's broken
-- CPU drape speed with collisions (detection; fix in progress on `m3/detect-speed`).
+- The lined jacket sample does not close its seams (arrangement; in progress on `m3/jacket-fold`),
+  so C9 cannot pass yet.
 - The T-shirt placed by arrangement points alone drapes badly (`notes/TODOs.md`).
 - macOS (TD-002, parked).
-- NFR-PERF-01: the GPU solver took 115 ms a frame at 31k vertices with the body (target 33 ms).
+- NFR-PERF-01: the GPU solver takes about 289 ms a frame at 31k vertices on the body (target
+  33 ms): detection 123 ms, vertex solve 99 ms, rigid step 33 ms. See Blockers.
 - The `ga` strings are machine-drafted and need a fluent reviewer.
 - Smaller items are in `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. Merge GPU collisions, the detection speed fix and the round 4 samples and scenes; fix the
-   arranged-placement drape.
+1. Land the lined jacket's arrangement and golden; run C9; decide on the `bend` placement
+   feature (commit 2b26434) by whether the jacket uses it.
 2. One verify pass on M3, then the Windows gate (full suite; C1's fit timing on an idle machine).
 3. M4 (`docs/milestones/roadmap.md`).
 
@@ -99,6 +104,10 @@ sewn garment.
   the PRD's Newton wording for C3.
 - **M3 readings to confirm:** C7 "export" is met by the body travelling in the `.fuail`; a body
   exporter comes with USD in M6. C12's displacement as above.
+- **NFR-PERF-01 (M3 criterion):** 289 ms against 33 ms on the laptop GPU. No execution change
+  measured so far closes a 9x gap (fewer iterations: 204 ms at 5x6). Closing it needs an
+  algorithm change (detecting less often than every substep, or fewer rigid steps), which moves
+  CPU results and goldens too, or a re-agreed target measured on T1.
 - **Branch protection on `main`** is not set.
 - Open PRD §10 questions: Q3, Q4a, Q6 to Q8, Q10.
 
