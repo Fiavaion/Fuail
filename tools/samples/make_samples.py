@@ -553,8 +553,11 @@ SHIRT_PLACE = {
     "hem_y": 100.0,
     "axis_z": 20.0,
     "wrap": 200.0,
-    "sleeve_drop": -60.0,
-    "neck_z": 30.0,           # the centre of the body's neck, front to back
+    # 40 mm higher up the arm than the T-shirt's: started lower, each sleeve head has to climb
+    # over the curve of the shoulder, and the armhole's pull, a chord through the shoulder, can
+    # press it into the body there and hold it (one sleeve stayed 57 mm open).
+    "sleeve_drop": -100.0,
+    "neck_z": 30.0,          # the centre of the body's neck, front to back
     "collar_wrap": 130.0,     # the collar starts as an open ring this wide, clear of the head
     "collar_drop": 20.0,      # its neck edge starts this far below the bodice's neck points
 }
@@ -565,11 +568,26 @@ def neck_length(t, depth):
     return cubic_length((N, L), (N, L - k), (-N, L - k), (-N, L))
 
 
+def placket_arc(t):
+    """The length of the front neckline from the centre front out to a placket mark, mm."""
+    N, L, k = t["neck_half"], t["length"], 4.0 * t["front_neck_depth"] / 3.0
+    pts = [bezier((N, L), (N, L - k), (-N, L - k), (-N, L), 0.5 * j / 2000) for j in range(2001)]
+    out = 0.0
+    for a, b in zip(reversed(pts), reversed(pts[:-1])):  # from the centre front outwards
+        if b[0] > t["placket_half"]:
+            return out + math.dist(a, b) * (t["placket_half"] - a[0]) / (b[0] - a[0])
+        out += math.dist(a, b)
+    raise ValueError("the placket is wider than the neckline")
+
+
 def shirt_collar(ids, name, t):
     """Edge 0 the neck edge, from the end that sits at the body's left front round the back to the
     right front; 1 and 3 the ends, slanting out to the points; 2 the outer edge of the fall. The
-    roll line is a fold path across it."""
-    c = 0.5 * (neck_length(t, t["front_neck_depth"]) + neck_length(t, t["back_neck_depth"]))
+    roll line is a fold path across it. The neck edge runs from placket mark to placket mark: the
+    collar's ends finish at the edges of the button stand, as a shirt collar's do, not both at the
+    one centre-front point."""
+    c = (0.5 * (neck_length(t, t["front_neck_depth"]) + neck_length(t, t["back_neck_depth"]))
+         - placket_arc(t))
     h, stand, reach = t["collar_stand"] + t["collar_fall"], t["collar_stand"], t["collar_point"]
     outline = [
         line(ids, f"{name}/neck", (-c, 0.0)),
@@ -631,12 +649,15 @@ def shirt():
         seams.append(seam(ids, f"{cuff['name']}/hem", [run(sleeve, 0, 0)], [run(cuff, 2, 2, True)]))
         seams.append(seam(ids, f"{cuff['name']}/ends", [run(cuff, 1, 1)], [run(cuff, 3, 3, True)]))
     # The collar's neck edge runs from the left front round the back to the right front; the
-    # neckline the other way round, so every neckline run is sewn backwards. Each front neck edge
-    # is split at the centre front, halfway along it.
+    # neckline the other way round, so every neckline run is sewn backwards. The front neck edge
+    # is sewn on either side of the placket, from each placket mark outwards. Sewn up to the
+    # centre front, both collar ends had to reach the one point there, and the first to arrive
+    # held the other off it.
+    gap = placket_arc(t) / neck_length(t, t["front_neck_depth"])
     seams.append(seam(ids, "collar", [run(collar, 0, 0)],
-                      [part_run(front, ids, "neck_right", True, 0.0, 0.5),
+                      [part_run(front, ids, "neck_right", True, 0.0, 0.5 - gap),
                        part_run(back, ids, "neck_right", True),
-                       part_run(front, ids, "neck_right", True, 0.5, 1.0)]))
+                       part_run(front, ids, "neck_right", True, 0.5 + gap, 1.0)]))
     poplin = fabric(ids, "poplin")
     pieces = [front, back, left, right, *cuffs, collar]
     y = p["hem_y"] + 0.5 * t["length"]
