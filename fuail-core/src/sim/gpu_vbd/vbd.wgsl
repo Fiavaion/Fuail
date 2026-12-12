@@ -42,7 +42,7 @@ const TWO_PI: f32 = 6.2831853071795865;
 struct Globals {
     g_h: vec4<f32>,       // gravity xyz (m/s²), substep h (s)
     misc: vec4<f32>,      // velocity keep factor, contact stiffness (N/m), friction eps (m), air damping
-    sew: vec4<f32>,       // sewing stiffness, closed stiffness (N/m), -, -
+    sew: vec4<f32>,       // sewing stiffness, closed stiffness (N/m), sewing force (N), -
     counts: vec4<u32>,    // vertices, sewing pairs, bodies, chunks
     colliders: vec4<u32>, // planes, spheres, -, iterations
     tb0: vec4<u32>,       // Topo bases: triangles, hinges, vertices, sewing pairs
@@ -181,6 +181,18 @@ fn hinge_scale(hb: u32) -> f32 {
 }
 
 fn sewing_stiffness(p: u32) -> f32 { return select(G.sew.x, G.sew.y, closed(p)); }
+
+// A sewing pair's energy over 0.5 k: |r|² within the reach f / k, then reach (2 |r| - reach), so an
+// open pair pulls with at most the sewing force f; a closed one is a plain spring (elements.hpp,
+// sewing_energy and sewing_block). Differences of it are taken before the factor, as for |r|².
+fn sewing_measure(p: u32, r: vec3<f32>) -> f32 {
+    let len2 = dot(r, r);
+    let reach = G.sew.z / sewing_stiffness(p);
+    if (closed(p) || len2 <= reach * reach) {
+        return len2;
+    }
+    return reach * (2.0 * sqrt(len2) - reach);
+}
 
 // ---- Small linear algebra -----------------------------------------------------------------------
 
@@ -1123,8 +1135,7 @@ fn element_energy(item: u32) -> f32 {
     }
     if (kind == 3u) {
         let sb = sbase(e);
-        let r = cp(T[sb]) - cp(T[sb + 1u]);
-        return 0.5 * sewing_stiffness(e) * dot(r, r);
+        return 0.5 * sewing_stiffness(e) * sewing_measure(e, cp(T[sb]) - cp(T[sb + 1u]));
     }
     let r = spring_residual_cp(e);
     return 0.5 * tf(spbase(e) + 2u) * dot(r, r);
@@ -1775,6 +1786,19 @@ fn add_spring(k: f32, coefficient: f32, residual: vec3<f32>) {
     eh += diag(k * coefficient * coefficient);
 }
 
+fn add_sewing(p: u32, coefficient: f32, residual: vec3<f32>) {
+    let k = sewing_stiffness(p);
+    let len = length(residual);
+    if (closed(p) || len <= G.sew.z / k) {
+        add_spring(k, coefficient, residual);
+        return;
+    }
+    let n = residual / len;
+    let iso = coefficient * coefficient * G.sew.z / len;
+    eg += (G.sew.z * coefficient) * n;
+    eh += diag(iso) - outer(iso, n);
+}
+
 fn spring_residual(s: u32) -> vec3<f32> {
     let b = spbase(s);
     var r = -vec3<f32>(tf(b + 3u), tf(b + 4u), tf(b + 5u));
@@ -1805,8 +1829,7 @@ fn accumulate(i: u32, with_sewing: bool) {
             case 2u: {
                 if (with_sewing) {
                     let sb = sbase(e);
-                    add_spring(sewing_stiffness(e), select(-1.0, 1.0, local == 0u),
-                               xv(T[sb]) - xv(T[sb + 1u]));
+                    add_sewing(e, select(-1.0, 1.0, local == 0u), xv(T[sb]) - xv(T[sb + 1u]));
                 }
             }
             default: {
@@ -1900,8 +1923,7 @@ fn vertex_energy_diff(i: u32, with_sewing: bool) -> f32 {
                 }
                 case 2u: {
                     let sb = sbase(el);
-                    let r = vp(T[sb]) - vp(T[sb + 1u]);
-                    v = dot(r, r);
+                    v = sewing_measure(el, vp(T[sb]) - vp(T[sb + 1u]));
                 }
                 default: {
                     let sb = spbase(el);

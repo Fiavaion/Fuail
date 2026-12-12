@@ -1055,7 +1055,8 @@ private:
     }
 
     void write_globals() {
-        globals_.sew = {constraints_.sewing_stiffness, constraints_.closed_stiffness, 0.0F, 0.0F};
+        globals_.sew = {constraints_.sewing_stiffness, constraints_.closed_stiffness,
+                        constraints_.sewing_force, 0.0F};
         globals_.counts = {n_, pairs_, u32(topo_cpu_.bodies.size()), packed_.chunks};
         globals_.tb0 = packed_.tb0;
         globals_.tb1 = packed_.tb1;

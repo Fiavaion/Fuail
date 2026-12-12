@@ -958,6 +958,15 @@ private:
         return m;
     }
 
+    // A sewing pair's stiffness, and the most it pulls: capped while open, not once closed.
+    [[nodiscard]] double sewing_stiffness(std::uint32_t p) const {
+        return closed_[p] != 0 ? constraints_.closed_stiffness : constraints_.sewing_stiffness;
+    }
+    [[nodiscard]] double sewing_force(std::uint32_t p) const {
+        return closed_[p] != 0 ? std::numeric_limits<double>::infinity()
+                               : static_cast<double>(constraints_.sewing_force);
+    }
+
     [[nodiscard]] double hinge_scale(const Hinge& h) const {
         for (const std::uint32_t p : h.seam_pairs) {
             if (p != no_index && closed_[p] == 0) {
@@ -1029,10 +1038,8 @@ private:
                     break;
                 }
                 const SewingPair& p = constraints_.sewing[inc.element];
-                const double stiffness = closed_[inc.element] != 0 ? constraints_.closed_stiffness
-                                                                   : constraints_.sewing_stiffness;
-                detail::spring_block(stiffness, inc.local == 0 ? 1.0 : -1.0, x_[p.a] - x_[p.b],
-                                     out);
+                detail::sewing_block(sewing_stiffness(inc.element), sewing_force(inc.element),
+                                     inc.local == 0 ? 1.0 : -1.0, x_[p.a] - x_[p.b], out);
                 break;
             }
             case Kind::spring: {
@@ -1083,11 +1090,8 @@ private:
             case Kind::sewing: {
                 if (with_sewing) {
                     const SewingPair& p = constraints_.sewing[inc.element];
-                    e += detail::spring_energy(
-                        closed_[inc.element] != 0
-                            ? static_cast<double>(constraints_.closed_stiffness)
-                            : static_cast<double>(constraints_.sewing_stiffness),
-                        x_[p.a] - x_[p.b]);
+                    e += detail::sewing_energy(sewing_stiffness(inc.element),
+                                               sewing_force(inc.element), x_[p.a] - x_[p.b]);
                 }
                 break;
             }
@@ -1171,9 +1175,7 @@ private:
         }
         case Kind::sewing: {
             const SewingPair& p = constraints_.sewing[inc.element];
-            return detail::spring_energy(closed_[inc.element] != 0
-                                             ? static_cast<double>(constraints_.closed_stiffness)
-                                             : static_cast<double>(constraints_.sewing_stiffness),
+            return detail::sewing_energy(sewing_stiffness(inc.element), sewing_force(inc.element),
                                          x_[p.a] - x_[p.b]);
         }
         case Kind::spring:

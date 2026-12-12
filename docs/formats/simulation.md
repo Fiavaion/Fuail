@@ -67,7 +67,8 @@ without a grainline the warp is pattern +x):
 
 ## Constraints
 
-- **Sewing**: each pair of matched seam vertices is a zero-length spring, 1000 N/m while open.
+- **Sewing**: each pair of matched seam vertices is a zero-length spring, 10 000 N/m while open,
+  pulling with at most 3 N (beyond 0.3 mm apart it pulls no harder).
   A pair on a welded seam (and every dart) latches closed below 0.1 mm and then holds at
   100 000 N/m; the bending hinges across a welded seam act only once their pairs have closed.
 - **Pins** (10 000 N/m) hold a pattern point to a world point, by default where it starts.

@@ -194,8 +194,12 @@ struct ConstraintSet {
     std::vector<Tack> tacks{};
     std::vector<ElasticLink> elastics{};
     std::vector<std::uint8_t> frozen{}; // per vertex, 1 = held still (FR-SIM-06); empty = none
-    float sewing_stiffness = 1e3F;      // N/m, while draping
-    float closed_stiffness = 1e5F;      // N/m, a welded pair once closed
+    float sewing_stiffness = 1e4F;      // N/m, while draping
+    // N, the most an open sewing pair pulls: past sewing_force / sewing_stiffness the spring pulls
+    // no harder, so cloth contact (k_c r, 5 N at r = 0.5 mm) always holds against it. Uncapped,
+    // a seam 120 mm open pulled 120 N and pressed the cloth between to zero gap (ADR 0008).
+    float sewing_force = 3.0F;
+    float closed_stiffness = 1e5F; // N/m, a welded pair once closed
     // N/m. At 1e5 a pin outweighed a vertex's inertia over a Normal step so far that ten
     // Gauss-Seidel iterations could not settle the cloth next to it (constraints_test.cpp).
     float pin_stiffness = 1e4F;

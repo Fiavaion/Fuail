@@ -44,6 +44,9 @@ kinematic triangle mesh whose positions the caller may update every frame.
   its way to its partner. The exclusion stops at the seam: cloth joined to it only through another
   seam, such as a lining's side seam and the shell's side seam joined by the hem seam, collides as
   usual, except at the corners sewn by both.
+- Excluding more lets cloth through. Skipping every pair at a junction node's seams let the
+  T-shirt's sleeve head pass through the shoulder near the underarm and catch there, holding the
+  shoulder seam 44 mm open.
 
 **Contact distance:**
 - Cloth–cloth: `r = max((t_a + t_b) / 2, r_min)`, where t is the fabric's thickness (D7) and
@@ -96,6 +99,11 @@ the previous and the new body positions over the substeps.
   typically ones resting in contact, stay within their bounds until the next substep.
 - A found pair that cannot close to its contact distance within the bounds limits them but is not
   kept as a contact pair.
+- An open sewing pair pulls with at most `sewing_force` = 3 N (`ConstraintSet`), less than one
+  cloth contact's 5 N at zero gap. Uncapped, the shirt's collar seam, 120 mm open, pulled 120 N
+  and pressed a fold of the front between it to zero gap; the bound, proportional to the gap, fell
+  to 1e-17 m and froze 31 vertices for good. Within the cap the pair is a stiff spring (1e4 N/m):
+  at 1e3 N/m the tension round the shirt's underarm held its four corners 1 to 2 mm apart.
 - Body pairs are not in the bound: the body is kinematic and handled by the signed VB depth, whose
   query adds three times the vertex's own predicted move. Nor are a wrong-side vertex's pairs
   with other layers (above).

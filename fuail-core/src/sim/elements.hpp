@@ -414,6 +414,35 @@ void spring_block(T k, T coefficient, V3<T> residual, Block<T>& out, T rest = T(
     add_outer(out.hessian, c2 * (k - iso), n);
 }
 
+// An open sewing pair: 0.5 k |R|² up to the reach g = f / k, then k g (|R| - g/2), pulling with at
+// most the force f. Past the reach the Hessian is k (g/|R|) (I - n n^T), n = R/|R|: positive
+// semi-definite, nothing along n. A closed pair passes f = infinity.
+template <typename T>
+double sewing_energy(T k, T f, V3<T> residual) {
+    const double len2 = static_cast<double>(dot(residual, residual));
+    const double reach = static_cast<double>(f) / static_cast<double>(k);
+    if (len2 <= reach * reach) {
+        return 0.5 * static_cast<double>(k) * len2;
+    }
+    return static_cast<double>(f) * (std::sqrt(len2) - 0.5 * reach);
+}
+
+template <typename T>
+void sewing_block(T k, T f, T coefficient, V3<T> residual, Block<T>& out) {
+    const T len = length(residual);
+    const T reach = f / k;
+    if (len <= reach) {
+        spring_block(k, coefficient, residual, out);
+        return;
+    }
+    const V3<T> n = (T(1) / len) * residual;
+    const T c2 = coefficient * coefficient;
+    out.gradient = out.gradient + (f * coefficient) * n;
+    const T iso = f / len;
+    add_diagonal(out.hessian, c2 * iso);
+    add_outer(out.hessian, -c2 * iso, n);
+}
+
 // ---- Contact with a collider -------------------------------------------------------------------
 //
 // 0.5 k (thickness - phi)² while the vertex is closer to the collider than its thickness, phi the
