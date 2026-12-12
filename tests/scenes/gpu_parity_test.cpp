@@ -176,11 +176,13 @@ Parity run_all(scene::Scene& s, const sim::ColliderSet& colliders, const sim::St
     return p;
 }
 
-// Tolerances, in metres: mean and largest vertex distance, and the mean height difference.
+// Tolerances, in metres: mean and largest vertex distance, and the mean height difference; and
+// whether the scene comes to rest, so that each run must.
 struct Tolerance {
     double mean_m = 0.0;
     double max_m = 0.0;
     double height_m = 0.0;
+    bool rests = true;
 };
 
 void check(const char* name, const Parity& p, std::size_t vertices, const Tolerance& tolerance) {
@@ -190,10 +192,13 @@ void check(const char* name, const Parity& p, std::size_t vertices, const Tolera
                 name, vertices, p.cpu_settled_s, p.gpu_settled_s, p.mean_m * 1e3,
                 tolerance.mean_m * 1e3, p.max_m * 1e3, tolerance.max_m * 1e3, p.cpu_mean_m * 1e3,
                 p.cpu_max_m * 1e3);
-    std::printf("parity %-10s mean height GPU-CPU %+.3f mm, nudged CPU-CPU %+.3f mm\n", name,
-                p.height_m * 1e3, p.cpu_height_m * 1e3);
-    CHECK_MESSAGE(p.cpu_settled_s > 0.0, name << ": the CPU run did not come to rest");
-    CHECK_MESSAGE(p.gpu_settled_s > 0.0, name << ": the GPU run did not come to rest");
+    std::printf("parity %-10s mean height GPU-CPU %+.3f mm, nudged CPU-CPU %+.3f mm; nudged CPU "
+                "settled %5.2f s\n",
+                name, p.height_m * 1e3, p.cpu_height_m * 1e3, p.nudged_settled_s);
+    if (tolerance.rests) {
+        CHECK_MESSAGE(p.cpu_settled_s > 0.0, name << ": the CPU run did not come to rest");
+        CHECK_MESSAGE(p.gpu_settled_s > 0.0, name << ": the GPU run did not come to rest");
+    }
     CHECK(p.mean_m < tolerance.mean_m);
     CHECK(p.max_m < tolerance.max_m);
     CHECK(std::abs(p.height_m) < tolerance.height_m);
@@ -367,12 +372,16 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in bod
     project.pieces.push_back(piece);
     lay_flat(project, {0.0, 765.0 + scene::body_lift_mm, 50.0});
     scene::Scene s = scene::make_scene(project, draft_h());
-    const Parity p = run_all(s, scene::default_body(), normal_step(), 0.005, 20.0);
+    // The poncho never quite comes to rest on either solver: its corners keep swinging in towards
+    // the body at up to 1 mm a frame, and contacts at the neck kick a vertex at up to 200 mm/s
+    // now and then. A run that has had 10 frames under 5 mm/s has had them by chance (the CPU
+    // after 11.3 s, then up to 200 mm/s again), so every run goes the full 12 s and is compared
+    // there, with no settle check.
+    const Parity p = run_all(s, scene::default_body(), normal_step(), 0.0, 12.0);
     // Chaotic as the drape: nudged CPU runs differ by 11 to 19 mm on average, 85 mm at most, and
-    // settle up to 3 mm apart in height. The CPU comes to rest after about 11 s, so 20 s leaves
-    // room for a run that rounding sends a different way.
+    // settle up to 3 mm apart in height.
     check("poncho", p, s.sim.mesh.positions.size(),
-          {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.004});
+          {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.004, .rests = false});
 }
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on body contact, square by square, over one frame") {
