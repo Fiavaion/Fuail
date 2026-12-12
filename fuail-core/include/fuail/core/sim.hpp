@@ -474,12 +474,14 @@ static_support(const Model& model, std::span<const Vec3f> positions, const StepS
 // Each vertex has an offset from the body: its cloth-body contact distance, max(thickness,
 // `min_contact_m`), plus its piece's layer (FR-SEW-10) times a layer gap of twice the garment's
 // largest contact distance. Its height h is its signed distance from the body less its offset,
-// and D is the largest of -h. When D > 0, every vertex with h < D moves along the direction from
-// its nearest surface point (outwards) to the height (h + D) / 2: heights from -D to D are
-// squeezed into 0 to D. The map is strictly increasing, so the cloth keeps its order, a higher
-// layer over a lower one and a piece over another of its layer, and every vertex ends at or above
-// its offset. Returns how many moved. Throws std::invalid_argument when `points` does not match
-// the model.
+// and D is the largest of -h. While D > 0, in passes: every vertex with h < D has a lift of
+// (D - h) / 2 along the direction from its nearest surface point (outwards), which squeezes
+// heights from -D to D into 0 to D, and every vertex moves by the lifts averaged over a ball of
+// radius 8 D round it. The averaged move changes slowly over the cloth, so the cloth keeps its
+// order, a higher layer over a lower one and a piece over another of its layer. The passes end
+// when every vertex is within 1 um of its offset or above it, or after 32. Returns how many
+// moved. Throws
+// std::invalid_argument when `points` does not match the model.
 std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, double min_contact_m,
                              std::span<Vec3f> points);
 
