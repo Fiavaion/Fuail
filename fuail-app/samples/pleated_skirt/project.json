@@ -5365,7 +5365,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "b5e3d86f-596b-4c7a-a921-df87448b9f4c",
       "welded": true
@@ -5399,7 +5399,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "e0e08b27-6413-447c-9d48-01b4cc01cc3a",
       "welded": true
@@ -5465,7 +5465,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "274a39eb-94ab-4ef8-bc67-d65fbe0a3e37",
       "welded": true
@@ -5499,7 +5499,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "18757da3-b8ea-4cc4-a165-46adf1ef1a51",
       "welded": true
@@ -5565,7 +5565,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "93d31ef8-da26-4c43-95bd-d31d81aa0407",
       "welded": true
@@ -5599,7 +5599,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "51c276a3-7b57-4407-bf78-07e5bd807d87",
       "welded": true
@@ -5665,7 +5665,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "3fe236f7-89f3-4276-a400-852c71b50102",
       "welded": true
@@ -5699,7 +5699,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "b8a92742-84aa-4a32-99ff-e7f31f060d91",
       "welded": true
@@ -5765,7 +5765,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "a35b56ed-ec02-427c-897c-247627652b7d",
       "welded": true
@@ -5799,7 +5799,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "f97b3e03-9379-4f3c-beaa-4d3cdbc2da8d",
       "welded": true
@@ -5865,7 +5865,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "740060a1-09ac-43dc-a498-d416a16d12ed",
       "welded": true
@@ -5899,7 +5899,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "2ecf8df2-8469-4224-96a3-dde3a8706f59",
       "welded": true
@@ -5965,7 +5965,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "23b1a1ae-7947-409e-8a9f-6fccd1464579",
       "welded": true
@@ -5999,7 +5999,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "38b9a6ec-2281-43b5-b9c6-35798b26253e",
       "welded": true
@@ -6065,7 +6065,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "ebeec9e4-897b-4f74-b94a-d2d9b101cf37",
       "welded": true
@@ -6099,7 +6099,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "4ec63cc6-ca23-42cf-861b-54b616564e52",
       "welded": true
@@ -6165,7 +6165,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "a69a4468-cf97-45df-942b-26ac5a33d085",
       "welded": true
@@ -6199,7 +6199,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "f2d1b35f-4dba-494f-a343-b2f0ad6579b3",
       "welded": true
@@ -6265,7 +6265,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "672c4cf0-6d19-44e9-a7bb-492ab37574e0",
       "welded": true
@@ -6299,7 +6299,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "f5970744-c598-4ad0-bf17-6e396c152e78",
       "welded": true
@@ -6365,7 +6365,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "f94a6c64-6d3d-4158-b7af-23e3d2bf4969",
       "welded": true
@@ -6399,7 +6399,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "305bf8c6-311f-4a6f-9e9b-9f8137050c1e",
       "welded": true
@@ -6465,7 +6465,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "6adcc9bf-516c-4e45-8bc3-d25317b02bd1",
       "welded": true
@@ -6499,7 +6499,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "69e324f2-2434-43b8-8748-faa16d5ebce4",
       "welded": true
@@ -6565,7 +6565,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "3bc8fd7e-14c0-4c1e-a043-cc21a43b6708",
       "welded": true
@@ -6599,7 +6599,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "4284a365-8f4b-45f3-9fd3-d609f6ef6504",
       "welded": true
@@ -6665,7 +6665,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "c4869423-93d8-4595-bf5d-7988a723eed0",
       "welded": true
@@ -6699,7 +6699,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "60de1d7d-38d6-4490-a4bb-9c80cc1cd521",
       "welded": true
@@ -6765,7 +6765,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "3de1c846-b4d9-41e3-bd12-a9813d5fbed5",
       "welded": true
@@ -6799,7 +6799,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "180dfbcd-ff65-40fc-8c61-ebe60ffdcaf0",
       "welded": true
@@ -6865,7 +6865,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "acc27645-17ac-43c7-96b9-87cd582dacfe",
       "welded": true
@@ -6899,7 +6899,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "e4d9b316-b339-41df-ab04-c56a31334051",
       "welded": true
@@ -6965,7 +6965,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "2ceca169-e7c3-4dde-855a-248361bd8e3e",
       "welded": true
@@ -6999,7 +6999,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "8cc572e7-1d5f-45de-82f8-27a8f5e24c0b",
       "welded": true
@@ -7065,7 +7065,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "f6ddb4f4-e121-44b8-820b-bb04d6342913",
       "welded": true
@@ -7099,7 +7099,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "3f64841a-2de0-453b-b978-8b85fd79db8c",
       "welded": true
@@ -7165,7 +7165,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "209e20cf-4921-424a-9d35-48cb7967b064",
       "welded": true
@@ -7199,7 +7199,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "af8bed0f-b426-4271-b585-78776ce468ce",
       "welded": true
@@ -7265,7 +7265,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "3f09c034-f7e4-4dbd-992f-dc90f2a4a430",
       "welded": true
@@ -7299,7 +7299,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "69e5cc37-4f70-4e45-b25d-01fa7faa1c0a",
       "welded": true
@@ -7365,7 +7365,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "64cbe2d1-f012-4b3b-9bd9-7bb503a4cbab",
       "welded": true
@@ -7399,7 +7399,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "b6659cd5-3ed2-4890-835f-e39ce81519ca",
       "welded": true
@@ -7465,7 +7465,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "0786a1d2-f367-4c3b-8b37-d0990573ab6b",
       "welded": true
@@ -7499,7 +7499,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "c6219c8b-7bbd-4d77-b976-0a54045abc22",
       "welded": true
@@ -7565,7 +7565,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "0b93b659-1ca1-4475-a95c-f2fe21668bab",
       "welded": true
@@ -7599,7 +7599,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "3a2f1804-e83e-47f0-97f3-6a1df69de878",
       "welded": true
@@ -7665,7 +7665,7 @@
           }
         }
       ],
-      "fold_angle_deg": 120.0,
+      "fold_angle_deg": 180.0,
       "fold_strength": 2.0,
       "id": "016c1d6f-4d5e-4b5f-971e-5e065768fa9b",
       "welded": true
@@ -7699,7 +7699,7 @@
           }
         }
       ],
-      "fold_angle_deg": -120.0,
+      "fold_angle_deg": -180.0,
       "fold_strength": 2.0,
       "id": "ee549678-843d-4315-820c-83de68b3c080",
       "welded": true

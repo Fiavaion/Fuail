@@ -277,6 +277,8 @@ public:
         largest_change_.assign(threads, 0.0);
         violation_.assign(threads, 0);
         cloth_topo_ = detail::build_cloth_topology(mesh_);
+        faced_ = false;
+        face_pieces();
         mean_edge_ = 0.0;
         for (const auto& e : cloth_topo_.edges) {
             mean_edge_ += detail::length(to_v(mesh_.positions[e[1]]) - to_v(mesh_.positions[e[0]]));
@@ -349,6 +351,19 @@ public:
     void setColliders(const ColliderSet& colliders) override {
         colliders_ = colliders;
         set_colliders_local();
+        face_pieces();
+    }
+
+    // Which way each piece faces (ADR 0008), once per build: from the first body the solver is
+    // given and the cloth as it then is, so a body that moves later does not turn a piece over.
+    void face_pieces() {
+        if (faced_ || !colliders_.body || !detail::layered(mesh_) ||
+            cloth_topo_.facing.size() != mesh_.triangles.size()) {
+            return;
+        }
+        const BodyDistance body(*colliders_.body);
+        detail::face_pieces(cloth_topo_, mesh_, x_, body);
+        faced_ = true;
     }
 
     // Detects contact at x_ and makes it the reference for the bounds. Every worker calls it
@@ -1537,6 +1552,7 @@ private:
     ElementParams params_;
     ConstraintSet constraints_;
     ColliderSet colliders_;
+    bool faced_ = false; // cloth_topo_.facing set from the body since the last build
     std::vector<LocalPlane> planes_;
     std::vector<LocalSphere> spheres_;
     double contact_stiffness_ = 0.0; // k_c of this step, N/m

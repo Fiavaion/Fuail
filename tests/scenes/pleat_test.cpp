@@ -15,6 +15,7 @@
 
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
+#include <fuail/core/uuid.hpp>
 
 #include <doctest/doctest.h>
 
@@ -135,4 +136,50 @@ TEST_CASE("FR-SIM-04, FR-SEW-07: the knife-pleated skirt's 24 pleats stay stacke
                 1e3 * scene::min_distance(s, body));
     CHECK(crossed == 0U);
     CHECK(in_order(d));
+}
+
+TEST_CASE("FR-SIM-04, FR-SEW-07: three pleats cut from the knife-pleated skirt stay uncrossed for "
+          "40 frames on the body: a quick check of C10's layers and seams (ADR 0008)") {
+    // Pleats 1 to 3 of the sample, with the seams and tacks among their eight strips: every kind
+    // of join the skirt has (an outer fold, an inner fold, a flat join) between three layers, in
+    // about a tenth of its vertices.
+    pattern::Project project = scene::load_sample("pleated_skirt");
+    const auto kept = [](const std::string& name) {
+        for (int k = 1; k <= 3; ++k) {
+            const std::string pleat = "Pleat " + std::to_string(k);
+            if (name == pleat + " face" || name == pleat + " back" ||
+                (k > 1 && name == pleat + " under")) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::erase_if(project.pieces, [&](const pattern::Piece& p) { return !kept(p.name); });
+    const auto in_cut = [&](const Uuid& id) {
+        return std::any_of(project.pieces.begin(), project.pieces.end(),
+                           [&](const pattern::Piece& p) { return p.id == id; });
+    };
+    std::erase_if(project.seams, [&](const pattern::Seam& seam) {
+        return !in_cut(seam.a.front().piece) || !in_cut(seam.b.front().piece);
+    });
+    std::erase_if(project.tacks, [&](const pattern::Tack& t) { return !in_cut(t.a.piece); });
+    std::erase_if(project.scene.placements,
+                  [&](const pattern::Placement& p) { return !in_cut(p.piece); });
+    std::erase_if(project.assignments, [&](const auto& entry) { return !in_cut(entry.first); });
+    REQUIRE(project.pieces.size() == 8U);
+    REQUIRE(project.seams.size() == 7U);
+    const sim::QualityPreset preset = sim::simulation_settings(project.scene.simulation);
+    scene::Scene s = scene::make_scene(std::move(project), preset.particle_distance_mm, 0);
+    s.solver->setColliders(scene::default_body());
+    REQUIRE(scene::crossings(s.sim.mesh, s.positions(), s.sim.constraints.sewing) == 0U);
+    std::size_t worst = 0;
+    for (int f = 0; f < 40; ++f) {
+        s.solver->step(frame_s, preset.step);
+        worst =
+            std::max(worst, scene::crossings(s.sim.mesh, s.positions(), s.sim.constraints.sewing));
+    }
+    std::printf(
+        "three pleats: %zu vertices, at most %zu crossing edge-triangle pairs in 40 frames\n",
+        s.positions().size(), worst);
+    CHECK(worst == 0U);
 }
