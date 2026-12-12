@@ -784,10 +784,12 @@ private:
     // its colour started.
     [[nodiscard]] PairGeometry staged(const ContactPair& p, std::uint32_t own) const {
         return detail::evaluate(
-            p, [&](std::uint32_t k) { return k == own ? x_[k] : xc_[k]; }, obstacle_);
+            p, [&](std::uint32_t k) { return k == own ? x_[k] : xc_[k]; }, obstacle_, cloth_topo_,
+            mesh_.triangles);
     }
     [[nodiscard]] PairGeometry current(const ContactPair& p) const {
-        return detail::evaluate(p, [&](std::uint32_t k) { return x_[k]; }, obstacle_);
+        return detail::evaluate(
+            p, [&](std::uint32_t k) { return x_[k]; }, obstacle_, cloth_topo_, mesh_.triangles);
     }
 
     // The pair's sliding over the substep: its points' relative displacement.

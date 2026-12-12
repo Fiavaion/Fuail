@@ -124,6 +124,70 @@ private:
     std::vector<std::uint32_t> nested_items_;
 };
 
+// The cloth's view of itself that detection and the pairs need, built once per mesh.
+struct ClothTopology {
+    std::vector<std::array<std::uint32_t, 2>> edges; // each undirected edge once
+    // The lowest-numbered triangle holding each vertex and each edge: a vertex-triangle pair whose
+    // closest point is on an edge or a corner counts only for that edge's or corner's owner, so
+    // a contact on a shared edge is not counted twice.
+    std::vector<std::uint32_t> vertex_owner;
+    std::vector<std::uint32_t> edge_owner;
+    std::vector<std::array<std::uint32_t, 3>> triangle_edges; // edge k of triangle as an index
+    // Per triangle edge k: the other triangle sharing it, or no_index on the cloth's border.
+    std::vector<std::array<std::uint32_t, 3>> neighbour;
+    // Per vertex, the triangles round it as triangle << 2 | corner, in triangle order: vertex v's
+    // from ring[ring_offset[v]] to ring[ring_offset[v + 1]].
+    std::vector<std::uint32_t> ring_offset;
+    std::vector<std::uint32_t> ring;
+};
+[[nodiscard]] ClothTopology build_cloth_topology(const SimMesh& mesh);
+
+using Triangles = std::vector<std::array<std::uint32_t, 3>>;
+
+// The cloth's pseudo-normal (Baerentzen and Aanaes 2005) at feature f of triangle `tri`, from the
+// positions x(vertex): the face's unit normal on the face; on an edge, the sum of the unit normals
+// of the two triangles sharing it (the face's alone on the border); at a corner, the unit normals
+// of the triangles round it weighted by their angles there. Not unit. A point whose closest point
+// is on the feature lies on the same side of it whichever of the feature's triangles is taken,
+// and on the side the cloth there faces, which a face normal alone gets wrong beyond a sharp fold.
+template <typename X>
+[[nodiscard]] Vd cloth_pseudo_normal(const ClothTopology& topo, const Triangles& tris,
+                                     std::uint32_t tri, Feature f, X&& x) {
+    const auto unit = [](Vd n) {
+        const double len = length(n);
+        return len > 0.0 ? (1.0 / len) * n : Vd{};
+    };
+    const auto unit_normal = [&unit](Vd a, Vd b, Vd c) { return unit(cross(b - a, c - a)); };
+    const auto& t = tris[tri];
+    const Vd face = unit_normal(x(t[0]), x(t[1]), x(t[2]));
+    if (f == Feature::face) {
+        return face;
+    }
+    if (f <= Feature::edge2) {
+        const std::uint32_t other = topo.neighbour[tri][static_cast<std::size_t>(f) - 1];
+        if (other == no_index) {
+            return face;
+        }
+        const auto& o = tris[other];
+        return face + unit_normal(x(o[0]), x(o[1]), x(o[2]));
+    }
+    const std::uint32_t v = t[static_cast<std::size_t>(f) - 4];
+    const Vd pv = x(v);
+    Vd n{};
+    for (std::uint32_t k = topo.ring_offset[v]; k < topo.ring_offset[v + 1]; ++k) {
+        const auto& r = tris[topo.ring[k] >> 2U];
+        const std::uint32_t corner = topo.ring[k] & 3U;
+        const Vd u = x(r[(corner + 1) % 3]) - pv;
+        const Vd w = x(r[(corner + 2) % 3]) - pv;
+        const double lu = length(u);
+        const double lw = length(w);
+        if (lu > 0.0 && lw > 0.0) {
+            n = n + std::acos(std::clamp(dot(u, w) / (lu * lw), -1.0, 1.0)) * unit(cross(u, w));
+        }
+    }
+    return n;
+}
+
 enum class PairKind : std::uint8_t { vf, ee, vb, bf };
 
 // One proximity pair. Its distance vector is Delta = sum_j c_j x_j - o, with x_j the cloth
@@ -139,9 +203,10 @@ struct ContactPair {
     std::int8_t side = 0;
     std::array<std::uint32_t, 4> v{no_index, no_index, no_index, no_index};
     std::uint32_t obstacle = no_index;
-    double radius = 0.0; // contact distance r, m
-    double depth = 0.0;  // one-sided pairs act while -depth < d < r, m
-    double mu = 0.0;     // Coulomb friction coefficient
+    std::uint32_t triangle = no_index; // vf: the cloth triangle
+    double radius = 0.0;               // contact distance r, m
+    double depth = 0.0;                // one-sided pairs act while -depth < d < r, m
+    double mu = 0.0;                   // Coulomb friction coefficient
 };
 
 // The obstacle in the solver's frame: positions at the start and the end of the substep, and the
@@ -190,9 +255,11 @@ struct PairGeometry {
 // The pair's distance, normal and coefficients at the positions `x(vertex)` and the obstacle's
 // end positions. Active while it is closer than its contact distance (and, one-sided, not deeper
 // than its depth). An edge-edge pair whose closest points reach an end of either edge is not
-// active: the vertex-triangle pairs cover that contact.
+// active: the vertex-triangle pairs cover that contact. A one-sided vf pair is signed by the
+// cloth's pseudo-normal at the closest feature.
 template <typename X>
-[[nodiscard]] PairGeometry evaluate(const ContactPair& p, X&& x, const Obstacle& o) {
+[[nodiscard]] PairGeometry evaluate(const ContactPair& p, X&& x, const Obstacle& o,
+                                    const ClothTopology& cloth, const Triangles& tris) {
     PairGeometry g;
     Vd delta{};
     Vd fallback{0.0, 1.0, 0.0};
@@ -214,6 +281,11 @@ template <typename X>
         }
         if (p.side != 0) {
             one_sided = true;
+            const Vd pseudo = cloth_pseudo_normal(cloth, tris, p.triangle, t.feature, x);
+            const double lp = length(pseudo);
+            if (lp > 0.0) {
+                fallback = (1.0 / lp) * pseudo;
+            }
             fallback = static_cast<double>(p.side) * fallback;
             sign = dot(delta, fallback) >= 0.0 ? 1.0 : -1.0;
         }
@@ -286,18 +358,6 @@ template <typename X>
     const double depth = p.radius - g.distance;
     return 0.5 * k * depth * depth;
 }
-
-// The cloth's view of itself that detection needs, built once per mesh.
-struct ClothTopology {
-    std::vector<std::array<std::uint32_t, 2>> edges; // each undirected edge once
-    // The lowest-numbered triangle holding each vertex and each edge: a vertex-triangle pair whose
-    // closest point is on an edge or a corner counts only for that edge's or corner's owner, so
-    // a contact on a shared edge is not counted twice.
-    std::vector<std::uint32_t> vertex_owner;
-    std::vector<std::uint32_t> edge_owner;
-    std::vector<std::array<std::uint32_t, 3>> triangle_edges; // edge k of triangle as an index
-};
-[[nodiscard]] ClothTopology build_cloth_topology(const SimMesh& mesh);
 
 // Per vertex, the seams and darts it is sewn by (SewingPair::seam), sorted: vertex i's are
 // seams[offset[i], offset[i + 1]); a vertex sewn to nothing has none. Two vertices with a seam in
