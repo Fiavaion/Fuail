@@ -90,13 +90,16 @@ def lifted(p):
     return [num(p[0]), num(p[1] + FLOOR_MM), num(p[2])]
 
 
-def placement(piece_, position, rotation, wrap=None, layer=None):
+def placement(piece_, position, rotation, wrap=None, layer=None, bend=None):
+    """bend: (height, radius), the height in the piece's own frame (above its outline's centre)."""
     p = {"piece": piece_["id"], "position_mm": lifted(position),
          "rotation_deg": [num(c) for c in rotation]}
     if wrap is not None:
         p["wrap_radius_mm"] = num(wrap)
     if layer is not None:
         p["layer"] = layer
+    if bend is not None:
+        p["bend"] = {"height_mm": num(bend[0]), "radius_mm": num(bend[1])}
     return p
 
 
@@ -108,6 +111,27 @@ def project(pieces, seams, fabrics, assignments, placements, tacks=()):
                       "body": {"source": "default", "parameters": {}, "pose": "a"},
                       "simulation": {"quality": "normal", "solver": "auto", "overrides": {}},
                       "frozen": []}}
+
+
+def lay_out(pieces, tacks=()):
+    """Moves the pieces, each drawn about its own centre line, side by side for the pattern window:
+    in rows, top down, in the order given. Tacks move with their piece."""
+    width, gap = 1300.0, 60.0  # of a row; between outlines, room for two seam allowances
+    x = y = depth = 0.0
+    for piece_ in pieces:
+        (x0, y0), (x1, y1) = outline_bounds(piece_)
+        nodes = piece_["outline"] + [n for path in piece_["internals"] for n in path["nodes"]]
+        if x > 0.0 and x + x1 - x0 > width:
+            x, y, depth = 0.0, y - depth - gap, 0.0
+        move = (x - x0, y - y1)
+        points = [(n, k) for n in nodes for k in ("p", "h1", "h2") if k in n]
+        points += [(piece_["grainline"], k) for k in ("start", "end")]
+        points += [(end, "point_mm") for t in tacks for end in (t["a"], t["b"])
+                   if end.get("piece") == piece_["id"]]
+        for holder, key in points:
+            holder[key] = point((holder[key][0] + move[0], holder[key][1] + move[1]))
+        x += x1 - x0 + gap
+        depth = max(depth, y1 - y0)
 
 
 def bezier(p0, h1, h2, p1, t):
@@ -200,6 +224,7 @@ def t_shirt():
     jersey = fabric(ids, "cotton_jersey")
     pieces = [front, back, left, right]
     placements = tee_placements(front, back, left, right)
+    lay_out(pieces)
     return project(pieces, seams, [jersey], {p["id"]: jersey["id"] for p in pieces}, placements)
 
 
@@ -398,6 +423,7 @@ def circle_skirt():
                           [run(other, 2, 2, True)]))
     satin = fabric(ids, "satin")
     pieces = [g[0] for g in gores]
+    lay_out(pieces, tacks)
     return project(pieces, seams, [satin], {p["id"]: satin["id"] for p in pieces}, placements,
                    tacks)
 
@@ -676,6 +702,7 @@ def shirt():
     collar_y = p["hem_y"] + t["length"] - p["collar_drop"] + 0.5 * (c1 - c0)
     placements.append(placement(collar, (0.0, collar_y, p["neck_z"] - p["collar_wrap"]),
                                 (0.0, 180.0, 0.0), p["collar_wrap"], 0))
+    lay_out(pieces)
     return project(pieces, seams, [poplin], {q["id"]: poplin["id"] for q in pieces}, placements)
 
 
@@ -684,9 +711,12 @@ def shirt():
 # (their centre-front edges 15 mm short of the centre front), a back and two elbow-length sleeves
 # (short for the same reason as the shirt's), on the T-shirt's block. The body is lined: lining
 # fronts and back of the same shape, sewn to each other as the shell is, and to the shell round
-# the front edges, the neckline and the hem, so shell and lining make one closed bag open at the
-# armholes, where the lining hangs free. The lining's seams to the shell are not welded, so it
-# turns in at those edges. The sleeves are unlined. The shell is layer 2 and the lining layer 1
+# the front edges, the neckline and the hem. The lining's seams to the shell are not welded, so it
+# turns in at those edges. Along the shoulders and round the armholes, whose edges the shell's own
+# seams already use, it is tacked to the shell (FR-SEW-09), as a tailor tacks a lining to the
+# shoulder seams and round the armholes of a jacket with unlined sleeves. Left free, those edges
+# of the lining rolled round the shell's while the seams were open, and were caught outside it
+# when they closed. The shell is layer 2 and the lining layer 1
 # (FR-SEW-10), so the jacket goes over the shirt (layer 0). The lining is cut from the viscose
 # lining preset (FR-FAB-03).
 JACKET = {
@@ -703,15 +733,31 @@ JACKET = {
     "sleeve_length": 170.0,
     "sleeve_taper": 10.0,
     "cap_height": 1.0,
+    "tack_spacing": 20.0,       # at most, between the tacks that hold the lining to the shell
 }
 JACKET["sleeve_half"] = cap_width(armhole_length(JACKET))
 JACKET["sleeve_hem_half"] = JACKET["sleeve_half"] - JACKET["sleeve_taper"]
+# Placement round the built-in body. Wrapped round one cylinder, as the T-shirt and the shirt
+# start, the 1100 mm chest would leave each side seam about 200 mm open and the shoulders 440 mm
+# apart. Instead the back and each front are wrapped round vertical axes of their own, so that
+# together they follow the body's cross-section: measured from its rest-pose mesh, the torso is
+# about 350 mm across at the chest and runs from z = -92 mm (the seat, 200 mm up) to z = 162 mm
+# (the bust, 530 mm up). Each front's side edge starts in front of the back's: between the
+# underarm and the shoulder the root of the arm fills the body's sides (z = -56 to 91 mm at
+# x = 175 to 200 mm, 580 to 660 mm up), and the two armholes start either side of it. Above the
+# bust each front bends back over a horizontal axis, and above the shoulder blades the back bends
+# forward, so the shoulder seams start about 180 mm apart. The lining starts on the same axes, a
+# little inside the shell.
 JACKET_PLACE = {
-    "hem_y": 230.0,
-    "axis_z": 20.0,
-    "lining_wrap": 222.0,     # the lining starts between the shirt (200) and the shell
-    "shell_wrap": 240.0,
-    "sleeve_drop": -70.0,
+    "hem_y": 150.0,
+    "back_z": -150.0,               # the middle of the back
+    "back_wrap": 250.0,
+    "front_wrap": 175.0,
+    "side_gap": 75.0,               # each front's side edge starts this far in front of the back's
+    "front_bend": (585.0, 150.0),   # the height of the bend and its radius
+    "back_bend": (645.0, 80.0),
+    "lining_inset": 5.0,
+    "sleeve_drop": -55.0,
 }
 SHELL_LAYER = 2
 LINING_LAYER = 1
@@ -738,6 +784,58 @@ def front_half(ids, name, t, mirror):
     return piece(ids, name, outline, grain=((x, 50.0), (x, 150.0)))
 
 
+def jacket_placements(left_front, right_front, back, layer, inset, t=JACKET, p=JACKET_PLACE):
+    """The fronts and back of the shell (inset 0) or of the lining (inset inside the shell), each
+    wrapped round its own vertical axis (JACKET_PLACE). The back's axis is in front of its middle;
+    the left front's is placed so that its front edge lies front_gap from the centre front and its
+    side edge, at the underarm, side_gap in front of the back's."""
+    y = p["hem_y"] + 0.5 * t["length"]
+    H, g, rb, rf = t["half_chest"], t["front_gap"], p["back_wrap"], p["front_wrap"]
+    a = H / rb
+    side = (rb * math.sin(a), p["back_z"] + rb * (1.0 - math.cos(a)) + p["side_gap"])
+    # The front edge: on the line x = g, a chord of the front's arc from the side edge.
+    chord = 2.0 * rf * math.sin(0.5 * (H - g) / rf)
+    edge = (g, side[1] + math.sqrt(chord * chord - (side[0] - g) ** 2))
+    e = ((side[0] - edge[0]) / chord, (side[1] - edge[1]) / chord)
+    h = math.sqrt(rf * rf - 0.25 * chord * chord)  # the axis lies behind the chord's middle
+    axis = (0.5 * (edge[0] + side[0]) + h * e[1], 0.5 * (edge[1] + side[1]) - h * e[0])
+    (x0, _), (x1, _) = outline_bounds(left_front)
+    theta = math.atan2(edge[0] - axis[0], edge[1] - axis[1]) + (0.5 * (x0 + x1) - g) / rf
+
+    def around(piece_, centre, radius, angle, bend):
+        r = radius - inset
+        position = (centre[0] + r * math.sin(angle), y, centre[1] + r * math.cos(angle))
+        return placement(piece_, position, (0.0, math.degrees(angle), 0.0), r, layer,
+                         (bend[0] - y, bend[1] - inset))
+
+    return [around(left_front, axis, rf, theta, p["front_bend"]),
+            around(right_front, (-axis[0], axis[1]), rf, -theta, p["front_bend"]),
+            around(back, (0.0, p["back_z"] + rb), rb, math.pi, p["back_bend"])]
+
+
+def along_edge(piece_, ids, label, spacing):
+    """Points evenly along the outline edge that starts at node `label`, at most `spacing` apart
+    and half a step from its ends, each 2 mm inside the outline (which runs anticlockwise)."""
+    nodes = piece_["outline"]
+    i = edge_index(piece_, ids, label)
+    a, b = nodes[i], nodes[(i + 1) % len(nodes)]["p"]
+    pts = [a["p"], b] if a["segment"] == "line" else [
+        bezier(a["p"], a["h1"], a["h2"], b, k / 200) for k in range(201)]
+    lengths = [math.dist(p, q) for p, q in zip(pts, pts[1:])]
+    total = sum(lengths)
+    count = math.ceil(total / spacing)
+    out = []
+    for j in range(count):
+        goal = total * (j + 0.5) / count
+        for p, q, length in zip(pts, pts[1:], lengths):
+            if goal <= length:
+                d = ((q[0] - p[0]) / length, (q[1] - p[1]) / length)
+                out.append((p[0] + goal * d[0] - 2.0 * d[1], p[1] + goal * d[1] + 2.0 * d[0]))
+                break
+            goal -= length
+    return out
+
+
 def lined_jacket():
     ids = Ids("lined-jacket")
     t, p = JACKET, JACKET_PLACE
@@ -755,10 +853,19 @@ def lined_jacket():
     # Lining to shell: the same edges of pieces of the same shape, running the same way. The left
     # front's hem starts at cf_hem and its front edge at cf_neck; the right front's front edge
     # starts at cf_hem and its neckline at cf_neck.
-    edges = [(left_front, lining_left, ("cf_hem", "cf_neck", "neck_right")),
-             (right_front, lining_right, ("hem_left", "cf_hem", "cf_neck")),
-             (back, lining_back, ("hem_left", "neck_right"))]
-    for shell, lining, labels in edges:
+    edges = [(left_front, lining_left,
+              ("cf_hem", "cf_neck", "neck_right"), ("shoulder_right", "underarm_right")),
+             (right_front, lining_right,
+              ("hem_left", "cf_hem", "cf_neck"), ("neck_left", "shoulder_left")),
+             (back, lining_back, ("hem_left", "neck_right"),
+              ("shoulder_right", "underarm_right", "neck_left", "shoulder_left"))]
+    tacks = []
+    for shell, lining, labels, tacked in edges:
+        for label in tacked:
+            for j, p_ in enumerate(along_edge(shell, ids, label, t["tack_spacing"])):
+                tacks.append({"id": ids(f"tack/{lining['name']}/{label}/{j}"),
+                              "a": {"piece": shell["id"], "point_mm": point(p_)},
+                              "b": {"piece": lining["id"], "point_mm": point(p_)}})
         for label in labels:
             seams.append({"id": ids(f"lining/{lining['name']}/{label}"),
                           "a": [part_run(shell, ids, label)], "b": [part_run(lining, ids, label)],
@@ -769,22 +876,19 @@ def lined_jacket():
     lining_pieces = [lining_left, lining_right, lining_back]
     assignments = {q["id"]: wool["id"] for q in shell_pieces}
     assignments.update({q["id"]: lining_fabric["id"] for q in lining_pieces})
-    y = p["hem_y"] + 0.5 * t["length"]
-    placements = []
-    for (lf, rf, bk), wrap, layer in (((left_front, right_front, back), p["shell_wrap"],
-                                       SHELL_LAYER),
-                                      ((lining_left, lining_right, lining_back), p["lining_wrap"],
-                                       LINING_LAYER)):
-        placements += [front_placement(lf, p["axis_z"], wrap, y, layer),
-                       front_placement(rf, p["axis_z"], wrap, y, layer),
-                       back_placement(bk, p["axis_z"], wrap, y, layer)]
+    placements = (jacket_placements(left_front, right_front, back, SHELL_LAYER, 0.0)
+                  + jacket_placements(lining_left, lining_right, lining_back, LINING_LAYER,
+                                      p["lining_inset"]))
     (_, y0), (_, y1) = outline_bounds(left)
     radius = TUBE_EASE * 2.0 * t["sleeve_half"] / (2.0 * math.pi)
     for sleeve, side in ((left, 1.0), (right, -1.0)):
         placements.append(arm_tube(sleeve, side, p["sleeve_drop"],
                                    t["sleeve_length"] - 0.5 * (y0 + y1), radius, SHELL_LAYER))
+    # The fronts side by side as worn, seen from the front: the right one on the left.
+    lay_out([right_front, left_front, back, left, right, lining_right, lining_left, lining_back],
+            tacks)
     return project(shell_pieces + lining_pieces, seams, [wool, lining_fabric], assignments,
-                   placements)
+                   placements, tacks)
 
 
 # --- Knife-pleated skirt -------------------------------------------------------------------------

@@ -52,8 +52,8 @@ given in the body frame (each placement's `position_mm`, each pin's `world_mm`, 
   drag them through the lining against about 5 N of layer contact, and the shoulder seams stayed
   290 to 385 mm open. Tilting the pieces only traded shoulder gap for side-seam gap, or started
   them inside the chest. A bend lets each front and back start folded over the shoulder, shell
-  outside lining, with the shoulder seams already close on top. It is general: any piece that
-  hangs over a ledge of the body can start that way.
+  outside lining: the jacket's shoulder seams now start about 180 mm apart. It is general: any
+  piece that hangs over a ledge of the body can start that way.
 
 **Seams** gain:
 - `stiffness`, a multiplier 0.05 to 20, default 1 (FR-SEW-06). It multiplies the membrane

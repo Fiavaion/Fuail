@@ -227,10 +227,9 @@ TEST_CASE("FR-APP-06, FR-SIM-03: the sample circle skirt settles on the built-in
 
 // Detection is the bulk of a frame while the garment falls into place (NFR-PERF-01). Its speed-ups
 // must not change what it finds (NFR-QUAL-03, FR-SIM-04): the T-shirt's first frames on four
-// threads hash to the value stored here, recorded when open sewing pairs came to pull with at most
-// 3 N and only pairs on one seam stopped colliding (ADR 0008). Float results differ
-// between compilers (contraction into fused multiply-adds), so the stored value is the MSVC x64
-// build's.
+// threads hash to the value stored here, recorded when cloth contact came to stiffen as 1/d and
+// seams stopped being exempt once shut (ADR 0008). Float results differ between compilers
+// (contraction into fused multiply-adds), so the stored value is the MSVC x64 build's.
 #if defined(_MSC_VER) && defined(_M_X64)
 TEST_CASE("NFR-QUAL-03, FR-SIM-04: the sample T-shirt's first 3 frames on 4 threads hash to the "
           "stored value") {
@@ -241,7 +240,7 @@ TEST_CASE("NFR-QUAL-03, FR-SIM-04: the sample T-shirt's first 3 frames on 4 thre
     for (int f = 0; f < 3; ++f) {
         s.solver->step(frame_s, preset.step);
     }
-    CHECK(scene::hash(s.positions()) == 0xc58caa5ddf430c46ULL);
+    CHECK(scene::hash(s.positions()) == 0x76f8dae179b4508cULL);
 }
 #endif
 
