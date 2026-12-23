@@ -584,7 +584,11 @@ SHIRT_PLACE = {
     # press it into the body there and hold it (one sleeve stayed 57 mm open).
     "sleeve_drop": -100.0,
     "neck_z": 30.0,          # the centre of the body's neck, front to back
-    "collar_wrap": 130.0,     # the collar starts as an open ring this wide, clear of the head
+    # The collar starts as an open ring this wide, clear of the head, its open front tipped down as
+    # the neckline runs. Level and 130 mm wide it lay so far from the neckline's front that one end
+    # whipped round and under before its seam closed, and the seam shut on the end (10 mm open).
+    "collar_wrap": 110.0,
+    "collar_tilt_deg": -20.0,
     "collar_drop": 20.0,      # its neck edge starts this far below the bodice's neck points
 }
 
@@ -701,7 +705,7 @@ def shirt():
     (_, c0), (_, c1) = outline_bounds(collar)
     collar_y = p["hem_y"] + t["length"] - p["collar_drop"] + 0.5 * (c1 - c0)
     placements.append(placement(collar, (0.0, collar_y, p["neck_z"] - p["collar_wrap"]),
-                                (0.0, 180.0, 0.0), p["collar_wrap"], 0))
+                                (p["collar_tilt_deg"], 180.0, 0.0), p["collar_wrap"], 0))
     lay_out(pieces)
     return project(pieces, seams, [poplin], {q["id"]: poplin["id"] for q in pieces}, placements)
 
