@@ -75,11 +75,16 @@ Fabrics inside `project.json` report the same problems with the `project.error.*
 The built-in fabrics (FR-FAB-03) are the files in `fuail-core/fabrics/`, compiled into the
 program so they load from a read-only install: `fuail::fabric::presets()`. Each has a stable id,
 which is also its file name; its display name is the string `fabric.preset.<id>`. They are, in
-PRD §4.5.1 order: `calico`, `poplin`, `denim`, `wool_suiting`, `satin`, `viscose_lining`,
-`cotton_jersey`. Weight, thickness and bending come from PRD §4.5.1, the rest from the class
+PRD §4.5.1 order: `calico`, `poplin`, `linen`, `denim`, `wool_suiting`, `wool_coating`, `satin`,
+`chiffon`, `organza`, `viscose_lining`, `cotton_jersey`, `scuba`. Weight, thickness and bending come from PRD §4.5.1, the rest from the class
 defaults in `docs/milestones/m2-prep.md`; all are `provisional`. Viscose lining is a firm woven
 with satin's low friction (0.2 against the body, 0.15 against cloth): it is the slippery inner
-layer of a lined garment.
+layer of a lined garment. Chiffon and organza, both of smooth filament yarn, take friction between
+the two (0.3 and 0.2). Chiffon's open weave has a class of its own: less stretch stiffness than the
+firm wovens (2000 and 1500 N/m) and little shear stiffness (20 N/m). At 8 N/m its cantilever strip
+never came to rest: it fluttered at 60 to 100 mm/s at a particle distance of 20 mm, and at 15 N/m
+it still crept; from 20 N/m it settles at 5, 10 and 20 mm. Scuba is a double knit:
+closer to even in its two directions (500 and 400 N/m) and firmer in shear (50 N/m) than jersey.
 
 **Compression ratio, per class** (provisional, M2 round 4). Real woven and knit cloth gives
 almost nothing in compression: the yarns crimp and the sheet buckles. The rule is that a yarn in
@@ -91,10 +96,12 @@ converge the hanging sheet in 500 iterations, so satin, whose shear rule gives 0
 
 | Class | Fabrics | Compression ratio | Compressed warp / weft N/m |
 |---|---|---|---|
-| Firm woven | calico, poplin, denim, viscose lining | 0.01 | 50 / 40 |
-| Slight-give woven | wool suiting | 0.015 | 37.5 / 30 |
+| Firm woven | calico, poplin, linen, denim, organza, viscose lining | 0.01 | 50 / 40 |
+| Slight-give woven | wool suiting, wool coating | 0.015 | 37.5 / 30 |
 | Firm on grain, mobile on the bias | satin | 0.01 (floor) | 40 / 35 |
+| Open weave | chiffon | 0.01 (floor) | 20 / 15 |
 | Knit | cotton jersey | 0.03 | 18 / 4.5 |
+| Double knit | scuba | 0.1 | 50 / 40 |
 
 The earlier shared value, 0.1 (400 to 500 N/m for the firm wovens), held cloth in its own
 plane and kept it moving: a 300 mm calico edge gathered onto 150 mm still moved at 104 mm/s after
