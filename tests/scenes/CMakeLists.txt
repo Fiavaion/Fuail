@@ -40,7 +40,7 @@ doctest_discover_tests(fuail-scene-tests PROPERTIES LABELS scene)
 
 # NFR-QUAL-04 (C5): the GPU solver against the CPU reference on the same scenes. A separate
 # executable, since only it links Dawn. "SKIP:" means no WebGPU adapter, or a software one for the
-# heavy scenes, reported as skipped. The timeout bounds a slow CI adapter.
+# heavy scenes, reported as skipped (test_properties.cmake).
 add_executable(fuail-gpu-scene-tests scene_support.cpp gpu_parity_test.cpp)
 target_link_libraries(fuail-gpu-scene-tests PRIVATE fuail::core fuail::sim_gpu fuail::render
     doctest::doctest_with_main)
@@ -51,8 +51,11 @@ target_compile_definitions(fuail-gpu-scene-tests PRIVATE
 fuail_first_party_options(fuail-gpu-scene-tests)
 target_compile_options(fuail-gpu-scene-tests PRIVATE
     "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
-doctest_discover_tests(fuail-gpu-scene-tests PROPERTIES LABELS "scene;gpu"
-    SKIP_REGULAR_EXPRESSION "SKIP:" TIMEOUT 1200)
+doctest_discover_tests(fuail-gpu-scene-tests)
+
+# After both discoveries, whose lists of tests it reads.
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_properties.cmake")
 
 # NFR-PERF-01, indicative: GPU and CPU frame times, run by hand (docs/formats/simulation.md).
 add_executable(fuail-gpu-bench scene_support.cpp gpu_bench.cpp)
