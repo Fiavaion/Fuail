@@ -350,38 +350,35 @@ void Obstacle::update_normals() {
 
 ClothTopology build_cloth_topology(const SimMesh& mesh) {
     ClothTopology topo;
-    topo.vertex_owner.assign(mesh.positions.size(), no_index);
-    topo.triangle_edges.assign(mesh.triangles.size(), {});
+    std::vector<std::array<std::uint32_t, 3>> triangle_edges(mesh.triangles.size());
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> index;
+    std::vector<std::uint32_t> first; // the lowest-numbered triangle holding each edge
     for (std::uint32_t t = 0; t < mesh.triangles.size(); ++t) {
         for (std::uint32_t k = 0; k < 3; ++k) {
             const std::uint32_t a = mesh.triangles[t][k];
             const std::uint32_t b = mesh.triangles[t][(k + 1) % 3];
-            if (topo.vertex_owner[a] == no_index) {
-                topo.vertex_owner[a] = t;
-            }
             const auto key = std::minmax(a, b);
             const auto [it, added] =
                 index.emplace(key, static_cast<std::uint32_t>(topo.edges.size()));
             if (added) {
                 topo.edges.push_back({key.first, key.second});
-                topo.edge_owner.push_back(t);
+                first.push_back(t);
             }
-            topo.triangle_edges[t][k] = it->second;
+            triangle_edges[t][k] = it->second;
         }
     }
-    // The triangles on either side of each edge: its owner, and the other one that holds it.
+    // The triangles on either side of each edge: the first, and the other one that holds it.
     topo.neighbour.assign(mesh.triangles.size(), {no_index, no_index, no_index});
     for (std::uint32_t t = 0; t < mesh.triangles.size(); ++t) {
         for (std::uint32_t k = 0; k < 3; ++k) {
-            const std::uint32_t owner = topo.edge_owner[topo.triangle_edges[t][k]];
-            if (owner == t) {
+            const std::uint32_t other = first[triangle_edges[t][k]];
+            if (other == t) {
                 continue;
             }
-            topo.neighbour[t][k] = owner;
+            topo.neighbour[t][k] = other;
             for (std::uint32_t j = 0; j < 3; ++j) {
-                if (topo.triangle_edges[owner][j] == topo.triangle_edges[t][k]) {
-                    topo.neighbour[owner][j] = t;
+                if (triangle_edges[other][j] == triangle_edges[t][k]) {
+                    topo.neighbour[other][j] = t;
                 }
             }
         }
@@ -666,6 +663,58 @@ void nearest_first(const HashGrid& grid, std::span<const std::uint64_t> found, V
     }
 }
 
+// Whether the segment from p to q passes through triangle a, b, c (Moeller-Trumbore).
+bool pierces(Vd p, Vd q, Vd a, Vd b, Vd c) {
+    const Vd dir = q - p;
+    const Vd e1 = b - a;
+    const Vd e2 = c - a;
+    const Vd h = cross(dir, e2);
+    const double det = dot(e1, h);
+    if (det == 0.0) {
+        return false;
+    }
+    const Vd s = p - a;
+    const double u = dot(s, h) / det;
+    const Vd r = cross(s, e1);
+    const double v = dot(dir, r) / det;
+    const double t = dot(e2, r) / det;
+    return u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t <= 1.0;
+}
+
+// Sets hooked_ from the edges that pass through a triangle of another layer.
+void Detector::find_hooked(std::span<const Vd> x,
+                           const std::vector<std::array<std::uint32_t, 3>>& tris,
+                           const ClothTopology& topo, const ClothVertexData& data, unsigned w,
+                           unsigned count, const std::function<void()>& sync) {
+    if (w == 0) {
+        hooked_.assign(x.size(), 0);
+    }
+    if (!any_astray_) {
+        return;
+    }
+    Scratch& s = scratch_[w];
+    s.hooked.clear();
+    const std::size_t m = topo.edges.size();
+    for (std::size_t e = m * w / count; e < m * (w + 1) / count; ++e) {
+        const auto [a, b] = topo.edges[e];
+        for (const std::uint64_t key : triangles_.query(box_of({x[a], x[b]}, 0.0), s.cloth)) {
+            const auto& t = tris[static_cast<std::uint32_t>(key)];
+            if (data.layer[a] != data.layer[t[0]] &&
+                pierces(x[a], x[b], x[t[0]], x[t[1]], x[t[2]])) {
+                s.hooked.insert(s.hooked.end(), {a, b, t[0], t[1], t[2]});
+            }
+        }
+    }
+    sync();
+    if (w == 0) {
+        for (const Scratch& each : scratch_) {
+            for (const std::uint32_t v : each.hooked) {
+                hooked_[v] = astray_[v];
+            }
+        }
+    }
+}
+
 void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::uint32_t, 3>>& tris,
                       const ClothTopology& topo, const ClothVertexData& data,
                       const Obstacle& obstacle, bool obstacle_moved,
@@ -674,12 +723,43 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
     const std::size_t n = x.size();
     prepare(x, tris, topo, data, obstacle, obstacle_moved, settings, w, count, sync);
     sync();
+    find_hooked(x, tris, topo, data, w, count, sync);
+    sync();
     const auto mean = [&](std::span<const double> values, const std::array<std::uint32_t, 3>& t) {
         return (values[t[0]] + values[t[1]] + values[t[2]]) / 3.0;
     };
     const auto joined = [&](std::uint32_t a, std::uint32_t b) {
         return detail::joined(data.node, data.seam_offset, data.seams, data.latched, x,
                               settings.min_contact, a, b);
+    };
+
+    const auto apart = [&](std::uint32_t i, std::uint32_t f) {
+        const auto& t = tris[f];
+        return !joined(i, t[0]) && !joined(i, t[1]) && !joined(i, t[2]);
+    };
+    // A contact on an edge or a corner is every triangle's there, and counts once: for the
+    // lowest-numbered one vertex i makes pairs with. Its own triangles are none of those, and one
+    // of them may well be the lowest: a vertex pressed flat into its own triangle meets the
+    // neighbour across that triangle's far edge.
+    const auto counts = [&](std::uint32_t i, std::uint32_t f, Feature feature) {
+        if (feature == Feature::face) {
+            return true;
+        }
+        if (feature <= Feature::edge2) {
+            const std::uint32_t other = topo.neighbour[f][static_cast<std::size_t>(feature) - 1];
+            return other > f || !apart(i, other); // no_index is above every triangle
+        }
+        const std::uint32_t v = tris[f][static_cast<std::size_t>(feature) - 4];
+        for (std::uint32_t k = topo.ring_offset[v]; k < topo.ring_offset[v + 1]; ++k) {
+            const std::uint32_t other = topo.ring[k] >> 2U;
+            if (other >= f) {
+                break; // the ring is in triangle order
+            }
+            if (apart(i, other)) {
+                return false;
+            }
+        }
+        return true;
     };
 
     // Vertex-triangle and vertex-obstacle pairs, vertex by vertex.
@@ -699,7 +779,7 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                 for (const std::uint64_t key : triangles_.query(box_of({p}, q), s.cloth)) {
                     const auto f = static_cast<std::uint32_t>(key);
                     const auto& t = tris[f];
-                    if (joined(i, t[0]) || joined(i, t[1]) || joined(i, t[2])) {
+                    if (!apart(i, f)) {
                         if (data.layer[i] != data.layer[t[0]]) {
                             const TrianglePoint c =
                                 closest_on_triangle(p, x[t[0]], x[t[1]], x[t[2]]);
@@ -722,11 +802,7 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                     r.pair.kind = PairKind::vf;
                     r.pair.v = {i, t[0], t[1], t[2]};
                     r.pair.triangle = f;
-                    const auto feature = static_cast<std::size_t>(c.feature);
-                    r.keep = feature == 0 ||
-                             (feature <= 3 &&
-                              topo.edge_owner[topo.triangle_edges[f][feature - 1]] == f) ||
-                             (feature >= 4 && topo.vertex_owner[t[feature - 4]] == f);
+                    r.keep = counts(i, f, c.feature);
                     r.pair.radius = std::max(0.5 * (data.thickness[i] + mean(data.thickness, t)),
                                              settings.min_contact);
                     r.pair.mu = 0.5 * (data.friction_cloth[i] + mean(data.friction_cloth, t));
@@ -766,11 +842,14 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                 // with other layers are dropped, and edges through it make no pairs with other
                 // layers. That is only for cloth that started there: contact lets nothing through,
                 // so any other vertex came to the wrong side round an edge of the cloth, and it
-                // goes back the same way, in plain contact.
+                // goes back the same way, in plain contact. Cloth that started there is free too
+                // while it still crosses the other layer: halfway back, the two can hook through
+                // each other with every vertex on the right side of the triangle nearest to it,
+                // and plain contact would hold the hook for good.
                 const bool judged = nearest != nullptr && !nearest->border &&
                                     nearest->record.distance < nearest_joined;
                 const bool sided = judged && (nearest->side >= 0.0 || astray_[i] != 0);
-                const bool wrong = sided && nearest->side < 0.0;
+                const bool wrong = hooked_[i] != 0 || (sided && nearest->side < 0.0);
                 wrong_[i] = wrong ? 1 : 0;
                 for (const Hit& hit : s.hits) {
                     Record r = hit.record;

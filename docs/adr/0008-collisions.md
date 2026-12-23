@@ -55,6 +55,11 @@ kinematic triangle mesh whose positions the caller may update every frame.
   neck point 25 mm open. Skipping pairs across a seam that has closed let the lining and the shell
   pass through each other in the row of triangles along the front edge. Judging by distance alone
   let a shut armhole of the shirt cross itself when the jacket landing on it jolted it open.
+- A contact on a shared edge or corner is found from every triangle there, and counts once: for the
+  lowest-numbered of them the vertex makes pairs with. It has to be one of those. Counting it for the
+  lowest-numbered triangle of all lost the contact when that was the vertex's own: a triangle at
+  the end of a folded shoulder seam was pressed flat, its corner reached the far edge with no
+  force against it, the motion bound there went to zero, and the seam stood 150 mm open for good.
 
 **Contact distance:**
 - Cloth–cloth: `r = max((t_a + t_b) / 2, r_min)`, where t is the fabric's thickness (D7) and
@@ -106,9 +111,9 @@ keep the quadratic: they are signed, have no bound, and must push from the insid
   triangles round it weighted by their angles. A face normal alone is wrong for a vertex beyond
   a sharp fold of the other layer: there its closest point is on the fold's edge, and the two
   triangles sharing that edge disagree about its side. Which of the two counted was decided by
-  rounding (they are equally near; the edge's owner carries the pair). On the GPU, a vertex lying
+  rounding (they are equally near; one of them carries the pair). On the GPU, a vertex lying
   on a fold of the lower layer was so taken to be on the wrong side, freed, and pushed through
-  the fold by the owner's pair; the fold then stood through the upper layer for good, every
+  the fold by that pair; the fold then stood through the upper layer for good, every
   vertex round it on the right side of its nearest triangle. The pseudo-normal gives the same
   side from either triangle.
 - Only a vertex's **nearest** triangle of another layer is one-sided; its other pairs with other
@@ -129,6 +134,13 @@ keep the quadratic: they are signed, have no bound, and must push from the insid
   an edge of the cloth. It keeps plain contact and goes back the same way: freed, it was pulled
   through the cloth instead. In the lined jacket, sleeves that came over the lining's edge at the
   armhole crossed it like that.
+- Cloth that started there is also free while it still crosses the other layer: detection first tests
+  its edges against the other layers' triangles, and the vertices of each pair that crosses drop
+  their plain contact with other layers and their edge pairs, keeping the one-sided pair. Two layers
+  changing places can hook through each other like linked tents, every vertex on the right side of
+  the triangle nearest to it; plain contact then held the hook for good. A sheet pushed out over
+  another stayed hooked from four of five starts a float32 step or two apart, and from none of eight
+  with this rule. The test runs only while some vertex started astray.
 - Which vertices started there is judged once for each set of positions the solver is given, from
   the closest point of all the other layers' cloth, however far. A vertex beside that cloth goes
   with most of its piece. The mark stays: clearing it once a vertex was seen on the right side
@@ -224,7 +236,7 @@ vertex keeps a fixed-capacity pair list, and overflow is counted and reported in
   search ends. The vertex then stores that record and its wrong-side flag, and a pass over the
   records settles the rest: its other pairs with other layers become unsigned, or are dropped
   when it is on the wrong side. Each piece's facing and each corner's border flag ride in spare
-  bits of the triangle's ownership word.
+  bits of the triangle's flags.
 - The spread fallback runs as up to four Jacobi passes; a pair still too close after the fourth
   gives every vertex the common move.
 - A later detection in a substep keeps each vertex's query radius from the substep start, where

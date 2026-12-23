@@ -994,6 +994,38 @@ TEST_CASE("FR-SIM-04, ADR 0008: opposite sides of a seam collide once it has clo
     CHECK_FALSE(closed.joined(0, 2));
 }
 
+TEST_CASE("FR-SIM-04, ADR 0008: a vertex pressed flat into its own triangle meets the triangle "
+          "across the far edge, once, whichever comes first") {
+    // Vertex 0 lies 0.1 mm from the edge from 1 to 2, which triangle {2, 1, 3} shares.
+    const std::vector<D> x{
+        {0.0, 1e-4, 0.0}, {-0.005, 0.0, 0.0}, {0.005, 0.0, 0.0}, {0.0, -0.009, 0.0}};
+    const std::vector<double> thickness(4, 5e-4);
+    const std::vector<double> friction(4, 0.3);
+    const std::vector<double> query(4, 1e-3);
+    const std::vector<std::uint8_t> layer(4, 0);
+    const std::vector<std::uint32_t> node{0, 1, 2, 3};
+    const std::vector<std::uint32_t> seam_offset(5, 0);
+    for (const std::uint32_t own : {0U, 1U}) { // the number of vertex 0's own triangle
+        CAPTURE(own);
+        SimMesh mesh;
+        mesh.positions.resize(4);
+        mesh.triangles.assign(2, {2, 1, 3});
+        mesh.triangles[own] = {0, 1, 2};
+        const detail::ClothTopology topo = detail::build_cloth_topology(mesh);
+        const detail::ClothVertexData data{node,     seam_offset, {},    {}, layer, thickness,
+                                           friction, friction,    query, {}, D{}};
+        detail::Detector detector;
+        detector.start_sides(std::vector<std::uint8_t>(4, 0));
+        detail::Proximity found;
+        detector.detect(x, mesh.triangles, topo, data, {}, false, {}, 0, 1, [] {}, found);
+        std::uint32_t pairs = 0;
+        for (const detail::ContactPair& pair : found.pairs) {
+            pairs += pair.kind == detail::PairKind::vf && pair.v[0] == 0 ? 1U : 0U;
+        }
+        CHECK(pairs == 1);
+    }
+}
+
 TEST_CASE("FR-SEW-10, FR-SIM-05: only cloth that starts over or under the wrong side of another "
           "layer starts astray, however far off") {
     const std::vector<std::uint8_t> none(10, 0);

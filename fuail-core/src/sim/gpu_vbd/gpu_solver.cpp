@@ -178,7 +178,7 @@ struct Packed {
     std::array<std::uint32_t, 4> tb1{};
     std::array<std::uint32_t, 4> tb2{};
     std::array<std::uint32_t, 4> tb3{};
-    std::array<std::uint32_t, 4> tb4{}; // edges, triangle ownership, edge and triangle counts
+    std::array<std::uint32_t, 4> tb4{}; // edges, triangle flags, edge and triangle counts
     std::array<std::uint32_t, 4> tb5{}; // seam offsets, seams
     std::uint32_t chunks = 0;
     bool any_movable = false;
@@ -219,17 +219,15 @@ void put_vertex_params(std::uint32_t* w, const VertexParams& v) {
     w[3] = bits(v.friction_cloth);
 }
 
-// Triangle f's ownership word (vbd.wgsl, own_word): edge k owned is bit k and corner k bit 3 + k;
-// bit 6 says the triangle's piece faces the body back to front; a border corner k is bit 7 + k.
-std::uint32_t ownership(const SimMesh& mesh, const detail::ClothTopology& cloth, std::uint32_t f) {
-    std::uint32_t own = cloth.facing[f] < 0 ? 1U << 6 : 0U;
+// Triangle f's flags (vbd.wgsl, tri_flags): bit 0 says its piece faces the body back to front; a
+// border corner k is bit 1 + k.
+std::uint32_t triangle_flags(const SimMesh& mesh, const detail::ClothTopology& cloth,
+                             std::uint32_t f) {
+    std::uint32_t flags = cloth.facing[f] < 0 ? 1U : 0U;
     for (std::uint32_t k = 0; k < 3; ++k) {
-        const std::uint32_t v = mesh.triangles[f][k];
-        own |= cloth.edge_owner[cloth.triangle_edges[f][k]] == f ? 1U << k : 0U;
-        own |= cloth.vertex_owner[v] == f ? 1U << (3 + k) : 0U;
-        own |= cloth.border[v] != 0 ? 1U << (7 + k) : 0U;
+        flags |= cloth.border[mesh.triangles[f][k]] != 0 ? 1U << (1 + k) : 0U;
     }
-    return own;
+    return flags;
 }
 
 Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSet& constraints,
@@ -361,7 +359,7 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
         w.insert(w.end(), r.begin(), r.end());
     }
     p.chunks = u32(chunks.size());
-    // The cloth's edges, and per triangle its ownership word and the triangle across each edge
+    // The cloth's edges, and per triangle its flags and the triangle across each edge
     // (collision.hpp, ClothTopology).
     p.tb4[0] = at();
     for (const auto& e : cloth.edges) {
@@ -369,7 +367,7 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
     }
     p.tb4[1] = at();
     for (std::uint32_t f = 0; f < mesh.triangles.size(); ++f) {
-        w.push_back(ownership(mesh, cloth, f));
+        w.push_back(triangle_flags(mesh, cloth, f));
         w.insert(w.end(), cloth.neighbour[f].begin(), cloth.neighbour[f].end());
     }
     p.tb4[2] = u32(cloth.edges.size());
@@ -610,7 +608,7 @@ public:
         sides_known_ = false;
         const std::uint32_t first = packed_.tb4[1];
         for (std::uint32_t f = 0; f < mesh_.triangles.size(); ++f) {
-            packed_.words[first + 4 * f] = ownership(mesh_, cloth_, f);
+            packed_.words[first + 4 * f] = triangle_flags(mesh_, cloth_, f);
         }
         queue_.WriteBuffer(topo_, std::uint64_t{first} * 4, &packed_.words[first],
                            mesh_.triangles.size() * 4 * 4);
@@ -649,10 +647,15 @@ public:
             static_cast<float>(std::max({body_.mean_edge, 0.5 * (query_base + body_depth), 1e-3}))};
         globals_.cf = {contact ? 1U : 0U, self ? 1U : 0U, std::max<std::uint32_t>(1, n_ / 100),
                        static_cast<std::uint32_t>(std::max(0, settings.collision_period))};
+        if (!sides_known_) {
+            any_astray_ = false;
+        }
         if (!sides_known_ && detail::layered(mesh_)) {
             const std::vector<std::uint8_t> astray =
                 detail::started_wrong(cloth_, mesh_, local_x());
             const std::vector<std::uint32_t> flags(astray.begin(), astray.end());
+            any_astray_ = std::any_of(flags.begin(), flags.end(),
+                                      [](std::uint32_t flag) { return flag != 0; });
             queue_.WriteBuffer(flags_, (globals_.work[2] + std::uint64_t{pairs_}) * 4, flags.data(),
                                flags.size() * 4);
         }
@@ -943,6 +946,7 @@ private:
         scan_sums_ = pipeline("scan_sums");
         scan_offsets_ = pipeline("scan_offsets");
         fill_ = pipeline("fill");
+        hooks_ = pipeline("hooks");
         near_ = pipeline("near");
         edges_ = pipeline("edges");
         sides_ = pipeline("sides");
@@ -964,6 +968,9 @@ private:
         dispatch(pass, scan_sums_, 1, 0, slot);
         dispatch(pass, scan_offsets_, blocks, 0, slot);
         dispatch(pass, fill_, strided(items), 0, slot);
+        if (self && any_astray_) {
+            dispatch(pass, hooks_, strided(packed_.tb4[2]), 0, slot);
+        }
         dispatch(pass, near_, strided(std::size_t{n_} + body_vertices()), 0, slot);
         if (self) {
             dispatch(pass, edges_, strided(packed_.tb4[2]), 0, slot);
@@ -1366,8 +1373,8 @@ private:
     wgpu::ComputePipeline predict_, start_energy_, start_choose_, start_clamp_, rigid_gather_,
         rigid_solve_, rigid_energy_, rigid_apply_, rigid_move_, snapshot_, colour_, commit_,
         chebyshev_, finish_, latch_, lag_pairs_, common_partials_, plan_, prep_, count_,
-        scan_blocks_, scan_sums_, scan_offsets_, fill_, near_, edges_, sides_, spread_, reference_,
-        bound_, keep_, finalize_;
+        scan_blocks_, scan_sums_, scan_offsets_, fill_, hooks_, near_, edges_, sides_, spread_,
+        reference_, bound_, keep_, finalize_;
     wgpu::Buffer globals_buffer_, loop_, state_, topo_, colliders_buffer_, contact_atomics_, work_,
         flags_, contact_work_, records_;
     wgpu::Buffer positions_readback_, counters_readback_, body_stage_;
@@ -1388,6 +1395,7 @@ private:
     detail::ClothTopology cloth_;
     bool faced_ = false;       // cloth_.facing set from the body since the last build
     bool sides_known_ = false; // F holds the starting sides of these positions
+    bool any_astray_ = false;  // some vertex starts on the wrong side of another layer
     BodyState body_;
     std::size_t body_region_bytes_ = 0;
     bool body_region_moving_ = false; // the colliders hold a moving step's last substep

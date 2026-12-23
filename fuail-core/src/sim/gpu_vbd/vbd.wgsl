@@ -49,7 +49,7 @@ struct Globals {
     tb1: vec4<u32>,       // springs, terms, incidence offsets, incidence entries
     tb2: vec4<u32>,       // node offsets, node vertices, colour nodes, bodies
     tb3: vec4<u32>,       // body vertices, body items, chunks, body vertex count
-    tb4: vec4<u32>,       // cloth edges, triangle ownership and neighbours, edge and triangle counts
+    tb4: vec4<u32>,       // cloth edges, triangle flags and neighbours, edge and triangle counts
     tb5: vec4<u32>,       // seam offsets, seams, -, -
     work: vec4<u32>,      // W: body states; F: changes, closed flags; W: the common move
     ct: vec4<f32>,        // query base, least contact distance, cloth cell, body cell (m)
@@ -88,8 +88,8 @@ struct Globals {
 @group(0) @binding(7) var<storage, read_write> W: array<f32>;
 // [0] the fastest speed of the frame (f32 bits); [1, 24) contact counters (F_*); from G.work.y the
 // largest move of each iteration (f32 bits, for the Chebyshev guard); from G.work.z a flag per
-// sewing pair, 1 once closed, then per vertex, 1 when it started on the wrong side of the other
-// layers.
+// sewing pair, 1 once closed, then per vertex, bit 0 when it started on the wrong side of the other
+// layers and bit 1 while its cloth crosses one of them (hooks).
 @group(0) @binding(8) var<storage, read_write> F: array<atomic<u32>>;
 // Contact work: bucket offsets, block sums, entries and item cells of the hash grids; per vertex
 // its wrong-side flag, list length and list; the body's triangles.
@@ -2535,11 +2535,39 @@ fn tri_v(f: u32) -> vec3<u32> {
     return vec3<u32>(T[tb], T[tb + 1u], T[tb + 2u]);
 }
 
-// Triangle f's ownership word (gpu_solver.cpp, ownership): edge k owned is bit k and corner k bit
-// 3 + k; bit 6 says the triangle's piece faces the body back to front; corner k on the cloth's
-// border is bit 7 + k.
-fn own_word(f: u32) -> u32 { return T[G.tb4.y + 4u * f]; }
-fn facing(f: u32) -> f32 { return select(1.0, -1.0, ((own_word(f) >> 6u) & 1u) != 0u); }
+// Triangle f's flags (gpu_solver.cpp, triangle_flags): bit 0 says its piece faces the body back to
+// front; corner k on the cloth's border is bit 1 + k.
+fn tri_flags(f: u32) -> u32 { return T[G.tb4.y + 4u * f]; }
+fn facing(f: u32) -> f32 { return select(1.0, -1.0, (tri_flags(f) & 1u) != 0u); }
+
+fn apart(i: u32, f: u32) -> bool {
+    let t = tri_v(f);
+    return !joined(i, t.x) && !joined(i, t.y) && !joined(i, t.z);
+}
+
+// Whether vertex i's contact at feature `feature` of triangle f counts for f, of the triangles
+// sharing that edge or corner: the lowest-numbered one i makes pairs with (collision.cpp, detect).
+fn counts(i: u32, f: u32, feature: u32) -> bool {
+    if (feature == 0u) {
+        return true;
+    }
+    if (feature <= 3u) {
+        let other = T[G.tb4.y + 4u * f + feature];
+        return other > f || !apart(i, other); // NONE is above every triangle
+    }
+    let v = tri_v(f)[feature - 4u];
+    for (var k = T[G.tb1.z + v]; k < T[G.tb1.z + v + 1u]; k++) {
+        let packed = incidence(k);
+        if (((packed >> 3u) & 3u) != 0u) {
+            continue; // not a triangle
+        }
+        let other = packed >> 5u;
+        if (other < f && apart(i, other)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // Whether feature `feature` of triangle f lies on the cloth's border (collision.hpp, on_border).
 fn on_border(f: u32, feature: u32) -> bool {
@@ -2549,7 +2577,7 @@ fn on_border(f: u32, feature: u32) -> bool {
     if (feature <= 3u) {
         return T[G.tb4.y + 4u * f + feature] == NONE;
     }
-    return ((own_word(f) >> (3u + feature)) & 1u) != 0u;
+    return ((tri_flags(f) >> (feature - 3u)) & 1u) != 0u;
 }
 
 // Vertex j's query radius: at the substep start's prep, from its predicted move; else as prep
@@ -2785,8 +2813,68 @@ fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>, tri: u32) 
     return r;
 }
 
+// Whether the segment from 0 to q passes through triangle a, b, c (collision.cpp, pierces).
+fn pierces(q: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> bool {
+    let e1 = b - a;
+    let e2 = c - a;
+    let h = cross(q, e2);
+    let det = dot(e1, h);
+    if (det == 0.0) {
+        return false;
+    }
+    let u = dot(-a, h) / det;
+    let r = cross(-a, e1);
+    let v = dot(q, r) / det;
+    let t = dot(e2, r) / det;
+    return u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t <= 1.0;
+}
+
+fn hook(v: u32) {
+    atomicOr(&F[G.work.z + G.counts.y + v], 2u);
+}
+
+// Flags the vertices of each edge that passes through a triangle of another layer, and the
+// triangle's (collision.cpp, find_hooked). near_cloth reads the flags and clears them.
+@compute @workgroup_size(64)
+fn hooks(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+         @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var e = id.x; e < ne(); e += groups.x * WG) {
+        let v = edge_v(e);
+        let x0 = xp(v.x);
+        let q = diff(xp(v.y), x0);
+        let lo = cells_lo(min(rounded(x0), xv(v.y)), 0.0, 0u);
+        let hi = cells_hi(max(rounded(x0), xv(v.y)), 0.0, 0u);
+        for (var z = lo.z; z <= hi.z; z++) {
+            for (var y = lo.y; y <= hi.y; y++) {
+                for (var x = lo.x; x <= hi.x; x++) {
+                    let c = vec3<i32>(x, y, z);
+                    let b = bucket(c, 0u);
+                    for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
+                        let f = entry(k);
+                        if (any(item_cell(f) != c)) {
+                            continue;
+                        }
+                        let t = tri_v(f);
+                        if (layer_of(v.x) != layer_of(t.x) &&
+                            pierces(q, diff(xp(t.x), x0), diff(xp(t.y), x0), diff(xp(t.z), x0))) {
+                            hook(v.x);
+                            hook(v.y);
+                            hook(t.x);
+                            hook(t.y);
+                            hook(t.z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Vertex i's vertex-triangle pairs (collision.cpp, Detector::detect), and its word in K: bit 0
-// set when it is on the wrong side of the nearest other layer, and above it 1 + the record of its
+// set when it is free to pass through another layer, being on its wrong side, and above it 1 + the record of its
 // one-sided pair, 0 when none is (the `sides` pass reads it).
 fn near_cloth(i: u32) {
     pm_mode = 0u;
@@ -2815,7 +2903,7 @@ fn near_cloth(i: u32) {
                     let a = diff(xp(t.x), x0);
                     let bb = diff(xp(t.y), x0);
                     let cc = diff(xp(t.z), x0);
-                    if (joined(i, t.x) || joined(i, t.y) || joined(i, t.z)) {
+                    if (!apart(i, f)) {
                         if (layer_of(i) != layer_of(t.x)) {
                             let tj = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
                             nearest_joined = min(nearest_joined,
@@ -2830,11 +2918,8 @@ fn near_cloth(i: u32) {
                     if (!(d < q + tq)) {
                         continue;
                     }
-                    // Ownership bits (gpu_solver.cpp): edge k is bit k, corner k bit 3 + k.
-                    let own = T[G.tb4.y + 4u * f];
                     let feature = tp.feature;
-                    let keep = feature == 0u || (feature <= 3u && ((own >> (feature - 1u)) & 1u) != 0u) ||
-                               (feature >= 4u && ((own >> (feature - 1u)) & 1u) != 0u);
+                    let keep = counts(i, f, feature);
                     // Between layers: one-sided for the nearest of them only (the `sides` pass).
                     let side = select(0u, select(2u, 1u, layer_of(i) > layer_of(t.x)),
                                       layer_of(i) != layer_of(t.x));
@@ -2853,14 +2938,16 @@ fn near_cloth(i: u32) {
     }
     // Only the nearest other layer's closest point says which side of it the vertex is on, unless
     // that point is on the border or seam-joined cloth of another layer is nearer still
-    // (collision.cpp). A vertex on the wrong side from the start must be free to cross back; any
-    // other came round an edge, and its pairs stay plain contact.
-    if (nearest_r != NONE && !nearest_border && nearest < nearest_joined) {
-        if (nearest_side >= 0.0) {
-            K[G.kk1.x + i] = (nearest_r + 1u) << 1u;
-        } else if (atomicLoad(&F[G.work.z + G.counts.y + i]) != 0u) {
-            K[G.kk1.x + i] = ((nearest_r + 1u) << 1u) | 1u;
-        }
+    // (collision.cpp). A vertex on the wrong side from the start must be free to cross back, and
+    // while its cloth crosses the other layer; any other came round an edge, and its pairs stay
+    // plain contact.
+    let start = atomicAnd(&F[G.work.z + G.counts.y + i], 1u);
+    let hooked = start == 3u;
+    if (nearest_r != NONE && !nearest_border && nearest < nearest_joined &&
+        (nearest_side >= 0.0 || start != 0u)) {
+        K[G.kk1.x + i] = ((nearest_r + 1u) << 1u) | select(0u, 1u, hooked || nearest_side < 0.0);
+    } else {
+        K[G.kk1.x + i] = select(0u, 1u, hooked);
     }
 }
 
@@ -3003,7 +3090,7 @@ fn near(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
     }
 }
 
-// Whether vertex v is on the wrong side of the nearest other layer (near_cloth).
+// Whether vertex v is on the wrong side of another layer, and free to cross back (near_cloth).
 fn wrong(v: u32) -> bool { return (K[G.kk1.x + v] & 1u) != 0u; }
 
 // Edge-edge pairs, each once, from its lower-numbered edge, once every vertex's side is known.

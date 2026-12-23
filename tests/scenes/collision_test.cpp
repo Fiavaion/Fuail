@@ -17,9 +17,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -213,26 +215,53 @@ TEST_CASE("FR-SIM-05, FR-SEW-10: a higher layer started 6 mm under a lower one i
     for (pattern::Placement& placement : project.scene.placements) {
         placement.layer = placement.piece == project.pieces[0].id ? 1 : 0;
     }
-    scene::Scene s = scene::make_scene(project, draft_h(), 1);
-    REQUIRE(s.sim.mesh.layers == std::vector<std::uint8_t>{1, 0});
-    sim::ColliderSet colliders;
-    colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
-    s.solver->setColliders(colliders);
-    // Crossings are expected while the outer layer passes through; once out, none.
-    std::size_t crossed = 0;
-    for (int f = 0; f < 90; ++f) {
-        s.solver->step(frame, normal_step());
-        if (f >= 30) {
-            crossed = std::max(crossed, scene::crossings(s.sim.mesh, s.positions()));
+    // Whether the two layers hook through each other on the way is chance: of five starts a float32
+    // step or two apart, four once stayed hooked for good (ADR 0008). So several starts.
+    struct Run {
+        int nudge = 0; // float32 steps in x
+        double above = 0.0;
+        std::size_t crossed = 0;
+    };
+    std::vector<Run> runs{{0}, {1}, {-1}, {2}};
+    const auto drape = [&project](Run& run) {
+        scene::Scene s = scene::make_scene(project, draft_h(), 1);
+        sim::ColliderSet colliders;
+        colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
+        s.solver->setColliders(colliders);
+        std::vector<sim::Vec3f> x = s.positions();
+        for (sim::Vec3f& p : x) {
+            for (int k = 0; k < std::abs(run.nudge); ++k) {
+                p.x = std::nextafter(p.x, run.nudge > 0 ? 1.0F : -1.0F);
+            }
         }
+        s.solver->writePositions(x);
+        // Crossings are expected while the outer layer passes through; once out, none.
+        for (int f = 0; f < 90; ++f) {
+            s.solver->step(frame, normal_step());
+            if (f >= 30) {
+                run.crossed = std::max(run.crossed, scene::crossings(s.sim.mesh, s.positions()));
+            }
+        }
+        x = s.positions();
+        run.above = surface_gap(s, 1, x[nearest(s, 0, 200.0, 200.0)], x).above;
+    };
+    REQUIRE(scene::make_scene(project, draft_h(), 1).sim.mesh.layers ==
+            std::vector<std::uint8_t>{1, 0});
+    std::vector<std::thread> threads;
+    for (Run& run : runs) {
+        threads.emplace_back([&drape, &run] { drape(run); });
     }
-    const auto x = s.positions();
-    const Gap gap = surface_gap(s, 1, x[nearest(s, 0, 200.0, 200.0)], x);
-    std::printf("layers: the outer layer's centre %.2f mm above the inner layer, at most %zu "
-                "crossings after 1 s\n",
-                1e3 * gap.above, crossed);
-    CHECK(gap.above > 0.0003);
-    CHECK(crossed == 0U);
+    for (std::thread& t : threads) {
+        t.join();
+    }
+    for (const Run& run : runs) {
+        CAPTURE(run.nudge);
+        std::printf("layers, start moved %d float32 steps: the outer layer's centre %.2f mm above "
+                    "the inner layer, at most %zu crossings after 1 s\n",
+                    run.nudge, 1e3 * run.above, run.crossed);
+        CHECK(run.above > 0.0003);
+        CHECK(run.crossed == 0U);
+    }
 }
 
 TEST_CASE("FR-SIM-04, FR-SEW-10: a lower layer placed wrong side out, as a pleat's under layer "

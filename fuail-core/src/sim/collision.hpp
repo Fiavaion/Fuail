@@ -127,12 +127,6 @@ private:
 // The cloth's view of itself that detection and the pairs need, built once per mesh.
 struct ClothTopology {
     std::vector<std::array<std::uint32_t, 2>> edges; // each undirected edge once
-    // The lowest-numbered triangle holding each vertex and each edge: a vertex-triangle pair whose
-    // closest point is on an edge or a corner counts only for that edge's or corner's owner, so
-    // a contact on a shared edge is not counted twice.
-    std::vector<std::uint32_t> vertex_owner;
-    std::vector<std::uint32_t> edge_owner;
-    std::vector<std::array<std::uint32_t, 3>> triangle_edges; // edge k of triangle as an index
     // Per triangle edge k: the other triangle sharing it, or no_index on the cloth's border.
     std::vector<std::array<std::uint32_t, 3>> neighbour;
     // Per vertex, the triangles round it as triangle << 2 | corner, in triangle order: vertex v's
@@ -504,7 +498,11 @@ public:
 
     // Takes which vertices start on the wrong side of another layer (started_wrong): for new
     // positions or facings.
-    void start_sides(std::vector<std::uint8_t> astray) { astray_ = std::move(astray); }
+    void start_sides(std::vector<std::uint8_t> astray) {
+        astray_ = std::move(astray);
+        any_astray_ =
+            std::any_of(astray_.begin(), astray_.end(), [](std::uint8_t a) { return a != 0; });
+    }
 
 private:
     struct Record {
@@ -525,6 +523,7 @@ private:
         std::vector<Hit> hits;
         std::vector<std::pair<double, std::uint32_t>> nearest; // box gap, item
         std::array<std::vector<Record>, 3> records;            // vertices, edges, obstacle vertices
+        std::vector<std::uint32_t> hooked; // vertices of edges through another layer's triangles
     };
 
     void prepare(std::span<const Vd> x, const std::vector<std::array<std::uint32_t, 3>>& triangles,
@@ -533,6 +532,10 @@ private:
                  const std::function<void()>& sync);
     void finish(std::size_t n, const ClothVertexData& data, const ProximitySettings& settings,
                 unsigned w, unsigned count, const std::function<void()>& sync, Proximity& out);
+    void find_hooked(std::span<const Vd> x,
+                     const std::vector<std::array<std::uint32_t, 3>>& triangles,
+                     const ClothTopology& topo, const ClothVertexData& data, unsigned w,
+                     unsigned count, const std::function<void()>& sync);
 
     HashGrid triangles_;
     HashGrid edges_;
@@ -549,6 +552,9 @@ private:
     std::vector<std::uint8_t> wrong_; // per cloth vertex: on the wrong side of another layer
     // Per cloth vertex: started on the wrong side of another layer.
     std::vector<std::uint8_t> astray_;
+    bool any_astray_ = false;
+    // Per cloth vertex: astray, and on an edge or triangle that crosses another layer now.
+    std::vector<std::uint8_t> hooked_;
     // finish(): the records in order, as segments; per worker, the least slack per vertex, kept
     // pairs and pair kinds; per record, a verdict; per vertex, when its prediction was replaced.
     std::vector<const std::vector<Record>*> segments_;

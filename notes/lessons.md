@@ -156,3 +156,10 @@ Entry format:
 **Fix:** The force grows as 1/d inside half the contact distance (ADR 0008).
 **Prevention:** When cloth ends up inside something, first plot how far the bad vertices moved between frames, and their gap to other cloth. Vertices that stand still while everything round them moves are frozen, not pushed.
 **Location:** `fuail-core/src/sim/collision.hpp`, `pair_law` · **Impact:** high
+
+#### LESSON-BUG-002: A pair that bounds the motion but carries no force freezes the cloth
+**Problem:** The sample T-shirt settled with one shoulder seam 150 mm open; the other, its mirror image, closed.
+**Root cause:** A contact on a shared edge counted only for the edge's lowest-numbered triangle. When that was the vertex's own triangle, which it never pairs with, the pair still limited the vertex's motion but pushed on nothing. A triangle pressed flat took its corner to zero gap and froze there. The force had always been missing; whether a garment met it was chance.
+**Fix:** The contact counts for the lowest-numbered triangle the vertex can pair with, on both solvers (ADR 0008).
+**Prevention:** Every pair that enters a motion bound must have a force, or a counted twin that has one. When cloth stands still at zero gap, check that the pair exists before blaming the force law.
+**Location:** `fuail-core/src/sim/collision.cpp`, `Detector::detect`; `vbd.wgsl`, `counts` · **Impact:** high
