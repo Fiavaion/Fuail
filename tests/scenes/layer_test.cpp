@@ -3,7 +3,10 @@
 // layer 2), built together into one model on the built-in body, whose arms move.
 //
 // Timeline, in frames of 1/30 s:
-// - 0 to 5 s: both garments drape from their arranged starts on the still body (A pose);
+// - the shirt alone drapes for 5 s on the still body (A pose), as it is put on first: the jacket's
+//   arranged start hugs the body, inside the shirt's;
+// - then the jacket joins it from its own arranged start, opened out 30 mm front and back to clear
+//   the shirt, and both drape for 5 s;
 // - then the criterion's 10 s: from 0 to 3 s both arms rise 40 degrees at the shoulders
 //   (abduction, about the body's front-to-back axis), from 3 to 6 s they come back down, and
 //   from 6 to 10 s the body holds still in the A pose. The angle follows a half cosine each way,
@@ -16,7 +19,7 @@
 // vertices of a sewing pair as one: the triangles on either side of a seam meet there).
 //
 // Draft quality (20 mm, 3 substeps of 8 iterations): at Normal the two garments make about 25,000
-// vertices, some 5 s of CPU time a frame on the development laptop, over an hour for the 15 s.
+// vertices, some 5 s of CPU time a frame on the development laptop, over an hour for the 20 s.
 // The wall time is printed.
 #include "scene_support.hpp"
 
@@ -28,6 +31,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -83,6 +87,25 @@ pattern::Project dressed(pattern::Project inner, pattern::Project outer) {
     inner.assignments.merge(outer.assignments);
     REQUIRE(outer.assignments.empty());
     return inner;
+}
+
+// Moves the jacket's fronts forwards and its backs backwards, shell and lining: its arrangement
+// hugs the bare body, and a shirt already worn reaches up to 18 mm beyond it there. Its sleeves
+// start 60 mm further up the arms, round the shirt's cuffs: started below them, their rims caught
+// on the cuffs and the armholes stayed 90 mm open.
+void open_out(pattern::Project& jacket) {
+    for (pattern::Placement& placement : jacket.scene.placements) {
+        const auto piece = std::ranges::find(jacket.pieces, placement.piece, &pattern::Piece::id);
+        REQUIRE(piece != jacket.pieces.end());
+        if (piece->name.ends_with("sleeve")) {
+            const double side = piece->name.starts_with("Left") ? 1.0 : -1.0;
+            placement.position_mm.x -= side * 42.0;
+            placement.position_mm.y += 41.0;
+            placement.position_mm.z -= 11.0;
+        } else {
+            placement.position_mm.z += piece->name.ends_with("front") ? 30.0 : -30.0;
+        }
+    }
 }
 
 avatar::Mat3 multiply(const avatar::Mat3& a, const avatar::Mat3& b) {
@@ -201,9 +224,28 @@ std::size_t inside(const std::vector<sim::Vec3f>& x, const sim::BodyDistance& bo
 
 TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of the body and "
           "uncrossed while the arms rise 40 degrees and come down again (M3 C9)") {
-    pattern::Project project = dressed(load_sample("shirt"), load_sample("lined_jacket"));
+    const auto started = std::chrono::steady_clock::now();
     const sim::QualityPreset preset = sim::quality_preset(pattern::Quality::draft);
+    const sim::ColliderSet& rest = scene::default_body();
+    scene::Scene shirt = scene::make_scene(load_sample("shirt"), preset.particle_distance_mm, 0);
+    shirt.solver->setColliders(rest);
+    for (int f = 0; f < drape_frames; ++f) {
+        shirt.solver->step(frame_s, preset.step);
+    }
+    const std::vector<sim::Vec3f> worn = shirt.positions();
+
+    pattern::Project jacket = load_sample("lined_jacket");
+    open_out(jacket);
+    pattern::Project project = dressed(load_sample("shirt"), std::move(jacket));
     scene::Scene s = scene::make_scene(std::move(project), preset.particle_distance_mm, 0);
+    // The shirt's pieces come first, meshed as they were alone.
+    const std::size_t shirt_pieces = shirt.project.pieces.size();
+    REQUIRE(s.sim.mesh.piece_vertex_offset[shirt_pieces] == worn.size());
+    REQUIRE(std::equal(shirt.sim.mesh.pattern_mm.begin(), shirt.sim.mesh.pattern_mm.end(),
+                       s.sim.mesh.pattern_mm.begin()));
+    std::vector<sim::Vec3f> start = s.positions();
+    std::copy(worn.begin(), worn.end(), start.begin());
+    s.solver->writePositions(start);
     const Arms arms;
     std::printf("layer test: %zu vertices (shirt and jacket) on %u threads at Draft; the left "
                 "elbow rises from %.0f mm to %.0f mm\n",
@@ -211,7 +253,6 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
                 1e3 * arms.elbow_height(0.0), 1e3 * arms.elbow_height(raise_deg));
     REQUIRE(scene::crossings(s.sim.mesh, s.positions(), s.sim.constraints.sewing) == 0U);
 
-    const auto started = std::chrono::steady_clock::now();
     const auto report = [&](const char* when, const sim::BodyMesh& body) {
         const auto x = s.positions();
         const sim::BodyDistance distance(body);
@@ -220,7 +261,6 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(),
             inside(x, distance), scene::crossings(s.sim.mesh, x, s.sim.constraints.sewing));
     };
-    const sim::ColliderSet& rest = scene::default_body();
     s.solver->setColliders(rest);
     for (int f = 0; f < drape_frames; ++f) {
         s.solver->step(frame_s, preset.step);
@@ -247,7 +287,7 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
     const double wall =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     std::printf("layer test end, 10 s: %zu vertices inside the body, %zu crossings; %.0f s wall "
-                "time for 15 s simulated\n",
+                "time for 20 s simulated\n",
                 in, crossed, wall);
     CHECK(in == 0U);
     CHECK(crossed == 0U);
