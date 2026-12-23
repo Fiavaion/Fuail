@@ -43,7 +43,7 @@ constexpr double edge_end_margin = 0.001;
 // edge-length labels.
 constexpr double fit_margin_radii = 4.0;
 
-constexpr std::array<ToolInfo, 15> tool_list{{
+constexpr std::array<ToolInfo, 16> tool_list{{
     {Tool::select, "app.tool.select", 'V'},
     {Tool::rectangle, "app.tool.rectangle", 'R'},
     {Tool::circle, "app.tool.circle", 'C'},
@@ -59,6 +59,7 @@ constexpr std::array<ToolInfo, 15> tool_list{{
     {Tool::mirror, "app.tool.mirror", 'M'},
     {Tool::tape, "app.tool.tape", 'T'},
     {Tool::sew, "app.tool.sew", 'S'},
+    {Tool::paint, "app.tool.paint", 'B'},
 }};
 
 constexpr std::array<const char*, 5> path_kind_names{"mark", "fold", "pleat", "placement",
@@ -187,6 +188,9 @@ Message refusal(const Message& error) {
         {"project.error.bad_value", "app.refusal.value"},
         {"project.error.bad_reference", "app.refusal.value"},
     }};
+    if (error.key.starts_with("map.error.")) {
+        return error; // written for the painter already
+    }
     for (const auto& [core, app] : plain) {
         if (core == error.key) {
             return Message{app, {}};
@@ -340,6 +344,7 @@ void Editor::set_tool(Tool tool) {
 void Editor::cancel_tool() {
     drag_ = {};
     preview_.reset();
+    paint_.reset();
     press_.reset();
     points_.clear();
     target_piece_ = {};
@@ -554,6 +559,11 @@ void Editor::pointer_down(Vec2 at, Modifiers mods) {
         status_.reset();
         return;
     }
+    if (tool_ == Tool::paint) {
+        const Piece* piece = piece_at(at);
+        paint_down({piece != nullptr ? piece->id : Uuid{}, at});
+        return;
+    }
     press_ = snapped(at, mods, points_.empty() ? std::nullopt : std::optional(points_.back()));
 }
 
@@ -577,6 +587,12 @@ void Editor::pointer_move(Vec2 at, Modifiers mods) {
         return;
     }
     snap_.reset();
+    if (tool_ == Tool::paint) {
+        if (paint_) {
+            paint_move({paint_->piece, at}); // past the outline too, to paint up to the edge
+        }
+        return;
+    }
     const bool edge_tool = tool_ == Tool::add_point || tool_ == Tool::notch ||
                            tool_ == Tool::fold || tool_ == Tool::sew ||
                            (tool_ == Tool::dart && !pending_edge_);
@@ -601,6 +617,10 @@ void Editor::pointer_up(Vec2 at, Modifiers mods) {
         }
         drag_ = {};
         preview_.reset();
+        return;
+    }
+    if (tool_ == Tool::paint) {
+        paint_up();
         return;
     }
     if (press_) {
@@ -674,8 +694,9 @@ std::optional<std::string> Editor::drag_command(std::string& name) const {
 }
 
 void Editor::update_preview() {
-    std::string name;
-    const std::optional<std::string> args = drag_command(name);
+    std::string name = "map.stroke";
+    const std::optional<std::string> args =
+        paint_ ? std::optional(stroke_args()) : drag_command(name);
     if (!args) {
         preview_.reset();
         return;
@@ -708,6 +729,7 @@ void Editor::tool_click(Vec2 raw, Vec2 press, Modifiers mods) {
 
     switch (tool_) {
     case Tool::select:
+    case Tool::paint: // paint_down() and paint_up()
         return;
     case Tool::sew:
         sew_click(press, q, dragged);
@@ -1025,7 +1047,7 @@ bool Editor::key_press(Key key, Modifiers mods, char letter) {
         if (drag_.kind != DragKind::none) {
             drag_ = {};
             preview_.reset();
-        } else if (!points_.empty() || pending_edge_ || press_ || !sew_.empty()) {
+        } else if (!points_.empty() || pending_edge_ || press_ || paint_ || !sew_.empty()) {
             cancel_tool();
         } else if ((selection_.kind == SelectionKind::seam &&
                     (tool_ == Tool::select || tool_ == Tool::sew)) ||
@@ -1445,6 +1467,16 @@ const char* Editor::hint() const {
         return started ? "app.hint.tape_end" : "app.hint.tape";
     case Tool::sew:
         return sew_.on_b ? "app.hint.sew_b" : "app.hint.sew";
+    case Tool::paint:
+        switch (options_.paint.mode) {
+        case PaintMode::brush:
+            return "app.hint.paint";
+        case PaintMode::fill:
+            return "app.hint.paint_fill";
+        case PaintMode::gradient:
+            return started ? "app.hint.paint_gradient_end" : "app.hint.paint_gradient";
+        }
+        break;
     }
     return "app.hint.select";
 }

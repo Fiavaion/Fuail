@@ -108,6 +108,10 @@ public:
     // The garment's model as built (mesh in pattern and world space, element parameters,
     // constraints), and what it collides with; the overlays read them (FR-VIS-03).
     [[nodiscard]] const sim::Model& model() const { return model_; }
+    // The pattern pieces the garment's mesh was made from, in the mesh's order.
+    [[nodiscard]] const std::vector<pattern::Piece>& meshed_pieces() const {
+        return meshed_.pieces;
+    }
     [[nodiscard]] const std::optional<sim::ColliderSet>& colliders() const { return colliders_; }
     // The body (world, m), and a counter that changes with it.
     [[nodiscard]] const sim::BodyMesh& body() const { return body_; }
@@ -135,7 +139,18 @@ private:
         Vec3d target{};
     };
 
+    // What the garment's mesh depends on, and the mesh: an edit that changes none of it, such as
+    // a brush stroke, keeps the mesh (NFR-PERF-05).
+    struct Meshed {
+        std::vector<pattern::Piece> pieces{};
+        std::vector<pattern::Seam> seams{};
+        double particle_distance_mm = 0.0;
+        std::optional<mesh::ProjectMesh> mesh{};
+    };
+
     void rebuild(const pattern::Project& project);
+    // The project's garment at preset_'s particle distance.
+    [[nodiscard]] std::optional<sim::Model> build(const pattern::Project& project, Message& error);
     [[nodiscard]] bool in_flight() const { return frame_.valid(); }
     void collect();
     // With no frame in flight: brings the solver up to date with the body, the project and the
@@ -149,6 +164,7 @@ private:
     std::optional<pattern::Project> seen_{}; // as of the last sync
     pattern::Project built_{};               // what the solver has taken up
     sim::QualityPreset preset_{};
+    Meshed meshed_{};
     sim::Model model_{};
     std::vector<sim::Vec3f> positions_{};
     std::uint32_t revision_ = 0;

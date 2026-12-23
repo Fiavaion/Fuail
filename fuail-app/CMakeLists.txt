@@ -42,6 +42,7 @@ add_library(fuail-editor STATIC
     src/editor/editor.cpp
     src/editor/fabrics.cpp
     src/editor/overlay.cpp
+    src/editor/paint.cpp
     src/editor/project_file.cpp
     src/editor/seams.cpp
     src/editor/view.cpp)
@@ -55,6 +56,7 @@ add_executable(fuail-app
     src/avatar_panel.cpp
     src/fabric_panel.cpp
     src/garment_panel.cpp
+    src/legend.cpp
     src/pattern_canvas.cpp
     src/properties_panel.cpp
     src/shell.cpp

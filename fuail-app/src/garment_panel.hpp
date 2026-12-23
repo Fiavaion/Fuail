@@ -2,7 +2,8 @@
 // play, pause and reset, the quality preset and solver (FR-SIM-08, FR-SIM-11), and grab, pin and
 // freeze on the cloth (FR-SIM-06), each from the mouse, the keyboard and the Drape menu
 // (NFR-UX-03), and the stretch and pressure overlays with their legend and a readout of the value
-// at the aimed point (FR-VIS-03), and handles that move and turn an imported body (FR-AVA-07).
+// at the aimed point (FR-VIS-03), painting on the cloth and the fabric's values as painted
+// (FR-PNT-04, FR-PNT-06), and handles that move and turn an imported body (FR-AVA-07).
 #pragma once
 
 #include "editor/body.hpp"
@@ -27,7 +28,7 @@ namespace fuail::app {
 class GarmentPanel {
 public:
     // What a left click or drag on the cloth does.
-    enum class MouseTool : std::uint8_t { grab, pin, freeze };
+    enum class MouseTool : std::uint8_t { grab, pin, freeze, paint };
 
     // Once a frame, before any panel draws: follows the project and runs a frame of the drape.
     void update(const editor::Editor& editor);
@@ -55,12 +56,26 @@ public:
         return {view_x_, view_y_, view_w_, view_h_};
     }
 
+    // The channel shown over the cloth, as of the last update(): the Paint tool's while it is in
+    // hand, otherwise the one chosen here; nullptr when neither. And the pieces it was read on.
+    [[nodiscard]] const editor::FabricOverlay* fabric_overlay() const {
+        return fabric_overlay_ ? &*fabric_overlay_ : nullptr;
+    }
+    [[nodiscard]] const std::vector<pattern::Piece>& overlay_pieces() const {
+        return drape_.meshed_pieces();
+    }
+
 private:
+    // The mouse tool in hand: painting while the editor's Paint tool is.
+    [[nodiscard]] MouseTool mouse_tool(const editor::Editor& editor) const;
+    void choose_tool(editor::Editor& editor, MouseTool tool);
+    void sync_fabric_overlay(const editor::Editor& editor);
+    void brush_ring(const editor::Editor& editor, float aspect) const;
     void sync_renderer(const render::Gpu& gpu);
     // Recomputes the overlay's values when the garment, its time or the choice has changed, and
     // gives the renderer its colours.
     void sync_overlay(const render::Gpu& gpu);
-    void overlay_choice(const i18n::Translator& tr);
+    void overlay_choice(const editor::Editor& editor, const i18n::Translator& tr);
     void legend(const i18n::Translator& tr) const;
     // The handles of an imported body, shown while the drape is stopped: where they meet (world,
     // m) and the length of the arrows (m).
@@ -73,7 +88,7 @@ private:
     void draw_handles(const i18n::Translator& tr, float aspect) const;
     void view_input(editor::Editor& editor, float aspect);
     void keys(editor::Editor& editor, const render::Gpu& gpu);
-    void overlay(const i18n::Translator& tr, float aspect) const;
+    void overlay(const editor::Editor& editor, const i18n::Translator& tr, float aspect) const;
     [[nodiscard]] std::optional<std::array<float, 2>> to_screen(editor::Vec3d p,
                                                                 float aspect) const;
     void status(const editor::Editor& editor, const i18n::Translator& tr) const;
@@ -99,6 +114,7 @@ private:
     bool focused_ = false;
     bool hovered_ = false;
     bool orbiting_ = false;
+    bool brushing_ = false;     // the left button went down on the cloth with the Paint tool
     double frame_rate_ = 0.0;   // drape frames a second, measured over the last second
     double rate_seconds_ = 0.0; // wall time and cloth time counted towards the next measurement
     double rate_cloth_s_ = 0.0;
@@ -114,7 +130,13 @@ private:
     // noted, and the exact body distance the pressure reads, built once per body. Pressure is
     // computed off the window's thread (it assembles the garment's forces and measures every
     // vertex against the body), on copies, and shown when it is ready.
-    editor::OverlayKind overlay_kind_ = editor::OverlayKind::none;
+    editor::OverlayKind chosen_kind_ = editor::OverlayKind::none;
+    pattern::Channel chosen_channel_ = pattern::Channel::bending_warp;
+    editor::OverlayKind overlay_kind_ = editor::OverlayKind::none; // shown: see update()
+    std::optional<editor::FabricOverlay> fabric_overlay_{};
+    std::optional<pattern::Project> fabric_overlay_of_{}; // the project it was read from
+    std::uint32_t fabric_overlay_revision_ = 0;           // and the garment's revision
+    bool fabric_overlay_new_ = false;                     // not yet given to the renderer
     editor::OverlayMap overlay_map_{};
     bool overlay_drawn_ = false; // the renderer holds per-vertex colours
     std::uint32_t overlay_revision_ = 0;

@@ -13,8 +13,10 @@
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/property_maps.hpp>
 #include <fuail/core/uuid.hpp>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -41,6 +43,7 @@ enum class Tool : std::uint8_t {
     mirror,
     tape,
     sew,
+    paint,
 };
 
 struct ToolInfo {
@@ -100,6 +103,28 @@ struct Selection {
     friend bool operator==(const Selection&, const Selection&) = default;
 };
 
+// What a stroke of the Paint tool does (FR-PNT-04).
+enum class PaintMode : std::uint8_t {
+    brush,
+    fill,     // the closed region clicked in, or else the whole piece
+    gradient, // from one point to another, inside the same area as a fill
+};
+
+// Multipliers on the fabric's own values (FR-PNT-02).
+struct PaintOptions {
+    std::optional<pattern::Channel> channel{}; // nullopt: every stiffness together
+    PaintMode mode = PaintMode::brush;
+    fabric::BrushOperation operation = fabric::BrushOperation::set;
+    double radius_mm = 30.0;
+    double hardness = 0.5;
+    double strength = 1.0;
+    double value = 4.0;      // of the brush and the fill
+    double from_value = 6.0; // of the gradient
+    double to_value = 1.0;
+    bool partner = true; // a stroke is repeated on the piece's linked partner
+    bool mirror = false; // and across the piece's own middle, along the grain
+};
+
 struct ToolOptions {
     double rectangle_width = 400.0; // mm, for a rectangle placed with one click
     double rectangle_height = 500.0;
@@ -109,6 +134,7 @@ struct ToolOptions {
     pattern::PathKind line_kind = pattern::PathKind::mark;
     pattern::PointKind point_kind = pattern::PointKind::drill;
     bool mirror_linked = true;
+    PaintOptions paint{};
 };
 
 struct SnapOptions {
@@ -259,6 +285,29 @@ public:
     // a stretch lies on an edge, which the click selects).
     [[nodiscard]] std::optional<Uuid> seam_at(Vec2 at, bool stretches) const;
 
+    // --- painting and interfacing (FR-PNT-01 to 05; ADR 0009; logic in paint.cpp) ---------------
+    // A stroke of the Paint tool at points of the cloth, from either window. A brush stroke is
+    // shown as it is drawn and becomes one map.stroke when it ends; carried onto another piece, it
+    // ends there and a new one starts. A fill is done at once. A gradient is dragged from one
+    // point to the other, or takes a click for each. False when the point is on no piece.
+    bool paint_down(const pattern::ClothPoint& at);
+    void paint_move(const pattern::ClothPoint& at);
+    void paint_up();
+    [[nodiscard]] bool painting() const { return paint_.has_value(); }
+    // The project a running drape follows: the committed one, with a stroke in progress applied.
+    [[nodiscard]] const pattern::Project& live() const;
+    // The channel the Paint tool's options show: the one painted, or the stiffness along the grain
+    // for every stiffness together.
+    [[nodiscard]] pattern::Channel painted_channel() const;
+    // The line a mirrored stroke is reflected in: through the piece's middle along its grain.
+    [[nodiscard]] static std::array<Vec2, 2> middle_line(const pattern::Piece& piece);
+    // Takes the paint of the options' channel off the selected piece (map.clear).
+    bool clear_paint();
+    // Fuses a preset to the selected piece, or, with a closed region selected, inside that.
+    bool add_interfacing(std::string_view preset);
+    bool set_interfacing(const Uuid& interfacing, std::string_view key, double value);
+    bool delete_interfacing(const Uuid& interfacing);
+
     // --- fabrics (FR-FAB-01, FR-FAB-02; docs/formats/fabric.md; logic in fabrics.cpp) ---------
     // Each adds a copy and returns its UUID, or nullopt with status() set.
     std::optional<Uuid> add_preset_fabric(std::string_view preset, const std::string& name);
@@ -337,7 +386,16 @@ private:
         bool moved = false;
     };
 
+    // A stroke of the Paint tool in progress.
+    struct Paint {
+        Uuid piece;
+        std::vector<Vec2> points; // for a gradient, its two ends
+        bool moved = false;
+    };
+
     bool run(std::string_view name, const std::string& args_json);
+    [[nodiscard]] std::string stroke_args() const;
+    bool paint_gradient(const Uuid& piece, Vec2 from, Vec2 to);
     void sew_click(Vec2 press, Vec2 release, bool dragged);
     bool sew_enter();
     void sew_cycle(bool backwards);
@@ -373,6 +431,7 @@ private:
     Selection selection_;
     Drag drag_;
     std::optional<pattern::Project> preview_;
+    std::optional<Paint> paint_;
     std::optional<Vec2> press_; // where a drawing tool's pointer went down
     std::vector<Vec2> points_;
     Uuid target_piece_; // the piece a multi-click tool works on

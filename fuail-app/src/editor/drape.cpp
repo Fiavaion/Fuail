@@ -81,6 +81,21 @@ void Drape::sync(const pattern::Project& project, const Files& files) {
     }
 }
 
+std::optional<sim::Model> Drape::build(const pattern::Project& project, Message& error) {
+    const double distance = preset_.particle_distance_mm;
+    if (!meshed_.mesh || meshed_.particle_distance_mm != distance ||
+        meshed_.pieces != project.pieces || meshed_.seams != project.seams) {
+        mesh::MeshSettings settings;
+        settings.particle_distance_mm = distance;
+        std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error);
+        if (!mesh) {
+            return std::nullopt;
+        }
+        meshed_ = {project.pieces, project.seams, distance, std::move(mesh)};
+    }
+    return sim::build_simulation(project, *meshed_.mesh, error);
+}
+
 void Drape::rebuild(const pattern::Project& project) {
     built_ = project;
     error_.reset();
@@ -91,13 +106,8 @@ void Drape::rebuild(const pattern::Project& project) {
     if (project.pieces.empty()) {
         return;
     }
-    mesh::MeshSettings settings;
-    settings.particle_distance_mm = preset_.particle_distance_mm;
     Message error;
-    std::optional<sim::Model> model;
-    if (std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error)) {
-        model = sim::build_simulation(project, *mesh, error);
-    }
+    std::optional<sim::Model> model = build(project, error);
     if (!model) {
         error_ = error;
         return;
@@ -266,13 +276,8 @@ void Drape::apply_project(const pattern::Project& project) {
         reset();
         return;
     }
-    mesh::MeshSettings settings;
-    settings.particle_distance_mm = preset_.particle_distance_mm;
     Message error;
-    std::optional<sim::Model> model;
-    if (std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error)) {
-        model = sim::build_simulation(project, *mesh, error);
-    }
+    std::optional<sim::Model> model = build(project, error);
     if (!model) {
         error_ = error; // the drape carries on as it was until an edit builds again
         return;
@@ -298,11 +303,14 @@ void Drape::apply_project(const pattern::Project& project) {
     if (same) {
         const std::vector<sim::ElementParamPatch> patches =
             sim::param_patches(model_.params, model->params);
+        const bool held_alike = model_.constraints == model->constraints;
         model_ = std::move(*model);
         if (!patches.empty()) {
             solver_->updateParams(patches);
         }
-        apply_constraints();
+        if (!held_alike) { // else skipped: it costs the solver more than all the rest
+            apply_constraints();
+        }
         if (moved) {
             positions_ = std::move(positions);
             solver_->writePositions(positions_);

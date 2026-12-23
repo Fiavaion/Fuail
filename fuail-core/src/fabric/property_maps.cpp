@@ -484,4 +484,123 @@ bool RegionTest::contains(Vec2 p) const {
     return inside;
 }
 
+const Parameters& base_parameters(const pattern::Project& project, const Uuid& piece) {
+    const auto assigned = project.assignments.find(piece);
+    if (assigned != project.assignments.end()) {
+        for (const pattern::ProjectFabric& f : project.fabrics) {
+            if (f.id == assigned->second) {
+                return f.fabric.parameters;
+            }
+        }
+    }
+    return default_fabric().parameters;
+}
+
+PieceSampler::PieceSampler(const pattern::Project& project, const pattern::Piece& piece)
+    : base_(&base_parameters(project, piece.id)) {
+    for (const PropertyMap& map : project.maps) {
+        if (map.piece == piece.id) {
+            maps_.emplace(map.channel, MapSampler(map));
+        }
+    }
+    for (const pattern::Interfacing& f : project.interfacing) {
+        if (f.piece != piece.id) {
+            continue;
+        }
+        Layer layer{&f.values, std::nullopt};
+        if (f.region) {
+            const auto path =
+                std::find_if(piece.internals.begin(), piece.internals.end(),
+                             [&](const pattern::Path& p) { return p.id == *f.region; });
+            if (path == piece.internals.end()) {
+                continue; // validate() refuses this
+            }
+            layer.region.emplace(*path);
+        }
+        layers_.push_back(std::move(layer));
+    }
+}
+
+const MapSampler* PieceSampler::map(Channel channel) const {
+    const auto it = maps_.find(channel);
+    return it == maps_.end() ? nullptr : &it->second;
+}
+
+double PieceSampler::painted(Channel channel, Vec2 p) const {
+    const MapSampler* m = map(channel);
+    return m == nullptr ? 1.0 : m->multiplier(p);
+}
+
+double PieceSampler::value(Channel channel, Vec2 p) const {
+    const double multiplier = painted(channel, p);
+    const auto with = [&](double base, double pattern::InterfacingValues::* times,
+                          double pattern::InterfacingValues::* plus) {
+        double v = base * multiplier;
+        for (const Layer& layer : layers_) {
+            if (!layer.covers(p)) {
+                continue;
+            }
+            if (times != nullptr) {
+                v *= layer.values->*times;
+            }
+            if (plus != nullptr) {
+                v += layer.values->*plus;
+            }
+        }
+        return v;
+    };
+    using Values = pattern::InterfacingValues;
+    switch (channel) {
+    case Channel::stretch_warp:
+        return with(base_->stretch_warp_n_m, &Values::stretch_warp, nullptr);
+    case Channel::stretch_weft:
+        return with(base_->stretch_weft_n_m, &Values::stretch_weft, nullptr);
+    case Channel::shear:
+        return with(base_->shear_n_m, &Values::shear, nullptr);
+    case Channel::bending_warp:
+        return with(base_->bending_warp_un_m, &Values::bending_warp, nullptr);
+    case Channel::bending_weft:
+        return with(base_->bending_weft_un_m, &Values::bending_weft, nullptr);
+    case Channel::density:
+        return with(base_->density_g_m2, nullptr, &Values::added_g_m2);
+    case Channel::thickness:
+        return with(base_->thickness_mm, nullptr, &Values::added_mm);
+    case Channel::friction:
+        return base_->friction_body * multiplier;
+    case Channel::damping:
+        return base_->damping * multiplier;
+    case Channel::shrink:
+    case Channel::pin_weight:
+        break;
+    }
+    return multiplier;
+}
+
+const char* channel_parameter(Channel channel) {
+    switch (channel) {
+    case Channel::stretch_warp:
+        return "stretch_warp_n_m";
+    case Channel::stretch_weft:
+        return "stretch_weft_n_m";
+    case Channel::shear:
+        return "shear_n_m";
+    case Channel::bending_warp:
+        return "bending_warp_un_m";
+    case Channel::bending_weft:
+        return "bending_weft_un_m";
+    case Channel::density:
+        return "density_g_m2";
+    case Channel::thickness:
+        return "thickness_mm";
+    case Channel::friction:
+        return "friction_body";
+    case Channel::damping:
+        return "damping";
+    case Channel::shrink:
+    case Channel::pin_weight:
+        break;
+    }
+    return nullptr;
+}
+
 } // namespace fuail::fabric

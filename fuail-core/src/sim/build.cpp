@@ -18,6 +18,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -155,43 +156,16 @@ public:
     PieceCloth(const pattern::Project& project, const pattern::Piece& piece, const PieceData& data)
         : base_(*data.fabric) {
         const mesh::PieceMesh& m = *data.mesh;
-        std::map<pattern::Channel, fabric::MapSampler> maps;
-        for (const pattern::PropertyMap& map : project.maps) {
-            if (map.piece == piece.id) {
-                maps.emplace(map.channel, fabric::MapSampler(map));
-            }
-        }
-        struct Layer {
-            const pattern::InterfacingValues* values;
-            std::optional<fabric::RegionTest> region;
-        };
-        std::vector<Layer> layers;
-        for (const pattern::Interfacing& f : project.interfacing) {
-            if (f.piece != piece.id) {
-                continue;
-            }
-            Layer layer{&f.values, std::nullopt};
-            if (f.region) {
-                const auto path =
-                    std::find_if(piece.internals.begin(), piece.internals.end(),
-                                 [&](const pattern::Path& p) { return p.id == *f.region; });
-                if (path == piece.internals.end()) {
-                    continue; // validate() refuses this
-                }
-                layer.region.emplace(*path);
-            }
-            layers.push_back(std::move(layer));
-        }
+        const fabric::PieceSampler cloth(project, piece);
         const auto at_vertex = [&](pattern::Channel channel, std::uint32_t v) {
-            const auto map = maps.find(channel);
-            return map == maps.end() ? 1.0 : map->second.multiplier(m.positions[v]);
+            return cloth.painted(channel, m.positions[v]);
         };
         for (std::uint32_t v = 0; v < m.positions.size(); ++v) {
             thickness_mm_.push_back(base_.thickness_mm * at_vertex(pattern::Channel::thickness, v));
             friction_.push_back(at_vertex(pattern::Channel::friction, v));
             pin_weight_.push_back(at_vertex(pattern::Channel::pin_weight, v));
         }
-        if (maps.empty() && layers.empty()) {
+        if (cloth.plain()) {
             return;
         }
         std::vector<double> added_mm(m.positions.size(), 0.0);
@@ -202,14 +176,13 @@ public:
             const Vec2 centroid = (1.0 / 3.0) * (a + b + c);
             // The geometric mean over the centroid and the edge midpoints.
             const auto painted = [&](pattern::Channel channel) {
-                const auto map = maps.find(channel);
-                if (map == maps.end()) {
+                const fabric::MapSampler* map = cloth.map(channel);
+                if (map == nullptr) {
                     return 1.0;
                 }
-                const fabric::MapSampler& s = map->second;
                 return fabric::multiplier_of(
-                    0.25 * (s.exponent(centroid) + s.exponent(0.5 * (a + b)) +
-                            s.exponent(0.5 * (b + c)) + s.exponent(0.5 * (c + a))));
+                    0.25 * (map->exponent(centroid) + map->exponent(0.5 * (a + b)) +
+                            map->exponent(0.5 * (b + c)) + map->exponent(0.5 * (c + a))));
             };
             fabric::Parameters f = base_;
             f.stretch_warp_n_m *= painted(pattern::Channel::stretch_warp);
@@ -220,8 +193,8 @@ public:
             double warp = painted(pattern::Channel::bending_warp);
             double weft = painted(pattern::Channel::bending_weft);
             double added = 0.0;
-            for (const Layer& layer : layers) {
-                if (layer.region && !layer.region->contains(centroid)) {
+            for (const fabric::PieceSampler::Layer& layer : cloth.layers()) {
+                if (!layer.covers(centroid)) {
                     continue;
                 }
                 const pattern::InterfacingValues& i = *layer.values;
@@ -309,24 +282,62 @@ TriangleParams sample_triangle(const PieceData& p, const fabric::Parameters& f,
     return out;
 }
 
-// The triangles on each side of every edge of one piece, keyed by its vertex pair (local).
-struct EdgeSide {
-    std::uint32_t triangle = 0; // local
-    std::uint32_t opposite = 0; // local vertex
+// One edge of a piece's mesh: its vertex pair (local, the lower first), the triangle on each side,
+// and the hinge along it.
+struct Edge {
+    struct Side {
+        std::uint32_t triangle = 0; // local
+        std::uint32_t opposite = 0; // local vertex
+    };
+    std::pair<std::uint32_t, std::uint32_t> key;
+    std::array<Side, 2> sides{};
+    std::uint32_t count = 0; // of triangles; the first two are in `sides`
+    std::uint32_t hinge = no_index;
 };
-using EdgeMap = std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<EdgeSide>>;
 
-EdgeMap edge_map(const mesh::PieceMesh& m) {
-    EdgeMap edges;
-    for (std::uint32_t t = 0; t < m.triangles.size(); ++t) {
-        for (std::size_t e = 0; e < 3; ++e) {
-            const std::uint32_t a = m.triangles[t][e];
-            const std::uint32_t b = m.triangles[t][(e + 1) % 3];
-            edges[std::minmax(a, b)].push_back({t, m.triangles[t][(e + 2) % 3]});
+// Every edge of one piece, sorted by its key. A flat table: a brush stroke rebuilds it for the
+// whole garment, within a frame (NFR-PERF-05).
+class EdgeTable {
+public:
+    explicit EdgeTable(const mesh::PieceMesh& m) {
+        std::vector<std::pair<std::pair<std::uint32_t, std::uint32_t>, Edge::Side>> found;
+        found.reserve(3 * m.triangles.size());
+        for (std::uint32_t t = 0; t < m.triangles.size(); ++t) {
+            for (std::size_t e = 0; e < 3; ++e) {
+                const std::uint32_t a = m.triangles[t][e];
+                const std::uint32_t b = m.triangles[t][(e + 1) % 3];
+                found.push_back({std::minmax(a, b), {t, m.triangles[t][(e + 2) % 3]}});
+            }
+        }
+        std::sort(found.begin(), found.end(), [](const auto& x, const auto& y) {
+            return std::tie(x.first, x.second.triangle) < std::tie(y.first, y.second.triangle);
+        });
+        edges_.reserve(found.size() / 2 + 1);
+        for (const auto& [key, side] : found) {
+            if (edges_.empty() || edges_.back().key != key) {
+                edges_.push_back({.key = key});
+            }
+            Edge& edge = edges_.back();
+            if (edge.count < edge.sides.size()) {
+                edge.sides[edge.count] = side;
+            }
+            ++edge.count;
         }
     }
-    return edges;
-}
+
+    [[nodiscard]] std::vector<Edge>& all() { return edges_; }
+    // The edge between two vertices; nullptr where there is none.
+    [[nodiscard]] const Edge* find(std::uint32_t a, std::uint32_t b) const {
+        const std::pair<std::uint32_t, std::uint32_t> key = std::minmax(a, b);
+        const auto it =
+            std::lower_bound(edges_.begin(), edges_.end(), key,
+                             [](const Edge& edge, const auto& k) { return edge.key < k; });
+        return it == edges_.end() || it->key != key ? nullptr : &*it;
+    }
+
+private:
+    std::vector<Edge> edges_;
+};
 
 HingeParams hinge_params(const fabric::Parameters& f, double stiffness) {
     HingeParams h;
@@ -623,16 +634,15 @@ std::optional<Model> build_simulation(const pattern::Project& project,
         }
     }
 
-    // Hinges inside each piece, and each one's index by its edge (local vertices).
-    std::vector<EdgeMap> edges;
-    std::vector<std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t>> piece_hinges(
-        pieces.size());
+    // Hinges inside each piece.
+    std::vector<EdgeTable> edges;
     for (const PieceData& p : pieces) {
-        edges.push_back(edge_map(*p.mesh));
-        for (const auto& [key, sides] : edges.back()) {
-            if (sides.size() != 2) {
+        for (Edge& edge : edges.emplace_back(*p.mesh).all()) {
+            if (edge.count != 2) {
                 continue;
             }
+            const auto& key = edge.key;
+            const auto& sides = edge.sides;
             const auto x0 = grain_coords(p, key.first);
             const auto x1 = grain_coords(p, key.second);
             const double du = x1[0] - x0[0];
@@ -646,7 +656,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             Hinge h;
             h.v = {p.vertex_offset + sides[0].opposite, p.vertex_offset + sides[1].opposite,
                    p.vertex_offset + key.first, p.vertex_offset + key.second};
-            piece_hinges[edges.size() - 1][key] = static_cast<std::uint32_t>(out.hinges.size());
+            edge.hinge = static_cast<std::uint32_t>(out.hinges.size());
             out.hinges.push_back(h);
             params.hinges.push_back(hinge_params(f, k));
         }
@@ -682,10 +692,10 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             }
             const std::size_t ia = piece_index.at(p0.a.piece);
             const std::size_t ib = piece_index.at(p0.b.piece);
-            const auto side_a = edges[ia].find(std::minmax(p0.a.vertex, p1.a.vertex));
-            const auto side_b = edges[ib].find(std::minmax(p0.b.vertex, p1.b.vertex));
-            if (side_a == edges[ia].end() || side_b == edges[ib].end() ||
-                side_a->second.size() != 1 || side_b->second.size() != 1) {
+            const Edge* side_a = edges[ia].find(p0.a.vertex, p1.a.vertex);
+            const Edge* side_b = edges[ib].find(p0.b.vertex, p1.b.vertex);
+            if (side_a == nullptr || side_b == nullptr || side_a->count != 1 ||
+                side_b->count != 1) {
                 continue;
             }
             const PieceData& pa = pieces[ia];
@@ -696,10 +706,10 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             const auto eb1 = grain_coords(pb, p1.b.vertex);
             const double dua = ea1[0] - ea0[0];
             const double dva = ea1[1] - ea0[1];
-            const double area_a = triangle_area(pa, pa.mesh->triangles[side_a->second[0].triangle]);
-            const double area_b = triangle_area(pb, pb.mesh->triangles[side_b->second[0].triangle]);
-            const fabric::Parameters& fa = cloth[ia].triangle(side_a->second[0].triangle);
-            const fabric::Parameters& fb = cloth[ib].triangle(side_b->second[0].triangle);
+            const double area_a = triangle_area(pa, pa.mesh->triangles[side_a->sides[0].triangle]);
+            const double area_b = triangle_area(pb, pb.mesh->triangles[side_b->sides[0].triangle]);
+            const fabric::Parameters& fa = cloth[ia].triangle(side_a->sides[0].triangle);
+            const fabric::Parameters& fb = cloth[ib].triangle(side_b->sides[0].triangle);
             const double beta_a = hinge_beta(fa, dua, dva);
             const double beta_b = hinge_beta(fb, eb1[0] - eb0[0], eb1[1] - eb0[1]);
             // A frozen side cannot bend, so only the free side's cloth counts.
@@ -710,8 +720,8 @@ std::optional<Model> build_simulation(const pattern::Project& project,
                 area = pa.frozen ? area_b : area_a;
             }
             Hinge h;
-            h.v = {pa.vertex_offset + side_a->second[0].opposite,
-                   pb.vertex_offset + side_b->second[0].opposite, pa.vertex_offset + p0.a.vertex,
+            h.v = {pa.vertex_offset + side_a->sides[0].opposite,
+                   pb.vertex_offset + side_b->sides[0].opposite, pa.vertex_offset + p0.a.vertex,
                    pa.vertex_offset + p1.a.vertex};
             h.seam_pairs = {pair_index[i], pair_index[i + 1]};
             out.hinges.push_back(h);
@@ -722,7 +732,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
                 const std::vector<Vec2>& at = pa.mesh->positions;
                 const Vec2 e0 = at[p0.a.vertex];
                 const Vec2 e1 = at[p1.a.vertex];
-                const Vec2 wing = at[side_a->second[0].opposite];
+                const Vec2 wing = at[side_a->sides[0].opposite];
                 apply_fold(params.hinges.back(),
                            wrong_side_sign(wing, mirror(wing, e0, e1), e0, e1),
                            seam->fold_angle_deg, seam->fold_strength);
@@ -799,13 +809,13 @@ std::optional<Model> build_simulation(const pattern::Project& project,
                 }
             }
             for (std::size_t k = 0; k + 1 < along.size(); ++k) {
-                const auto found = piece_hinges[i].find(std::minmax(along[k], along[k + 1]));
-                if (found == piece_hinges[i].end()) {
+                const Edge* found = edges[i].find(along[k], along[k + 1]);
+                if (found == nullptr || found->hinge == no_index) {
                     continue; // on the outline: no cloth beyond it to fold
                 }
-                const Hinge& h = out.hinges[found->second];
+                const Hinge& h = out.hinges[found->hinge];
                 const auto local = [&](std::size_t j) { return at[h.v[j] - p.vertex_offset]; };
-                apply_fold(params.hinges[found->second],
+                apply_fold(params.hinges[found->hinge],
                            wrong_side_sign(local(0), local(1), local(2), local(3)),
                            path.fold_angle_deg, path.fold_strength);
             }

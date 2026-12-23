@@ -3,10 +3,12 @@
 // the pattern space of the painted piece, mm.
 #pragma once
 
+#include <fuail/core/fabric.hpp>
 #include <fuail/core/pattern.hpp>
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -135,5 +137,42 @@ public:
 private:
     std::vector<Vec2> polygon_;
 };
+
+// The parameters of the fabric a piece is cut from: its assigned fabric's, or the default's.
+[[nodiscard]] const Parameters& base_parameters(const pattern::Project& project, const Uuid& piece);
+
+// The cloth of one piece as painted and interfaced (ADR 0009), read at pattern points. The project
+// must outlive it.
+class PieceSampler {
+public:
+    // One interfacing of the piece; without a region it covers all of it.
+    struct Layer {
+        const pattern::InterfacingValues* values = nullptr;
+        std::optional<RegionTest> region;
+        [[nodiscard]] bool covers(Vec2 p) const { return !region || region->contains(p); }
+    };
+
+    PieceSampler(const pattern::Project& project, const pattern::Piece& piece);
+
+    [[nodiscard]] const Parameters& base() const { return *base_; }
+    // nullptr where the channel is not painted.
+    [[nodiscard]] const MapSampler* map(Channel channel) const;
+    [[nodiscard]] const std::vector<Layer>& layers() const { return layers_; }
+    [[nodiscard]] bool plain() const { return maps_.empty() && layers_.empty(); }
+    // The painted multiplier alone.
+    [[nodiscard]] double painted(Channel channel, Vec2 p) const;
+    // The channel's value at a point, the interfacing included, in the unit of its fabric
+    // parameter (friction: against the body); for shrink and pin weight, the multiplier.
+    [[nodiscard]] double value(Channel channel, Vec2 p) const;
+
+private:
+    const Parameters* base_;
+    std::map<Channel, MapSampler> maps_;
+    std::vector<Layer> layers_;
+};
+
+// The key of a channel's parameter in parameter_table(); nullptr for shrink and pin weight, which
+// are ratios.
+[[nodiscard]] const char* channel_parameter(Channel channel);
 
 } // namespace fuail::fabric

@@ -1,5 +1,6 @@
 #include "shell.hpp"
 
+#include "legend.hpp"
 #include "widgets.hpp"
 
 #include <fuail/core/product.hpp>
@@ -371,7 +372,29 @@ void Shell::draw_pattern_panel() {
                            style.ItemSpacing.y;
             }
         }
-        draw_pattern_canvas(editor_, tr_, canvas_, reserve);
+        const editor::FabricOverlay* overlay = garment_.fabric_overlay();
+        std::string value; // where the pointer is
+        if (overlay != nullptr) {
+            const auto& pieces = editor_.live().pieces;
+            const auto under = std::find_if(pieces.rbegin(), pieces.rend(), [&](const auto& p) {
+                return editor::inside_piece(p, editor_.cursor());
+            });
+            value =
+                under == pieces.rend()
+                    ? std::string(tr_.get("app.paint.value_hint"))
+                    : legend_readout(overlay->map,
+                                     editor::channel_value(editor_.live(), *under,
+                                                           overlay->map.channel, editor_.cursor()),
+                                     tr_);
+            reserve += legend_height(overlay->map, tr_) +
+                       ImGui::CalcTextSize(value.c_str(), nullptr, false, wrap).y +
+                       style.ItemSpacing.y;
+        }
+        draw_pattern_canvas(editor_, tr_, canvas_, {overlay, &garment_.overlay_pieces()}, reserve);
+        if (overlay != nullptr) {
+            draw_legend(overlay->map, tr_);
+            ImGui::TextWrapped("%s", value.c_str());
+        }
         ImGui::TextWrapped("%s", hint.c_str());
         if (!problem.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, problem_colour);

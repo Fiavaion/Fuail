@@ -1,6 +1,7 @@
 // The Properties panel: typed values for the selection and the active tool's settings
 // (FR-PAT-02, FR-PAT-06, FR-PAT-07, FR-PAT-12, NFR-UX-05), the selected seam (FR-SEW-04), and where
-// the selected piece starts round the body and whether it is frozen (ADR 0005, FR-SIM-06).
+// the selected piece starts round the body and whether it is frozen (ADR 0005, FR-SIM-06), and
+// its interfacing (FR-PNT-05).
 #pragma once
 
 #include "editor/editor.hpp"
@@ -18,10 +19,12 @@ public:
 
 private:
     void piece(editor::Editor& editor, const i18n::Translator& tr);
-    void item(editor::Editor& editor, const i18n::Translator& tr);
+    static void item(editor::Editor& editor, const i18n::Translator& tr);
     static void placement(editor::Editor& editor, const i18n::Translator& tr);
     static void seam(editor::Editor& editor, const i18n::Translator& tr, const pattern::Seam& seam);
     static void sew_draft(editor::Editor& editor, const i18n::Translator& tr);
+    static void interfacing(editor::Editor& editor, const i18n::Translator& tr);
+    static void paint(editor::Editor& editor, const i18n::Translator& tr);
     static void tool(editor::Editor& editor, const i18n::Translator& tr);
 
     static constexpr std::size_t name_capacity = 256;
