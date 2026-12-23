@@ -32,6 +32,8 @@
       }
     }
   ],
+  "interfacing": [],
+  "maps": [],
   "pieces": [
     {
       "darts": [],
@@ -398,7 +400,7 @@
       "solver": "auto"
     }
   },
-  "schema": 4,
+  "schema": 5,
   "seams": [
     {
       "a": [

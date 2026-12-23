@@ -715,6 +715,43 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
                  {"start", near(node.position, 20)},
                  {"end", near(node.position, 80)}}};
     }
+    if (name == "map.stroke") {
+        return {name,
+                {{"piece", piece},
+                 {"channel", "stiffness"},
+                 {"operation", "add"},
+                 {"points", json::array({near(node.position, 50), near(node.position, 50)})},
+                 {"radius_mm", uniform(5, 60)},
+                 {"hardness", uniform(0, 1)},
+                 {"strength", uniform(0, 1)},
+                 {"value", uniform(0.05, 20)}}};
+    }
+    if (name == "map.fill") {
+        return {name, {{"piece", piece}, {"channel", "density"}, {"value", uniform(0.05, 20)}}};
+    }
+    if (name == "map.gradient") {
+        return {name,
+                {{"piece", piece},
+                 {"channel", "shrink"},
+                 {"from", near(node.position, 20)},
+                 {"to", near(node.position, 80)},
+                 {"from_value", uniform(0.8, 1)},
+                 {"to_value", uniform(1, 1.2)}}};
+    }
+    if (name == "map.clear") {
+        return {name, {{"piece", piece}, {"channel", "density"}}};
+    }
+    if ((name == "interfacing.set" || name == "interfacing.delete") &&
+        !project.interfacing.empty()) {
+        json args{{"interfacing", pick(project.interfacing)}};
+        if (name == "interfacing.set") {
+            args["bending_warp"] = uniform(1, 100);
+        }
+        return {name, args};
+    }
+    if (name.starts_with("interfacing.")) {
+        return {"interfacing.add", {{"piece", piece}, {"preset", "medium_fusible"}}};
+    }
     if (name == "piece.set_name") {
         return {name, {{"piece", piece}, {"name", "Piece áéíóú"}}};
     }
@@ -888,12 +925,17 @@ TEST_CASE("FR-PAT-11: 200 commands, 200 undos and 200 redos are byte-identical (
         REQUIRE_FALSE(replay.run(r.name, r.args_json).has_value());
     }
     CHECK(to_json(replay.project()) == states.back());
+    CHECK(replay.project() == doc.project()); // the painted values too
     CHECK(replay.history() == doc.history());
 
-    // And the saved file reads back to the same project.
+    // And the saved file reads back to the same project, whose painted values are in the container.
     Message error;
-    const std::optional<Project> read = from_json(states.back(), error);
+    std::optional<Project> read = from_json(states.back(), error);
     REQUIRE(read.has_value());
+    REQUIRE(read->maps.size() == doc.project().maps.size());
+    for (std::size_t i = 0; i < read->maps.size(); ++i) {
+        read->maps[i].texels = doc.project().maps[i].texels;
+    }
     CHECK(*read == doc.project());
 }
 

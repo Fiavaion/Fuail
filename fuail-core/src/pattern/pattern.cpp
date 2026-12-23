@@ -4,6 +4,7 @@
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/property_maps.hpp>
 #include <fuail/core/sewing.hpp>
 
 #include <algorithm>
@@ -381,6 +382,61 @@ void check_elastics(Checker& check, const Project& project) {
     }
 }
 
+// Property maps (FR-PNT-03, ADR 0009): one per piece and channel, on a piece of the project.
+void check_maps(Checker& check, const Project& project) {
+    std::set<std::pair<Uuid, Channel>> seen;
+    for (std::size_t i = 0; i < project.maps.size() && !check.found; ++i) {
+        const PropertyMap& m = project.maps[i];
+        const std::string at = "maps[" + std::to_string(i) + "]";
+        if (find_piece(project, m.piece) == nullptr) {
+            check.fail(problem("project.error.bad_reference", at + ".piece"));
+        }
+        if (!seen.emplace(m.piece, m.channel).second) {
+            check.fail(problem("project.error.duplicate_entry", at));
+        }
+        if (!finite(m.origin) || !in_range(m.rotation_degrees, -360.0, 360.0) ||
+            !in_range(m.mm_per_texel, min_mm_per_texel, max_mm_per_texel)) {
+            check.fail(problem("project.error.bad_value", at));
+        }
+        if (m.texels != nullptr) {
+            const Texels& t = *m.texels;
+            if (t.width < 1 || t.width > max_map_side || t.height < 1 || t.height > max_map_side ||
+                t.values.size() != std::size_t{t.width} * t.height ||
+                std::find(t.values.begin(), t.values.end(), std::uint16_t{0}) != t.values.end()) {
+                check.fail(problem("project.error.bad_value", at + ".image"));
+            }
+        }
+    }
+}
+
+// Interfacing (FR-PNT-05, ADR 0009): on a piece, or on one of its closed regions.
+void check_interfacing(Checker& check, const Project& project) {
+    for (std::size_t i = 0; i < project.interfacing.size() && !check.found; ++i) {
+        const Interfacing& f = project.interfacing[i];
+        const std::string at = "interfacing[" + std::to_string(i) + "]";
+        check.id(f.id, at);
+        const Piece* piece = find_piece(project, f.piece);
+        if (piece == nullptr) {
+            check.fail(problem("project.error.bad_reference", at + ".piece"));
+            return;
+        }
+        if (f.region &&
+            std::none_of(piece->internals.begin(), piece->internals.end(), [&f](const Path& path) {
+                return path.id == *f.region && path.kind == PathKind::region;
+            })) {
+            check.fail(problem("project.error.bad_reference", at + ".region"));
+        }
+        if (f.name.empty() || !is_utf8(f.name)) {
+            check.fail(problem("project.error.bad_value", at + ".name"));
+        }
+        for (const fabric::InterfacingField& field : fabric::interfacing_fields()) {
+            if (!in_range(f.values.*field.value, field.minimum, field.maximum)) {
+                check.fail(problem("project.error.bad_value", at + "." + field.key));
+            }
+        }
+    }
+}
+
 bool has_mesh_extension(std::string_view file) {
     return std::any_of(
         body_mesh_extensions.begin(), body_mesh_extensions.end(), [file](std::string_view ext) {
@@ -671,6 +727,8 @@ std::optional<Message> validate(const Project& project) {
         check_pins_and_tacks(check, project);
         check_scene(check, project);
         check_elastics(check, project);
+        check_maps(check, project);
+        check_interfacing(check, project);
     }
     return check.found;
 }

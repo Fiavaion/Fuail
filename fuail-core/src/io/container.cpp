@@ -1,7 +1,9 @@
 #include <fuail/core/container.hpp>
 #include <fuail/core/project_json.hpp>
+#include <fuail/core/property_maps.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <miniz.h>
 #include <set>
 #include <utility>
@@ -116,12 +118,22 @@ std::optional<std::vector<std::uint8_t>> write_container(const ProjectFile& file
         error = *invalid;
         return std::nullopt;
     }
-    if (file.files.size() + 1 > container_max_entries) {
+    // The painted maps (ADR 0009) are written from the project, beside the files it refers to.
+    std::map<std::string, std::vector<std::uint8_t>> entries = file.files;
+    for (const PropertyMap& map : file.project.maps) {
+        const std::string name = fabric::map_image_name(map);
+        if (map.texels == nullptr) {
+            error = named("container.error.missing_file", name);
+            return std::nullopt;
+        }
+        entries.insert_or_assign(name, fabric::encode_png16(*map.texels));
+    }
+    if (entries.size() + 1 > container_max_entries) {
         error = Message{"container.error.too_large", {}};
         return std::nullopt;
     }
     std::uint64_t total = 0;
-    for (const auto& [name, data] : file.files) {
+    for (const auto& [name, data] : entries) {
         if (!valid_entry_name(name) || name == project_entry) {
             error = named("container.error.bad_name", name);
             return std::nullopt;
@@ -139,7 +151,7 @@ std::optional<std::vector<std::uint8_t>> write_container(const ProjectFile& file
     const std::string text = to_json(file.project);
     Writer zip;
     bool ok = zip.add(project_entry, text.data(), text.size());
-    for (const auto& [name, data] : file.files) { // std::map: name order
+    for (const auto& [name, data] : entries) { // std::map: name order
         ok = ok && zip.add(name, data.data(), data.size());
     }
     std::optional<std::vector<std::uint8_t>> bytes = ok ? zip.finish() : std::nullopt;
@@ -229,6 +241,20 @@ std::optional<ProjectFile> read_container(std::span<const std::uint8_t> bytes, M
         return std::nullopt;
     }
     file.project = std::move(*project);
+    for (PropertyMap& map : file.project.maps) {
+        const auto image = file.files.find(fabric::map_image_name(map));
+        if (image == file.files.end()) {
+            error = named("container.error.missing_file", fabric::map_image_name(map));
+            return std::nullopt;
+        }
+        std::optional<Texels> texels = fabric::decode_png16(image->second);
+        if (!texels) {
+            error = named("container.error.map_image", image->first);
+            return std::nullopt;
+        }
+        map.texels = std::make_shared<const Texels>(std::move(*texels));
+        file.files.erase(image); // the project holds it now
+    }
     if (const std::optional<std::string> missing = missing_file(file)) {
         error = named("container.error.missing_file", *missing);
         return std::nullopt;

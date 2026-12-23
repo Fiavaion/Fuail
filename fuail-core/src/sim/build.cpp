@@ -6,6 +6,7 @@
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/measure.hpp>
+#include <fuail/core/property_maps.hpp>
 #include <fuail/core/sewing.hpp>
 #include <fuail/core/sim.hpp>
 
@@ -146,7 +147,144 @@ double triangle_area(const PieceData& p, const std::array<std::uint32_t, 3>& t) 
     return 0.5 * std::abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]));
 }
 
-TriangleParams sample_triangle(const PieceData& p, const std::array<std::uint32_t, 3>& t) {
+// The fabric of each triangle of a piece: its base values, times its painted maps, times its
+// interfacing, plus what the interfacing adds (FR-PNT-01, FR-PNT-05, ADR 0009). A piece with
+// neither keeps its base values bit for bit.
+class PieceCloth {
+public:
+    PieceCloth(const pattern::Project& project, const pattern::Piece& piece, const PieceData& data)
+        : base_(*data.fabric) {
+        const mesh::PieceMesh& m = *data.mesh;
+        std::map<pattern::Channel, fabric::MapSampler> maps;
+        for (const pattern::PropertyMap& map : project.maps) {
+            if (map.piece == piece.id) {
+                maps.emplace(map.channel, fabric::MapSampler(map));
+            }
+        }
+        struct Layer {
+            const pattern::InterfacingValues* values;
+            std::optional<fabric::RegionTest> region;
+        };
+        std::vector<Layer> layers;
+        for (const pattern::Interfacing& f : project.interfacing) {
+            if (f.piece != piece.id) {
+                continue;
+            }
+            Layer layer{&f.values, std::nullopt};
+            if (f.region) {
+                const auto path =
+                    std::find_if(piece.internals.begin(), piece.internals.end(),
+                                 [&](const pattern::Path& p) { return p.id == *f.region; });
+                if (path == piece.internals.end()) {
+                    continue; // validate() refuses this
+                }
+                layer.region.emplace(*path);
+            }
+            layers.push_back(std::move(layer));
+        }
+        const auto at_vertex = [&](pattern::Channel channel, std::uint32_t v) {
+            const auto map = maps.find(channel);
+            return map == maps.end() ? 1.0 : map->second.multiplier(m.positions[v]);
+        };
+        for (std::uint32_t v = 0; v < m.positions.size(); ++v) {
+            thickness_mm_.push_back(base_.thickness_mm * at_vertex(pattern::Channel::thickness, v));
+            friction_.push_back(at_vertex(pattern::Channel::friction, v));
+            pin_weight_.push_back(at_vertex(pattern::Channel::pin_weight, v));
+        }
+        if (maps.empty() && layers.empty()) {
+            return;
+        }
+        std::vector<double> added_mm(m.positions.size(), 0.0);
+        for (const auto& t : m.triangles) {
+            const Vec2 a = m.positions[t[0]];
+            const Vec2 b = m.positions[t[1]];
+            const Vec2 c = m.positions[t[2]];
+            const Vec2 centroid = (1.0 / 3.0) * (a + b + c);
+            // The geometric mean over the centroid and the edge midpoints.
+            const auto painted = [&](pattern::Channel channel) {
+                const auto map = maps.find(channel);
+                if (map == maps.end()) {
+                    return 1.0;
+                }
+                const fabric::MapSampler& s = map->second;
+                return fabric::multiplier_of(
+                    0.25 * (s.exponent(centroid) + s.exponent(0.5 * (a + b)) +
+                            s.exponent(0.5 * (b + c)) + s.exponent(0.5 * (c + a))));
+            };
+            fabric::Parameters f = base_;
+            f.stretch_warp_n_m *= painted(pattern::Channel::stretch_warp);
+            f.stretch_weft_n_m *= painted(pattern::Channel::stretch_weft);
+            f.shear_n_m *= painted(pattern::Channel::shear);
+            f.density_g_m2 *= painted(pattern::Channel::density);
+            f.damping *= painted(pattern::Channel::damping);
+            double warp = painted(pattern::Channel::bending_warp);
+            double weft = painted(pattern::Channel::bending_weft);
+            double added = 0.0;
+            for (const Layer& layer : layers) {
+                if (layer.region && !layer.region->contains(centroid)) {
+                    continue;
+                }
+                const pattern::InterfacingValues& i = *layer.values;
+                f.stretch_warp_n_m *= i.stretch_warp;
+                f.stretch_weft_n_m *= i.stretch_weft;
+                f.shear_n_m *= i.shear;
+                f.density_g_m2 += i.added_g_m2;
+                warp *= i.bending_warp;
+                weft *= i.bending_weft;
+                added += i.added_mm;
+            }
+            f.bending_warp_un_m *= warp;
+            f.bending_weft_un_m *= weft;
+            if (f.bending_bias_un_m) {
+                f.bending_bias_un_m = *f.bending_bias_un_m * std::sqrt(warp * weft);
+            }
+            for (const std::uint32_t v : t) {
+                added_mm[v] = std::max(added_mm[v], added);
+            }
+            triangles_.push_back(f);
+            shrink_.push_back(painted(pattern::Channel::shrink));
+        }
+        for (std::size_t v = 0; v < added_mm.size(); ++v) {
+            thickness_mm_[v] += added_mm[v];
+        }
+    }
+
+    [[nodiscard]] const fabric::Parameters& triangle(std::uint32_t t) const {
+        return triangles_.empty() ? base_ : triangles_[t];
+    }
+    [[nodiscard]] double shrink(std::uint32_t t) const {
+        return shrink_.empty() ? 1.0 : shrink_[t];
+    }
+    [[nodiscard]] double thickness_mm(std::uint32_t v) const { return thickness_mm_[v]; }
+    [[nodiscard]] double friction(std::uint32_t v) const { return friction_[v]; } // a multiplier
+    [[nodiscard]] double pin_weight(std::uint32_t v) const { return pin_weight_[v]; }
+
+private:
+    const fabric::Parameters& base_;
+    std::vector<fabric::Parameters> triangles_; // empty: base_ throughout
+    std::vector<double> shrink_;                // likewise 1
+    std::vector<double> thickness_mm_;          // per vertex, as are the rest
+    std::vector<double> friction_;
+    std::vector<double> pin_weight_;
+};
+
+// What bends at the edge between two triangles of one piece: the mean of their bending and damping.
+fabric::Parameters between(const fabric::Parameters& a, const fabric::Parameters& b) {
+    fabric::Parameters f = a;
+    f.bending_warp_un_m = 0.5 * (a.bending_warp_un_m + b.bending_warp_un_m);
+    f.bending_weft_un_m = 0.5 * (a.bending_weft_un_m + b.bending_weft_un_m);
+    if (a.bending_bias_un_m && b.bending_bias_un_m) {
+        f.bending_bias_un_m = 0.5 * (*a.bending_bias_un_m + *b.bending_bias_un_m);
+    }
+    f.damping = 0.5 * (a.damping + b.damping);
+    return f;
+}
+
+// Painted pin weight m above 1 holds the cloth with (m - 1) times this, N/m per m² of cloth.
+constexpr double pin_weight_stiffness = 500.0;
+
+TriangleParams sample_triangle(const PieceData& p, const fabric::Parameters& f,
+                               const std::array<std::uint32_t, 3>& t) {
     const auto x0 = grain_coords(p, t[0]);
     const auto x1 = grain_coords(p, t[1]);
     const auto x2 = grain_coords(p, t[2]);
@@ -155,7 +293,6 @@ TriangleParams sample_triangle(const PieceData& p, const std::array<std::uint32_
     const double d01 = x2[0] - x0[0];
     const double d11 = x2[1] - x0[1];
     const double det = d00 * d11 - d01 * d10;
-    const fabric::Parameters& f = *p.fabric;
     TriangleParams out;
     out.rest = {static_cast<float>(d11 / det), static_cast<float>(-d01 / det),
                 static_cast<float>(-d10 / det), static_cast<float>(d00 / det)};
@@ -447,22 +584,41 @@ std::optional<Model> build_simulation(const pattern::Project& project,
     params.vertices.assign(world.size(), VertexParams{});
     ConstraintSet& constraints = sim.constraints;
     constraints.frozen.assign(world.size(), 0);
-    for (const PieceData& p : pieces) {
+    std::vector<PieceCloth> cloth;
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        const PieceData& p = pieces[i];
         const fabric::Parameters& f = *p.fabric;
-        for (const auto& t : p.mesh->triangles) {
-            const TriangleParams tp = sample_triangle(p, t);
-            params.triangles.push_back(tp);
+        const PieceCloth& c = cloth.emplace_back(project, project.pieces[i], p);
+        std::vector<double> held(p.mesh->positions.size(), 0.0); // m² of cloth at each vertex
+        for (std::uint32_t k = 0; k < p.mesh->triangles.size(); ++k) {
+            const auto& t = p.mesh->triangles[k];
+            TriangleParams tp = sample_triangle(p, c.triangle(k), t);
             for (const std::uint32_t v : t) {
                 params.vertices[p.vertex_offset + v].mass +=
-                    static_cast<float>(f.density_g_m2 * g_m2 * tp.area / 3.0);
+                    static_cast<float>(c.triangle(k).density_g_m2 * g_m2 * tp.area / 3.0);
+                held[v] += tp.area / 3.0;
             }
+            if (const double shrink = c.shrink(k); shrink != 1.0) {
+                for (float& r : tp.rest) {
+                    r = static_cast<float>(r / shrink);
+                }
+                tp.area = static_cast<float>(tp.area * shrink * shrink);
+            }
+            params.triangles.push_back(tp);
         }
         for (std::uint32_t v = 0; v < p.mesh->positions.size(); ++v) {
             params.vertices[p.vertex_offset + v].thickness =
-                static_cast<float>(f.thickness_mm * mm);
-            params.vertices[p.vertex_offset + v].friction = static_cast<float>(f.friction_body);
+                static_cast<float>(c.thickness_mm(v) * mm);
+            params.vertices[p.vertex_offset + v].friction =
+                static_cast<float>(f.friction_body * c.friction(v));
             params.vertices[p.vertex_offset + v].friction_cloth =
-                static_cast<float>(f.friction_cloth);
+                static_cast<float>(f.friction_cloth * c.friction(v));
+            if (const double m = c.pin_weight(v); m > 1.0) {
+                constraints.anchors.push_back(
+                    {p.vertex_offset + v,
+                     static_cast<float>((m - 1.0) * pin_weight_stiffness * held[v]),
+                     world[p.vertex_offset + v]});
+            }
             constraints.frozen[p.vertex_offset + v] = p.frozen ? 1 : 0;
         }
     }
@@ -483,13 +639,16 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             const double dv = x1[1] - x0[1];
             const double area = triangle_area(p, p.mesh->triangles[sides[0].triangle]) +
                                 triangle_area(p, p.mesh->triangles[sides[1].triangle]);
-            const double k = 3.0 * (du * du + dv * dv) / area * hinge_beta(*p.fabric, du, dv);
+            const PieceCloth& c = cloth[edges.size() - 1];
+            const fabric::Parameters f =
+                between(c.triangle(sides[0].triangle), c.triangle(sides[1].triangle));
+            const double k = 3.0 * (du * du + dv * dv) / area * hinge_beta(f, du, dv);
             Hinge h;
             h.v = {p.vertex_offset + sides[0].opposite, p.vertex_offset + sides[1].opposite,
                    p.vertex_offset + key.first, p.vertex_offset + key.second};
             piece_hinges[edges.size() - 1][key] = static_cast<std::uint32_t>(out.hinges.size());
             out.hinges.push_back(h);
-            params.hinges.push_back(hinge_params(*p.fabric, k));
+            params.hinges.push_back(hinge_params(f, k));
         }
     }
 
@@ -539,8 +698,10 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             const double dva = ea1[1] - ea0[1];
             const double area_a = triangle_area(pa, pa.mesh->triangles[side_a->second[0].triangle]);
             const double area_b = triangle_area(pb, pb.mesh->triangles[side_b->second[0].triangle]);
-            const double beta_a = hinge_beta(*pa.fabric, dua, dva);
-            const double beta_b = hinge_beta(*pb.fabric, eb1[0] - eb0[0], eb1[1] - eb0[1]);
+            const fabric::Parameters& fa = cloth[ia].triangle(side_a->second[0].triangle);
+            const fabric::Parameters& fb = cloth[ib].triangle(side_b->second[0].triangle);
+            const double beta_a = hinge_beta(fa, dua, dva);
+            const double beta_b = hinge_beta(fb, eb1[0] - eb0[0], eb1[1] - eb0[1]);
             // A frozen side cannot bend, so only the free side's cloth counts.
             double beta = 0.5 * (beta_a + beta_b);
             double area = area_a + area_b;
@@ -554,7 +715,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
                    pa.vertex_offset + p1.a.vertex};
             h.seam_pairs = {pair_index[i], pair_index[i + 1]};
             out.hinges.push_back(h);
-            const fabric::Parameters& f = pa.frozen ? *pb.fabric : *pa.fabric;
+            const fabric::Parameters& f = pa.frozen ? fb : fa;
             params.hinges.push_back(hinge_params(f, 3.0 * (dua * dua + dva * dva) / area * beta));
             if (seam != nullptr) {
                 // Across the seam, flat is piece b continuing piece a's plane.

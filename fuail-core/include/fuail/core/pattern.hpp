@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -373,9 +374,16 @@ inline constexpr double max_body_parameter = 1.0; // every parameter's range lie
 inline constexpr double min_measurement_mm = 1.0;
 inline constexpr double max_measurement_mm = 3000.0;
 inline constexpr int max_layer = 9;
-inline constexpr double min_multiplier = 0.05; // seam stiffness and fold strength
+// Seam stiffness, fold strength and painted values.
+inline constexpr double min_multiplier = 0.05;
 inline constexpr double max_multiplier = 20.0;
 inline constexpr double max_fold_angle_deg = 180.0;
+inline constexpr double min_mm_per_texel = 0.1;
+inline constexpr double max_mm_per_texel = 1000.0;
+inline constexpr std::uint32_t max_map_side = 8192; // texels
+inline constexpr double max_interfacing_multiplier = 1000.0;
+inline constexpr double max_interfacing_g_m2 = 2000.0;
+inline constexpr double max_interfacing_mm = 10.0;
 inline constexpr double min_elastic_ratio = 0.3;
 inline constexpr double max_elastic_ratio = 1.0;
 inline constexpr double max_elastic_strength_n = 1000.0;
@@ -416,6 +424,84 @@ struct Scene {
     friend bool operator==(const Scene&, const Scene&) = default;
 };
 
+// A painted property (FR-PNT-01, ADR 0009): what a map multiplies.
+enum class Channel : std::uint8_t {
+    stretch_warp,
+    stretch_weft,
+    shear,
+    bending_warp,
+    bending_weft,
+    density,
+    thickness,
+    friction, // against the body and against cloth
+    damping,
+    shrink,     // the rest lengths, in both directions
+    pin_weight, // above 1, how firmly the cloth is held where it starts
+};
+
+// The channels as project.json, map file names and commands name them, in the enum's order.
+inline constexpr std::array<std::string_view, 11> channel_names{
+    "stretch_warp", "stretch_weft", "shear",   "bending_warp", "bending_weft", "density",
+    "thickness",    "friction",     "damping", "shrink",       "pin_weight"};
+
+// A map's values, row by row from the map's origin. Value v stands for the multiplier
+// 20^((v - 32768) / 32767); 0 is never used (ADR 0009, property_maps.hpp).
+struct Texels {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::uint16_t> values;
+
+    friend bool operator==(const Texels&, const Texels&) = default;
+};
+
+// One channel painted on one piece (FR-PNT-03, D9, ADR 0009). Texel (i, j) is centred at
+// origin + (i + 0.5) mm_per_texel u + (j + 0.5) mm_per_texel v, where u is the x axis turned
+// anticlockwise by rotation_degrees and v is u turned a further 90 degrees, or, mirrored, back 90.
+struct PropertyMap {
+    Uuid piece;
+    Channel channel = Channel::stretch_warp;
+    Vec2 origin;
+    double rotation_degrees = 0.0;
+    bool mirrored = false;
+    double mm_per_texel = 2.0;
+    // Shared between copies of a project and never changed in place. Null only between reading
+    // project.json and loading the map's image from the container.
+    std::shared_ptr<const Texels> texels{};
+
+    friend bool operator==(const PropertyMap& a, const PropertyMap& b) {
+        const bool same = a.texels == b.texels ||
+                          (a.texels != nullptr && b.texels != nullptr && *a.texels == *b.texels);
+        return same && a.piece == b.piece && a.channel == b.channel && a.origin == b.origin &&
+               a.rotation_degrees == b.rotation_degrees && a.mirrored == b.mirrored &&
+               a.mm_per_texel == b.mm_per_texel;
+    }
+};
+
+// What an interfacing does to the cloth it is fused or sewn to (FR-PNT-05): multipliers on its
+// stiffness, and the weight and thickness it adds.
+struct InterfacingValues {
+    double stretch_warp = 1.0;
+    double stretch_weft = 1.0;
+    double shear = 1.0;
+    double bending_warp = 1.0;
+    double bending_weft = 1.0;
+    double added_g_m2 = 0.0;
+    double added_mm = 0.0;
+
+    friend bool operator==(const InterfacingValues&, const InterfacingValues&) = default;
+};
+
+// Interfacing on a whole piece, or inside one of its closed `region` paths.
+struct Interfacing {
+    Uuid id;
+    Uuid piece;
+    std::optional<Uuid> region;
+    std::string name;
+    InterfacingValues values;
+
+    friend bool operator==(const Interfacing&, const Interfacing&) = default;
+};
+
 struct Project {
     std::vector<Piece> pieces;
     std::vector<Background> backgrounds;
@@ -428,6 +514,8 @@ struct Project {
     std::vector<Tack> tacks{};
     Scene scene{};
     std::vector<Elastic> elastics{};
+    std::vector<PropertyMap> maps{}; // at most one per piece and channel
+    std::vector<Interfacing> interfacing{};
 
     friend bool operator==(const Project&, const Project&) = default;
 };
@@ -449,10 +537,10 @@ struct Project {
 [[nodiscard]] std::optional<Message> validate_body_shape(const Body& body, std::string_view prefix,
                                                          const std::string& path);
 
-// Checks every rule of ADRs 0002, 0003, 0005 and 0007 and docs/formats/project.md: finite numbers,
-// unique UUIDs, valid references, winding, non-degenerate outlines, names and image paths in valid
-// UTF-8, seam runs, fabric values, assignments, cloth points inside their pieces, the scene and
-// the body, and elastics.
+// Checks every rule of ADRs 0002, 0003, 0005, 0007 and 0009 and docs/formats/project.md: finite
+// numbers, unique UUIDs, valid references, winding, non-degenerate outlines, names and image paths
+// in valid UTF-8, seam runs, fabric values, assignments, cloth points inside their pieces, the
+// scene and the body, elastics, property maps (with or without their texels) and interfacing.
 // Returns the first problem found.
 [[nodiscard]] std::optional<Message> validate(const Project& project);
 

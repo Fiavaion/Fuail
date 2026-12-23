@@ -114,8 +114,8 @@ struct VertexParams {
     friend bool operator==(const VertexParams&, const VertexParams&) = default;
 };
 
-// Plain arrays, one entry per triangle, hinge and vertex of the SimMesh, so a painted map (M4)
-// patches values without a rebuild.
+// Plain arrays, one entry per triangle, hinge and vertex of the SimMesh, so a painted map
+// (FR-PNT-07) patches values without a rebuild.
 struct ElementParams {
     std::vector<TriangleParams> triangles{};
     std::vector<HingeParams> hinges{};
@@ -187,12 +187,22 @@ struct ElasticLink {
     friend bool operator==(const ElasticLink&, const ElasticLink&) = default;
 };
 
+// Holds one vertex to a world point with its own stiffness: painted pin weight (FR-PNT-01).
+struct Anchor {
+    std::uint32_t vertex = 0;
+    float stiffness = 0.0F; // N/m
+    Vec3d target{};         // world, m
+
+    friend bool operator==(const Anchor&, const Anchor&) = default;
+};
+
 struct ConstraintSet {
     // Changing the order of `sewing` needs a rebuild: welded hinges name their pairs by index.
     std::vector<SewingPair> sewing{};
     std::vector<Pin> pins{};
     std::vector<Tack> tacks{};
     std::vector<ElasticLink> elastics{};
+    std::vector<Anchor> anchors{};
     std::vector<std::uint8_t> frozen{}; // per vertex, 1 = held still (FR-SIM-06); empty = none
     float sewing_stiffness = 1e4F;      // N/m, while draping
     // N, the most an open sewing pair pulls: past sewing_force / sewing_stiffness the spring pulls

@@ -1,6 +1,7 @@
 #include "../fabric/fabric_json.hpp"
 
 #include <fuail/core/project_json.hpp>
+#include <fuail/core/property_maps.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -205,6 +206,24 @@ json elastic_json(const Elastic& e) {
             {"run", run_json(e.run)},
             {"ratio", e.ratio},
             {"strength_n", e.strength_n}};
+}
+
+json map_json(const PropertyMap& m) {
+    return {{"piece", m.piece.to_string()},           {"channel", fabric::channel_name(m.channel)},
+            {"image", fabric::map_image_name(m)},     {"origin", vec(m.origin)},
+            {"rotation_degrees", m.rotation_degrees}, {"mirrored", m.mirrored},
+            {"mm_per_texel", m.mm_per_texel}};
+}
+
+json interfacing_json(const Interfacing& f) {
+    json j{{"id", f.id.to_string()}, {"piece", f.piece.to_string()}, {"name", f.name}};
+    if (f.region) {
+        j["region"] = f.region->to_string();
+    }
+    for (const fabric::InterfacingField& field : fabric::interfacing_fields()) {
+        j[field.key] = f.values.*field.value;
+    }
+    return j;
 }
 
 json fabric_entry_json(const ProjectFabric& f) {
@@ -771,6 +790,51 @@ public:
         return s;
     }
 
+    PropertyMap map(const json& j, const std::string& path) {
+        PropertyMap m;
+        if (keys(j, path,
+                 {"piece", "channel", "image", "origin", "rotation_degrees", "mirrored",
+                  "mm_per_texel"})) {
+            m.piece = uuid(j["piece"], path + ".piece");
+            const std::optional<Channel> channel =
+                fabric::channel_of(text(j["channel"], path + ".channel"));
+            if (!channel) {
+                fail("project.error.bad_value", path + ".channel");
+                return m;
+            }
+            m.channel = *channel;
+            // The name follows from the piece and channel; it is written so the file explains
+            // itself.
+            if (text(j["image"], path + ".image") != fabric::map_image_name(m)) {
+                fail("project.error.bad_value", path + ".image");
+            }
+            m.origin = vec2(j["origin"], path + ".origin");
+            m.rotation_degrees = number(j["rotation_degrees"], path + ".rotation_degrees");
+            m.mirrored = boolean(j["mirrored"], path + ".mirrored");
+            m.mm_per_texel = number(j["mm_per_texel"], path + ".mm_per_texel");
+        }
+        return m;
+    }
+
+    Interfacing interfacing(const json& j, const std::string& path) {
+        Interfacing f;
+        if (keys(j, path,
+                 {"id", "piece", "name", "stretch_warp", "stretch_weft", "shear", "bending_warp",
+                  "bending_weft", "added_g_m2", "added_mm"},
+                 {"region"})) {
+            f.id = uuid(j["id"], path + ".id");
+            f.piece = uuid(j["piece"], path + ".piece");
+            f.name = text(j["name"], path + ".name");
+            if (j.contains("region")) {
+                f.region = uuid(j["region"], path + ".region");
+            }
+            for (const fabric::InterfacingField& field : fabric::interfacing_fields()) {
+                f.values.*field.value = number(j[field.key], path + "." + field.key);
+            }
+        }
+        return f;
+    }
+
     Elastic elastic(const json& j, const std::string& path) {
         Elastic e;
         if (keys(j, path, {"id", "run", "ratio"}, {"strength_n"})) {
@@ -871,6 +935,14 @@ std::string to_json(const Project& project) {
     for (const Elastic& e : project.elastics) {
         elastics.push_back(elastic_json(e));
     }
+    json maps = json::array();
+    for (const PropertyMap& m : project.maps) {
+        maps.push_back(map_json(m));
+    }
+    json interfacing = json::array();
+    for (const Interfacing& f : project.interfacing) {
+        interfacing.push_back(interfacing_json(f));
+    }
     const json root{{"schema", project_schema},
                     {"units", "mm"},
                     {"pieces", std::move(pieces)},
@@ -881,6 +953,8 @@ std::string to_json(const Project& project) {
                     {"pins", std::move(pins)},
                     {"tacks", std::move(tacks)},
                     {"elastics", std::move(elastics)},
+                    {"maps", std::move(maps)},
+                    {"interfacing", std::move(interfacing)},
                     {"scene", scene_json(project.scene)}};
     return root.dump(2) + "\n";
 }
@@ -904,7 +978,8 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
         version = schema.get<int>();
     }
     // Schema 1 (M1) had no seams, fabrics or assignments, schema 2 (ADR 0003) no pins, tacks,
-    // scene or seam welding, and schema 3 (ADR 0005) no elastics: they read as a project with
+    // scene or seam welding, schema 3 (ADR 0005) no elastics, and schema 4 (ADR 0007) no maps or
+    // interfacing: they read as a project with
     // none, and the default scene.
     const std::initializer_list<const char*> v1{"schema", "units", "pieces", "backgrounds"};
     const std::initializer_list<const char*> v2{"schema", "units",   "pieces",     "backgrounds",
@@ -915,9 +990,12 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
     const std::initializer_list<const char*> v4{"schema", "units",   "pieces",      "backgrounds",
                                                 "seams",  "fabrics", "assignments", "pins",
                                                 "tacks",  "scene",   "elastics"};
+    const std::initializer_list<const char*> v5{
+        "schema", "units", "pieces", "backgrounds", "seams", "fabrics",    "assignments",
+        "pins",   "tacks", "scene",  "elastics",    "maps",  "interfacing"};
+    const std::array versions{v1, v2, v3, v4, v5};
     read.version = version;
-    if (read.keys(root, "project",
-                  version == 1 ? v1 : (version == 2 ? v2 : (version == 3 ? v3 : v4)))) {
+    if (read.keys(root, "project", versions.at(static_cast<std::size_t>(version - 1)))) {
         read.integer(root["schema"], "schema");
         if (read.text(root["units"], "units") != "mm") {
             read.fail("project.error.bad_value", "units");
@@ -950,6 +1028,15 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
             read.each(root["elastics"], "elastics", [&](const json& j, const std::string& at) {
                 project.elastics.push_back(read.elastic(j, at));
             });
+        }
+        if (version >= 5) {
+            read.each(root["maps"], "maps", [&](const json& j, const std::string& at) {
+                project.maps.push_back(read.map(j, at));
+            });
+            read.each(root["interfacing"], "interfacing",
+                      [&](const json& j, const std::string& at) {
+                          project.interfacing.push_back(read.interfacing(j, at));
+                      });
         }
     }
     if (!read.ok()) {

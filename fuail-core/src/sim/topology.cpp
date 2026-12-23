@@ -47,6 +47,14 @@ Topology build_topology(const SimMesh& mesh, const ConstraintSet& constraints,
         topo.terms.push_back({link.a, 1.0});
         topo.terms.push_back({link.b, -1.0});
     }
+    for (const Anchor& anchor : constraints.anchors) {
+        topo.springs.push_back({static_cast<std::uint32_t>(topo.terms.size()),
+                                1,
+                                anchor.stiffness,
+                                {anchor.target.x - mesh.origin.x, anchor.target.y - mesh.origin.y,
+                                 anchor.target.z - mesh.origin.z}});
+        topo.terms.push_back({anchor.vertex, 1.0});
+    }
 
     // Incidence lists.
     std::vector<std::vector<Incidence>> lists(n);
