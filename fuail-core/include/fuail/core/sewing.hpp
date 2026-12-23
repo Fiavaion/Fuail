@@ -55,7 +55,8 @@ struct SeamMeasure {
     // The two sides are paired by normalised arc length in sewing order. The seam is twisted when
     // some paired stretches of outline or hole have the cloth on the same side of their sewing
     // directions, joining the outside of one piece to the inside of the other. Internal lines
-    // have cloth on both sides and are never twisted.
+    // have cloth on both sides and are never twisted, nor are seams between layers: the same side
+    // there lays one piece over the other, as a lining on its shell.
     bool twisted = false;
 };
 
