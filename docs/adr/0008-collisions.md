@@ -39,14 +39,22 @@ kinematic triangle mesh whose positions the caller may update every frame.
 - Each pair is found within a query radius `r_q`.
 - Pairs that share a vertex are skipped. Sewn vertices count as the same vertex: a union-find
   over the sewing pairs, so closed seams do not repel themselves.
-- Nor do two vertices sewn by one seam or dart (each sewing pair carries its seam's number): both
-  sides lie along its line, and an eased or gathered side slides along the other side's line on
-  its way to its partner. The exclusion stops at the seam: cloth joined to it only through another
+- Nor do two vertices on opposite sides of one seam or dart (each sewing pair carries its seam's
+  number), while either is still more than `r_min` from the vertex it is sewn to and has never
+  latched closed (a welded seam latches at 0.1 mm for good): both sides lie
+  along the seam's line, and an eased or gathered side slides along the other side's line on its
+  way to its partner. The exclusion stops at the seam: cloth joined to it only through another
   seam, such as a lining's side seam and the shell's side seam joined by the hem seam, collides as
-  usual, except at the corners sewn by both.
+  usual, except at the corners sewn by both. Nor does it cover a seam between layers: a lining's
+  edge lies along its shell's from the start and nothing slides, and with the exclusion an edge at
+  the jacket's hem crossed the lining in the first frame and was held there once the seam closed.
 - Excluding more lets cloth through. Skipping every pair at a junction node's seams let the
   T-shirt's sleeve head pass through the shoulder near the underarm and catch there, holding the
-  shoulder seam 44 mm open.
+  shoulder seam 44 mm open. Skipping pairs on the same side of a seam let the end of the lined
+  jacket's shoulder edge fold through its own neckline at the corner they share; the fold held the
+  neck point 25 mm open. Skipping pairs across a seam that has closed let the lining and the shell
+  pass through each other in the row of triangles along the front edge. Judging by distance alone
+  let a shut armhole of the shirt cross itself when the jacket landing on it jolted it open.
 
 **Contact distance:**
 - Cloth–cloth: `r = max((t_a + t_b) / 2, r_min)`, where t is the fabric's thickness (D7) and
@@ -58,6 +66,16 @@ kinematic triangle mesh whose positions the caller may update every frame.
 friction is lagged IPC friction with the cloth–cloth or cloth–body µ, as for colliders in M2. Body
 friction acts on the velocity relative to the body surface, which the solver interpolates between
 the previous and the new body positions over the substeps.
+
+Between cloth and cloth that energy holds only down to half the contact distance, `τ = r / 2`.
+Closer, the force is `k_c τ² / d` and its slope `k_c τ² / d²`, the logarithmic barrier of Offset
+Geometric Contact (Chen et al. 2025), continuous in force at τ and carried on in a straight line
+below `r / 100` so that its stiffness stays finite. The quadratic alone gives at most `k_c r`, 5 N,
+even at zero gap. Cloth pressed harder closed to nothing, and there the motion bounds below, being
+proportional to the gap, let it move no more: in the shirt under the jacket, about 20 vertices
+squeezed between body and jacket stood still in space while the arm rose 14 mm through them every
+half second, and up to 235 vertices ended inside the body. With the barrier none does. Body pairs
+keep the quadratic: they are signed, have no bound, and must push from the inside too.
 
 **Signed and one-sided pairs:**
 - **VB** uses the signed distance to the nearest body feature, with the sign taken from its
@@ -106,7 +124,16 @@ the previous and the new body positions over the substeps.
   it (above), so for a vertex at the seam the nearest triangle that does is a row further in, and
   its side means nothing.
 - Same-layer VF and all EE pairs are unsigned.
-- At each detection a vertex is **on the wrong side** when its one-sided pair says so. That pair
+- At each detection a vertex is **on the wrong side** when its one-sided pair says so and it
+  started on one. Contact lets nothing through, so any other vertex on the wrong side came round
+  an edge of the cloth. It keeps plain contact and goes back the same way: freed, it was pulled
+  through the cloth instead. In the lined jacket, sleeves that came over the lining's edge at the
+  armhole crossed it like that.
+- Which vertices started there is judged once for each set of positions the solver is given, from
+  the closest point of all the other layers' cloth, however far. A vertex beside that cloth goes
+  with most of its piece. The mark stays: clearing it once a vertex was seen on the right side
+  stranded a sheet half through the one it had to pass, with 318 crossings.
+- A wrong-side vertex's one-sided pair
   then does not limit its bound, its other pairs with other layers are dropped, and edges through
   it make no EE pairs with other layers, so it is free to cross back. Between vertices on
   the right side, pairs across layers limit the bounds like any other, so ordered layers never

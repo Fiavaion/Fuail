@@ -88,7 +88,8 @@ struct Globals {
 @group(0) @binding(7) var<storage, read_write> W: array<f32>;
 // [0] the fastest speed of the frame (f32 bits); [1, 24) contact counters (F_*); from G.work.y the
 // largest move of each iteration (f32 bits, for the Chebyshev guard); from G.work.z a flag per
-// sewing pair, 1 once closed.
+// sewing pair, 1 once closed, then per vertex, 1 when it started on the wrong side of the other
+// layers.
 @group(0) @binding(8) var<storage, read_write> F: array<atomic<u32>>;
 // Contact work: bucket offsets, block sums, entries and item cells of the hash grids; per vertex
 // its wrong-side flag, list length and list; the body's triangles.
@@ -485,26 +486,25 @@ const F_CHANGED: u32 = 15u;   // per spread pass, 1 when it replaced a reference
 
 fn contact_on() -> bool { return G.cf.x != 0u; }
 
-// One point of the cloth, or sewn by one seam (collision.hpp, SeamLines; both lists sorted): no
-// pair between them.
+// Whether vertex v is still away from the vertex it is sewn to by entry s of the seam lines
+// (side, partner, pair), and that pair never latched closed.
+fn sewn_open(v: u32, s: u32) -> bool {
+    return !closed(T[s + 2u]) && length(diff(xp(v), xp(T[s + 1u]))) > G.ct.y;
+}
+
+// One point of the cloth, or on the two sides of one seam that is open at either (collision.hpp,
+// SeamLines): no pair between them.
 fn joined(a: u32, b: u32) -> bool {
     if (node_of(a) == node_of(b)) {
         return true;
     }
-    var i = T[G.tb5.x + a];
-    var j = T[G.tb5.x + b];
-    let i_end = T[G.tb5.x + a + 1u];
-    let j_end = T[G.tb5.x + b + 1u];
-    while (i < i_end && j < j_end) {
-        let si = T[G.tb5.y + i];
-        let sj = T[G.tb5.y + j];
-        if (si == sj) {
-            return true;
-        }
-        if (si < sj) {
-            i++;
-        } else {
-            j++;
+    for (var i = T[G.tb5.x + a]; i < T[G.tb5.x + a + 1u]; i++) {
+        for (var j = T[G.tb5.x + b]; j < T[G.tb5.x + b + 1u]; j++) {
+            let s = G.tb5.y + 3u * i;
+            let t = G.tb5.y + 3u * j;
+            if (T[s] == (T[t] ^ 1u) && (sewn_open(a, s) || sewn_open(b, t))) {
+                return true;
+            }
         }
     }
     return false;
@@ -1011,19 +1011,31 @@ fn sliding(r: u32, g: PairGeo) -> vec3<f32> {
     return u;
 }
 
-fn pair_energy(r: u32, g: PairGeo) -> f32 {
+// Pair r's energy, the force that opens it and the force's slope, at its distance (collision.hpp,
+// pair_law): between cloth and cloth the force grows as 1/d from half the contact distance inwards.
+fn pair_law(r: u32, g: PairGeo) -> vec3<f32> {
     if (!g.near) {
-        return 0.0;
+        return vec3<f32>();
     }
-    let depth = pair_radius(r) - g.d;
-    return 0.5 * G.misc.y * depth * depth;
+    let kc = G.misc.y;
+    let radius = pair_radius(r);
+    let depth = radius - g.d;
+    let near_half = 0.5 * radius;
+    let kind = rec_kind(r);
+    if (kind == VB || kind == BF || g.d < 0.0 || g.d >= near_half) {
+        return vec3<f32>(0.5 * kc * depth * depth, kc * depth, kc);
+    }
+    let d = max(g.d, 0.01 * radius);
+    let wall = kc * near_half * near_half;
+    let force = wall / d;
+    return vec3<f32>(0.5 * wall + wall * log(near_half / d) + force * (d - g.d), force, force / d);
 }
 
 // A pair's contact and lagged friction energy at the current pm_* positions.
 fn pair_total(r: u32, k: u32) -> f32 {
     let g = pair_geo(r);
     let lag = lag_of(k);
-    return pair_energy(r, g) + friction_energy(lag.w, lag.xyz, sliding(r, g), G.misc.z);
+    return pair_law(r, g).x + friction_energy(lag.w, lag.xyz, sliding(r, g), G.misc.z);
 }
 
 // Vertex i's list (kept pair << 2 | slot in the pair).
@@ -1049,7 +1061,6 @@ fn list_room() -> u32 { return select(0u, LIST, contact_on()); }
 // Adds vertex i's pair in list slot s to its elastic block (eg, eh), partners as committed for its
 // colour (cpu_vbd.cpp, pair_terms).
 fn add_pair(i: u32, s: u32) {
-    let kc = G.misc.y;
     pm_mode = 1u;
     pm_own = i;
     pm_trial = false;
@@ -1060,8 +1071,9 @@ fn add_pair(i: u32, s: u32) {
     let c = component(g.c, e & 3u);
     let share = concurrent(r, i);
     if (g.near) {
-        eg -= (kc * (pair_radius(r) - g.d) * c) * g.n;
-        eh += outer(share * kc * c * c, g.n);
+        let law = pair_law(r, g);
+        eg -= (law.y * c) * g.n;
+        eh += outer(share * law.z * c * c, g.n);
     }
     let lag = lag_of(k);
     if (lag.w > 0.0) {
@@ -1484,7 +1496,8 @@ fn add_body_pairs(i: u32, b: u32, c: vec3<f32>) {
             }
         }
         if (g.near) {
-            add_point(s, qp, (-kc * (pair_radius(r) - g.d)) * g.n, 0.0, kc, g.n);
+            let law = pair_law(r, g);
+            add_point(s, qp, -law.y * g.n, 0.0, law.z, g.n);
         }
         let lag = lag_of(k);
         if (lag.w > 0.0) {
@@ -2387,7 +2400,7 @@ fn commit(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// Each kept pair's friction for this iteration, from its normal force k_c (r - d) at x
+// Each kept pair's friction for this iteration, from its normal force at x
 // (cpu_vbd.cpp, lag_pair).
 @compute @workgroup_size(64)
 fn lag_pairs(@builtin(global_invocation_id) id: vec3<u32>,
@@ -2399,7 +2412,7 @@ fn lag_pairs(@builtin(global_invocation_id) id: vec3<u32>,
         let mu = pair_mu(r);
         var mu_lambda = 0.0;
         if (g.near && mu > 0.0) {
-            mu_lambda = mu * G.misc.y * (pair_radius(r) - g.d);
+            mu_lambda = mu * pair_law(r, g).y;
         }
         set_lag(k, vec4<f32>(g.n, mu_lambda));
     }
@@ -2840,9 +2853,14 @@ fn near_cloth(i: u32) {
     }
     // Only the nearest other layer's closest point says which side of it the vertex is on, unless
     // that point is on the border or seam-joined cloth of another layer is nearer still
-    // (collision.cpp). A vertex on the wrong side must be free to cross back.
+    // (collision.cpp). A vertex on the wrong side from the start must be free to cross back; any
+    // other came round an edge, and its pairs stay plain contact.
     if (nearest_r != NONE && !nearest_border && nearest < nearest_joined) {
-        K[G.kk1.x + i] = ((nearest_r + 1u) << 1u) | select(0u, 1u, nearest_side < 0.0);
+        if (nearest_side >= 0.0) {
+            K[G.kk1.x + i] = (nearest_r + 1u) << 1u;
+        } else if (atomicLoad(&F[G.work.z + G.counts.y + i]) != 0u) {
+            K[G.kk1.x + i] = ((nearest_r + 1u) << 1u) | 1u;
+        }
     }
 }
 

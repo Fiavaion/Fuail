@@ -374,11 +374,13 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
     }
     p.tb4[2] = u32(cloth.edges.size());
     p.tb4[3] = u32(mesh.triangles.size());
-    const detail::SeamLines seam = detail::seam_lines(n, constraints.sewing);
+    const detail::SeamLines seam = detail::seam_lines(n, mesh, constraints.sewing);
     p.tb5[0] = at();
     w.insert(w.end(), seam.offset.begin(), seam.offset.end());
     p.tb5[1] = at();
-    w.insert(w.end(), seam.seams.begin(), seam.seams.end());
+    for (const detail::SeamSide& s : seam.seams) {
+        w.insert(w.end(), {s.side, s.partner, s.pair});
+    }
     if (w.empty()) {
         w.push_back(0);
     }
@@ -571,8 +573,9 @@ public:
         // New seams start open, as in the CPU solver; latch() closes those already shut.
         pairs_ = u32(constraints_.sewing.size());
         if (!same_seams) {
+            sides_known_ = false;
             flags_ =
-                make_buffer((flag_counters + std::size_t{changes_capacity} + pairs_) * 4,
+                make_buffer((flag_counters + std::size_t{changes_capacity} + pairs_ + n_) * 4,
                             wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, "fuail flags");
         }
         loop_iterations_ = -1; // the loop slots are rewritten on the next step
@@ -601,17 +604,10 @@ public:
             cloth_.facing.size() != mesh_.triangles.size()) {
             return;
         }
-        const std::vector<Vec4> x = read_x();
-        std::vector<detail::Vd> local(n_);
-        for (std::size_t i = 0; i < n_; ++i) {
-            const Vec4& h = x[i];
-            const Vec4& l = x[n_ + i];
-            local[i] = {static_cast<double>(h[0]) + l[0], static_cast<double>(h[1]) + l[1],
-                        static_cast<double>(h[2]) + l[2]};
-        }
         const BodyDistance body(*colliders_.body);
-        detail::face_pieces(cloth_, mesh_, local, body);
+        detail::face_pieces(cloth_, mesh_, local_x(), body);
         faced_ = true;
+        sides_known_ = false;
         const std::uint32_t first = packed_.tb4[1];
         for (std::uint32_t f = 0; f < mesh_.triangles.size(); ++f) {
             packed_.words[first + 4 * f] = ownership(mesh_, cloth_, f);
@@ -653,6 +649,14 @@ public:
             static_cast<float>(std::max({body_.mean_edge, 0.5 * (query_base + body_depth), 1e-3}))};
         globals_.cf = {contact ? 1U : 0U, self ? 1U : 0U, std::max<std::uint32_t>(1, n_ / 100),
                        static_cast<std::uint32_t>(std::max(0, settings.collision_period))};
+        if (!sides_known_ && detail::layered(mesh_)) {
+            const std::vector<std::uint8_t> astray =
+                detail::started_wrong(cloth_, mesh_, local_x());
+            const std::vector<std::uint32_t> flags(astray.begin(), astray.end());
+            queue_.WriteBuffer(flags_, (globals_.work[2] + std::uint64_t{pairs_}) * 4, flags.data(),
+                               flags.size() * 4);
+        }
+        sides_known_ = true;
         write_globals();
         write_loop(iterations, settings.chebyshev_rho);
         const std::uint32_t zero = 0;
@@ -793,6 +797,20 @@ public:
                          {positions[i].x - o.x, positions[i].y - o.y, positions[i].z - o.z});
         }
         queue_.WriteBuffer(state_, 0, x.data(), x.size() * sizeof(Vec4)); // x's h and l
+        sides_known_ = false;
+    }
+
+    // Garment-local positions, m.
+    [[nodiscard]] std::vector<detail::Vd> local_x() const {
+        const std::vector<Vec4> x = read_x();
+        std::vector<detail::Vd> local(n_);
+        for (std::size_t i = 0; i < n_; ++i) {
+            const Vec4& h = x[i];
+            const Vec4& l = x[n_ + i];
+            local[i] = {static_cast<double>(h[0]) + l[0], static_cast<double>(h[1]) + l[1],
+                        static_cast<double>(h[2]) + l[2]};
+        }
+        return local;
     }
 
     [[nodiscard]] SolverStats stats() const override {
@@ -1368,7 +1386,8 @@ private:
     ConstraintSet constraints_;
     ColliderSet colliders_;
     detail::ClothTopology cloth_;
-    bool faced_ = false; // cloth_.facing set from the body since the last build
+    bool faced_ = false;       // cloth_.facing set from the body since the last build
+    bool sides_known_ = false; // F holds the starting sides of these positions
     BodyState body_;
     std::size_t body_region_bytes_ = 0;
     bool body_region_moving_ = false; // the colliders hold a moving step's last substep

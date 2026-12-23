@@ -149,3 +149,10 @@ Entry format:
 **Fix:** `std::thread` with an explicit `join()` in `scene_support.hpp` and the determinism scene.
 **Prevention:** Use `std::thread` and join explicitly. Treat C++20 library features with patchy libc++ support (`std::jthread`, `std::stop_token`) as Windows-only until macOS CI has built them.
 **Location:** `tests/scenes/scene_support.hpp`, `tests/scenes/analytic/determinism_test.cpp` · **Impact:** low
+
+#### LESSON-BUG-001: Cloth passing into a moving body was cloth that could not move
+**Problem:** In the shirt under the jacket, up to 235 vertices ended inside the body when the arms rose. It looked like weak body contact, or a bad starting arrangement.
+**Root cause:** The cloth contact force stopped growing at 5 N, so cloth squeezed harder closed to zero gap. The motion bound is proportional to the gap, so those vertices froze in space and the arm moved through them. The same mechanism had already frozen 31 shirt vertices, and was then treated by capping the sewing force.
+**Fix:** The force grows as 1/d inside half the contact distance (ADR 0008).
+**Prevention:** When cloth ends up inside something, first plot how far the bad vertices moved between frames, and their gap to other cloth. Vertices that stand still while everything round them moves are frozen, not pushed.
+**Location:** `fuail-core/src/sim/collision.hpp`, `pair_law` · **Impact:** high

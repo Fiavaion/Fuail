@@ -1,6 +1,7 @@
 // The cloth model and the simulation build step (D6, D8, D10, ADR 0004): finite-difference checks
 // of every energy's gradient, convergence of the bending energy to the plate energy under mesh
 // refinement, SI conversion, placement, and barycentric binding of pins and tacks.
+#include "collision.hpp"
 #include "elements.hpp"
 
 #include <fuail/core/fabric.hpp>
@@ -892,4 +893,130 @@ TEST_CASE("FR-SIM-02: the project's overrides replace the preset's values") {
     CHECK(set.step.air_damping == 0.0F);
     CHECK(set.step.global_damping == 5.0F);
     CHECK(set.step.chebyshev_rho == draft.step.chebyshev_rho);
+}
+
+namespace {
+
+// Two strips of cloth, a and b, each a seam edge of three vertices 10 mm apart along X and two
+// vertices 9 mm in from it: a in the plane z = 0, b `apart` mm above it, layer 1 over layer 0. The
+// seam edges are sewn together vertex by vertex: a's vertices are 0 to 4, b's 5 to 9.
+struct Strips {
+    SimMesh mesh{};
+    std::vector<SewingPair> sewing{};
+    std::vector<std::uint8_t> latched{0, 0, 0}; // per sewing pair
+    std::vector<D> x{};
+
+    explicit Strips(double apart) {
+        for (std::uint32_t k = 0; k < 2; ++k) {
+            const double z = 1e-3 * apart * k;
+            for (const D& p : {D{0.0, 0.0, z}, D{0.01, 0.0, z}, D{0.02, 0.0, z},
+                               D{0.005, -0.009, z}, D{0.015, -0.009, z}}) {
+                x.push_back(p);
+                mesh.positions.push_back(
+                    {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
+            }
+            const std::uint32_t v = 5 * k;
+            // Anticlockwise from +Z.
+            mesh.triangles.push_back({v, v + 3, v + 1});
+            mesh.triangles.push_back({v + 1, v + 3, v + 4});
+            mesh.triangles.push_back({v + 1, v + 4, v + 2});
+        }
+        mesh.piece_vertex_offset = {0, 5, 10};
+        mesh.piece_triangle_offset = {0, 3, 6};
+        mesh.layers = {0, 1};
+        for (std::uint32_t i = 0; i < 3; ++i) {
+            sewing.push_back({i, i + 5, false, 0});
+        }
+    }
+
+    [[nodiscard]] bool joined(std::uint32_t v, std::uint32_t w) const {
+        const detail::SeamLines seam = detail::seam_lines(x.size(), mesh, sewing);
+        const std::vector<std::uint32_t> node{0, 1, 2, 3, 4, 0, 1, 2, 8, 9};
+        return detail::joined(node, seam.offset, seam.seams, latched, x, 5e-4, v, w);
+    }
+
+    [[nodiscard]] std::vector<std::uint8_t> wrong() const {
+        return detail::started_wrong(detail::build_cloth_topology(mesh), mesh, x);
+    }
+};
+
+} // namespace
+
+TEST_CASE(
+    "FR-SIM-04, ADR 0008: the contact force between cloth is linear down to half the contact "
+    "distance, then grows as 1/d; its energy's slope is the force, its force's the stiffness") {
+    constexpr double k = 1e4;
+    constexpr double r = 5e-4;
+    detail::ContactPair pair;
+    pair.radius = r;
+    detail::PairGeometry g;
+    g.active = true;
+    const auto law = [&](detail::PairKind kind, double d) {
+        pair.kind = kind;
+        g.distance = d;
+        return detail::pair_law(pair, g, k);
+    };
+    using detail::PairKind;
+    CHECK(law(PairKind::vf, 0.7 * r).force == doctest::Approx(0.3 * k * r));
+    CHECK(law(PairKind::vf, 0.1 * r).force == doctest::Approx(2.5 * k * r));
+    CHECK(law(PairKind::vf, 0.0).force > 20.0 * k * r);
+    // The body, and the wrong side of another layer: linear, however deep.
+    CHECK(law(PairKind::vb, 0.1 * r).force == doctest::Approx(0.9 * k * r));
+    CHECK(law(PairKind::vf, -2.0 * r).force == doctest::Approx(3.0 * k * r));
+    for (const double d : {0.9, 0.5, 0.3, 0.05, 0.01, 0.004}) {
+        CAPTURE(d);
+        constexpr double h = 1e-6 * r;
+        const detail::PairLaw a = law(PairKind::ee, d * r - h);
+        const detail::PairLaw b = law(PairKind::ee, d * r + h);
+        CHECK((a.energy - b.energy) / (2.0 * h) ==
+              doctest::Approx(law(PairKind::ee, d * r).force).epsilon(1e-4));
+    }
+}
+
+TEST_CASE("FR-SIM-04, ADR 0008: opposite sides of a seam collide once it has closed, and one side "
+          "always collides with itself") {
+    Strips open(5.0);
+    CHECK(open.joined(0, 5));
+    CHECK_FALSE(open.joined(0, 6)); // between layers, as a lining on its shell
+    open.mesh.layers = {0, 0};
+    CHECK(open.joined(0, 5));       // sewn together
+    CHECK(open.joined(0, 6));       // along the seam's other side
+    CHECK_FALSE(open.joined(0, 2)); // along its own side
+    CHECK_FALSE(open.joined(0, 8)); // cloth off the seam
+    open.latched = {1, 1, 0};       // sewn shut and jolted apart again
+    CHECK(open.joined(0, 5));
+    CHECK_FALSE(open.joined(0, 6));
+    CHECK(open.joined(0, 7));
+    Strips closed(0.0);
+    closed.mesh.layers = {0, 0};
+    CHECK(closed.joined(0, 5));
+    CHECK_FALSE(closed.joined(0, 6));
+    CHECK_FALSE(closed.joined(0, 2));
+}
+
+TEST_CASE("FR-SEW-10, FR-SIM-05: only cloth that starts over or under the wrong side of another "
+          "layer starts astray, however far off") {
+    const std::vector<std::uint8_t> none(10, 0);
+    CHECK(Strips(5.0).wrong() == none); // layer 1 above layer 0
+    // Layer 1 under layer 0, and shifted so that some vertices lie over the other strip's inside
+    // and the rest beside it, nearest to its border.
+    Strips under(-300.0);
+    for (std::uint32_t i = 5; i < 10; ++i) {
+        under.x[i].x += 0.004;
+        under.x[i].y -= 0.003;
+    }
+    const std::vector<std::uint8_t> wrong = under.wrong();
+    CHECK(wrong[5] == 1); // (4, -3) mm: inside strip a
+    CHECK(wrong[6] == 1); // (14, -3) mm
+    CHECK(wrong[7] == 1); // (24, -3) mm: beside it, and goes with its piece
+    // Laid off to one side, every vertex of both is beside the other.
+    Strips beside(-5.0);
+    for (std::uint32_t i = 5; i < 10; ++i) {
+        beside.x[i].x += 0.05;
+    }
+    CHECK(beside.wrong() == none);
+    // One layer: nothing to be on the wrong side of.
+    Strips same(-5.0);
+    same.mesh.layers = {0, 0};
+    CHECK(same.wrong() == none);
 }

@@ -179,6 +179,13 @@ struct ClothTopology {
 void face_pieces(ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x,
                  const BodyDistance& body);
 
+// Per vertex, 1 where it starts on the wrong side of the other layers, judged by the closest point
+// of all their cloth, however far, as detection judges it. A vertex beside them, its closest point
+// on their border, goes with most of its piece. Only these may pass through another layer, to get
+// back.
+[[nodiscard]] std::vector<std::uint8_t> started_wrong(const ClothTopology& topo,
+                                                      const SimMesh& mesh, std::span<const Vd> x);
+
 using Triangles = std::vector<std::array<std::uint32_t, 3>>;
 
 // The cloth's pseudo-normal (Baerentzen and Aanaes 2005) at feature f of triangle `tri`, from the
@@ -391,24 +398,58 @@ template <typename X>
     return g;
 }
 
-// The pair's energy 0.5 k (r - d)² while active.
-[[nodiscard]] inline double pair_energy(const ContactPair& p, const PairGeometry& g, double k) {
+// A pair's energy, the force that opens it and the force's slope (all positive), at its distance.
+struct PairLaw {
+    double energy = 0.0;
+    double force = 0.0;
+    double stiffness = 0.0;
+};
+
+// 0.5 k (r - d)² while active. Between cloth and cloth, from half the contact distance inwards, the
+// force grows as 1/d instead (Offset Geometric Contact, Chen et al. 2025), and on in a straight
+// line below a hundredth of r: cloth pressed harder than k r would otherwise close to no gap at
+// all, where its motion bound lets it move no more (ADR 0008).
+[[nodiscard]] inline PairLaw pair_law(const ContactPair& p, const PairGeometry& g, double k) {
     if (!g.active) {
-        return 0.0;
+        return {};
     }
     const double depth = p.radius - g.distance;
-    return 0.5 * k * depth * depth;
+    const double half = 0.5 * p.radius;
+    if (p.kind == PairKind::vb || p.kind == PairKind::bf || g.distance < 0.0 ||
+        g.distance >= half) {
+        return {0.5 * k * depth * depth, k * depth, k};
+    }
+    const double d = std::max(g.distance, 0.01 * p.radius);
+    const double wall = k * half * half;
+    const double force = wall / d;
+    return {0.5 * wall + wall * std::log(half / d) + force * (d - g.distance), force, force / d};
 }
 
-// Per vertex, the seams and darts it is sewn by (SewingPair::seam), sorted: vertex i's are
-// seams[offset[i], offset[i + 1]); a vertex sewn to nothing has none. Two vertices with a seam in
-// common do not collide: both sides of a seam lie along its line (ADR 0008). A corner where two
-// seams meet is on both, but the cloth along one seam still collides with the cloth along another.
+// Per vertex, the sides of seams and darts it is sewn by, 2 SewingPair::seam for side a and one
+// more for side b, each with the vertex it is sewn to and the pair's index: vertex i's are
+// seams[offset[i], offset[i + 1]); a vertex sewn to nothing has none. Nor does a seam between
+// layers count: a lining's edge already lies along its shell's, and nothing slides.
+struct SeamSide {
+    std::uint32_t side = 0;
+    std::uint32_t partner = 0;
+    std::uint32_t pair = 0;
+};
 struct SeamLines {
     std::vector<std::uint32_t> offset;
-    std::vector<std::uint32_t> seams;
+    std::vector<SeamSide> seams;
 };
-[[nodiscard]] SeamLines seam_lines(std::size_t vertices, std::span<const SewingPair> sewing);
+[[nodiscard]] SeamLines seam_lines(std::size_t vertices, const SimMesh& mesh,
+                                   std::span<const SewingPair> sewing);
+
+// Whether a and b make no pair: they are one point of the cloth (a node), or lie on opposite sides
+// of one seam that is open at either: not latched closed (`latched`, per sewing pair) and still
+// farther than `closed` (m) from the vertex it is sewn to. Both sides of a seam lie along its line,
+// and an eased or gathered side slides along the other's on the way to its partner (ADR 0008).
+// Cloth along one side collides with itself, and with the cloth along another seam.
+[[nodiscard]] bool joined(std::span<const std::uint32_t> node,
+                          std::span<const std::uint32_t> seam_offset,
+                          std::span<const SeamSide> seams, std::span<const std::uint8_t> latched,
+                          std::span<const Vd> x, double closed, std::uint32_t a, std::uint32_t b);
 
 struct ProximitySettings {
     double min_contact = 5e-4;    // r_min, m
@@ -423,7 +464,8 @@ struct ProximitySettings {
 struct ClothVertexData {
     std::span<const std::uint32_t> node;        // sewn vertices share a node and never collide
     std::span<const std::uint32_t> seam_offset; // SeamLines::offset
-    std::span<const std::uint32_t> seams;       // SeamLines::seams: one in common, no pair
+    std::span<const SeamSide> seams;            // SeamLines::seams
+    std::span<const std::uint8_t> latched;      // per sewing pair, 1 once latched closed
     std::span<const std::uint8_t> layer;        // per vertex
     std::span<const double> thickness;          // m
     std::span<const double> friction_cloth;     // mu against cloth
@@ -459,6 +501,10 @@ public:
                 const ClothTopology& topo, const ClothVertexData& data, const Obstacle& obstacle,
                 bool obstacle_moved, const ProximitySettings& settings, unsigned w, unsigned count,
                 const std::function<void()>& sync, Proximity& out);
+
+    // Takes which vertices start on the wrong side of another layer (started_wrong): for new
+    // positions or facings.
+    void start_sides(std::vector<std::uint8_t> astray) { astray_ = std::move(astray); }
 
 private:
     struct Record {
@@ -501,6 +547,8 @@ private:
     std::vector<double> edge_query_;
     std::vector<Scratch> scratch_;
     std::vector<std::uint8_t> wrong_; // per cloth vertex: on the wrong side of another layer
+    // Per cloth vertex: started on the wrong side of another layer.
+    std::vector<std::uint8_t> astray_;
     // finish(): the records in order, as segments; per worker, the least slack per vertex, kept
     // pairs and pair kinds; per record, a verdict; per vertex, when its prediction was replaced.
     std::vector<const std::vector<Record>*> segments_;

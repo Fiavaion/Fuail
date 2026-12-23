@@ -209,14 +209,17 @@ TEST_CASE("C12, FR-SIM-07: changing a dart's width while draping remeshes, carri
         std::vector<double> half_gap(start.size(), 0.0);
         const std::uint32_t panel_end = model.mesh.piece_vertex_offset[1];
         REQUIRE(model.mesh.pieces[0] == *Uuid::parse(panel));
-        const auto widest_dart_gap = [&model, panel_end](const std::vector<sim::Vec3f>& x) {
-            double widest = 0.0;
+        // The sum over the pairs, not the widest: the pins either side of the dart's mouth hold it
+        // open, since the cloth between them is shorter than they are apart once the dart is
+        // taken out.
+        const auto dart_gaps = [&model, panel_end](const std::vector<sim::Vec3f>& x) {
+            double sum = 0.0;
             for (const sim::SewingPair& pair : model.constraints.sewing) {
                 if (pair.a < panel_end && pair.b < panel_end) {
-                    widest = std::max(widest, distance(x[pair.a], x[pair.b]));
+                    sum += distance(x[pair.a], x[pair.b]);
                 }
             }
-            return widest;
+            return sum;
         };
         for (const sim::SewingPair& pair : model.constraints.sewing) {
             if (pair.a < panel_end && pair.b < panel_end) {
@@ -252,16 +255,16 @@ TEST_CASE("C12, FR-SIM-07: changing a dart's width while draping remeshes, carri
             worst_beyond = std::max(worst_beyond, jump - distance(settled[v], start[v]));
             worst_beyond_gap = std::max(worst_beyond_gap, jump - half_gap[v]);
         }
-        const double gap_before = widest_dart_gap(start);
-        const double gap_after = widest_dart_gap(settled);
-        MESSAGE("dart " << width << " mm: widest dart gap " << gap_before * 1e3
+        const double gap_before = dart_gaps(start);
+        const double gap_after = dart_gaps(settled);
+        MESSAGE("dart " << width << " mm: dart gaps in all " << gap_before * 1e3
                         << " mm after the transfer, " << gap_after * 1e3 << " mm at rest again ("
                         << frames / 30.0 << " s); largest jump " << worst_jump * 1e3
                         << " mm; largest jump beyond the edit's own displacement "
                         << worst_beyond * 1e3 << " mm (beyond half its dart pair's gap "
                         << worst_beyond_gap * 1e3 << " mm)");
         CHECK(worst_beyond <= 0.005);
-        CHECK(gap_after < gap_before); // the dart closes
+        CHECK(gap_after < 0.7 * gap_before); // the dart closes
     }
 }
 

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace fuail::sim::detail {
@@ -444,22 +445,130 @@ void face_pieces(ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x
     }
 }
 
-SeamLines seam_lines(std::size_t vertices, std::span<const SewingPair> sewing) {
-    std::vector<std::vector<std::uint32_t>> seams(vertices);
-    for (const SewingPair& p : sewing) {
-        seams[p.a].push_back(p.seam);
-        seams[p.b].push_back(p.seam);
+std::vector<std::uint8_t> started_wrong(const ClothTopology& topo, const SimMesh& mesh,
+                                        std::span<const Vd> x) {
+    std::vector<std::uint8_t> out(x.size(), 0);
+    if (!layered(mesh)) {
+        return out;
+    }
+    const auto pieces = mesh.layers.size();
+    const auto position = [&x](std::uint32_t k) { return x[k]; };
+    for (const std::uint8_t layer :
+         std::set<std::uint8_t>(mesh.layers.begin(), mesh.layers.end())) {
+        BodyMesh others; // the cloth of every other layer
+        std::vector<std::uint32_t> triangle;
+        std::vector<Box> boxes;
+        double edges = 0.0;
+        for (const Vd& p : x) {
+            others.positions.push_back(
+                {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
+        }
+        for (std::size_t p = 0; p < pieces; ++p) {
+            for (std::uint32_t f = mesh.piece_triangle_offset[p];
+                 mesh.layers[p] != layer && f < mesh.piece_triangle_offset[p + 1]; ++f) {
+                const auto& t = mesh.triangles[f];
+                others.triangles.push_back(t);
+                triangle.push_back(f);
+                boxes.push_back(box_of({x[t[0]], x[t[1]], x[t[2]]}, 0.0));
+                edges += length(x[t[1]] - x[t[0]]);
+            }
+        }
+        if (triangle.empty()) {
+            continue;
+        }
+        const BodyDistance distance(others);
+        HashGrid grid;
+        HashGrid::Scratch scratch;
+        grid.build(boxes, std::max(edges / static_cast<double>(boxes.size()), 1e-3), 0, 1, [] {});
+        for (std::size_t p = 0; p < pieces; ++p) {
+            std::vector<std::uint32_t> unknown; // beside the other layers
+            std::ptrdiff_t balance = 0; // vertices on the wrong side less those on the right
+            for (std::uint32_t i = mesh.piece_vertex_offset[p];
+                 mesh.layers[p] == layer && i < mesh.piece_vertex_offset[p + 1]; ++i) {
+                const Vec3d q = distance.closest_point({x[i].x, x[i].y, x[i].z});
+                // The triangles at the closest point; 10 um covers the float positions' rounding.
+                double nearest = infinity;
+                std::uint32_t f = no_index;
+                TrianglePoint at;
+                for (const std::uint64_t key :
+                     grid.query(box_of({Vd{q.x, q.y, q.z}}, 1e-5), scratch)) {
+                    const std::uint32_t k = triangle[static_cast<std::uint32_t>(key)];
+                    const auto& t = mesh.triangles[k];
+                    const TrianglePoint c = closest_on_triangle(x[i], x[t[0]], x[t[1]], x[t[2]]);
+                    const double d =
+                        length(x[i] - (c.w[0] * x[t[0]] + c.w[1] * x[t[1]] + c.w[2] * x[t[2]]));
+                    if (d < nearest || (d == nearest && k < f)) {
+                        nearest = d;
+                        f = k;
+                        at = c;
+                    }
+                }
+                if (f == no_index || on_border(topo, mesh.triangles, f, at.feature)) {
+                    unknown.push_back(i);
+                    continue;
+                }
+                const auto& t = mesh.triangles[f];
+                const Vd on = at.w[0] * x[t[0]] + at.w[1] * x[t[1]] + at.w[2] * x[t[2]];
+                const double outside = dot(
+                    x[i] - on, cloth_pseudo_normal(topo, mesh.triangles, f, at.feature, position));
+                const std::size_t other =
+                    static_cast<std::size_t>(std::upper_bound(mesh.piece_triangle_offset.begin(),
+                                                              mesh.piece_triangle_offset.end(), f) -
+                                             mesh.piece_triangle_offset.begin() - 1);
+                out[i] = (layer > mesh.layers[other] ? outside : -outside) < 0.0 ? 1 : 0;
+                balance += out[i] != 0 ? 1 : -1;
+            }
+            for (const std::uint32_t i : unknown) {
+                out[i] = balance > 0 ? 1 : 0;
+            }
+        }
+    }
+    return out;
+}
+
+SeamLines seam_lines(std::size_t vertices, const SimMesh& mesh,
+                     std::span<const SewingPair> sewing) {
+    std::vector<std::vector<SeamSide>> seams(vertices);
+    const auto layer = [&mesh](std::uint32_t v) {
+        const auto next =
+            std::upper_bound(mesh.piece_vertex_offset.begin(), mesh.piece_vertex_offset.end(), v);
+        return mesh.layers[static_cast<std::size_t>(next - mesh.piece_vertex_offset.begin()) - 1];
+    };
+    for (std::uint32_t k = 0; k < sewing.size(); ++k) {
+        const SewingPair& p = sewing[k];
+        if (layered(mesh) && layer(p.a) != layer(p.b)) {
+            continue;
+        }
+        seams[p.a].push_back({2 * p.seam, p.b, k});
+        seams[p.b].push_back({2 * p.seam + 1, p.a, k});
     }
     SeamLines out;
     out.offset.reserve(vertices + 1);
     out.offset.push_back(0);
-    for (auto& s : seams) {
-        std::sort(s.begin(), s.end());
-        s.erase(std::unique(s.begin(), s.end()), s.end());
+    for (const auto& s : seams) {
         out.seams.insert(out.seams.end(), s.begin(), s.end());
         out.offset.push_back(static_cast<std::uint32_t>(out.seams.size()));
     }
     return out;
+}
+
+bool joined(std::span<const std::uint32_t> node, std::span<const std::uint32_t> seam_offset,
+            std::span<const SeamSide> seams, std::span<const std::uint8_t> latched,
+            std::span<const Vd> x, double closed, std::uint32_t a, std::uint32_t b) {
+    if (node[a] == node[b]) {
+        return true;
+    }
+    const auto open = [&](std::uint32_t v, const SeamSide& s) {
+        return latched[s.pair] == 0 && length(x[v] - x[s.partner]) > closed;
+    };
+    for (std::uint32_t i = seam_offset[a]; i < seam_offset[a + 1]; ++i) {
+        for (std::uint32_t j = seam_offset[b]; j < seam_offset[b + 1]; ++j) {
+            if (seams[i].side == (seams[j].side ^ 1U) && (open(a, seams[i]) || open(b, seams[j]))) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void Detector::prepare(std::span<const Vd> x, const std::vector<std::array<std::uint32_t, 3>>& tris,
@@ -568,24 +677,9 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
     const auto mean = [&](std::span<const double> values, const std::array<std::uint32_t, 3>& t) {
         return (values[t[0]] + values[t[1]] + values[t[2]]) / 3.0;
     };
-    // One point of the cloth, or along one seam: both sides of a seam lie along its line, and an
-    // eased or gathered side slides along the other's, so no pair between them.
     const auto joined = [&](std::uint32_t a, std::uint32_t b) {
-        if (data.node[a] == data.node[b]) {
-            return true;
-        }
-        const auto first = data.seams.begin();
-        auto i = first + data.seam_offset[a];
-        auto j = first + data.seam_offset[b];
-        const auto i_end = first + data.seam_offset[a + 1];
-        const auto j_end = first + data.seam_offset[b + 1];
-        while (i != i_end && j != j_end) {
-            if (*i == *j) {
-                return true;
-            }
-            (*i < *j) ? ++i : ++j;
-        }
-        return false;
+        return detail::joined(data.node, data.seam_offset, data.seams, data.latched, x,
+                              settings.min_contact, a, b);
     };
 
     // Vertex-triangle and vertex-obstacle pairs, vertex by vertex.
@@ -670,9 +764,12 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                 // pairs with other layers are plain contact. A vertex on the wrong side must be
                 // free to cross back: its nearest pair does not limit its bound, its other pairs
                 // with other layers are dropped, and edges through it make no pairs with other
-                // layers.
-                const bool sided = nearest != nullptr && !nearest->border &&
-                                   nearest->record.distance < nearest_joined;
+                // layers. That is only for cloth that started there: contact lets nothing through,
+                // so any other vertex came to the wrong side round an edge of the cloth, and it
+                // goes back the same way, in plain contact.
+                const bool judged = nearest != nullptr && !nearest->border &&
+                                    nearest->record.distance < nearest_joined;
+                const bool sided = judged && (nearest->side >= 0.0 || astray_[i] != 0);
                 const bool wrong = sided && nearest->side < 0.0;
                 wrong_[i] = wrong ? 1 : 0;
                 for (const Hit& hit : s.hits) {

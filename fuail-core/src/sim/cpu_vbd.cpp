@@ -277,6 +277,7 @@ public:
         largest_change_.assign(threads, 0.0);
         violation_.assign(threads, 0);
         cloth_topo_ = detail::build_cloth_topology(mesh_);
+        sides_known_ = false;
         faced_ = false;
         face_pieces();
         mean_edge_ = 0.0;
@@ -363,6 +364,7 @@ public:
         }
         const BodyDistance body(*colliders_.body);
         detail::face_pieces(cloth_topo_, mesh_, x_, body);
+        sides_known_ = false;
         faced_ = true;
     }
 
@@ -375,6 +377,7 @@ public:
         const detail::ClothVertexData data{topo_.node_of,
                                            seam_.offset,
                                            seam_.seams,
+                                           closed_,
                                            layer_,
                                            thickness_,
                                            friction_cloth_,
@@ -447,6 +450,10 @@ public:
         contact_ = (settings.self_collision && !mesh_.triangles.empty()) || !obstacle_.empty();
         if (!contact_ && !proximity_.pairs.empty()) {
             clear_proximity();
+        }
+        if (!sides_known_) {
+            detector_.start_sides(detail::started_wrong(cloth_topo_, mesh_, x_));
+            sides_known_ = true;
         }
         double largest_thickness = 0.0;
         for (const double th : thickness_) {
@@ -640,6 +647,7 @@ public:
             x_[i] = {positions[i].x - mesh_.origin.x, positions[i].y - mesh_.origin.y,
                      positions[i].z - mesh_.origin.z};
         }
+        sides_known_ = false;
     }
 
     // The force the colliders must supply at each vertex for the cloth to rest where it is:
@@ -821,13 +829,11 @@ private:
         return u;
     }
 
-    // Lags pair p's friction for this iteration from its normal force k_c (r - d).
+    // Lags pair p's friction for this iteration from its normal force.
     void lag_pair(std::uint32_t p) {
         const ContactPair& pair = proximity_.pairs[p];
         const PairGeometry g = current(pair);
-        pair_mu_lambda_[p] = g.active && pair.mu > 0.0
-                                 ? pair.mu * contact_stiffness_ * (pair.radius - g.distance)
-                                 : 0.0;
+        pair_mu_lambda_[p] = pair.mu * detail::pair_law(pair, g, contact_stiffness_).force;
         pair_normal_[p] = g.normal;
     }
 
@@ -841,11 +847,11 @@ private:
             const PairGeometry g = staged(p, i);
             const double c = g.c[slot];
             const double share = out != nullptr ? concurrent(p, i) : 1.0;
-            e += detail::pair_energy(p, g, contact_stiffness_);
+            const detail::PairLaw law = detail::pair_law(p, g, contact_stiffness_);
+            e += law.energy;
             if (out != nullptr && g.active) {
-                out->gradient =
-                    out->gradient - (contact_stiffness_ * (p.radius - g.distance) * c) * g.normal;
-                detail::add_outer(out->hessian, share * contact_stiffness_ * c * c, g.normal);
+                out->gradient = out->gradient - (law.force * c) * g.normal;
+                detail::add_outer(out->hessian, share * law.stiffness * c * c, g.normal);
             }
             const double mu_lambda = pair_mu_lambda_[index];
             if (mu_lambda > 0.0) {
@@ -917,7 +923,7 @@ private:
                 continue;
             }
             const PairGeometry g = current(p);
-            e += detail::pair_energy(p, g, contact_stiffness_);
+            e += detail::pair_law(p, g, contact_stiffness_).energy;
             if (pair_mu_lambda_[index] > 0.0) {
                 e += detail::friction_energy(pair_mu_lambda_[index], pair_normal_[index],
                                              sliding(p, g, i, false), friction_eps_);
@@ -949,7 +955,7 @@ private:
         rigid_.assign(topo_.bodies.size(), RigidMotion{});
         vertex_terms_.assign(most_vertices, 0.0);
         element_terms_.assign(most_elements, 0.0);
-        seam_ = detail::seam_lines(x_.size(), constraints_.sewing);
+        seam_ = detail::seam_lines(x_.size(), mesh_, constraints_.sewing);
         vertex_colour_.assign(x_.size(), 0);
         for (std::uint32_t c = 0; c + 1 < topo_.colour_offset.size(); ++c) {
             for (std::uint32_t k = topo_.colour_offset[c]; k < topo_.colour_offset[c + 1]; ++k) {
@@ -1428,7 +1434,8 @@ private:
                     }
                 }
                 if (pg.active) {
-                    add(s, qp, (-kc * (p.radius - pg.distance)) * pg.normal, 0.0, kc, pg.normal);
+                    const detail::PairLaw law = detail::pair_law(p, pg, kc);
+                    add(s, qp, -law.force * pg.normal, 0.0, law.stiffness, pg.normal);
                 }
                 if (pair_mu_lambda_[pi] > 0.0) {
                     const V n = pair_normal_[pi];
@@ -1588,6 +1595,7 @@ private:
     std::vector<V> obstacle_target_; // where it is at the end of the next step
     bool obstacle_moved_ = true;     // its hash grid needs building
     detail::Detector detector_;
+    bool sides_known_ = false; // the detector has the starting sides of these positions
     detail::Proximity proximity_;
     detail::ProximitySettings proximity_settings_;
     std::vector<std::uint8_t> layer_;          // per vertex
