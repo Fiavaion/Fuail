@@ -441,7 +441,7 @@ TEST_CASE("ADR 0003: a schema 1 project reads as one with no seams, fabrics or a
     project.assignments.clear();
     json file = json::parse(to_json(project));
     for (const char* key : {"seams", "fabrics", "assignments", "pins", "tacks", "scene", "elastics",
-                            "maps", "interfacing"}) {
+                            "maps", "interfacing", "prints"}) {
         file.erase(key);
     }
     file["schema"] = 1;
@@ -465,7 +465,8 @@ TEST_CASE("ADR 0005: a schema 2 project reads with no pins or tacks, seams not w
           "default scene") {
     const Project project = without_drape(sample_project());
     json file = json::parse(to_json(project));
-    for (const char* key : {"pins", "tacks", "scene", "elastics", "maps", "interfacing"}) {
+    for (const char* key :
+         {"pins", "tacks", "scene", "elastics", "maps", "interfacing", "prints"}) {
         file.erase(key);
     }
     for (json& seam : file["seams"]) {
@@ -963,7 +964,7 @@ json as_schema3(const Project& project) {
     json file = json::parse(to_json(project));
     file["schema"] = 3;
     older_fabrics(file);
-    for (const char* key : {"elastics", "maps", "interfacing"}) {
+    for (const char* key : {"elastics", "maps", "interfacing", "prints"}) {
         file.erase(key);
     }
     for (json& seam : file["seams"]) {

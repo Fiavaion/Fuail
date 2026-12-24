@@ -502,6 +502,21 @@ struct Interfacing {
     friend bool operator==(const Interfacing&, const Interfacing&) = default;
 };
 
+// Where a fabric's print lies on one piece (FR-VIS-02, ADR 0011). The print starts at the piece's
+// grainline (its start, or the middle of the outline's bounding box without one) and runs with
+// the grain, so it follows the piece when it is moved or turned; this moves it from there.
+struct Print {
+    Uuid piece;
+    Vec2 offset_mm;                // across the grain and along it
+    double rotation_degrees = 0.0; // anticlockwise, seen on the right side
+    double scale = 1.0;            // times the fabric's print width
+
+    friend bool operator==(const Print&, const Print&) = default;
+};
+
+inline constexpr double min_print_scale = 0.01;
+inline constexpr double max_print_scale = 100.0;
+
 struct Project {
     std::vector<Piece> pieces;
     std::vector<Background> backgrounds;
@@ -516,6 +531,7 @@ struct Project {
     std::vector<Elastic> elastics{};
     std::vector<PropertyMap> maps{}; // at most one per piece and channel
     std::vector<Interfacing> interfacing{};
+    std::vector<Print> prints{}; // at most one per piece; none is the print as it starts
 
     friend bool operator==(const Project&, const Project&) = default;
 };

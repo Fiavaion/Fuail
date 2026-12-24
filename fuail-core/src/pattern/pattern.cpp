@@ -410,6 +410,21 @@ void check_maps(Checker& check, const Project& project) {
 }
 
 // Interfacing (FR-PNT-05, ADR 0009): on a piece, or on one of its closed regions.
+void check_prints(Checker& check, const Project& project) {
+    std::set<Uuid> seen;
+    for (std::size_t i = 0; i < project.prints.size(); ++i) {
+        const Print& p = project.prints[i];
+        const std::string at = "prints[" + std::to_string(i) + "]";
+        if (find_piece(project, p.piece) == nullptr || !seen.insert(p.piece).second) {
+            check.fail(problem("project.error.bad_reference", at + ".piece"));
+        }
+        if (!finite(p.offset_mm) || !std::isfinite(p.rotation_degrees) ||
+            !(p.scale >= min_print_scale && p.scale <= max_print_scale)) {
+            check.fail(problem("project.error.bad_value", at));
+        }
+    }
+}
+
 void check_interfacing(Checker& check, const Project& project) {
     for (std::size_t i = 0; i < project.interfacing.size() && !check.found; ++i) {
         const Interfacing& f = project.interfacing[i];
@@ -729,6 +744,7 @@ std::optional<Message> validate(const Project& project) {
         check_elastics(check, project);
         check_maps(check, project);
         check_interfacing(check, project);
+        check_prints(check, project);
     }
     return check.found;
 }

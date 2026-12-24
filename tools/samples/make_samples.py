@@ -106,7 +106,7 @@ def placement(piece_, position, rotation, wrap=None, layer=None, bend=None):
 def project(pieces, seams, fabrics, assignments, placements, tacks=()):
     return {"schema": 5, "units": "mm", "pieces": pieces, "backgrounds": [], "seams": seams,
             "fabrics": fabrics, "assignments": assignments, "pins": [], "tacks": list(tacks),
-            "elastics": [], "maps": [], "interfacing": [],
+            "elastics": [], "maps": [], "interfacing": [], "prints": [],
             "scene": {"placements": placements,
                       "body": {"source": "default", "parameters": {}, "pose": "a"},
                       "simulation": {"quality": "normal", "solver": "auto", "overrides": {}},

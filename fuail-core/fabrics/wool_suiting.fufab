@@ -1,4 +1,25 @@
 {
+  "appearance": {
+    "back": [
+      0.26,
+      0.28,
+      0.33
+    ],
+    "front": [
+      0.24,
+      0.26,
+      0.31
+    ],
+    "opacity": 1.0,
+    "print_width_mm": 200.0,
+    "roughness": 0.9,
+    "sheen": [
+      0.12,
+      0.12,
+      0.13
+    ],
+    "sheen_roughness": 0.5
+  },
   "measured": {},
   "name": "Wool suiting",
   "parameters": {

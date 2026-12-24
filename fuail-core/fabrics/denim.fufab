@@ -1,4 +1,25 @@
 {
+  "appearance": {
+    "back": [
+      0.62,
+      0.68,
+      0.76
+    ],
+    "front": [
+      0.17,
+      0.25,
+      0.4
+    ],
+    "opacity": 1.0,
+    "print_width_mm": 200.0,
+    "roughness": 0.9,
+    "sheen": [
+      0.04,
+      0.05,
+      0.06
+    ],
+    "sheen_roughness": 0.6
+  },
   "measured": {},
   "name": "Denim (12 oz twill)",
   "parameters": {

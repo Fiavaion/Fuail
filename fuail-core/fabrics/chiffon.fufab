@@ -1,4 +1,25 @@
 {
+  "appearance": {
+    "back": [
+      0.93,
+      0.76,
+      0.76
+    ],
+    "front": [
+      0.93,
+      0.76,
+      0.76
+    ],
+    "opacity": 0.5,
+    "print_width_mm": 200.0,
+    "roughness": 0.6,
+    "sheen": [
+      0.05,
+      0.05,
+      0.05
+    ],
+    "sheen_roughness": 0.4
+  },
   "measured": {},
   "name": "Chiffon",
   "parameters": {

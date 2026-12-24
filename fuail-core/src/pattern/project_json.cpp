@@ -226,8 +226,15 @@ json interfacing_json(const Interfacing& f) {
     return j;
 }
 
+json print_json(const Print& p) {
+    return {{"piece", p.piece.to_string()},
+            {"offset_mm", vec(p.offset_mm)},
+            {"rotation_degrees", p.rotation_degrees},
+            {"scale", p.scale}};
+}
+
 json fabric_entry_json(const ProjectFabric& f) {
-    json j = fabric::detail::to_json(f.fabric);
+    json j = fabric::detail::to_json(f.fabric, true);
     j["id"] = f.id.to_string();
     return j;
 }
@@ -846,6 +853,17 @@ public:
         return e;
     }
 
+    Print print(const json& j, const std::string& path) {
+        Print p;
+        if (keys(j, path, {"piece", "offset_mm", "rotation_degrees", "scale"})) {
+            p.piece = uuid(j["piece"], path + ".piece");
+            p.offset_mm = vec2(j["offset_mm"], path + ".offset_mm");
+            p.rotation_degrees = number(j["rotation_degrees"], path + ".rotation_degrees");
+            p.scale = number(j["scale"], path + ".scale");
+        }
+        return p;
+    }
+
     ProjectFabric fabric_entry(const json& j, const std::string& path) {
         ProjectFabric f;
         if (!j.is_object() || !j.contains("id")) {
@@ -856,7 +874,7 @@ public:
         f.id = uuid(j["id"], path + ".id");
         if (ok()) {
             std::optional<fabric::Fabric> read =
-                fabric::detail::from_json(j, "project", path, {"id"}, version < 5, error);
+                fabric::detail::from_json(j, "project", path, {"id"}, version < 5, true, error);
             if (read) {
                 f.fabric = std::move(*read);
             }
@@ -943,6 +961,10 @@ std::string to_json(const Project& project) {
     for (const Interfacing& f : project.interfacing) {
         interfacing.push_back(interfacing_json(f));
     }
+    json prints = json::array();
+    for (const Print& p : project.prints) {
+        prints.push_back(print_json(p));
+    }
     const json root{{"schema", project_schema},
                     {"units", "mm"},
                     {"pieces", std::move(pieces)},
@@ -955,6 +977,7 @@ std::string to_json(const Project& project) {
                     {"elastics", std::move(elastics)},
                     {"maps", std::move(maps)},
                     {"interfacing", std::move(interfacing)},
+                    {"prints", std::move(prints)},
                     {"scene", scene_json(project.scene)}};
     return root.dump(2) + "\n";
 }
@@ -991,8 +1014,8 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
                                                 "seams",  "fabrics", "assignments", "pins",
                                                 "tacks",  "scene",   "elastics"};
     const std::initializer_list<const char*> v5{
-        "schema", "units", "pieces", "backgrounds", "seams", "fabrics",    "assignments",
-        "pins",   "tacks", "scene",  "elastics",    "maps",  "interfacing"};
+        "schema", "units", "pieces", "backgrounds", "seams", "fabrics",     "assignments",
+        "pins",   "tacks", "scene",  "elastics",    "maps",  "interfacing", "prints"};
     const std::array versions{v1, v2, v3, v4, v5};
     read.version = version;
     if (read.keys(root, "project", versions.at(static_cast<std::size_t>(version - 1)))) {
@@ -1037,6 +1060,9 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
                       [&](const json& j, const std::string& at) {
                           project.interfacing.push_back(read.interfacing(j, at));
                       });
+            read.each(root["prints"], "prints", [&](const json& j, const std::string& at) {
+                project.prints.push_back(read.print(j, at));
+            });
         }
     }
     if (!read.ok()) {

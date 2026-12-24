@@ -352,3 +352,27 @@ TEST_CASE("FR-FAB-06: a library folder lists its fabric files and reports bad on
         CHECK(e.fabric.has_value());
     }
 }
+
+TEST_CASE("FR-FAB-07: a fabric's look is saved with it, and its images only in a project") {
+    Fabric f = find_preset("denim")->fabric;
+    CHECK(f.appearance != Appearance{});
+    f.appearance.texture = "images/twill.png";
+    fuail::Message error;
+    std::optional<Fabric> read = from_fufab(to_fufab(f), error);
+    REQUIRE_MESSAGE(read, error.key);
+    CHECK(read->appearance.texture.empty());
+    f.appearance.texture.clear();
+    CHECK(*read == f);
+
+    // The default look is not written, and a file without one reads as it.
+    f.appearance = {};
+    CHECK(to_fufab(f).find("appearance") == std::string::npos);
+    read = from_fufab(to_fufab(f), error);
+    REQUIRE(read);
+    CHECK(read->appearance == Appearance{});
+
+    f.appearance.opacity = 0.0;
+    CHECK_FALSE(from_fufab(to_fufab(f), error));
+    CHECK(error.key == "fabric.error.bad_value");
+    CHECK(error.args[0].second == "fabric.appearance.opacity");
+}

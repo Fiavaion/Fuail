@@ -1,4 +1,25 @@
 {
+  "appearance": {
+    "back": [
+      0.78,
+      0.72,
+      0.6
+    ],
+    "front": [
+      0.8,
+      0.74,
+      0.62
+    ],
+    "opacity": 1.0,
+    "print_width_mm": 200.0,
+    "roughness": 0.9,
+    "sheen": [
+      0.05,
+      0.05,
+      0.04
+    ],
+    "sheen_roughness": 0.6
+  },
   "measured": {},
   "name": "Linen (medium)",
   "parameters": {

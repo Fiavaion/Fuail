@@ -745,6 +745,15 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
                  {"from_value", uniform(0.8, 1)},
                  {"to_value", uniform(1, 1.2)}}};
     }
+    if (name == "print.set") {
+        return {name,
+                {{"piece", piece},
+                 {"offset_mm", {uniform(-50, 50), uniform(-50, 50)}},
+                 {"scale", uniform(0.5, 2)}}};
+    }
+    if (name == "print.reset") {
+        return {name, {{"piece", piece}}};
+    }
     if (name == "map.clear") {
         return {name, {{"piece", piece}, {"channel", "density"}}};
     }

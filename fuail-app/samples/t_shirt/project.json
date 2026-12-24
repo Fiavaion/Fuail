@@ -9,6 +9,27 @@
   "elastics": [],
   "fabrics": [
     {
+      "appearance": {
+        "back": [
+          0.6,
+          0.68,
+          0.78
+        ],
+        "front": [
+          0.45,
+          0.58,
+          0.74
+        ],
+        "opacity": 1.0,
+        "print_width_mm": 200.0,
+        "roughness": 0.95,
+        "sheen": [
+          0.05,
+          0.05,
+          0.06
+        ],
+        "sheen_roughness": 0.6
+      },
       "id": "70c5c0dc-17a6-4322-af3c-67071d7eb376",
       "measured": {},
       "name": "Cotton single jersey",
@@ -437,6 +458,7 @@
     }
   ],
   "pins": [],
+  "prints": [],
   "scene": {
     "body": {
       "parameters": {},

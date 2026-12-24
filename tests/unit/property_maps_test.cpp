@@ -532,6 +532,7 @@ TEST_CASE("ADR 0009: a schema 4 project reads with no maps or interfacing") {
     CHECK_FALSE(from_json(file.dump(), error).has_value()); // schema 4 had no such keys
     file.erase("maps");
     file.erase("interfacing");
+    file.erase("prints");
     const auto read = from_json(file.dump(), error);
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == doc.project());

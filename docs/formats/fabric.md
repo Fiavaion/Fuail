@@ -24,6 +24,7 @@ Values are in the units students measure (D7). Keys name their unit; the solver 
 | `name` | string | non-empty |
 | `measured` | object | which values were measured, and on what (FR-FAB-03), below |
 | `parameters` | object | below |
+| `appearance` | object, optional | how it looks, below; absent, the default look |
 
 **Provenance** is kept per value (ADR 0010), because a student rarely measures all of them.
 `measured` maps the key of each measured parameter to
@@ -60,6 +61,21 @@ Every key is required except `bending_bias_un_m`. Ranges are inclusive.
 
 Bending stiffness is the rigidity per unit width. Kawabata (KES-F) bending rigidity converts
 as 1 gf·cm²/cm ≈ 98 µN·m (PRD §4.5.1).
+
+## Appearance
+
+How the fabric looks (FR-FAB-07, ADR 0011). Every key is required except the images. Colours are
+`[red, green, blue]`, each 0 to 1, as a screen shows them (sRGB).
+
+| Key | Type | Meaning |
+|---|---|---|
+| `front`, `back` | colour | the right side and the wrong side; a texture is multiplied by them |
+| `sheen` | colour | the glow of fibres seen at a low angle; black for none |
+| `sheen_roughness` | 0 to 1 | how widely the sheen spreads |
+| `roughness` | 0 to 1 | 0 shines like a mirror, 1 is matt |
+| `opacity` | 0.05 to 1 | 1 hides what is behind |
+| `print_width_mm` | 1 to 10 000 | how wide the image is on the cloth, across the grain |
+| `texture`, `normal_map` | string, optional | image files (PNG or JPEG) of the project's container. Refused in a `.fufab` file, which has no images |
 
 ## Errors
 
@@ -145,6 +161,7 @@ fabric without a name, is refused and changes nothing.
 |---|---|---|
 | `fabric.add` | `id` (new), `fabric` | adds a copy of a fabric given as its JSON object (this file's keys without `schema`), for example one read from a library |
 | `fabric.add_preset` | `id` (new), `preset`, optional `name` | adds a copy of a preset; `name` replaces the English name, so a shell can pass the name in the user's language |
+| `fabric.set_appearance` | `fabric`, and any of the appearance's keys | sets those; an empty `texture` or `normal_map` removes it |
 | `fabric.set` | `fabric`, `parameter`, `value` | sets one parameter, named by its key in the table above (including `bending_bias_un_m`) |
 | `fabric.measure` | `fabric`, `date`, `swatch`, `readings` | works out parameters from a student's readings (below) and marks them measured |
 | `fabric.clear_bias` | `fabric` | removes the explicit bias bending stiffness, so the bias is interpolated again |

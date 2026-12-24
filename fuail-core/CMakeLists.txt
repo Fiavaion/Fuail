@@ -75,6 +75,7 @@ add_library(fuail-core STATIC
     src/fabric/library.cpp
     src/fabric/map_image.cpp
     src/fabric/presets.cpp
+    src/fabric/print.cpp
     src/fabric/property_maps.cpp
     src/i18n/i18n.cpp
     src/io/body_file.cpp

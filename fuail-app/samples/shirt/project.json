@@ -686,6 +686,7 @@
     }
   ],
   "pins": [],
+  "prints": [],
   "scene": {
     "body": {
       "parameters": {},

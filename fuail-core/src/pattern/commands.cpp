@@ -1245,6 +1245,7 @@ void prune_references(const Project& before, Project& next) {
     std::erase_if(next.scene.placements, [&](const Placement& p) { return gone(p.piece); });
     std::erase_if(next.scene.frozen, gone);
     std::erase_if(next.maps, [&](const PropertyMap& map) { return gone(map.piece); });
+    std::erase_if(next.prints, [&](const Print& p) { return gone(p.piece); });
     std::erase_if(next.interfacing, [&](const Interfacing& f) {
         const Piece* piece = find_piece(next, f.piece);
         return piece == nullptr ||
@@ -1315,7 +1316,7 @@ std::vector<ProjectFabric>::iterator find_fabric(const Call& c) {
 std::optional<Message> add_fabric(const Call& c) {
     Message error;
     std::optional<fabric::Fabric> f =
-        fabric::detail::from_json(c.raw("fabric"), "command", "fabric", {}, false, error);
+        fabric::detail::from_json(c.raw("fabric"), "command", "fabric", {}, false, true, error);
     if (!f) {
         // The reader names the place as {path}; command messages call it {field}.
         return c.fail(error.key.c_str(), error.args.empty() ? "fabric" : error.args[0].second);
@@ -1380,6 +1381,82 @@ std::optional<Message> clear_fabric_bias(const Call& c) {
         it->fabric.parameters.bending_bias_un_m.reset();
         it->fabric.measured.erase(fabric::bias_key);
     }
+    return std::nullopt;
+}
+
+std::optional<Message> set_fabric_appearance(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    fabric::Appearance& a = it->fabric.appearance;
+    for (const auto& [key, colour] : {std::pair{"front", &fabric::Appearance::front},
+                                      std::pair{"back", &fabric::Appearance::back},
+                                      std::pair{"sheen", &fabric::Appearance::sheen}}) {
+        if (c.has(key)) {
+            const Point3 p = c.point3(key);
+            a.*colour = {p.x, p.y, p.z};
+        }
+    }
+    for (const fabric::AppearanceNumber& n : fabric::appearance_numbers()) {
+        if (c.has(n.key)) {
+            a.*n.value = c.number(n.key);
+        }
+    }
+    if (c.has("texture")) {
+        a.texture = c.text("texture");
+    }
+    if (c.has("normal_map")) {
+        a.normal_map = c.text("normal_map");
+    }
+    return std::nullopt;
+}
+
+std::vector<Arg> appearance_args() {
+    std::vector<Arg> args{{.name = "fabric", .type = Type::uuid}};
+    for (const char* colour : {"front", "back", "sheen"}) {
+        args.push_back({.name = colour,
+                        .type = Type::point3,
+                        .required = false,
+                        .minimum = 0.0,
+                        .maximum = 1.0});
+    }
+    for (const fabric::AppearanceNumber& n : fabric::appearance_numbers()) {
+        args.push_back({.name = n.key,
+                        .type = Type::number,
+                        .required = false,
+                        .minimum = n.minimum,
+                        .maximum = n.maximum});
+    }
+    args.push_back({.name = "texture", .type = Type::text, .required = false});
+    args.push_back({.name = "normal_map", .type = Type::text, .required = false});
+    return args;
+}
+
+// Places a piece's print; what is not given stays as it is.
+std::optional<Message> set_print(const Call& c) {
+    const Uuid piece = c.id("piece");
+    if (find_piece(c.project, piece) == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    auto it = std::ranges::find(c.project.prints, piece, &Print::piece);
+    if (it == c.project.prints.end()) {
+        it = c.project.prints.insert(it, Print{.piece = piece, .offset_mm = {}});
+    }
+    if (c.has("offset_mm")) {
+        it->offset_mm = c.point("offset_mm");
+    }
+    if (c.has("rotation_degrees")) {
+        it->rotation_degrees = c.number("rotation_degrees");
+    }
+    if (c.has("scale")) {
+        it->scale = c.number("scale");
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> reset_print(const Call& c) {
+    std::erase_if(c.project.prints, [&](const Print& p) { return p.piece == c.id("piece"); });
     return std::nullopt;
 }
 
@@ -2456,6 +2533,7 @@ const std::vector<Command>& registry() {
               {.name = "parameter", .type = Type::choice, .choices = fabric_parameter_names()},
               {.name = "value", .type = Type::number}},
              set_fabric_parameter},
+            {"fabric.set_appearance", appearance_args(), set_fabric_appearance},
             {"fabric.unassign", {{.name = "pieces", .type = Type::uuids}}, unassign_fabric},
             {"fold.clear", {piece_arg()}, clear_fold},
             {"fold.set", {piece_arg(), {.name = "edge", .type = Type::uuid}}, set_fold},
@@ -2555,6 +2633,17 @@ const std::vector<Command>& registry() {
             {"piece.set_seam_allowance", {piece_arg(), seam_allowance()}, set_piece_seam_allowance},
             {"piece.unfold", {piece_arg(), new_id()}, unfold_piece},
             {"piece.unlink", {piece_arg()}, unlink_piece},
+            {"print.reset", {piece_arg()}, reset_print},
+            {"print.set",
+             {piece_arg(),
+              {.name = "offset_mm", .type = Type::point, .required = false},
+              {.name = "rotation_degrees", .type = Type::number, .required = false},
+              {.name = "scale",
+               .type = Type::number,
+               .required = false,
+               .minimum = min_print_scale,
+               .maximum = max_print_scale}},
+             set_print},
             {"point.add",
              {piece_arg(),
               new_id(),
@@ -3045,7 +3134,8 @@ std::size_t footprint_rest(const Project& p) {
              p.scene.placements.size() * sizeof(Placement) + body.file.size() +
              (body.parameters.size() + body.measurements.size()) * 64 +
              p.scene.frozen.size() * sizeof(Uuid) + p.elastics.size() * sizeof(Elastic) +
-             p.maps.size() * sizeof(PropertyMap) + p.interfacing.size() * sizeof(Interfacing);
+             p.maps.size() * sizeof(PropertyMap) + p.interfacing.size() * sizeof(Interfacing) +
+             p.prints.size() * sizeof(Print);
     return bytes;
 }
 
@@ -3082,6 +3172,7 @@ Document::Snapshot Document::share(const Project& project, const Snapshot& previ
     out.elastics = project.elastics;
     out.maps = project.maps;
     out.interfacing = project.interfacing;
+    out.prints = project.prints;
     added += footprint_rest(project);
     for (const PropertyMap& map : project.maps) {
         const bool held = std::any_of(
@@ -3120,6 +3211,7 @@ Project Document::restore(const Snapshot& snapshot) {
     p.elastics = snapshot.elastics;
     p.maps = snapshot.maps;
     p.interfacing = snapshot.interfacing;
+    p.prints = snapshot.prints;
     return p;
 }
 

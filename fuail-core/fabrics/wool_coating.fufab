@@ -1,4 +1,25 @@
 {
+  "appearance": {
+    "back": [
+      0.55,
+      0.33,
+      0.18
+    ],
+    "front": [
+      0.55,
+      0.33,
+      0.18
+    ],
+    "opacity": 1.0,
+    "print_width_mm": 200.0,
+    "roughness": 1.0,
+    "sheen": [
+      0.3,
+      0.22,
+      0.16
+    ],
+    "sheen_roughness": 0.6
+  },
   "measured": {},
   "name": "Wool coating (melton)",
   "parameters": {

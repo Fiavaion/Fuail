@@ -1,4 +1,25 @@
 {
+  "appearance": {
+    "back": [
+      0.9,
+      0.9,
+      0.95
+    ],
+    "front": [
+      0.9,
+      0.9,
+      0.95
+    ],
+    "opacity": 0.45,
+    "print_width_mm": 200.0,
+    "roughness": 0.4,
+    "sheen": [
+      0.1,
+      0.1,
+      0.12
+    ],
+    "sheen_roughness": 0.3
+  },
   "measured": {},
   "name": "Organza",
   "parameters": {

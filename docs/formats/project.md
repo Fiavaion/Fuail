@@ -38,6 +38,7 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 | `elastics` | array of elastic | FR-SEW-08 |
 | `maps` | array of map | painted properties, FR-PNT-03 |
 | `interfacing` | array of interfacing | FR-PNT-05 |
+| `prints` | array of prints | FR-VIS-02 |
 | `scene` | scene | where pieces start, the body, the simulation settings and frozen pieces |
 
 PRD §6.4 lists further top-level keys (avatar, motion and others). The milestones that need
@@ -178,6 +179,19 @@ The image is a 16-bit greyscale PNG without interlacing, 1 to 8192 texels a side
 left texel lies at the origin, so an unturned map looks as the piece does on the page. A value `v`
 of 1 to 65535 is the multiplier `20^((v - 32768) / 32767)`: 0.05× to 20×, and 32768 is 1×. The
 exponent is interpolated between texel centres.
+
+## Print
+
+Where a piece's fabric print lies on it (FR-VIS-02, ADR 0011). The print starts at the start of the
+piece's grainline (without one, at the middle of its outline's bounding box) and runs with the
+grain. At most one per piece; a piece without one has the print as it starts.
+
+| Key | Type | Notes |
+|---|---|---|
+| `piece` | UUID | |
+| `offset_mm` | `[x, y]` | across the grain and along it |
+| `rotation_degrees` | number | anticlockwise, seen on the right side |
+| `scale` | number | 0.01 to 100, times the fabric's `print_width_mm` |
 
 ## Interfacing
 

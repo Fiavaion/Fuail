@@ -5,6 +5,7 @@
 
 #include <fuail/core/message.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -48,12 +49,40 @@ struct Measurement {
     friend bool operator==(const Measurement&, const Measurement&) = default;
 };
 
+// A colour as a screen shows it (sRGB), each part 0 to 1.
+using Rgb = std::array<double, 3>;
+
+// How a fabric looks (FR-FAB-07, FR-VIS-02; ADR 0011). The images are files of the project: a
+// .fufab file has none.
+struct Appearance {
+    Rgb front{0.45, 0.58, 0.74};   // the right side, or the tint of its texture
+    Rgb back{0.60, 0.68, 0.78};    // the wrong side
+    Rgb sheen{0.0, 0.0, 0.0};      // the glow of fibres at grazing angles; black is none
+    double sheen_roughness = 0.5;  // 0 to 1
+    double roughness = 0.8;        // 0 (a mirror) to 1
+    double opacity = 1.0;          // 0.05 to 1
+    std::string texture;           // the print: an image, empty for none
+    std::string normal_map;        // likewise; the same size on the cloth as the print
+    double print_width_mm = 200.0; // how wide the image is on the cloth, across the grain
+    friend bool operator==(const Appearance&, const Appearance&) = default;
+};
+
+// One number of an appearance: its key in files and its range (inclusive).
+struct AppearanceNumber {
+    const char* key;
+    double minimum;
+    double maximum;
+    double Appearance::* value;
+};
+[[nodiscard]] std::span<const AppearanceNumber> appearance_numbers();
+
 struct Fabric {
     std::string name;
     // Where each value came from (FR-FAB-03), by parameter key: a value listed here was measured
     // on a real swatch; any other is provisional, as all of a preset's are at first.
     std::map<std::string, Measurement, std::less<>> measured;
     Parameters parameters;
+    Appearance appearance{};
 
     friend bool operator==(const Fabric&, const Fabric&) = default;
 };
