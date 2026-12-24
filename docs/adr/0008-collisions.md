@@ -143,7 +143,11 @@ keep the quadratic: they are signed, have no bound, and must push from the insid
   with this rule. The test runs only while some vertex started astray.
 - Which vertices started there is judged once for each set of positions the solver is given, from
   the closest point of all the other layers' cloth, however far. A vertex beside that cloth goes
-  with most of its piece. The mark stays: clearing it once a vertex was seen on the right side
+  with most of its piece. A piece that passes through no cloth of a layer lies wholly on one side
+  of it, so there most of the vertices nearest to that layer decide for all of them. Judged one by
+  one, eight vertices near a fold of the pleated skirt, pushed into the body and pulled out, were
+  nearest to the next pleat's under layer and read as astray; set free, they passed through it in
+  the first frame and 18 crossings stayed. The mark stays: clearing it once a vertex was seen on the right side
   stranded a sheet half through the one it had to pass, with 318 crossings.
 - A wrong-side vertex's one-sided pair
   then does not limit its bound, its other pairs with other layers are dropped, and edges through

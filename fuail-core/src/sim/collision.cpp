@@ -442,6 +442,57 @@ void face_pieces(ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x
     }
 }
 
+// Whether the segment from p to q passes through triangle a, b, c (Moeller-Trumbore).
+static bool pierces(Vd p, Vd q, Vd a, Vd b, Vd c) {
+    const Vd dir = q - p;
+    const Vd e1 = b - a;
+    const Vd e2 = c - a;
+    const Vd h = cross(dir, e2);
+    const double det = dot(e1, h);
+    if (det == 0.0) {
+        return false;
+    }
+    const Vd s = p - a;
+    const double u = dot(s, h) / det;
+    const Vd r = cross(s, e1);
+    const double v = dot(dir, r) / det;
+    const double t = dot(e2, r) / det;
+    return u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t <= 1.0;
+}
+
+// Each piece with each other layer whose cloth it passes through.
+static std::set<std::pair<std::size_t, std::uint8_t>>
+crossed_layers(const ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x) {
+    const auto piece_of = [](std::span<const std::uint32_t> offset, std::uint32_t item) {
+        return static_cast<std::size_t>(std::upper_bound(offset.begin(), offset.end(), item) -
+                                        offset.begin() - 1);
+    };
+    std::vector<Box> boxes;
+    double edges = 0.0;
+    for (const auto& t : mesh.triangles) {
+        boxes.push_back(box_of({x[t[0]], x[t[1]], x[t[2]]}, 0.0));
+        edges += length(x[t[1]] - x[t[0]]);
+    }
+    HashGrid grid;
+    HashGrid::Scratch scratch;
+    grid.build(boxes, std::max(edges / static_cast<double>(boxes.size()), 1e-3), 0, 1, [] {});
+    std::set<std::pair<std::size_t, std::uint8_t>> out;
+    for (const auto& [a, b] : topo.edges) {
+        const std::size_t p = piece_of(mesh.piece_vertex_offset, a);
+        for (const std::uint64_t key : grid.query(box_of({x[a], x[b]}, 0.0), scratch)) {
+            const auto f = static_cast<std::uint32_t>(key);
+            const std::size_t o = piece_of(mesh.piece_triangle_offset, f);
+            const auto& t = mesh.triangles[f];
+            if (mesh.layers[p] != mesh.layers[o] &&
+                pierces(x[a], x[b], x[t[0]], x[t[1]], x[t[2]])) {
+                out.emplace(p, mesh.layers[o]);
+                out.emplace(o, mesh.layers[p]);
+            }
+        }
+    }
+    return out;
+}
+
 std::vector<std::uint8_t> started_wrong(const ClothTopology& topo, const SimMesh& mesh,
                                         std::span<const Vd> x) {
     std::vector<std::uint8_t> out(x.size(), 0);
@@ -450,6 +501,7 @@ std::vector<std::uint8_t> started_wrong(const ClothTopology& topo, const SimMesh
     }
     const auto pieces = mesh.layers.size();
     const auto position = [&x](std::uint32_t k) { return x[k]; };
+    const auto crossed = crossed_layers(topo, mesh, x);
     for (const std::uint8_t layer :
          std::set<std::uint8_t>(mesh.layers.begin(), mesh.layers.end())) {
         BodyMesh others; // the cloth of every other layer
@@ -480,6 +532,8 @@ std::vector<std::uint8_t> started_wrong(const ClothTopology& topo, const SimMesh
         for (std::size_t p = 0; p < pieces; ++p) {
             std::vector<std::uint32_t> unknown; // beside the other layers
             std::ptrdiff_t balance = 0; // vertices on the wrong side less those on the right
+            // The same, and the vertices, for each other layer they are nearest to.
+            std::map<std::uint8_t, std::pair<std::ptrdiff_t, std::vector<std::uint32_t>>> beside;
             for (std::uint32_t i = mesh.piece_vertex_offset[p];
                  mesh.layers[p] == layer && i < mesh.piece_vertex_offset[p + 1]; ++i) {
                 const Vec3d q = distance.closest_point({x[i].x, x[i].y, x[i].z});
@@ -513,7 +567,24 @@ std::vector<std::uint8_t> started_wrong(const ClothTopology& topo, const SimMesh
                                                               mesh.piece_triangle_offset.end(), f) -
                                              mesh.piece_triangle_offset.begin() - 1);
                 out[i] = (layer > mesh.layers[other] ? outside : -outside) < 0.0 ? 1 : 0;
-                balance += out[i] != 0 ? 1 : -1;
+                auto& [side, vertices] = beside[mesh.layers[other]];
+                side += out[i] != 0 ? 1 : -1;
+                vertices.push_back(i);
+            }
+            // A piece that passes through no cloth of another layer lies on one side of it. A few
+            // vertices near the end of one of its folds may read the other side: most of the
+            // vertices nearest to that layer speak for all of them.
+            for (const auto& [other, judged] : beside) {
+                if (!crossed.contains({p, other})) {
+                    for (const std::uint32_t i : judged.second) {
+                        out[i] = judged.first > 0 ? 1 : 0;
+                    }
+                }
+            }
+            for (const auto& [other, judged] : beside) {
+                for (const std::uint32_t i : judged.second) {
+                    balance += out[i] != 0 ? 1 : -1;
+                }
             }
             for (const std::uint32_t i : unknown) {
                 out[i] = balance > 0 ? 1 : 0;
@@ -661,24 +732,6 @@ void nearest_first(const HashGrid& grid, std::span<const std::uint64_t> found, V
         }
         consider(item);
     }
-}
-
-// Whether the segment from p to q passes through triangle a, b, c (Moeller-Trumbore).
-bool pierces(Vd p, Vd q, Vd a, Vd b, Vd c) {
-    const Vd dir = q - p;
-    const Vd e1 = b - a;
-    const Vd e2 = c - a;
-    const Vd h = cross(dir, e2);
-    const double det = dot(e1, h);
-    if (det == 0.0) {
-        return false;
-    }
-    const Vd s = p - a;
-    const double u = dot(s, h) / det;
-    const Vd r = cross(s, e1);
-    const double v = dot(dir, r) / det;
-    const double t = dot(e2, r) / det;
-    return u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t <= 1.0;
 }
 
 // Sets hooked_ from the edges that pass through a triangle of another layer.

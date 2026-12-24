@@ -175,8 +175,9 @@ void face_pieces(ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x
 
 // Per vertex, 1 where it starts on the wrong side of the other layers, judged by the closest point
 // of all their cloth, however far, as detection judges it. A vertex beside them, its closest point
-// on their border, goes with most of its piece. Only these may pass through another layer, to get
-// back.
+// on their border, goes with most of its piece; and a piece that passes through no cloth of a layer
+// lies on one side of it, the side most of its vertices nearest to it read. Only these may pass
+// through another layer, to get back.
 [[nodiscard]] std::vector<std::uint8_t> started_wrong(const ClothTopology& topo,
                                                       const SimMesh& mesh, std::span<const Vd> x);
 
