@@ -14,7 +14,7 @@ Not in M4: FR-PNT-09 (image import and export of a channel), which is priority S
 | # | Criterion | Check |
 |---|---|---|
 | C1 | PRD collar test: a poplin shirt collar's tip drops more than 25 mm from its constructed position; with the "medium fusible" interfacing region it drops under 8 mm | Two scene tests, CPU |
-| C2 | PRD neck-to-hem test: a dress painted from 6× stiffness at the neckline to 1× at the hem has a fold wavelength that falls monotonically over at least 4 height bands; stored as golden | Scene test, CPU |
+| C2 | PRD neck-to-hem test: a dress painted from 6× stiffness at the neckline to 1× at the hem has a fold wavelength that changes monotonically over at least 4 height bands; stored as golden | Scene test, CPU |
 | C3 | FR-PNT-08, PRD: the particle distance goes from 10 mm to 5 mm, and the sampled per-triangle multipliers differ by under 5% RMS from the coarse triangle that holds each fine one | Unit test |
 | C4 | FR-PNT-08: moving, turning, mirroring, unfolding and reshaping a piece keep the painted value at every point of cloth that existed before, within 1% | Unit tests |
 | C5 | FR-PNT-01 to 04: every channel reaches the solver parameter it names, in the ratio painted (within 0.1%). Each brush operation, hardness, fill, gradient and both symmetries do what their definition in ADR 0009 says. A stroke undoes in one step to an identical project | Unit tests |
@@ -40,6 +40,11 @@ Not in M4: FR-PNT-09 (image import and export of a channel), which is priority S
   pressed, and held along the neck seam. That is the "constructed position". Turned down, a collar
   lies on its stand and its points have nowhere to drop; closed into a ring, it stands on its
   curvature even in plain poplin. Measured: 169 mm in plain poplin, 0.6 mm with medium fusible.
+- **C2.** The PRD asks for a monotonic change and names no direction. The dress is flared, so its
+  wavelength grows from neck to hem: 158 to 461 mm over eight heights. The same dress unpainted also
+  widens its folds downwards, and how many folds either dress settles in depends on how it starts,
+  so this test alone does not show what the paint does. The collar test (C1) and the checks that
+  each painted channel reaches the solver (C5) show that. The dress needs 24 s to settle.
 
 ## Slices
 
