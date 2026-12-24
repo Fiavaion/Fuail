@@ -92,6 +92,12 @@ TEST_CASE("FR-APP-10: every command is listed with a JSON schema") {
         const json schema = json::parse(commands[i].schema_json);
         CHECK(schema["title"] == commands[i].name);
         CHECK(schema["type"] == "object");
+        if (commands[i].name == std::string_view("fabric.add")) {
+            // A fabric as the project writes it, looks and all.
+            const json& fabric = schema["properties"]["fabric"]["properties"];
+            CHECK(fabric.contains("appearance"));
+            CHECK(fabric["appearance"]["required"].size() == 7);
+        }
         CHECK(schema["additionalProperties"] == false);
         for (const json& required : schema["required"]) {
             CHECK(schema["properties"].contains(required.get<std::string>()));

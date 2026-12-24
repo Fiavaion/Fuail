@@ -299,9 +299,17 @@ TEST_CASE(
     fabric::Readings r;
     r.overhang_warp_mm = 35.0;
     CHECK(today().size() == 10);
+    // The stiffness rests on the weight, which has only been guessed so far.
+    CHECK_FALSE(e.measure_fabric(*id, today(), "Shelf 3", r));
+    CHECK(status_key(e) == "fabric.measure.error.weigh_first");
+    fabric::Readings weighed;
+    weighed.swatch_width_mm = 100.0;
+    weighed.swatch_length_mm = 100.0;
+    weighed.swatch_weight_g = 1.2;
+    REQUIRE(e.measure_fabric(*id, today(), "Shelf 3", weighed));
     REQUIRE(e.measure_fabric(*id, today(), "Shelf 3", r));
     const fabric::Fabric& f = find_fabric(e.project(), *id)->fabric;
-    CHECK(f.measured.size() == 1);
+    CHECK(f.measured.size() == 2);
     CHECK(f.measured.at("bending_warp_un_m") == fabric::Measurement{today(), "Shelf 3"});
     CHECK_FALSE(e.measure_fabric(*id, today(), "Shelf 3", {}));
     CHECK(status_key(e) == "fabric.measure.error.nothing");

@@ -151,6 +151,11 @@ double pull(const Strip& strip, double load_g, double density_g_m2) {
 
 } // namespace
 
+bool needs_weighing(const Fabric& fabric, const Readings& r) {
+    return (r.overhang_warp_mm || r.overhang_weft_mm || r.overhang_bias_mm) && !r.swatch_weight_g &&
+           !fabric.measured.contains("density_g_m2");
+}
+
 std::optional<Measured> measure(const Parameters& base, const Readings& r, Message& error) {
     const auto fail = [&](Message message) {
         error = std::move(message);

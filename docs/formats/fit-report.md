@@ -24,7 +24,8 @@ folded to now. Ease is that length less the body's. The least ease a woven garme
 A fabric whose strain limit is above 25% is a knit. A knit may be cut smaller than the body, by up
 to a quarter of its strain limit.
 
-An imported body has no tapes, so ease is not read there and places are named by height alone.
+Cloth painted to shrink counts at its shrunk length. An imported body has no tapes, so ease is not
+read there, the panel says so, and a place is named only by its side.
 
 ## Findings
 
@@ -40,14 +41,20 @@ severe down. Regions smaller than 40 cm² count for less.
 | Extra length | How much of the length cut is taken up by folds across the grain, over cloth 160 mm wide and 80 mm long | 12% |
 | Side seam | The lean of a side seam to the front or back on its way down | 4° |
 | Centre line | The lean of the warp at the centre front or back | 4° |
-| Hem | How much lower one quarter of the hem hangs than the quarter opposite, so flutes do not count | 20 mm |
+| Hem | How much lower one quarter of the hem hangs than the quarter opposite, so flutes do not count. The hem is the lowest edge round the body, or on trousers the lowest round each leg | 20 mm |
 | Collapse | How far the free edge of a piece that was set standing above its seam has dropped against that seam | 15 mm |
 
 Two rules keep one fault from filling the list:
 
-- Stretch, pressure, drag lines and extra length within 160 mm in height of a tight tape follow from
-  it, and are left out.
+- Stretch, pressure, drag lines and extra length within 160 mm of a tight tape follow from it, and
+  are left out: in height for a tape round the torso, in any direction for one round a limb.
 - Drag lines on cloth that is too long are the same fault, and are left out.
+
+Drag lines that meet near one point (within 50 mm of it, and at most 300 mm away) are reported at
+that point, since it is where the cloth is caught.
+
+On a body without tapes the report cannot tell a leg from a sleeve, so a garment that has a tube
+lower than its lowest edge round the body gets no hem finding.
 
 ## Where the numbers come from
 

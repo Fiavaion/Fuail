@@ -104,7 +104,13 @@ TEST_CASE("FR-VIS-05: a turntable that is stopped or cannot be drawn or written 
     CHECK(job.state() == State::stopped);
     CHECK(files_in(folder) == 2);
 
+    // Pictures already there are never overwritten.
     job.start({.turn = half_second, .folder = fuail::path_text(folder)});
+    CHECK(job.state() == State::failed);
+    CHECK(job.error().key == "app.present.error.folder_used");
+    CHECK(files_in(folder) == 2);
+
+    job.start({.turn = half_second, .folder = fuail::path_text(folder / "again")});
     finish(job, [](double) { return std::nullopt; });
     CHECK(job.state() == State::failed);
     CHECK(job.error().key == "app.present.error.draw");

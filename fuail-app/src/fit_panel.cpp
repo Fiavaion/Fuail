@@ -77,7 +77,8 @@ void FitPanel::findings(const editor::Editor& editor, const i18n::Translator& tr
                         GarmentPanel& garment, const fit::Report& report) {
     heading(text(tr, "app.fit.findings"));
     if (report.findings.empty()) {
-        wrapped(text(tr, "app.fit.none"));
+        // Without the body's measurements, nothing was said about room at them.
+        wrapped(text(tr, report.ease.empty() ? "app.fit.none_no_ease" : "app.fit.none"));
         return;
     }
     for (std::size_t i = 0; i < report.findings.size(); ++i) {

@@ -73,6 +73,17 @@ TEST_CASE("FR-VIS-02: a print has its size in mm, runs with the grain and follow
     ok(doc, "print.set", {{"piece", piece_text}, {"rotation_degrees", 90.0}});
     CHECK(near(at(doc, {110, 170}), {1.0, 0.0}));
     CHECK(near(at(doc, {110, 70}), {0.0, 0.0})); // the shift is kept
+
+    // The mirror image of the piece has the mirrored place and turn, and the same size.
+    const std::string copy = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    ok(doc, "piece.mirror",
+       {{"id", copy}, {"piece", piece_text}, {"axis_start", {0, 0}}, {"axis_end", {0, 1}}});
+    REQUIRE(doc.project().prints.size() == 2);
+    const Print& turned = doc.project().prints.back();
+    CHECK(turned.piece == *Uuid::parse(copy));
+    CHECK(turned.offset_mm == Vec2{-10, 20});
+    CHECK(turned.rotation_degrees == -90.0);
+    CHECK(turned.scale == 2.0);
     ok(doc, "print.reset", {{"piece", piece_text}});
     CHECK(near(at(doc, {150, 50}), {1.0, 0.0}));
 }

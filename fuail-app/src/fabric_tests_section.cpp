@@ -86,7 +86,7 @@ void FabricTestsSection::draw(editor::Editor& editor, const i18n::Translator& tr
         const std::string date = editor::today();
         date_ = {};
         std::memcpy(date_.data(), date.data(), std::min(date.size(), date_.size() - 1));
-        measured_ = false;
+        measured_ = refused_ = false;
         fabric_ = fabric.id;
     }
     ImGui::PushID("tests");
@@ -127,7 +127,7 @@ void FabricTestsSection::readings(const i18n::Translator& tr) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputText("###reading", fields_[i].data(), fields_[i].size(),
                              ImGuiInputTextFlags_CharsDecimal)) {
-            measured_ = false;
+            measured_ = refused_ = false;
         }
         if (fields_[i].front() != '\0' && !parse_number(fields_[i].data())) {
             problem(tr.format("app.status.problem",
@@ -170,6 +170,10 @@ void FabricTestsSection::apply(editor::Editor& editor, const i18n::Translator& t
     if (!readings || *readings == fabric::Readings{}) {
         return; // a field above says what is wrong, or nothing is typed yet
     }
+    if (fabric::needs_weighing(fabric.fabric, *readings)) {
+        wrapped(text(tr, "fabric.measure.error.weigh_first"));
+        return;
+    }
     Message error;
     const std::optional<fabric::Measured> measured =
         fabric::measure(fabric.fabric.parameters, *readings, error);
@@ -207,9 +211,10 @@ void FabricTestsSection::apply(editor::Editor& editor, const i18n::Translator& t
     ImGui::BeginDisabled(!named);
     if (ImGui::Button((text(tr, "app.fabric.measure.action") + "###apply").c_str())) {
         measured_ = editor.measure_fabric(fabric.id, date_.data(), swatch_.data(), *readings);
+        refused_ = !measured_;
     }
     ImGui::EndDisabled();
-    if (!measured_ && editor.status()) {
+    if (refused_ && editor.status()) {
         problem(tr.format("app.status.problem", {{"message", explain(tr, *editor.status())}}));
     }
 }

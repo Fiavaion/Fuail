@@ -84,6 +84,7 @@ void Drape::sync(const pattern::Project& project, const Files& files) {
 
 std::optional<sim::Model> Drape::build(const pattern::Project& project, Message& error) {
     const double distance = preset_.particle_distance_mm;
+    Meshed fresh{};
     if (!meshed_.mesh || meshed_.particle_distance_mm != distance ||
         meshed_.pieces != project.pieces || meshed_.seams != project.seams) {
         mesh::MeshSettings settings;
@@ -92,9 +93,14 @@ std::optional<sim::Model> Drape::build(const pattern::Project& project, Message&
         if (!mesh) {
             return std::nullopt;
         }
-        meshed_ = {project.pieces, project.seams, distance, std::move(mesh)};
+        fresh = {project.pieces, project.seams, distance, std::move(mesh)};
     }
-    return sim::build_simulation(project, *meshed_.mesh, error);
+    std::optional<sim::Model> model =
+        sim::build_simulation(project, fresh.mesh ? *fresh.mesh : *meshed_.mesh, error);
+    if (model && fresh.mesh) {
+        meshed_ = std::move(fresh); // only with its model: the views read the two together
+    }
+    return model;
 }
 
 void Drape::rebuild(const pattern::Project& project) {
@@ -299,18 +305,20 @@ void Drape::apply_edits() {
 }
 
 void Drape::apply_project(const pattern::Project& project) {
-    const pattern::Project before = std::exchange(built_, project);
-    preset_ = sim::simulation_settings(project.scene.simulation);
     if (project.pieces.empty()) {
         reset();
         return;
     }
+    const sim::QualityPreset was =
+        std::exchange(preset_, sim::simulation_settings(project.scene.simulation));
     Message error;
     std::optional<sim::Model> model = build(project, error);
     if (!model) {
         error_ = error; // the drape carries on as it was until an edit builds again
+        preset_ = was;
         return;
     }
+    const pattern::Project before = std::exchange(built_, project);
     error_ = body_error_; // the body's problem is still there
     const bool same = sim::same_topology(model_, *model) &&
                       project.scene.simulation.solver == before.scene.simulation.solver;

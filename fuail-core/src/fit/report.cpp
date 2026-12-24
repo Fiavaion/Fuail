@@ -1,5 +1,6 @@
 // The fit report (FR-AI-02 stage 1): see fuail/core/fit.hpp and docs/formats/fit-report.md.
 #include "../sim/elements.hpp"
+#include "parallel.hpp"
 
 #include <fuail/core/cloth.hpp>
 #include <fuail/core/fit.hpp>
@@ -150,6 +151,15 @@ private:
 
     [[nodiscard]] double area(std::uint32_t t) const { return model_.params.triangles[t].area; }
 
+    // A length of the triangle's cloth at rest for one of its pattern: less than 1 where it has
+    // been painted to shrink.
+    [[nodiscard]] double shrunk(std::uint32_t t) const {
+        const auto& tri = mesh_.triangles[t];
+        const pattern::Vec2 a = mesh_.pattern_mm[tri[1]] - mesh_.pattern_mm[tri[0]];
+        const pattern::Vec2 b = mesh_.pattern_mm[tri[2]] - mesh_.pattern_mm[tri[0]];
+        return std::sqrt(area(t) / (0.5e-6 * std::abs(a.x * b.y - a.y * b.x)));
+    }
+
     // The triangle's yarns as deformed: warp and weft, 1 long at rest.
     [[nodiscard]] std::pair<V, V> yarns(std::uint32_t t) const {
         const auto& tri = mesh_.triangles[t];
@@ -217,8 +227,7 @@ private:
         return z > 0.0 ? "fit.side.front" : "fit.side.back";
     }
 
-    void locate(Finding& f, V at) const {
-        f.at = to_d(at);
+    [[nodiscard]] const Place* place_of(V at) const {
         const Place* nearest = nullptr;
         double least = std::numeric_limits<double>::infinity();
         for (const Place& place : places_) {
@@ -230,6 +239,12 @@ private:
                 }
             }
         }
+        return nearest;
+    }
+
+    void locate(Finding& f, V at) const {
+        f.at = to_d(at);
+        const Place* const nearest = place_of(at);
         const bool limb = nearest != nullptr && (nearest->limb || nearest->name == "shoulder");
         f.place = nearest != nullptr ? "fit.place." + nearest->name : "fit.place.garment";
         f.side = limb ? (at.x > axis_.x ? "fit.side.left" : "fit.side.right")
@@ -327,7 +342,7 @@ private:
                 const double ay = dot(a, up);
                 const double bx = dot(b, across);
                 const double by = dot(b, up);
-                const double mm = std::hypot(pb.x - pa.x, pb.y - pa.y);
+                const double mm = shrunk(t) * std::hypot(pb.x - pa.x, pb.y - pa.y);
                 loop.rest_mm += mm;
                 loop.turns += std::atan2(ax * by - ay * bx, ax * bx + ay * by);
                 loop.reach += mm * std::hypot(ax, ay);
@@ -404,6 +419,7 @@ private:
                 Finding& f = report_.findings.back();
                 f.place = "fit.place." + tape.name;
                 f.side = tape.side == 0 ? "" : tape.side > 0 ? "fit.side.left" : "fit.side.right";
+                tight_.push_back(&tape);
             }
             report_.ease.push_back(std::move(e));
         }
@@ -511,19 +527,37 @@ private:
             flat[t] = (1.0 / 3.0) * (mesh_.pattern_mm[tri[0]] + mesh_.pattern_mm[tri[1]] +
                                      mesh_.pattern_mm[tri[2]]);
         }
-        std::vector<double> value(warp.size(), 0.0);
+        // Each piece's triangles by square cells of its pattern, so that a triangle looks only at
+        // those near it.
+        const double cell = std::hypot(slack_along_mm, slack_across_mm);
+        using Cell = std::array<std::int64_t, 3>; // the piece, and the cell across and up
+        const auto cell_of = [&](std::uint32_t t) {
+            return Cell{piece_of_[t], static_cast<std::int64_t>(std::floor(flat[t].x / cell)),
+                        static_cast<std::int64_t>(std::floor(flat[t].y / cell))};
+        };
+        std::map<Cell, std::vector<std::uint32_t>> cells;
         for (std::uint32_t t = 0; t < warp.size(); ++t) {
-            const std::uint32_t p = piece_of_[t];
+            cells[cell_of(t)].push_back(t);
+        }
+        std::vector<double> value(warp.size(), 0.0);
+        detail::each(warp.size(), [&](std::size_t i) {
+            const auto t = static_cast<std::uint32_t>(i);
             const pattern::Vec2 g = grain(t);
             V sum{};
             double size = 0.0;
-            for (std::uint32_t n = mesh_.piece_triangle_offset[p];
-                 n < mesh_.piece_triangle_offset[p + 1]; ++n) {
-                const pattern::Vec2 d = flat[n] - flat[t];
-                if (std::abs(d.x * g.x + d.y * g.y) < slack_along_mm &&
-                    std::abs(d.x * g.y - d.y * g.x) < slack_across_mm) {
-                    sum = sum + area(n) * warp[n];
-                    size += area(n);
+            const Cell here = cell_of(t);
+            for (int c = 0; c < 9; ++c) {
+                const auto near = cells.find({here[0], here[1] + c % 3 - 1, here[2] + c / 3 - 1});
+                if (near == cells.end()) {
+                    continue;
+                }
+                for (const std::uint32_t n : near->second) {
+                    const pattern::Vec2 d = flat[n] - flat[t];
+                    if (std::abs(d.x * g.x + d.y * g.y) < slack_along_mm &&
+                        std::abs(d.x * g.y - d.y * g.x) < slack_across_mm) {
+                        sum = sum + area(n) * warp[n];
+                        size += area(n);
+                    }
                 }
             }
             // Only cloth that hangs, away from its edges: a collar's grain bends round the neck,
@@ -532,7 +566,7 @@ private:
                 std::abs(sum.y) > 0.8 * length(sum)) {
                 value[t] = (1.0 - length(sum) / size) / slack_share;
             }
-        }
+        });
         regions(value, FindingKind::extra_length,
                 [](double) { return Message{"fit.finding.extra_length", {}}; });
     }
@@ -575,10 +609,14 @@ private:
             const double turn = sim::detail::hinge_turn<double>(
                 sim::detail::hinge_angle<double>(p, nullptr), model_.params.hinges[h].rest_angle);
             const V along = p[3] - p[2];
+            // A hinge names its two sides in no fixed order; the pattern tells which way it bends.
+            const pattern::Vec2 edge = mesh_.pattern_mm[hinge.v[3]] - mesh_.pattern_mm[hinge.v[2]];
+            const pattern::Vec2 side = mesh_.pattern_mm[hinge.v[0]] - mesh_.pattern_mm[hinge.v[2]];
+            const double sign = edge.x * side.y - edge.y * side.x > 0.0 ? 1.0 : -1.0;
             const double len = length(along);
             if (len > 0.0) {
                 for (const std::uint32_t v : hinge.v) {
-                    sim::detail::add_outer(bend[v], 0.25 * turn / len, along);
+                    sim::detail::add_outer(bend[v], 0.25 * sign * turn / len, along);
                 }
             }
         }
@@ -693,7 +731,7 @@ private:
         return f;
     }
 
-    // Names the point slanting folds radiate from, when their lines meet near one place.
+    // Slanting folds whose lines meet near one place radiate from it: that is where the fault is.
     void from(const std::vector<std::size_t>& group, const std::vector<Fold>& found, Finding& f) {
         S lines{};
         V sum{};
@@ -715,7 +753,8 @@ private:
             off = std::max(off, length(d - dot(d, found[i].along) * found[i].along));
         }
         if (off < 0.05 && length(meet - here) < 0.3) {
-            f.at = to_d(meet);
+            locate(f, meet);
+            f.text.key = "fit.finding.drag_lines_from";
         }
     }
 
@@ -816,8 +855,26 @@ private:
         }
     }
 
+    // A closed free edge of the garment, by its joined vertices.
+    struct Rim {
+        std::vector<std::uint32_t> loop;
+        double height = 0.0; // mean, m
+    };
+
+    // How far a loop turns round the upright line through a point.
+    [[nodiscard]] double turns(const std::vector<std::uint32_t>& loop, V centre) const {
+        double out = 0.0;
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const V a = x_[loop[i]] - centre;
+            const V b = x_[loop[(i + 1) % loop.size()]] - centre;
+            out += std::atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z);
+        }
+        return std::abs(out);
+    }
+
+    // The hem is the lowest free edge that goes round the body. On trousers that edge is the
+    // waist, and each leg has a hem.
     void hem() {
-        // The free edges, joined end to end; the lowest that goes round the body is the hem.
         std::map<std::uint32_t, std::vector<std::uint32_t>> next;
         for (const auto& [e, on] : edges_) {
             if (on.size() == 1) {
@@ -826,52 +883,86 @@ private:
             }
         }
         std::set<std::uint32_t> used;
-        std::vector<std::uint32_t> lowest;
-        double height = std::numeric_limits<double>::infinity();
+        std::optional<Rim> body;
+        std::vector<std::pair<Rim, V>> others; // round something else, with their centres
         for (const auto& [seed, ends] : next) {
             if (used.contains(seed)) {
                 continue;
             }
-            std::vector<std::uint32_t> loop{seed};
+            Rim rim{.loop = {seed}};
             used.insert(seed);
-            for (bool more = true; more;) {
+            for (bool more = true; more;) { // joined end to end
                 more = false;
-                for (const std::uint32_t n : next.at(loop.back())) {
+                for (const std::uint32_t n : next.at(rim.loop.back())) {
                     if (!used.contains(n)) {
                         used.insert(n);
-                        loop.push_back(n);
+                        rim.loop.push_back(n);
                         more = true;
                         break;
                     }
                 }
             }
-            double turns = 0.0;
-            double mean = 0.0;
-            for (std::size_t i = 0; i < loop.size(); ++i) {
-                const V a = x_[loop[i]] - axis_;
-                const V b = x_[loop[(i + 1) % loop.size()]] - axis_;
-                turns += std::atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z);
-                mean += x_[loop[i]].y / static_cast<double>(loop.size());
+            V middle{};
+            for (const std::uint32_t v : rim.loop) {
+                middle = middle + (1.0 / static_cast<double>(rim.loop.size())) * x_[v];
             }
-            if (std::abs(turns) > std::numbers::pi && mean < height) {
-                height = mean;
-                lowest = std::move(loop);
+            rim.height = middle.y;
+            if (turns(rim.loop, axis_) > std::numbers::pi) {
+                if (!body || rim.height < body->height) {
+                    body = std::move(rim);
+                }
+            } else if (turns(rim.loop, middle) > std::numbers::pi) {
+                others.emplace_back(std::move(rim), middle);
             }
         }
-        if (lowest.size() < 8) {
+        std::array<const std::pair<Rim, V>*, 2> legs{}; // the lowest edge round each
+        for (const auto& other : others) {
+            if (body && other.first.height > body->height) {
+                continue;
+            }
+            const Place* const place = place_of(other.second);
+            if (place == nullptr) {
+                return; // a body without tapes: this may be a leg or a sleeve
+            }
+            if (place->name == "thigh" || place->name == "calf") {
+                auto& leg = legs[other.second.x > axis_.x ? 0 : 1];
+                if (leg == nullptr || other.first.height < leg->first.height) {
+                    leg = &other;
+                }
+            }
+        }
+        if (legs[0] == nullptr && legs[1] == nullptr) {
+            if (body) {
+                level(*body, axis_, {});
+            }
+            return;
+        }
+        for (const auto* leg : legs) {
+            if (leg != nullptr) {
+                level(leg->first, leg->second,
+                      leg->second.x > axis_.x ? "fit.side.left" : "fit.side.right");
+            }
+        }
+    }
+
+    // Reports a hem that tilts, going round the upright line through `centre`: on the leg on
+    // `side`, or, with that empty, on the side where it hangs lowest.
+    void level(const Rim& hem, V centre, std::string_view side) {
+        const std::vector<std::uint32_t>& loop = hem.loop;
+        if (loop.size() < 8) {
             return;
         }
         // Which way it tilts: the height's first harmonic round the body, so flutes do not count.
         double c = 0.0;
         double s = 0.0;
-        for (std::size_t i = 0; i < lowest.size(); ++i) {
-            const V a = x_[lowest[i]] - axis_;
-            const V b = x_[lowest[(i + 1) % lowest.size()]] - axis_;
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const V a = x_[loop[i]] - centre;
+            const V b = x_[loop[(i + 1) % loop.size()]] - centre;
             const double turn = std::abs(std::atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z));
             const double angle = std::atan2(a.z + b.z, a.x + b.x);
-            const double y = 0.5 * (x_[lowest[i]].y + x_[lowest[(i + 1) % lowest.size()]].y);
-            c += turn * (y - height) * std::cos(angle);
-            s += turn * (y - height) * std::sin(angle);
+            const double y = 0.5 * (x_[loop[i]].y + x_[loop[(i + 1) % loop.size()]].y);
+            c += turn * (y - hem.height) * std::cos(angle);
+            s += turn * (y - hem.height) * std::sin(angle);
         }
         const double reach = std::hypot(c, s);
         if (!(reach > 0.0)) {
@@ -880,15 +971,15 @@ private:
         // How much lower the low quarter of the way round hangs than the high quarter opposite.
         std::array<double, 2> sum{};
         std::array<int, 2> count{};
-        V at{axis_.x, height, axis_.z};
+        V at{centre.x, hem.height, centre.z};
         double lowest_way = -1.0;
-        for (const std::uint32_t v : lowest) {
-            const V d = x_[v] - axis_;
+        for (const std::uint32_t v : loop) {
+            const V d = x_[v] - centre;
             const double up = (d.x * c + d.z * s) / (reach * std::hypot(d.x, d.z));
             if (std::abs(up) > std::numbers::sqrt2 / 2.0) {
-                const std::size_t side = up > 0.0 ? 1 : 0;
-                sum[side] += x_[v].y;
-                ++count[side];
+                const std::size_t high = up > 0.0 ? 1 : 0;
+                sum[high] += x_[v].y;
+                ++count[high];
             }
             if (-up > lowest_way) {
                 lowest_way = -up;
@@ -902,8 +993,9 @@ private:
         const double severity = tilt / hem_mm;
         if (severity > 1.0) {
             add(FindingKind::hem, severity, {"fit.finding.hem", {{"mm", whole(tilt)}}}, at,
-                round({lowest.begin(), lowest.end()}));
-            report_.findings.back().side = facing(at.x - axis_.x, at.z - axis_.z);
+                round({loop.begin(), loop.end()}));
+            report_.findings.back().side =
+                side.empty() ? facing(at.x - centre.x, at.z - centre.z) : side;
             report_.findings.back().place = "fit.place.hem";
         }
     }
@@ -981,17 +1073,24 @@ private:
 
     // What follows from a tight place is not a finding of its own; the rest, most severe first.
     void settle() {
-        std::vector<V> tight;
-        for (const Finding& f : report_.findings) {
-            if (f.kind == FindingKind::tight) {
-                tight.push_back(to_v(f.at));
-            }
-        }
+        // A torso's tight tape pulls all the cloth at its height; a limb's only what is round it.
+        const auto follows = [](const Tape& tape, V at) {
+            return std::ranges::any_of(tape.points, [&](const V& p) {
+                return (tape.side == 0 ? std::abs(p.y - at.y) : length(p - at)) < follows_m;
+            });
+        };
         std::erase_if(report_.findings, [&](const Finding& f) {
-            return (f.kind == FindingKind::strain || f.kind == FindingKind::pressure ||
-                    f.kind == FindingKind::drag_lines || f.kind == FindingKind::extra_length) &&
-                   std::ranges::any_of(
-                       tight, [&](const V& p) { return std::abs(p.y - f.at.y) < follows_m; });
+            if (f.kind != FindingKind::strain && f.kind != FindingKind::pressure &&
+                f.kind != FindingKind::drag_lines && f.kind != FindingKind::extra_length) {
+                return false;
+            }
+            V middle_of{}; // drag lines are placed where they meet, not where they lie
+            for (const std::uint32_t t : f.triangles) {
+                middle_of = middle_of + (1.0 / static_cast<double>(f.triangles.size())) * middle(t);
+            }
+            return std::ranges::any_of(tight_, [&](const Tape* tape) {
+                return follows(*tape, to_v(f.at)) || follows(*tape, middle_of);
+            });
         });
         // Cloth that is too long folds aslant as well: those drag lines are the same fault.
         std::set<std::uint32_t> slack;
@@ -1016,6 +1115,7 @@ private:
     std::vector<std::uint32_t> piece_of_;              // per triangle
     std::vector<Place> places_;
     std::vector<Tape> tapes_;
+    std::vector<const Tape*> tight_; // those the garment is too tight at
     V axis_{}; // the middle of the body, at the waist when there is a tape there
     Report report_;
 };

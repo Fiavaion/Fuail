@@ -54,6 +54,10 @@ void TurntableJob::start(const TurntableRequest& request) {
         fail({"app.file.error.write", {{"path", folder_}}});
         return;
     }
+    if (std::filesystem::exists(to_path(picture_path(0)), error)) {
+        fail({"app.present.error.folder_used", {{"path", folder_}}});
+        return;
+    }
     state_ = State::pictures;
 }
 

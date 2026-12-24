@@ -86,15 +86,15 @@ TEST_CASE("FR-AI-02: the fit is read once the garment is draped, and the chosen 
 
     // The next reading, a second later.
     frames(drape, 5);
-    const fit::Report* const first = reader.report();
+    const double first = reader.finding()->severity;
     const std::size_t triangles = reader.finding()->triangles.size();
     CHECK(triangles > 0);
     reader.update(drape, body, true, 2.5); // too soon
     reader.update(drape, body, true, 3.5);
     std::this_thread::sleep_for(std::chrono::seconds(3));
     reader.update(drape, body, true, 3.5);
-    CHECK(reader.report() == first); // the same object, read anew
     REQUIRE(reader.finding() != nullptr);
+    CHECK(reader.finding()->severity != first); // read anew
     CHECK(reader.finding()->place == "fit.place.waist");
     CHECK(reader.finding()->kind == fit::FindingKind::tight);
 

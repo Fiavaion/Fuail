@@ -101,6 +101,10 @@ struct Measured {
 [[nodiscard]] std::optional<Measured> measure(const Parameters& base, const Readings& readings,
                                               Message& error);
 
+// Whether these readings give a bending stiffness from a weight that nobody has measured: the
+// result would be marked as measured and rest on a guess ("fabric.measure.error.weigh_first").
+[[nodiscard]] bool needs_weighing(const Fabric& fabric, const Readings& readings);
+
 // What the tests would read on a fabric with these parameters: the same tests as in `done`, on
 // strips of the same size with the same weights.
 [[nodiscard]] Readings expected_readings(const Parameters& parameters, const Readings& done);

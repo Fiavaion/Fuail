@@ -412,6 +412,39 @@ double largest_move(const std::vector<sim::Vec3f>& a, const std::vector<sim::Vec
 
 } // namespace
 
+TEST_CASE("FR-SIM-07: an edit that cannot be built leaves the drape as it was, mesh and pieces "
+          "together") {
+    pattern::Document doc = garment();
+    Drape drape;
+    drape.sync(doc.project(), {});
+    REQUIRE(drape.play(cpu_solver));
+    frame(drape, 2);
+    const std::size_t vertices = drape.positions().size();
+
+    // One piece less, a new mesh size, and a pin that is not on the cloth.
+    pattern::Project broken = doc.project();
+    broken.pieces.pop_back();
+    broken.seams.clear();
+    broken.scene.simulation.quality = pattern::Quality::normal;
+    broken.pins.push_back({.id = *Uuid::parse("d0000000-0000-4000-8000-000000000001"),
+                           .at = {front_id, {5000.0, 5000.0}},
+                           .world_mm = {}});
+    drape.sync(broken, {});
+    frame(drape);
+    CHECK(drape.error());
+    CHECK(drape.positions().size() == vertices);
+    REQUIRE(drape.model().mesh.pieces.size() == 2);
+    REQUIRE(drape.meshed_pieces().size() == 2);
+    CHECK(drape.built_from().pieces.size() == 2);
+
+    broken.pins.clear();
+    drape.sync(broken, {});
+    frame(drape);
+    CHECK_FALSE(drape.error());
+    CHECK(drape.model().mesh.pieces.size() == 1);
+    CHECK(drape.meshed_pieces().size() == 1);
+}
+
 TEST_CASE("C14, FR-SIM-07: fabric and seam changes reach a running drape in the next frame, "
           "without a rebuild") {
     pattern::Document doc = garment();

@@ -1,5 +1,6 @@
 // Fit maps (FR-VIS-03): see fuail/core/fit.hpp.
 #include "../sim/elements.hpp"
+#include "parallel.hpp"
 
 #include <fuail/core/fit.hpp>
 
@@ -10,7 +11,6 @@
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <thread>
 #include <vector>
 
 namespace fuail::fit {
@@ -95,19 +95,7 @@ std::vector<float> vertex_pressure_kpa(const sim::Model& model,
         }
     };
     // Each vertex stands alone, and the exact distance to the body is slow: share them out.
-    const std::size_t threads = std::max(1U, std::thread::hardware_concurrency());
-    std::vector<std::thread> workers;
-    workers.reserve(threads);
-    for (std::size_t w = 0; w < threads; ++w) {
-        workers.emplace_back([&, w] {
-            for (std::size_t v = w; v < positions.size(); v += threads) {
-                press(v);
-            }
-        });
-    }
-    for (std::thread& w : workers) {
-        w.join();
-    }
+    detail::each(positions.size(), press);
     return out;
 }
 

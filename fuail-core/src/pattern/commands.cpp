@@ -1089,6 +1089,15 @@ std::optional<Message> mirror_piece(const Call& c) {
             c.project.interfacing.push_back(mirrored_interfacing(f, copy.id, mask));
         }
     }
+    if (const auto print = std::ranges::find(c.project.prints, p->id, &Print::piece);
+        print != c.project.prints.end()) {
+        // Its place on the cloth turns over with the piece; the print itself never does.
+        Print turned = *print;
+        turned.piece = copy.id;
+        turned.offset_mm.x = -turned.offset_mm.x;
+        turned.rotation_degrees = -turned.rotation_degrees;
+        c.project.prints.push_back(turned);
+    }
     c.project.pieces.push_back(std::move(copy)); // invalidates p
     return std::nullopt;
 }
@@ -1481,6 +1490,9 @@ std::optional<Message> measure_fabric(const Call& c) {
         }
     }
     Message error;
+    if (fabric::needs_weighing(it->fabric, readings)) {
+        return Message{"fabric.measure.error.weigh_first", {}};
+    }
     std::optional<fabric::Measured> measured =
         fabric::measure(it->fabric.parameters, readings, error);
     if (!measured) {
@@ -2951,9 +2963,28 @@ json fabric_schema() {
     for (const char* key : fabric_parameter_names()) {
         measured[key] = test;
     }
+    json look = json::object();
+    json look_required = json::array();
+    for (const fabric::AppearanceNumber& n : fabric::appearance_numbers()) {
+        look[n.key] = number(n.minimum, n.maximum);
+        look_required.push_back(n.key);
+    }
+    for (const char* colour : {"back", "front", "sheen"}) {
+        look[colour] = {
+            {"type", "array"}, {"items", number(0.0, 1.0)}, {"minItems", 3}, {"maxItems", 3}};
+        look_required.push_back(colour);
+    }
+    for (const char* image : {"normal_map", "texture"}) {
+        look[image] = {{"type", "string"}, {"minLength", 1}};
+    }
     return {{"type", "object"},
             {"properties",
              {{"name", {{"type", "string"}, {"minLength", 1}}},
+              {"appearance",
+               {{"type", "object"},
+                {"properties", std::move(look)},
+                {"required", std::move(look_required)},
+                {"additionalProperties", false}}},
               {"measured",
                {{"type", "object"},
                 {"properties", std::move(measured)},

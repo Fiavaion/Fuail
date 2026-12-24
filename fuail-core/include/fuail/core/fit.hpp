@@ -88,7 +88,7 @@ struct Report {
 
 // Reads the fit of a garment at rest. `tapes` are the body's (of a limb, the left one: the right
 // is taken as its mirror image in x = 0); without them, as on an imported body, ease is not read
-// and places are named by height alone. The other arguments are vertex_pressure_kpa's.
+// and a place is named only by its side. The other arguments are vertex_pressure_kpa's.
 [[nodiscard]] Report fit_report(const sim::Model& model, std::span<const sim::Vec3f> positions,
                                 const std::vector<BodyTape>& tapes,
                                 const sim::ColliderSet& colliders, const sim::BodyDistance* body,

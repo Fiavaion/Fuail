@@ -39,6 +39,7 @@ private:
     std::array<char, 16> date_{};
     std::array<char, 256> swatch_{};
     bool measured_ = false; // the last press of the button set values
+    bool refused_ = false;  // or was refused, for the editor's status
     editor::SwatchRun run_;
 };
 

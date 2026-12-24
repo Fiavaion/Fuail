@@ -45,6 +45,16 @@ Not in M4: FR-PNT-09 (image import and export of a channel), which is priority S
   widens its folds downwards, and how many folds either dress settles in depends on how it starts,
   so this test alone does not show what the paint does. The collar test (C1) and the checks that
   each painted channel reaches the solver (C5) show that. The dress needs 24 s to settle.
+- **C13.** The scene moves a solidified piece at the speed of a garment settling. Carried at a
+  steady 0.18 m/s with self-collision on, a shallow dome changes shape by 7 mm, past the 5 mm; with
+  it off, 1.2 mm. The cause is in the contact motion bounds, not in Solidify, and a fix moves every
+  golden drape, so it comes first in M6, before the walking garments (`notes/TODOs.md`).
+- **C14.** The environments are computed lights (ADR 0011), not CC0 images as the criterion and
+  FR-VIS-04 say. **Owner:** accept that, or ask for images.
+- **C17.** Checked by hand on 2026-12-24 with the circle skirt written by `fuail-cli simulate
+  --export-glb`: the Khronos validator reports no errors (its warnings are that tangents for the
+  weave's normal map are left to the reader), and Blender 5.1.2 opens the four pieces in metres,
+  upright, with the satin's sheen.
 - **C18.** Nine garments with one planted fault each, and one that fits (`tests/golden/fit/`). The
   PRD gives its faults as examples; two are not among the nine as written. "Sleeve cap too short" is
   a sleeve too narrow for the arm. "Back length too long" is a back 100 mm longer than the front it
