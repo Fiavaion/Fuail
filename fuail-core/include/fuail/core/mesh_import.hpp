@@ -34,6 +34,11 @@ import_gltf_mesh(std::span<const std::uint8_t> bytes, const std::string& name,
                  const std::map<std::string, std::vector<std::uint8_t>>& files, double scale_to_m,
                  Message& error);
 
+// The container entries a glTF file's external buffers are read from by import_gltf_mesh(): each
+// relative URI, in the folder of `name`. Empty for a file that has none or is damaged.
+[[nodiscard]] std::vector<std::string> gltf_buffer_entries(std::span<const std::uint8_t> bytes,
+                                                           const std::string& name);
+
 // An FBX file, binary or ASCII, converted to metres, +Y up and right-handed from the units and axes
 // the file declares. Embedded media and animation are not read. Errors: "obj.error.bad_scale";
 // "fbx.error.unreadable" for a damaged file or one that is not FBX; "fbx.error.bad_position",

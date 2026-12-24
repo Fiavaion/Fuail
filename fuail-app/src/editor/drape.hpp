@@ -138,6 +138,7 @@ private:
     void rebuild(const pattern::Project& project);
     [[nodiscard]] bool in_flight() const { return frame_.valid(); }
     void collect();
+    void solver_failed();
     // With no frame in flight: brings the solver up to date with the body, the project and the
     // grab.
     void apply_edits();

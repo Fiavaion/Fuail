@@ -1,4 +1,5 @@
 #include "../fabric/fabric_json.hpp"
+#include "../sim/body.hpp"
 
 #include <fuail/core/body_file.hpp>
 #include <fuail/core/commands.hpp>
@@ -1664,6 +1665,51 @@ std::optional<Message> set_body_pose(const Call& c) {
     return std::nullopt;
 }
 
+// The extrinsic X, Y, Z turn (rotate_xyz) whose image of each axis is the given one.
+Point3 turn_of(Point3 x, Point3 y, Point3 z) {
+    constexpr double to_degrees = 180.0 / std::numbers::pi;
+    const double about_y = std::asin(std::clamp(-x.z, -1.0, 1.0));
+    if (std::abs(x.z) > 1.0 - 1e-12) { // turned a quarter about Y: X and Z turn as one
+        return {std::atan2(-z.y, y.y) * to_degrees, about_y * to_degrees, 0.0};
+    }
+    return {std::atan2(y.z, z.z) * to_degrees, about_y * to_degrees,
+            std::atan2(x.y, x.x) * to_degrees};
+}
+
+// Arrangement points belong to the built-in body, so before it goes each piece placed at one
+// keeps the same start as a plain placement (FR-AVA-06, 07).
+std::optional<Message> settle_arrangements(Scene& scene) {
+    constexpr double mm_per_m = 1000.0;
+    Message error;
+    const auto frames = sim::detail::arrangement_frames(scene, error);
+    if (!frames) {
+        return error;
+    }
+    for (Placement& p : scene.placements) {
+        const auto found = frames->find(p.piece);
+        if (found == frames->end()) {
+            continue;
+        }
+        const avatar::ArrangementFrame& f = found->second;
+        const auto turned = [&f](Point3 v) {
+            return Point3{f.x.x * v.x + f.y.x * v.y + f.z.x * v.z,
+                          f.x.y * v.x + f.y.y * v.y + f.z.y * v.z,
+                          f.x.z * v.x + f.y.z * v.y + f.z.z * v.z};
+        };
+        const Point3 offset = turned(p.position_mm);
+        p.position_mm = {f.origin.x * mm_per_m + offset.x, f.origin.y * mm_per_m + offset.y,
+                         f.origin.z * mm_per_m + offset.z};
+        const auto axis = [&](Point3 v) { return turned(rotate_xyz(v, p.rotation_deg)); };
+        p.rotation_deg =
+            turn_of(axis({1.0, 0.0, 0.0}), axis({0.0, 1.0, 0.0}), axis({0.0, 0.0, 1.0}));
+        if (!p.wrap_radius_mm) {
+            p.wrap_radius_mm = f.wrap_radius * mm_per_m; // the point's own
+        }
+        p.arrangement.reset();
+    }
+    return std::nullopt;
+}
+
 // Drapes on an imported avatar (FR-AVA-07): the container member `file`, whose bytes the caller
 // adds to the container as for background images. It starts untransformed.
 // Without a scale, glTF and FBX files, which declare their units and are read in metres, take 1;
@@ -1682,6 +1728,11 @@ std::optional<Message> import_body(const Call& c) {
             if (lower.ends_with(metres)) {
                 body.scale = 1.0;
             }
+        }
+    }
+    if (c.project.scene.body.source == BodySource::builtin) {
+        if (std::optional<Message> problem = settle_arrangements(c.project.scene)) {
+            return problem;
         }
     }
     c.project.scene.body = std::move(body);

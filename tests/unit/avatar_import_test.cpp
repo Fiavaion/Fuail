@@ -195,6 +195,14 @@ TEST_CASE("FR-AVA-07: glTF buffers come from data URIs and the container, and a 
     CHECK(error.args[0].second == "bodies/static.bin");
     nested["bodies/static.bin"] = files.at("static.bin");
     CHECK(load(nested, "bodies/static.gltf", error).has_value());
+    CHECK(fuail::io::gltf_buffer_entries(files.at("static.gltf"), "bodies/static.gltf") ==
+          std::vector<std::string>{"bodies/static.bin"});
+    CHECK(fuail::io::gltf_buffer_entries(bytes, "a.gltf").empty()); // its data is within it
+
+    // A data file shorter than the glTF file declares is refused, not read past its end.
+    nested["bodies/static.bin"].resize(nested["bodies/static.bin"].size() / 2);
+    CHECK_FALSE(load(nested, "bodies/static.gltf", error).has_value());
+    CHECK(error.key == "gltf.error.unreadable");
 }
 
 TEST_CASE("FR-AVA-07, NFR-QUAL-05: damaged glTF and FBX files give an error, never a crash") {

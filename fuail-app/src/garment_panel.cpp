@@ -303,7 +303,9 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
     legend(tr);
 
     // The view fills the rest of the panel above one line of keyboard help.
-    const std::string hint = text(tr, drape_.grabbing() ? "app.drape.hint_grab" : "app.drape.hint");
+    const std::string hint = text(tr, picking_            ? "app.body.own_tape_hint"
+                                      : drape_.grabbing() ? "app.drape.hint_grab"
+                                                          : "app.drape.hint");
     const float wrap = ImGui::GetContentRegionAvail().x;
     const float reserve = ImGui::CalcTextSize(hint.c_str(), nullptr, false, wrap).y +
                           2.0F * ImGui::GetStyle().ItemSpacing.y;
@@ -392,6 +394,9 @@ void GarmentPanel::status(const editor::Editor& editor, const i18n::Translator& 
     }
     if (const std::optional<Message>& note = drape_.solver_note()) {
         wrapped(tr.format(*note));
+    }
+    if (drape_.stats() && drape_.stats()->pair_overflow > 0) {
+        problem(text(tr, "app.drape.contact_overflow"));
     }
     if (const std::optional<Message>& error = drape_.error()) {
         problem(tr.format("app.status.problem", {{"message", tr.format(*error)}}));
@@ -548,6 +553,10 @@ void GarmentPanel::view_input(editor::Editor& editor, float aspect) {
     body_hover_ = body_drag_ ? std::optional(body_drag_->handle)
                   : hovered_ ? handle_at(io.MousePos.x, io.MousePos.y, aspect)
                              : std::nullopt;
+    if (picking_ && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        picked_ = camera_.ray(mouse_x_, mouse_y_, aspect);
+        return;
+    }
     if (!body_drag_ && body_hover_ && placed_body_ && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
         body_drag_ = BodyDrag{.handle = *body_hover_,
                               .start = *placed_body_,
@@ -622,6 +631,12 @@ void GarmentPanel::keys(editor::Editor& editor, const render::Gpu& gpu) {
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         drape_.release_grab();
+        picking_ = false;
+    }
+    if (picking_ && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                     ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
+        picked_ =
+            camera_.ray(hovered_ ? mouse_x_ : 0.0, hovered_ ? mouse_y_ : 0.0, view_w_ / view_h_);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
         if (const std::optional<ClothHit> hit = aimed()) {

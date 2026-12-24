@@ -75,40 +75,6 @@ Vec3d place(const pattern::Placement& placement, const avatar::ArrangementFrame*
     return {o.x + x.x + y.x + z.x, o.y + x.y + y.y + z.y, o.z + x.z + y.z + z.z};
 }
 
-// The arrangement point frames of the placements that name one (FR-AVA-06), on the scene's
-// built-in body as shaped and posed (validate() allows arrangement points on no other body).
-// Nullopt, with "sim.error.body_builtin", if the body cannot be read, shaped or posed there.
-std::optional<std::map<Uuid, avatar::ArrangementFrame>>
-arrangement_frames(const pattern::Scene& scene, Message& error) {
-    std::map<Uuid, avatar::ArrangementFrame> frames;
-    std::optional<avatar::BodyModel> model;
-    std::optional<avatar::Shape> shape;
-    std::optional<std::vector<avatar::Mat3>> pose;
-    for (const pattern::Placement& placement : scene.placements) {
-        if (!placement.arrangement) {
-            continue;
-        }
-        if (!model) {
-            std::string reason;
-            model = avatar::BodyModel::builtin(reason);
-            if (model) {
-                shape = model->shape(detail::builtin_values(*model, scene.body));
-                pose = detail::pose_rotations(*model, scene.body.pose);
-            }
-        }
-        const std::optional<avatar::ArrangementFrame> frame =
-            model && shape && pose
-                ? avatar::arrangement_frame(*model, *shape, *placement.arrangement, *pose)
-                : std::nullopt;
-        if (!frame) {
-            error = Message{"sim.error.body_builtin", {}};
-            return std::nullopt;
-        }
-        frames[placement.piece] = *frame;
-    }
-    return frames;
-}
-
 // beta(psi) of the header comment, in N·m, for an edge (du, dv) in the grain frame.
 double hinge_beta(const fabric::Parameters& f, double du, double dv) {
     const double bw = f.bending_warp_un_m;
@@ -365,7 +331,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             return std::nullopt;
         }
     }
-    const auto frames = arrangement_frames(scene, error);
+    const auto frames = detail::arrangement_frames(scene, error);
     if (!frames) {
         return std::nullopt;
     }

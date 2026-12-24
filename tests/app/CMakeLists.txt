@@ -4,7 +4,8 @@ add_executable(fuail-editor-tests body_test.cpp drape_test.cpp editor_test.cpp f
     sew_test.cpp)
 target_link_libraries(fuail-editor-tests PRIVATE fuail-editor doctest::doctest_with_main)
 target_compile_definitions(fuail-editor-tests PRIVATE
-    FUAIL_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    FUAIL_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+    FUAIL_AVATAR_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/avatars")
 fuail_first_party_options(fuail-editor-tests)
 target_compile_options(fuail-editor-tests PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
 

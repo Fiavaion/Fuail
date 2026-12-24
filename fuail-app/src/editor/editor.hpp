@@ -300,13 +300,18 @@ public:
     bool fit_body(const std::map<std::string, double>& measurements_mm,
                   const std::map<std::string, double>& parameters = {});
     bool set_body_pose(pattern::Pose pose); // body.set_pose
+    // Counts the projects started or opened, so work begun for one is not given to another.
+    [[nodiscard]] std::uint32_t project_number() const { return project_number_; }
+
     // Drapes on the built-in body again, as it was before the import.
     bool use_builtin_body();
     // The preset's shape and measurements (body.fit holding every parameter), then its pose.
     bool load_body_preset(const pattern::BodyPreset& preset);
     // Adds the file to the project container as "bodies/<name>" and drapes on it (body.import);
-    // `scale` takes its units to metres. A file that cannot be read sets status().
-    bool import_body(const std::string& path, double scale);
+    // `obj_scale` takes an OBJ file's units to metres; glTF and FBX files declare theirs. A glTF
+    // file's own data files come with it. A file that cannot be read or holds no usable mesh
+    // changes nothing and sets status().
+    bool import_body(const std::string& path, double obj_scale);
     bool set_body_transform(const pattern::BodyTransform& transform); // body.set_transform
 
     // --- feedback -------------------------------------------------------------------------
@@ -360,6 +365,7 @@ private:
     std::map<std::string, std::vector<std::uint8_t>> files_; // other container entries
     pattern::Project saved_;
     std::optional<std::string> path_;
+    std::uint32_t project_number_ = 0;
     UuidSource ids_;
     std::string piece_name_format_ = "{number}";
 

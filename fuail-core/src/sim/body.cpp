@@ -737,6 +737,37 @@ std::optional<std::vector<avatar::Mat3>> pose_rotations(const avatar::BodyModel&
     return std::nullopt;
 }
 
+std::optional<std::map<Uuid, avatar::ArrangementFrame>>
+arrangement_frames(const pattern::Scene& scene, Message& error) {
+    std::map<Uuid, avatar::ArrangementFrame> frames;
+    std::optional<avatar::BodyModel> model;
+    std::optional<avatar::Shape> shape;
+    std::optional<std::vector<avatar::Mat3>> pose;
+    for (const pattern::Placement& placement : scene.placements) {
+        if (!placement.arrangement) {
+            continue;
+        }
+        if (!model) {
+            std::string reason;
+            model = avatar::BodyModel::builtin(reason);
+            if (model) {
+                shape = model->shape(builtin_values(*model, scene.body));
+                pose = pose_rotations(*model, scene.body.pose);
+            }
+        }
+        const std::optional<avatar::ArrangementFrame> frame =
+            model && shape && pose
+                ? avatar::arrangement_frame(*model, *shape, *placement.arrangement, *pose)
+                : std::nullopt;
+        if (!frame) {
+            error = Message{"sim.error.body_builtin", {}};
+            return std::nullopt;
+        }
+        frames[placement.piece] = *frame;
+    }
+    return frames;
+}
+
 } // namespace detail
 
 namespace {
