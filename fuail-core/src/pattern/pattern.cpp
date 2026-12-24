@@ -25,11 +25,10 @@ namespace fuail::pattern {
 namespace {
 
 constexpr double max_seam_allowance = 100.0; // mm
-constexpr int max_quantity = 1000;
-constexpr double min_area = 1e-6;          // mm²
-constexpr double min_run_length = 0.01;    // mm
-constexpr double overlap_tolerance = 1e-9; // in segments
-constexpr double cloth_tolerance = 0.01;   // mm: a cloth point this near its piece is on it
+constexpr double min_area = 1e-6;            // mm²
+constexpr double min_run_length = 0.01;      // mm
+constexpr double overlap_tolerance = 1e-9;   // in segments
+constexpr double cloth_tolerance = 0.01;     // mm: a cloth point this near its piece is on it
 
 Message problem(const char* key, std::string path) {
     return Message{key, {{"path", std::move(path)}}};

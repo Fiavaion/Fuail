@@ -24,6 +24,9 @@ namespace fuail::pattern {
 // coordinates keeps every area and length finite.
 inline constexpr double max_coordinate = 1e7;
 
+// The most pieces of one kind to cut.
+inline constexpr int max_quantity = 1000;
+
 struct Vec2 {
     double x = 0.0;
     double y = 0.0;

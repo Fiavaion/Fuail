@@ -14,6 +14,7 @@
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/obj.hpp>
 #include <fuail/core/paths.hpp>
+#include <fuail/core/pattern_pdf.hpp>
 #include <fuail/core/product.hpp>
 #include <fuail/core/sewing.hpp>
 #include <fuail/core/sim.hpp>
@@ -84,6 +85,7 @@ struct Options {
     std::optional<std::string_view> solver;
     std::optional<std::string_view> export_obj;
     std::optional<std::string_view> export_glb;
+    std::optional<std::string_view> paper;
 };
 
 // simulate: frames of 1/30 s, 90 (3 s) unless --frames says otherwise.
@@ -114,6 +116,11 @@ void print_help(const Translator& tr, std::string_view program) {
     row("import " + source + " --out " + project + " [--in " + project + "] [--scale <factor>]",
         "cli.command.import");
     row("export-svg " + project + " --out " + svg, "cli.command.export_svg");
+    row("export-dxf " + project + " --out " + std::string(tr.get("cli.arg.dxf")),
+        "cli.command.export_dxf");
+    row("export-pdf " + project + " --out " + std::string(tr.get("cli.arg.pdf")) +
+            " [--paper a4|a3|<mm>]",
+        "cli.command.export_pdf");
     row("export-obj " + project + " --out " + obj +
             " [--distance <mm>] [--units mm|cm|m] [--weld] [--thick]",
         "cli.command.export_obj");
@@ -505,8 +512,10 @@ public:
         return 0;
     }
 
-    // Writes a project's pieces as an SVG in millimetres (FR-EXP-05).
-    int export_pattern(const std::string& path, const std::string& out, bool force) const {
+    // Writes a project's pieces as `format`: an SVG in millimetres (FR-EXP-05), DXF-AAMA
+    // (FR-EXP-06), or the paper pattern as a PDF (FR-EXP-05).
+    int export_pattern(std::string_view format, const std::string& path, const std::string& out,
+                       fuail::io::PatternPdfOptions options, bool force) const {
         if (!may_write(out, std::nullopt, force)) {
             return 1;
         }
@@ -515,13 +524,30 @@ public:
         if (!file) {
             return status;
         }
-        const std::string svg = fuail::io::export_svg(file->project);
-        if (!write_file(out, std::vector<std::uint8_t>(svg.begin(), svg.end()))) {
+        std::string text;
+        std::size_t pages = 0;
+        if (format == "export-pdf") {
+            options.title = path_text(to_path(path).stem());
+            options.language = tr_.language();
+            Message error;
+            std::optional<fuail::io::PatternPdf> pdf =
+                fuail::io::export_pattern_pdf(file->project, options, error);
+            if (!pdf) {
+                return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+            }
+            text = std::move(pdf->bytes);
+            pages = pdf->pages;
+        } else {
+            text = format == "export-dxf" ? pattern::export_dxf(file->project)
+                                          : fuail::io::export_svg(file->project);
+        }
+        if (!write_file(out, std::vector<std::uint8_t>(text.begin(), text.end()))) {
             return fail("cli.error.write", {{"path", out}});
         }
-        std::cout << tr_.format(
-                         "cli.exported",
-                         {{"path", out}, {"pieces", std::to_string(file->project.pieces.size())}})
+        std::cout << tr_.format(pages > 0 ? "cli.exported_pdf" : "cli.exported",
+                                {{"path", out},
+                                 {"pieces", std::to_string(file->project.pieces.size())},
+                                 {"pages", std::to_string(pages)}})
                   << '\n';
         return 0;
     }
@@ -849,6 +875,29 @@ std::optional<fuail::io::ObjUnits> parse_units(std::optional<std::string_view> t
     return std::nullopt;
 }
 
+// The --paper value: a4 (the default), a3, or the width of a plotter roll in mm; nullopt when it is
+// none of them.
+std::optional<fuail::io::PatternPdfOptions> parse_paper(std::optional<std::string_view> text) {
+    fuail::io::PatternPdfOptions options;
+    if (!text || *text == "a4") {
+        return options;
+    }
+    if (*text == "a3") {
+        options.paper = fuail::io::Paper::a3;
+        return options;
+    }
+    const std::string s(*text);
+    char* end = nullptr;
+    options.paper = fuail::io::Paper::roll;
+    options.roll_width_mm = std::strtod(s.c_str(), &end);
+    if (s.empty() || end != s.c_str() + s.size() ||
+        !(options.roll_width_mm >= fuail::io::min_roll_width_mm &&
+          options.roll_width_mm <= fuail::io::max_roll_width_mm)) {
+        return std::nullopt;
+    }
+    return options;
+}
+
 // The --frames value: a whole number from 1 to max_frames, default_frames when absent; nullopt
 // otherwise.
 std::optional<int> parse_frames(std::optional<std::string_view> text) {
@@ -904,7 +953,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         const bool takes_value = arg == "--lang" || arg == "--in" || arg == "--out" ||
                                  arg == "--distance" || arg == "--scale" || arg == "--units" ||
                                  arg == "--frames" || arg == "--quality" || arg == "--solver" ||
-                                 arg == "--export-obj" || arg == "--export-glb";
+                                 arg == "--export-obj" || arg == "--export-glb" || arg == "--paper";
         if (takes_value && i + 1 == args.size()) {
             fail({"cli.error.missing_value", "option", arg});
         } else if (arg == "--help") {
@@ -944,6 +993,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.export_obj = args[++i];
         } else if (arg == "--export-glb") {
             options.export_glb = args[++i];
+        } else if (arg == "--paper") {
+            options.paper = args[++i];
         } else if (arg.starts_with("--")) {
             fail({"cli.error.unknown_option", "option", arg});
         } else {
@@ -955,6 +1006,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     const std::string_view command = options.words.empty() ? "" : options.words[0];
     const std::size_t positional = options.words.empty() ? 0 : options.words.size() - 1;
     const bool writes = command == "run" || command == "import" || command == "export-svg" ||
+                        command == "export-dxf" || command == "export-pdf" ||
                         command == "export-obj";
     const bool listing = command == "commands" || command == "fabrics";
     const bool simulate = command == "simulate";
@@ -971,6 +1023,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
                    (!writes && command != "new" && !simulate && options.force) ||
                    (command != "mesh" && command != "export-obj" && options.distance.has_value()) ||
                    (command != "import" && options.scale.has_value()) ||
+                   (command != "export-pdf" && options.paper.has_value()) ||
                    (!simulate && (options.frames || options.quality || options.solver ||
                                   options.export_obj || options.export_glb)) ||
                    (obj_options && command != "export-obj" && !options.export_obj) ||
@@ -1059,8 +1112,16 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     }
     // run, import and the exports always have --out: checked with the other arguments above.
     const std::string out(options.out.value_or(""));
-    if (command == "export-svg") {
-        return cli.export_pattern(target, out, options.force);
+    if (command == "export-svg" || command == "export-dxf" || command == "export-pdf") {
+        const std::optional<fuail::io::PatternPdfOptions> paper = parse_paper(options.paper);
+        if (!paper) {
+            return cli.fail(
+                "cli.error.paper",
+                {{"value", *options.paper},
+                 {"min", std::to_string(static_cast<int>(fuail::io::min_roll_width_mm))},
+                 {"max", std::to_string(static_cast<int>(fuail::io::max_roll_width_mm))}});
+        }
+        return cli.export_pattern(command, target, out, *paper, options.force);
     }
     if (command == "export-obj") {
         return cli.export_mesh(target, out, *distance, obj, options.force);

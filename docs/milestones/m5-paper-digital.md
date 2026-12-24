@@ -39,6 +39,7 @@ photos need people, and those criteria stay open until the owner supplies them.
 | C18 | FR-AI-01a: no network code; no model | Review |
 | C19 | PRD: five real swatches within 25% of the wizard, or a retake asked for | **Owner:** swatches, a scale, a camera |
 | C20 | Every text in `en` and `ga`; the new panels work from the keyboard and at 200% | String check; screenshots |
+| C22 | FR-IMP-01, 02, 07, FR-EXP-05, 06 in the app: SVG and DXF files are imported with the scale step, a picture is laid behind the pattern at 1:1 and traced, and the pattern is exported, all from menus and as undoable commands. Found missing from M1 while building this milestone: only `fuail-cli` could import | App tests; screenshots looked at |
 | C21 | Damaged images, PDFs and JSON are refused with a message and never crash (NFR-QUAL-05), 10,000 cases each | Fuzz tests |
 
 ## Slices
@@ -46,6 +47,7 @@ photos need people, and those criteria stay open until the owner supplies them.
 | Slice | Criteria |
 |---|---|
 | **Paper out:** PDF writer, tiled and single-sheet pattern, calibration sheets, DXF-AAMA export | C1, C9, C11 |
+| **Files in the app:** pattern import with the scale step, background layers, pattern export | C22, C20 |
 | **Photo in, core:** markers, camera, rectified image, residual, trace, curve fitting; the synthetic camera | C2, C3, C4, C6 |
 | **Photo in, app:** import steps, the trace over the photo, warnings | C2 to C6, C20 |
 | **Fabric from a photo:** silhouette, inverse simulation, confidence, app | C15 to C19 |

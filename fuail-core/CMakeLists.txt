@@ -85,6 +85,7 @@ add_library(fuail-core STATIC
     src/io/container.cpp
     src/io/image.cpp
     src/io/png.cpp
+    src/io/dxf_export.cpp
     src/io/dxf_import.cpp
     src/io/fbx_import.cpp
     src/io/gltf_import.cpp
@@ -92,8 +93,11 @@ add_library(fuail-core STATIC
     src/io/obj_export.cpp
     src/io/obj_import.cpp
     src/io/paths.cpp
+    src/io/pattern_pdf.cpp
+    src/io/pdf_writer.cpp
     src/io/svg_export.cpp
     src/io/svg_import.cpp
+    src/io/text_encoding.cpp
     src/mesh/mesher.cpp
     src/pattern/commands.cpp
     src/pattern/construction.cpp
