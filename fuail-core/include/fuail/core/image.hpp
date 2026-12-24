@@ -20,6 +20,11 @@ struct Image {
     friend bool operator==(const Image&, const Image&) = default;
 };
 
+struct ImageSize {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
 // An image half as wide and high, at least 1 by 1, each pixel the mean of four; `colour` averages
 // the colours as light (sRGB) and not as numbers.
 [[nodiscard]] Image halved(const Image& image, bool colour);
@@ -31,6 +36,8 @@ namespace io {
                                                    std::span<const std::uint8_t> rgba);
 // Reads 8-bit RGB or RGBA, not interlaced, up to max_image_side a side; nullopt for anything else.
 [[nodiscard]] std::optional<Image> decode_png(std::span<const std::uint8_t> bytes);
+// The size a PNG's header gives, read without its pixels; nullopt for anything else.
+[[nodiscard]] std::optional<ImageSize> png_size(std::span<const std::uint8_t> bytes);
 
 } // namespace io
 

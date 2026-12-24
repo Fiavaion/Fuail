@@ -25,6 +25,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fuail::app::editor {
@@ -192,7 +193,16 @@ struct SewDraft {
 };
 
 // What is being dragged with the select tool.
-enum class DragKind : std::uint8_t { none, piece, node, handle_out, handle_in, notch, point };
+enum class DragKind : std::uint8_t {
+    none,
+    piece,
+    node,
+    handle_out,
+    handle_in,
+    notch,
+    point,
+    background,
+};
 
 class Editor {
 public:
@@ -265,6 +275,22 @@ public:
     bool clear_fold();
     bool clear_grainline();
     bool unlink();
+
+    // Adds an imported pattern's pieces, to the right of those already here, as one step.
+    bool add_pattern(std::vector<pattern::Piece> pieces);
+
+    // --- pictures behind the pattern (FR-IMP-07; logic in backgrounds.cpp) ----------------------
+    // Adds a picture to the project, this wide, with its lower left corner at the origin. `name`
+    // is the file it came from. An unlocked picture is dragged with the Select tool.
+    bool add_background(const std::string& name, const Image& image, double width_mm);
+    // Sets everything about the picture with b's id but which picture it is.
+    bool set_background(const pattern::Background& b);
+    bool delete_background(const Uuid& id);
+    // Resizes the picture so that what the tape last measured is `real_mm` long.
+    bool scale_background_by_tape(const pattern::Background& b, double real_mm);
+    // The picture's corners in the pattern: lower left, lower right, upper right, upper left.
+    [[nodiscard]] std::optional<std::array<Vec2, 4>>
+    background_corners(const pattern::Background& b) const;
 
     // --- seams (FR-SEW-01 to 04; logic in seams.cpp) --------------------------------------------
     // With the Sew tool: a click on an edge adds all of its segment to the current side, a drag
@@ -404,7 +430,7 @@ private:
     struct Drag {
         DragKind kind = DragKind::none;
         Selection target;
-        Uuid node; // for handles: the node whose segment it is
+        Uuid node; // for handles: the node whose segment it is; for a background: its id
         Vec2 start;
         Vec2 current;
         bool moved = false;
@@ -418,6 +444,9 @@ private:
     };
 
     bool run(std::string_view name, const std::string& args_json);
+    // Puts a picture in the container as "images/<name>.png", numbered when another picture has
+    // the name: its entry, and whether it is new.
+    std::pair<std::string, bool> keep_image(const std::string& name, const Image& image);
     [[nodiscard]] std::string stroke_args() const;
     bool paint_gradient(const Uuid& piece, Vec2 from, Vec2 to);
     void sew_click(Vec2 press, Vec2 release, bool dragged);

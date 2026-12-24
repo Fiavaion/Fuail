@@ -93,6 +93,7 @@ add_library(fuail-core STATIC
     src/io/obj_export.cpp
     src/io/obj_import.cpp
     src/io/paths.cpp
+    src/io/pattern_import.cpp
     src/io/pattern_pdf.cpp
     src/io/pdf_writer.cpp
     src/io/svg_export.cpp

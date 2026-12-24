@@ -249,6 +249,8 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
             begin_path_dialog(save_dialog_id);
         }
         ImGui::Separator();
+        pattern_dialogs_.menu_items(editor_, tr_);
+        ImGui::Separator();
         if (ImGui::MenuItem(label(tr_.get("app.file.exit"), "###exit").c_str())) {
             request(Pending::quit);
         }
@@ -417,12 +419,13 @@ void Shell::draw_pattern_panel(const render::Gpu& gpu) {
                                canvas_paper);
         };
         const fit::Finding* finding = fit_.marked(garment_);
-        draw_pattern_canvas(editor_, tr_, canvas_,
-                            {.values = overlay,
-                             .pieces = &garment_.overlay_pieces(),
-                             .marked = finding != nullptr ? &finding->triangles : nullptr,
-                             .mesh = &garment_.drape().model().mesh},
-                            prints, reserve);
+        draw_pattern_canvas(
+            editor_, tr_, canvas_,
+            {.values = overlay,
+             .pieces = &garment_.overlay_pieces(),
+             .marked = finding != nullptr ? &finding->triangles : nullptr,
+             .mesh = &garment_.drape().model().mesh},
+            prints, [&](ImDrawList& list) { pictures_.draw(gpu, editor_, list); }, reserve);
         if (overlay != nullptr) {
             draw_legend(overlay->map, tr_);
             ImGui::TextWrapped("%s", value.c_str());
@@ -504,6 +507,7 @@ void Shell::draw_dialogs() {
         ImGui::OpenPopup(open_popup_);
         open_popup_ = nullptr;
     }
+    pattern_dialogs_.draw(editor_, tr_);
     path_dialog(open_dialog_id, "app.file.open_title", "app.file.open_action", false);
     path_dialog(save_dialog_id, "app.file.save_title", "app.file.save_action", true);
 

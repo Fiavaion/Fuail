@@ -2,6 +2,7 @@
 # M1 criterion A2). Links the editor library and fuail-core, not ImGui.
 add_executable(fuail-editor-tests body_test.cpp drape_test.cpp editor_test.cpp fabric_test.cpp
     fit_reader_test.cpp overlay_test.cpp paint_test.cpp
+    pattern_files_test.cpp
     present_test.cpp
     sew_test.cpp
     turntable_test.cpp)

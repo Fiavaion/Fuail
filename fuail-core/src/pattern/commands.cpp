@@ -8,6 +8,7 @@
 #include <fuail/core/fabric_tests.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/project_json.hpp>
 #include <fuail/core/property_maps.hpp>
 #include <fuail/core/sewing.hpp>
 
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -54,6 +56,7 @@ enum class Type : std::uint8_t {
     cloth_point, // {piece, point_mm: [u, v]} (ADR 0005)
     tack_end,    // a cloth point, or a body point {body_mm: [x, y, z]}
     run,         // one seam run, as in `runs`
+    objects,     // [{...}, ...], at least `min_items`; read by the command
     numbers,     // {name: number, ...}: names from `choices`; minimum and maximum apply to each
 };
 
@@ -427,6 +430,23 @@ std::optional<Message> delete_piece(const Call& c) {
         return c.fail("command.error.not_found", "piece");
     }
     c.project.pieces.erase(it);
+    return std::nullopt;
+}
+
+// Adds pieces, and the seams between them, written as in project.json: what an importer read.
+std::optional<Message> add_pattern(const Call& c) {
+    json text = json::parse(to_json(Project{}));
+    text["pieces"] = c.raw("pieces");
+    if (c.has("seams")) {
+        text["seams"] = c.raw("seams");
+    }
+    Message error;
+    std::optional<Project> read = from_json(text.dump(), error);
+    if (!read) {
+        return error;
+    }
+    std::ranges::move(read->pieces, std::back_inserter(c.project.pieces));
+    std::ranges::move(read->seams, std::back_inserter(c.project.seams));
     return std::nullopt;
 }
 
@@ -2631,6 +2651,10 @@ const std::vector<Command>& registry() {
               {.name = "axis_end", .type = Type::point},
               {.name = "linked", .type = Type::boolean}},
              mirror_piece},
+            {"pattern.add",
+             {{.name = "pieces", .type = Type::objects, .min_items = 1},
+              {.name = "seams", .type = Type::objects, .required = false}},
+             add_pattern},
             {"piece.move", {piece_arg(), {.name = "offset", .type = Type::point}}, move_piece},
             {"piece.rotate",
              {piece_arg(),
@@ -2841,6 +2865,14 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
         }
         return std::any_of(a.choices.begin(), a.choices.end(),
                            [&v](const char* c) { return v.get<std::string>() == c; })
+                   ? ""
+                   : "command.error.bad_value";
+    case Type::objects:
+        if (!v.is_array()) {
+            return "command.error.wrong_type";
+        }
+        return v.size() >= a.min_items &&
+                       std::ranges::all_of(v, [](const json& o) { return o.is_object(); })
                    ? ""
                    : "command.error.bad_value";
     case Type::fabric:
@@ -3082,6 +3114,12 @@ json arg_schema(const Arg& a) {
         break;
     case Type::choice:
         s = {{"type", "string"}, {"enum", a.choices}};
+        break;
+    case Type::objects:
+        s = {{"type", "array"},
+             {"items", {{"type", "object"}}},
+             {"minItems", a.min_items},
+             {"description", "Objects as in project.json (docs/formats/project.md)."}};
         break;
     case Type::fabric:
         s = fabric_schema();

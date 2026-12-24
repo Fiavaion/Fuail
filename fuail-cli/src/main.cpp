@@ -14,6 +14,7 @@
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/obj.hpp>
 #include <fuail/core/paths.hpp>
+#include <fuail/core/pattern_import.hpp>
 #include <fuail/core/pattern_pdf.hpp>
 #include <fuail/core/product.hpp>
 #include <fuail/core/sewing.hpp>
@@ -27,7 +28,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -454,43 +454,18 @@ public:
         if (!bytes) {
             return fail("cli.error.read", {{"path", source}});
         }
-        const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-        std::string extension = to_path(source).extension().string();
-        std::transform(extension.begin(), extension.end(), extension.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         fuail::UuidSource ids;
         Message error;
-        std::vector<pattern::Piece> pieces;
-        std::vector<Message> warnings;
-        double mm_per_unit = 1.0;
-        bool from_file = false;
-        if (extension == ".svg") {
-            std::optional<fuail::io::SvgImport> r =
-                fuail::io::import_svg(text, ids, error, tr_.language());
-            if (r) {
-                pieces = std::move(r->pieces);
-                warnings = std::move(r->warnings);
-                mm_per_unit = r->mm_per_user_unit;
-                from_file = r->scale_from_file;
-            }
-        } else if (extension == ".dxf") {
-            std::optional<pattern::DxfImport> r =
-                pattern::import_dxf(text, ids, error, tr_.language());
-            if (r) {
-                pieces = std::move(r->pieces);
-                warnings = std::move(r->warnings);
-                mm_per_unit = r->mm_per_unit;
-                from_file = r->units_from_file;
-            }
-        } else {
-            return fail("cli.error.format", {{"path", source}});
-        }
-        if (!error.key.empty()) {
+        std::optional<fuail::io::PatternImport> read = fuail::io::import_pattern(
+            source, {reinterpret_cast<const char*>(bytes->data()), bytes->size()}, ids, error,
+            tr_.language());
+        if (!read) {
             return fail("cli.error.file", {{"path", source}, {"reason", tr_.format(error)}});
         }
+        std::vector<pattern::Piece>& pieces = read->pieces;
         if (scale) {
             fuail::io::rescale(pieces, *scale);
-            mm_per_unit *= *scale;
+            read->mm_per_unit *= *scale;
         }
         const std::size_t count = pieces.size();
         file.project.pieces.insert(file.project.pieces.end(),
@@ -499,15 +474,15 @@ public:
         if (const int status = save(out, file); status != 0) {
             return status;
         }
-        for (const Message& w : warnings) {
+        for (const Message& w : read->warnings) {
             std::cout << tr_.format("cli.import.warning", {{"warning", tr_.format(w)}}) << '\n';
         }
         std::cout << tr_.format("cli.import.result",
                                 {{"path", source}, {"out", out}, {"pieces", std::to_string(count)}})
                   << '\n'
-                  << tr_.format(from_file || scale ? "cli.import.scale"
-                                                   : "cli.import.scale_assumed",
-                                {{"scale", precise(mm_per_unit)}})
+                  << tr_.format(read->scale_from_file || scale ? "cli.import.scale"
+                                                               : "cli.import.scale_assumed",
+                                {{"scale", precise(read->mm_per_unit)}})
                   << '\n';
         return 0;
     }

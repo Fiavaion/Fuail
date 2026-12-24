@@ -431,6 +431,15 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
     const auto pick = [&index](const auto& list) {
         return list[index(list.size())].id.to_string();
     };
+    if (name == "pattern.add") {
+        Document imported(Project{}, UuidSource(rng()));
+        ok(imported, "piece.create_rectangle",
+           {{"name", "Imported"},
+            {"origin", pt(uniform(-500, 500), uniform(-500, 500))},
+            {"width", uniform(50, 300)},
+            {"height", uniform(50, 300)}});
+        return {name, {{"pieces", json::parse(to_json(imported.project()))["pieces"]}}};
+    }
     if (project.pieces.empty() && !name.starts_with("piece.create") &&
         !name.starts_with("background.")) {
         name = "piece.create_rectangle";
@@ -1846,4 +1855,43 @@ TEST_CASE("FR-PAT-04, ADR 0007: dart.set_width turns both legs about the apex, s
     CHECK(key(100.0) == "project.error.outside_piece");
     REQUIRE(doc.undo());
     CHECK(to_json(doc.project()) == before);
+}
+
+TEST_CASE("FR-IMP-01, FR-IMP-02, FR-APP-10: pattern.add brings in whole pieces and the seams "
+          "between them as one step, and refuses what a project file could not hold") {
+    // Two sewn rectangles, written as a project file writes them.
+    Document source;
+    for (const double x : {0.0, 200.0}) {
+        ok(source, "piece.create_rectangle",
+           {{"name", "Panel"}, {"origin", pt(x, 0)}, {"width", 100.0}, {"height", 300.0}});
+    }
+    const auto whole_edge = [&](std::size_t piece, std::size_t edge) {
+        const Piece& p = source.project().pieces[piece];
+        return json{{"piece", id_of(p)},
+                    {"from", {{"edge", node_id(p, edge)}, {"fraction", 0.0}}},
+                    {"to", {{"edge", node_id(p, edge)}, {"fraction", 1.0}}}};
+    };
+    ok(source, "seam.create",
+       {{"a", json::array({whole_edge(0, 1)})}, {"b", json::array({whole_edge(1, 3)})}});
+    const json file = json::parse(to_json(source.project()));
+
+    Document doc;
+    ok(doc, "pattern.add", {{"pieces", file["pieces"]}, {"seams", file["seams"]}});
+    CHECK(doc.project().pieces == source.project().pieces);
+    CHECK(doc.project().seams == source.project().seams);
+
+    const auto refused = [&doc](const json& args) {
+        const Project before = doc.project();
+        const std::string key = key_of(doc, "pattern.add", args.dump());
+        CHECK(doc.project() == before);
+        return key;
+    };
+    CHECK(refused({{"pieces", file["pieces"]}}) == "project.error.duplicate_id");
+    REQUIRE(doc.undo());
+    CHECK(doc.project() == Project{});
+    CHECK(refused({{"pieces", json::array()}}) == "command.error.bad_value");
+    CHECK(refused({{"pieces", json::array({1})}}) == "command.error.bad_value");
+    CHECK(refused({{"pieces", json::array({json::object()})}}) == "project.error.missing");
+    CHECK(refused({{"pieces", json::array({file["pieces"][0]})}, {"seams", file["seams"]}}) ==
+          "project.error.bad_reference");
 }

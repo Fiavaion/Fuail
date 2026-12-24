@@ -45,6 +45,9 @@ struct SvgImport {
 // Scales all geometry about the origin, for the two-point scale confirmation (FR-IMP-01).
 void rescale(std::vector<pattern::Piece>& pieces, double factor);
 
+// Moves all geometry of imported pieces, which mirror nothing yet.
+void translate(std::vector<pattern::Piece>& pieces, pattern::Vec2 offset);
+
 // The factor that makes the distance from `a` to `b` equal `real_distance_mm`; nullopt when the
 // points coincide or the distance is not a positive finite number.
 [[nodiscard]] std::optional<double> scale_factor(pattern::Vec2 a, pattern::Vec2 b,

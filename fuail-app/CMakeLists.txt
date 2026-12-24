@@ -36,6 +36,7 @@ add_custom_command(
 
 # The pattern window's editing logic: no ImGui, GLFW or Dawn, so tests/app can drive it headless.
 add_library(fuail-editor STATIC
+    src/editor/backgrounds.cpp
     src/editor/body.cpp
     src/editor/camera.cpp
     src/editor/drape.cpp
@@ -44,6 +45,7 @@ add_library(fuail-editor STATIC
     src/editor/fit_reader.cpp
     src/editor/overlay.cpp
     src/editor/paint.cpp
+    src/editor/pattern_files.cpp
     src/editor/present.cpp
     src/editor/project_file.cpp
     src/editor/seams.cpp
@@ -65,6 +67,7 @@ add_executable(fuail-app
     src/main.cpp
     src/application.cpp
     src/avatar_panel.cpp
+    src/background_pictures.cpp
     src/cloth_look.cpp
     src/fabric_panel.cpp
     src/fabric_tests_section.cpp
@@ -72,6 +75,7 @@ add_executable(fuail-app
     src/garment_panel.cpp
     src/legend.cpp
     src/pattern_canvas.cpp
+    src/pattern_dialogs.cpp
     src/pattern_print.cpp
     src/properties_panel.cpp
     src/present_panel.cpp

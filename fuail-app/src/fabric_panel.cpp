@@ -434,8 +434,8 @@ void FabricPanel::look_picture(editor::Editor& editor, const i18n::Translator& t
     if (button(tr, "app.fabric.look.picture_use", "###use") && path.front() != '\0') {
         const std::string file(path.data());
         Message error;
-        if (const std::optional<Image> image = read_picture(file, error)) {
-            result(editor, editor.add_fabric_image(id, slot, file, *image), slot);
+        if (const std::optional<Picture> picture = read_picture(file, error)) {
+            result(editor, editor.add_fabric_image(id, slot, file, picture->image), slot);
         } else {
             problem_ = error;
             problem_at_ = slot;

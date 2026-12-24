@@ -3,11 +3,13 @@
 #pragma once
 
 #include "avatar_panel.hpp"
+#include "background_pictures.hpp"
 #include "editor/editor.hpp"
 #include "fabric_panel.hpp"
 #include "fit_panel.hpp"
 #include "garment_panel.hpp"
 #include "pattern_canvas.hpp"
+#include "pattern_dialogs.hpp"
 #include "pattern_print.hpp"
 #include "present_panel.hpp"
 #include "properties_panel.hpp"
@@ -79,6 +81,8 @@ private:
     editor::Editor editor_;
     CanvasState canvas_;
     PatternPrint print_;
+    BackgroundPictures pictures_;
+    PatternDialogs pattern_dialogs_;
     PropertiesPanel properties_;
     FabricPanel fabric_;
     GarmentPanel garment_;

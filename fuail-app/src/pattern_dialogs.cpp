@@ -1,0 +1,428 @@
+#include "pattern_dialogs.hpp"
+
+#include "widgets.hpp"
+
+#include <fuail/core/construction.hpp>
+#include <fuail/core/geometry.hpp>
+#include <fuail/core/paths.hpp>
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <imgui.h>
+#include <iterator>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace fuail::app {
+
+namespace {
+
+using editor::PatternFormat;
+using editor::Unit;
+using editor::Vec2;
+
+constexpr const char* import_id = "###import_pattern";
+constexpr const char* picture_id = "###lay_picture";
+constexpr const char* export_id = "###export_pattern";
+
+constexpr double mm_per_inch = 25.4;
+// The width suggested for a picture that does not say its size.
+constexpr double usual_width_mm = 500.0;
+
+// The import drawing: the Pattern panel's paper, ink and selection colours (see
+// pattern_canvas.cpp).
+constexpr ImU32 paper_colour = IM_COL32(0xF4, 0xF1, 0xEA, 0xFF);
+constexpr ImU32 ink_colour = IM_COL32(0x2B, 0x2B, 0x2B, 0xFF);
+constexpr ImU32 point_colour = IM_COL32(0x0B, 0x5C, 0xAD, 0xFF);
+
+std::string text(const i18n::Translator& tr, std::string_view key) {
+    return std::string(tr.get(key));
+}
+
+std::string label(const i18n::Translator& tr, std::string_view key, const char* id) {
+    return text(tr, key) + id;
+}
+
+// A length typed in the display unit; true, with millimetres in `mm`, when a new one was typed.
+bool length_input(const i18n::Translator& tr, const char* id, const char* key, Unit unit,
+                  double& mm) {
+    wrapped(tr.format("app.prop.with_unit",
+                      {{"label", tr.get(key)}, {"unit", tr.get(editor::unit_symbol_key(unit))}}));
+    double value = editor::to_unit(mm, unit);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const std::string format = "%." + std::to_string(editor::unit_decimals(unit)) + "f";
+    ImGui::InputDouble(id, &value, 0.0, 0.0, format.c_str());
+    if (!ImGui::IsItemDeactivatedAfterEdit()) {
+        return false;
+    }
+    mm = editor::from_unit(value, unit);
+    return true;
+}
+
+template <typename E>
+bool radio(const i18n::Translator& tr, const char* key, E option, E& value) {
+    ImGui::PushID(key);
+    bool chosen = ImGui::RadioButton("###radio", value == option);
+    ImGui::SameLine();
+    wrapped(text(tr, key));
+    chosen = ImGui::IsItemClicked() || chosen;
+    ImGui::PopID();
+    if (chosen) {
+        value = option;
+    }
+    return chosen;
+}
+
+// Opens the window of a dialog, no taller than the application's.
+bool begin_dialog(const i18n::Translator& tr, const char* title_key, const char* id) {
+    const ImVec2 room = ImGui::GetMainViewport()->WorkSize;
+    const float width = std::min(36.0F * ImGui::GetFontSize(), 0.95F * room.x);
+    // In the middle always, since a dialog grows once its file is read.
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetWorkCenter(), ImGuiCond_Always,
+                            {0.5F, 0.5F});
+    ImGui::SetNextWindowSizeConstraints({width, 0.0F}, {width, 0.95F * room.y});
+    return ImGui::BeginPopupModal(label(tr, title_key, id).c_str(), nullptr,
+                                  ImGuiWindowFlags_AlwaysAutoResize);
+}
+
+// The Cancel button, and Escape.
+void end_dialog(const i18n::Translator& tr, bool done) {
+    if (ImGui::Button(label(tr, "app.file.cancel", "###cancel").c_str()) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false) || done) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+} // namespace
+
+void PatternDialogs::begin(const char* id) {
+    path_.fill('\0');
+    error_.reset();
+    saved_.reset();
+    draft_.reset();
+    picture_.reset();
+    focus_path_ = true;
+    open_ = id;
+}
+
+void PatternDialogs::menu_items(const editor::Editor& editor, const i18n::Translator& tr) {
+    if (ImGui::MenuItem(label(tr, "app.import.menu", "###import").c_str())) {
+        begin(import_id);
+    }
+    if (ImGui::MenuItem(label(tr, "app.picture.menu", "###picture").c_str())) {
+        begin(picture_id);
+    }
+    if (ImGui::MenuItem(label(tr, "app.export.menu", "###export").c_str(), nullptr, false,
+                        !editor.project().pieces.empty())) {
+        begin(export_id);
+    }
+}
+
+void PatternDialogs::draw(editor::Editor& editor, const i18n::Translator& tr) {
+    if (open_ != nullptr) {
+        ImGui::OpenPopup(open_);
+        open_ = nullptr;
+    }
+    import_dialog(editor, tr);
+    picture_dialog(editor, tr);
+    export_dialog(editor, tr);
+}
+
+void PatternDialogs::show_error(const i18n::Translator& tr) const {
+    if (error_) {
+        problem(tr.format("app.status.problem", {{"message", tr.format(*error_)}}));
+    }
+}
+
+bool PatternDialogs::read_path(const i18n::Translator& tr, const char* path_key,
+                               const FileDialog& dialog) {
+    wrapped(text(tr, path_key));
+    if (focus_path_) {
+        ImGui::SetKeyboardFocusHere();
+        focus_path_ = false;
+    }
+    const bool entered = path_input("###path", path_, text(tr, "app.file.browse"), dialog,
+                                    ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool pressed = ImGui::Button(label(tr, "app.import.read", "###read").c_str());
+    if ((!entered && !pressed) || path_.front() == '\0') {
+        return false;
+    }
+    error_.reset();
+    return true;
+}
+
+// --- importing a pattern -----------------------------------------------------------------------
+
+void PatternDialogs::import_dialog(editor::Editor& editor, const i18n::Translator& tr) {
+    if (!begin_dialog(tr, "app.import.title", import_id)) {
+        return;
+    }
+    const std::vector<std::string> extensions = io::pattern_extensions();
+    if (read_path(tr, "app.import.path",
+                  {.kind = Browse::open_file,
+                   .title = text(tr, "app.import.title"),
+                   .type_name = text(tr, "app.import.type"),
+                   .extension = extensions.front(),
+                   .more_extensions = {extensions.begin() + 1, extensions.end()}})) {
+        Message error;
+        draft_ = editor::PatternDraft::read(path_.data(), tr.language(), error);
+        next_end_ = 0;
+        if (!draft_) {
+            error_ = error;
+        }
+    }
+    if (draft_) {
+        scale_step(editor, tr);
+    }
+    show_error(tr);
+    bool done = false;
+    if (draft_) {
+        if (ImGui::Button(label(tr, "app.import.action", "###add").c_str())) {
+            done = editor.add_pattern(draft_->pieces());
+            if (!done) {
+                error_ = editor.status();
+            }
+        }
+        ImGui::SameLine();
+    }
+    end_dialog(tr, done);
+}
+
+void PatternDialogs::scale_step(editor::Editor& editor, const i18n::Translator& tr) {
+    ImGui::Separator();
+    const Unit unit = editor.unit;
+    const Vec2 size = draft_->high() - draft_->low();
+    wrapped(tr.format("app.import.size", {{"pieces", std::to_string(draft_->pieces().size())},
+                                          {"width", editor::format_length(size.x, unit)},
+                                          {"height", editor::format_length(size.y, unit)},
+                                          {"unit", tr.get(editor::unit_symbol_key(unit))}}));
+    wrapped(
+        text(tr, draft_->scale_from_file() ? "app.import.scale_file" : "app.import.scale_guess"));
+    preview();
+    wrapped(text(tr, "app.import.pick"));
+    for (std::size_t end = 0; end < 2; ++end) {
+        ImGui::PushID(static_cast<int>(end));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(
+            tr.format("app.import.point", {{"number", std::to_string(end + 1)}}).c_str());
+        ImGui::SameLine();
+        if (ImGui::Button(label(tr, "app.import.previous", "###previous").c_str())) {
+            draft_->step(end, true);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(label(tr, "app.import.next", "###next").c_str())) {
+            draft_->step(end, false);
+        }
+        ImGui::PopID();
+    }
+    double mm = draft_->distance_mm();
+    if (length_input(tr, "###distance", "app.import.distance", unit, mm)) {
+        error_.reset();
+        if (!draft_->set_distance(mm)) {
+            error_ = Message{"app.import.distance_error", {}};
+        }
+    }
+    const std::vector<Message>& warnings = draft_->warnings();
+    if (!warnings.empty() &&
+        ImGui::CollapsingHeader(
+            (tr.format("app.import.warnings", {{"count", std::to_string(warnings.size())}}) +
+             "###warnings")
+                .c_str(),
+            ImGuiTreeNodeFlags_DefaultOpen)) {
+        constexpr float most_lines = 6.0F;
+        const float line = ImGui::GetTextLineHeightWithSpacing();
+        ImGui::SetNextWindowSizeConstraints({0.0F, line}, {FLT_MAX, most_lines * line});
+        if (ImGui::BeginChild("###warning_list", {0.0F, 0.0F}, ImGuiChildFlags_AutoResizeY)) {
+            for (const Message& warning : warnings) {
+                ImGui::Bullet();
+                wrapped(tr.format(warning));
+            }
+        }
+        ImGui::EndChild();
+    }
+}
+
+void PatternDialogs::preview() {
+    const float em = ImGui::GetFontSize();
+    const ImVec2 size(ImGui::GetContentRegionAvail().x,
+                      std::min(14.0F * em, 0.35F * ImGui::GetMainViewport()->WorkSize.y));
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    editor::View view;
+    view.set_canvas({at.x, at.y}, {size.x, size.y});
+    view.fit(draft_->low(), draft_->high(), 1.5 * em);
+    // The buttons below the drawing do the same from the keyboard.
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    if (ImGui::InvisibleButton("###drawing", size)) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        draft_->pick(next_end_, view.to_pattern({mouse.x, mouse.y}));
+        next_end_ = 1 - next_end_;
+    }
+    ImGui::PopItemFlag();
+    ImDrawList* const list = ImGui::GetWindowDrawList();
+    const ImVec2 far(at.x + size.x, at.y + size.y);
+    list->PushClipRect(at, far, true);
+    list->AddRectFilled(at, far, paper_colour);
+    const auto on_screen = [&view](Vec2 p) {
+        const Vec2 s = view.to_screen(p);
+        return ImVec2(static_cast<float>(s.x), static_cast<float>(s.y));
+    };
+    const float width = em / 12.0F;
+    const double tolerance = 0.5 / view.scale();
+    const auto line = [&](const std::vector<Vec2>& points, bool closed) {
+        std::vector<ImVec2> out;
+        out.reserve(points.size());
+        std::ranges::transform(points, std::back_inserter(out), on_screen);
+        list->AddPolyline(out.data(), static_cast<int>(out.size()), ink_colour, width,
+                          closed ? ImDrawFlags_Closed : ImDrawFlags_None);
+    };
+    for (const pattern::Piece& piece : draft_->pieces()) {
+        line(pattern::flatten_loop(piece.outline, tolerance), true);
+        for (const pattern::Hole& hole : piece.holes) {
+            line(pattern::flatten_loop(hole.nodes, tolerance), true);
+        }
+        for (const pattern::Path& path : piece.internals) {
+            line(pattern::flatten_path(path.nodes, tolerance), path.closed);
+        }
+    }
+    list->AddLine(on_screen(draft_->end(0)), on_screen(draft_->end(1)), point_colour, width);
+    for (std::size_t end = 0; end < 2; ++end) {
+        const ImVec2 centre = on_screen(draft_->end(end));
+        const std::string number = std::to_string(end + 1);
+        const ImVec2 half = ImGui::CalcTextSize(number.c_str());
+        list->AddCircleFilled(centre, 0.7F * em, point_colour);
+        list->AddText({centre.x - 0.5F * half.x, centre.y - 0.5F * half.y}, IM_COL32_WHITE,
+                      number.c_str());
+    }
+    list->PopClipRect();
+}
+
+// --- a picture behind the pattern --------------------------------------------------------------
+
+void PatternDialogs::picture_dialog(editor::Editor& editor, const i18n::Translator& tr) {
+    if (!begin_dialog(tr, "app.picture.title", picture_id)) {
+        return;
+    }
+    const std::vector<std::string> extensions = picture_extensions();
+    if (read_path(tr, "app.picture.path",
+                  {.kind = Browse::open_file,
+                   .title = text(tr, "app.picture.title"),
+                   .type_name = text(tr, "app.fabric.look.picture_type"),
+                   .extension = extensions.front(),
+                   .more_extensions = {extensions.begin() + 1, extensions.end()}})) {
+        Message error;
+        picture_ = read_picture(path_.data(), error);
+        if (!picture_) {
+            error_ = error;
+        } else {
+            picture_width_mm_ = picture_->dots_per_inch ? mm_per_inch * picture_->width_in_file /
+                                                              *picture_->dots_per_inch
+                                                        : usual_width_mm;
+        }
+    }
+    bool done = false;
+    if (picture_) {
+        ImGui::Separator();
+        wrapped(
+            text(tr, picture_->dots_per_inch ? "app.picture.size_file" : "app.picture.size_guess"));
+        double mm = picture_width_mm_;
+        if (length_input(tr, "###width", "app.background.width", editor.unit, mm) && mm > 0.0) {
+            picture_width_mm_ = mm;
+        }
+        wrapped(text(tr, "app.picture.dpi"));
+        double dpi = mm_per_inch * picture_->width_in_file / picture_width_mm_;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputDouble("###dpi", &dpi, 0.0, 0.0, "%.1f");
+        if (ImGui::IsItemDeactivatedAfterEdit() && dpi > 0.0) {
+            picture_width_mm_ = mm_per_inch * picture_->width_in_file / dpi;
+        }
+    }
+    show_error(tr);
+    if (picture_) {
+        if (ImGui::Button(label(tr, "app.picture.action", "###lay").c_str())) {
+            done = editor.add_background(path_.data(), picture_->image, picture_width_mm_);
+            if (!done) {
+                error_ = editor.status();
+            }
+        }
+        ImGui::SameLine();
+    }
+    end_dialog(tr, done);
+    if (done) {
+        picture_.reset();
+    }
+}
+
+// --- exporting the pattern ---------------------------------------------------------------------
+
+void PatternDialogs::export_dialog(const editor::Editor& editor, const i18n::Translator& tr) {
+    if (!begin_dialog(tr, "app.export.title", export_id)) {
+        return;
+    }
+    wrapped(text(tr, "app.export.format"));
+    const std::string old_ending = std::string(".") + editor::pattern_extension(format_);
+    bool changed = radio(tr, "app.export.format.pdf", PatternFormat::pdf, format_);
+    changed = radio(tr, "app.export.format.svg", PatternFormat::svg, format_) || changed;
+    changed = radio(tr, "app.export.format.dxf", PatternFormat::dxf, format_) || changed;
+    if (changed) {
+        // A file already named follows the format.
+        std::string path(path_.data());
+        if (path.ends_with(old_ending)) {
+            path.replace(path.size() - old_ending.size(), old_ending.size(),
+                         std::string(".") + editor::pattern_extension(format_));
+            std::ranges::copy(path, path_.begin()); // every ending is as long as another
+        }
+    }
+    if (format_ == PatternFormat::pdf) {
+        ImGui::Spacing();
+        wrapped(text(tr, "app.export.paper"));
+        radio(tr, "app.export.paper.a4", io::Paper::a4, pdf_.paper);
+        radio(tr, "app.export.paper.a3", io::Paper::a3, pdf_.paper);
+        radio(tr, "app.export.paper.roll", io::Paper::roll, pdf_.paper);
+        double mm = pdf_.roll_width_mm;
+        if (pdf_.paper == io::Paper::roll &&
+            length_input(tr, "###roll", "app.export.roll_width", editor.unit, mm)) {
+            pdf_.roll_width_mm = std::clamp(mm, io::min_roll_width_mm, io::max_roll_width_mm);
+        }
+    }
+    ImGui::Spacing();
+    wrapped(text(tr, "app.export.path"));
+    if (focus_path_) {
+        ImGui::SetKeyboardFocusHere();
+        focus_path_ = false;
+    }
+    const bool entered = path_input("###path", path_, text(tr, "app.file.browse"),
+                                    {.kind = Browse::save_file,
+                                     .title = text(tr, "app.export.title"),
+                                     .type_name = text(tr, "app.export.type"),
+                                     .extension = editor::pattern_extension(format_)},
+                                    ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool pressed = ImGui::Button(label(tr, "app.export.action", "###save").c_str());
+    ImGui::SameLine();
+    if ((entered || pressed) && path_.front() != '\0') {
+        const std::string path = path_with(path_, editor::pattern_extension(format_));
+        pdf_.title = editor.path() ? path_text(to_path(*editor.path()).stem()) : std::string();
+        pdf_.language = tr.language();
+        std::size_t pages = 0;
+        error_ = editor::save_pattern(editor.project(), format_, pdf_, path, pages);
+        saved_.reset();
+        if (!error_) {
+            saved_ = Message{pages > 0 ? "app.export.saved_pdf" : "app.export.saved",
+                             {{"path", path}, {"pages", std::to_string(pages)}}};
+        }
+    }
+    const bool close = ImGui::Button(label(tr, "app.export.close", "###close").c_str()) ||
+                       ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    show_error(tr);
+    if (saved_) {
+        wrapped(tr.format(*saved_));
+    }
+    if (close) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+} // namespace fuail::app

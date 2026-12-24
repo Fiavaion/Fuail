@@ -6,7 +6,9 @@
 
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/project_json.hpp>
 #include <fuail/core/sewing.hpp>
+#include <fuail/core/svg.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -44,6 +46,9 @@ constexpr double edge_end_margin = 0.001;
 // Fitting leaves this many pointer radii (about three lines of text) around the pattern, for
 // edge-length labels.
 constexpr double fit_margin_radii = 4.0;
+
+// Between the pieces already drawn and imported ones.
+constexpr double import_gap_mm = 50.0;
 
 constexpr std::array<ToolInfo, 16> tool_list{{
     {Tool::select, "app.tool.select", 'V'},
@@ -339,6 +344,37 @@ std::optional<Message> Editor::save(const std::string& path) {
     return std::nullopt;
 }
 
+bool Editor::add_pattern(std::vector<Piece> pieces) {
+    // Beside the pieces already here, level with the foot of the pattern.
+    const auto reach = [](const std::vector<Piece>& of, Vec2& lo, Vec2& hi) {
+        lo = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
+        hi = {std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest()};
+        for (const Piece& piece : of) {
+            for (const Vec2 p : pattern::cut_line(piece)) {
+                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+            }
+        }
+    };
+    if (!doc_.project().pieces.empty() && !pieces.empty()) {
+        Vec2 here_lo;
+        Vec2 here_hi;
+        Vec2 new_lo;
+        Vec2 new_hi;
+        reach(doc_.project().pieces, here_lo, here_hi);
+        reach(pieces, new_lo, new_hi);
+        io::translate(pieces, {here_hi.x + import_gap_mm - new_lo.x, here_lo.y - new_lo.y});
+    }
+    Project imported;
+    imported.pieces = std::move(pieces);
+    const json text = json::parse(pattern::to_json(imported));
+    if (!run("pattern.add", json{{"pieces", text.at("pieces")}}.dump())) {
+        return false;
+    }
+    fit_all();
+    return true;
+}
+
 std::string Editor::new_piece_name() const {
     const std::string number = std::to_string(doc_.project().pieces.size() + 1);
     return i18n::substitute(piece_name_format_, {{"number", number}});
@@ -383,6 +419,17 @@ void Editor::fit_if_pending() {
             hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
             any = true;
         }
+    }
+    for (const pattern::Background& b : doc_.project().backgrounds) {
+        const std::optional<std::array<Vec2, 4>> corners = background_corners(b);
+        if (!b.visible || !corners) {
+            continue;
+        }
+        for (const Vec2 p : *corners) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+        }
+        any = true;
     }
     if (any) {
         view_.fit(lo, hi, fit_margin_radii * hit_radius_px_);
@@ -554,6 +601,14 @@ Selection Editor::hit_test(Vec2 at, Drag& drag) const {
         return {SelectionKind::piece, p->id, {}};
     }
     drag.kind = DragKind::none;
+    for (const pattern::Background& b : doc_.project().backgrounds) { // the last is on top
+        const std::optional<std::array<Vec2, 4>> corners = background_corners(b);
+        if (b.visible && !b.locked && corners &&
+            inside_polygon({corners->begin(), corners->end()}, at)) {
+            drag.kind = DragKind::background;
+            drag.node = b.id;
+        }
+    }
     return {};
 }
 
@@ -649,6 +704,16 @@ void Editor::click(Vec2 at, Modifiers mods) {
 
 std::optional<std::string> Editor::drag_command(std::string& name) const {
     const Project& p = doc_.project();
+    if (drag_.kind == DragKind::background) {
+        const auto b = std::ranges::find(p.backgrounds, drag_.node, &pattern::Background::id);
+        if (b == p.backgrounds.end()) {
+            return std::nullopt;
+        }
+        name = "background.set";
+        return json{{"background", b->id.to_string()},
+                    {"origin", pt(b->origin + drag_.current - drag_.start)}}
+            .dump();
+    }
     const Piece* piece = pattern::find_piece(p, drag_.target.piece);
     if (piece == nullptr) {
         return std::nullopt;
@@ -656,6 +721,7 @@ std::optional<std::string> Editor::drag_command(std::string& name) const {
     json args{{"piece", piece->id.to_string()}};
     switch (drag_.kind) {
     case DragKind::none:
+    case DragKind::background: // above
         return std::nullopt;
     case DragKind::piece:
         name = "piece.move";

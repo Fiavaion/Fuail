@@ -134,8 +134,68 @@ void PropertiesPanel::draw(Editor& editor, const i18n::Translator& tr) {
             }
         }
     }
+    backgrounds(editor, tr);
     if (!painting) {
         tool(editor, tr);
+    }
+}
+
+void PropertiesPanel::backgrounds(Editor& editor, const i18n::Translator& tr) {
+    if (editor.project().backgrounds.empty()) {
+        return;
+    }
+    heading(text(tr, "app.background.heading"));
+    const Unit unit = editor.unit;
+    // Each picture's fields run commands on the project, so they work on a copy.
+    const std::vector<pattern::Background> pictures = editor.project().backgrounds;
+    for (const pattern::Background& b : pictures) {
+        const std::optional<std::array<Vec2, 4>> corners = editor.background_corners(b);
+        ImGui::PushID(b.id.to_string().c_str());
+        const std::string name = b.image.substr(b.image.rfind('/') + 1);
+        if (!ImGui::CollapsingHeader((name + "###picture").c_str(),
+                                     ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PopID();
+            continue;
+        }
+        pattern::Background next = b;
+        check(text(tr, "app.background.visible"), "###visible", next.visible);
+        check(text(tr, "app.background.locked"), "###locked", next.locked);
+        double value = 0.0;
+        if (const std::optional<editor::TapeReading>& tape = editor.tape()) {
+            if (length_field("###tape", tr, "app.background.tape", tape->straight, unit, value)) {
+                editor.scale_background_by_tape(b, value);
+                ImGui::PopID();
+                continue;
+            }
+        } else {
+            wrapped(text(tr, "app.background.tape_hint"));
+        }
+        if (corners) {
+            const double width =
+                std::hypot((*corners)[1].x - b.origin.x, (*corners)[1].y - b.origin.y);
+            if (length_field("###width", tr, "app.background.width", width, unit, value) &&
+                value > 0.0) {
+                next.mm_per_pixel *= value / width;
+            }
+        }
+        if (Vec2 origin; position_fields(tr, b.origin, unit, origin)) {
+            next.origin = origin;
+        }
+        if (number_field("###turn", text(tr, "app.background.turn"), b.rotation_degrees, 1,
+                         value)) {
+            next.rotation_degrees = value;
+        }
+        if (number_field("###opacity", text(tr, "app.background.opacity"), 100.0 * b.opacity, 0,
+                         value)) {
+            next.opacity = std::clamp(value / 100.0, 0.0, 1.0);
+        }
+        if (next != b) {
+            editor.set_background(next);
+        }
+        if (button(tr, "app.background.delete", "###delete")) {
+            editor.delete_background(b.id);
+        }
+        ImGui::PopID();
     }
 }
 

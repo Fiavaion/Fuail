@@ -259,8 +259,7 @@ bool Editor::set_look(const Uuid& fabric, std::string_view key, const fabric::Rg
                                             .dump());
 }
 
-bool Editor::add_fabric_image(const Uuid& fabric, std::string_view slot, const std::string& name,
-                              const Image& image) {
+std::pair<std::string, bool> Editor::keep_image(const std::string& name, const Image& image) {
     std::vector<std::uint8_t> png = io::encode_png(image.width, image.height, image.rgba);
     // Named after the file it came from, and numbered when another picture has the name.
     std::string stem = path_text(to_path(name).stem());
@@ -273,6 +272,12 @@ bool Editor::add_fabric_image(const Uuid& fabric, std::string_view slot, const s
         entry = std::format("images/{}-{}.png", stem, n);
     }
     const bool added = files_.try_emplace(entry, std::move(png)).second;
+    return {std::move(entry), added};
+}
+
+bool Editor::add_fabric_image(const Uuid& fabric, std::string_view slot, const std::string& name,
+                              const Image& image) {
+    const auto [entry, added] = keep_image(name, image);
     if (!run("fabric.set_appearance", json{{"fabric", fabric.to_string()}, {slot, entry}}.dump())) {
         if (added) {
             files_.erase(entry);

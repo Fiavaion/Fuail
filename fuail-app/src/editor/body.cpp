@@ -1,6 +1,7 @@
 #include "body.hpp"
 
 #include "editor.hpp"
+#include "project_file.hpp"
 
 #include <fuail/core/avatar.hpp>
 #include <fuail/core/geometry.hpp>
@@ -20,7 +21,6 @@
 #include <ios>
 #include <limits>
 #include <span>
-#include <sstream>
 
 namespace fuail::app::editor {
 
@@ -144,19 +144,6 @@ Vec3d skinned(const avatar::BodyModel& model, std::span<const avatar::SkinTransf
         out.z += w * (m[6] * p.x + m[7] * p.y + m[8] * p.z + t.translation.z);
     }
     return out;
-}
-
-std::optional<std::string> read_file(const std::string& path) {
-    std::ifstream in(to_path(path), std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    std::ostringstream text;
-    text << in.rdbuf();
-    if (in.bad()) {
-        return std::nullopt;
-    }
-    return std::move(text).str();
 }
 
 Message file_problem(const char* key, const std::string& path) {
