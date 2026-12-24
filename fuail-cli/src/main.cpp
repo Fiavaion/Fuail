@@ -7,10 +7,12 @@
 #include <fuail/core/cloth.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
+#include <fuail/core/digitise.hpp>
 #include <fuail/core/dxf.hpp>
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/image.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/obj.hpp>
 #include <fuail/core/paths.hpp>
@@ -86,6 +88,8 @@ struct Options {
     std::optional<std::string_view> export_obj;
     std::optional<std::string_view> export_glb;
     std::optional<std::string_view> paper;
+    std::optional<std::string_view> line;
+    std::optional<std::string_view> dpi;
 };
 
 // simulate: frames of 1/30 s, 90 (3 s) unless --frames says otherwise.
@@ -115,6 +119,11 @@ void print_help(const Translator& tr, std::string_view program) {
     row("run " + script + " --out " + project + " [--in " + project + "]", "cli.command.run");
     row("import " + source + " --out " + project + " [--in " + project + "] [--scale <factor>]",
         "cli.command.import");
+    row("trace " + std::string(tr.get("cli.arg.photo")) + " --out " + project + " [--in " +
+            project + "] [--line <mm> | --dpi <N>]",
+        "cli.command.trace");
+    row("photo-sheet a4|a3|corners --out " + std::string(tr.get("cli.arg.pdf")),
+        "cli.command.photo_sheet");
     row("export-svg " + project + " --out " + svg, "cli.command.export_svg");
     row("export-dxf " + project + " --out " + std::string(tr.get("cli.arg.dxf")),
         "cli.command.export_dxf");
@@ -141,6 +150,8 @@ void print_help(const Translator& tr, std::string_view program) {
     row("--quality draft|normal|fine", "cli.option.quality");
     row("--solver auto|cpu", "cli.option.solver");
     row("--force", "cli.option.force");
+    row("--line <mm>", "cli.option.line");
+    row("--dpi <N>", "cli.option.dpi");
     row("--scale <factor>", "cli.option.scale");
     row("--units mm|cm|m", "cli.option.units");
     row("--weld", "cli.option.weld");
@@ -484,6 +495,85 @@ public:
                                                                : "cli.import.scale_assumed",
                                 {{"scale", precise(read->mm_per_unit)}})
                   << '\n';
+        return 0;
+    }
+
+    // Traces the paper in a photo beside a printed sheet, whose check line measures `line_mm`, or
+    // in a flat scan of so many dots per inch (FR-IMP-03, FR-IMP-05).
+    int trace(const std::string& photo, const std::optional<std::string>& in,
+              const std::string& out, double line_mm, std::optional<double> dpi, bool force) const {
+        if (!may_write(out, in, force)) {
+            return 1;
+        }
+        pattern::ProjectFile file;
+        if (in) {
+            int status = 0;
+            std::optional<pattern::ProjectFile> opened = open(*in, status);
+            if (!opened) {
+                return status;
+            }
+            file = std::move(*opened);
+        }
+        const std::optional<std::vector<std::uint8_t>> bytes = read_file(photo);
+        if (!bytes) {
+            return fail("cli.error.read", {{"path", photo}});
+        }
+        std::optional<fuail::Image> image = fuail::io::decode_png(*bytes);
+        if (!image) {
+            return fail("cli.error.picture", {{"path", photo}});
+        }
+        Message error;
+        constexpr double mm_per_inch = 25.4;
+        const std::optional<fuail::digitise::FlatPicture> flat =
+            dpi ? fuail::digitise::flat_scan(std::move(*image), mm_per_inch / *dpi)
+                : fuail::digitise::flatten_photo(*image, line_mm, error);
+        fuail::UuidSource ids;
+        fuail::digitise::PaperPieces paper;
+        if (flat) {
+            paper = fuail::digitise::paper_pieces(*flat, ids, error, tr_.language(),
+                                                  file.project.pieces.size() + 1);
+        }
+        if (paper.pieces.empty()) {
+            return fail("cli.error.file", {{"path", photo}, {"reason", tr_.format(error)}});
+        }
+        const std::size_t count = paper.pieces.size();
+        file.project.pieces.insert(file.project.pieces.end(), paper.pieces.begin(),
+                                   paper.pieces.end());
+        if (const int status = save(out, file); status != 0) {
+            return status;
+        }
+        std::cout << tr_.format("cli.import.result",
+                                {{"path", photo}, {"out", out}, {"pieces", std::to_string(count)}})
+                  << '\n';
+        for (std::size_t i = 0; i < count; ++i) {
+            std::cout << tr_.format("cli.trace.piece", {{"name", paper.pieces[i].name},
+                                                        {"error", fixed(paper.error_mm[i])}})
+                      << '\n';
+        }
+        for (const Message& w : paper.warnings) {
+            std::cout << tr_.format("cli.import.warning", {{"warning", tr_.format(w)}}) << '\n';
+        }
+        return 0;
+    }
+
+    // Writes the sheet that goes beside the paper in a photo (PRD 4.2.1).
+    int photo_sheet(std::string_view name, const std::string& out, bool force) const {
+        using fuail::digitise::Sheet;
+        const std::optional<Sheet> sheet = name == "a4"        ? std::optional(Sheet::a4)
+                                           : name == "a3"      ? std::optional(Sheet::a3)
+                                           : name == "corners" ? std::optional(Sheet::corners)
+                                                               : std::nullopt;
+        if (!sheet) {
+            return fail("cli.error.sheet", {{"value", name}});
+        }
+        if (!may_write(out, std::nullopt, force)) {
+            return 1;
+        }
+        const std::string pdf = fuail::digitise::sheet_pdf(*sheet, tr_.language());
+        if (!write_file(out, {pdf.begin(), pdf.end()})) {
+            return fail("cli.error.write", {{"path", out}});
+        }
+        std::cout << tr_.format("cli.wrote", {{"path", out}}) << '\n';
         return 0;
     }
 
@@ -903,7 +993,7 @@ std::optional<pattern::Quality> parse_quality(std::string_view text) {
 }
 
 // The --scale factor: a positive finite number; nullopt otherwise.
-std::optional<double> parse_scale(std::string_view text) {
+std::optional<double> parse_positive(std::string_view text) {
     const std::string s(text);
     char* end = nullptr;
     const double value = std::strtod(s.c_str(), &end);
@@ -928,7 +1018,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         const bool takes_value = arg == "--lang" || arg == "--in" || arg == "--out" ||
                                  arg == "--distance" || arg == "--scale" || arg == "--units" ||
                                  arg == "--frames" || arg == "--quality" || arg == "--solver" ||
-                                 arg == "--export-obj" || arg == "--export-glb" || arg == "--paper";
+                                 arg == "--export-obj" || arg == "--export-glb" ||
+                                 arg == "--paper" || arg == "--line" || arg == "--dpi";
         if (takes_value && i + 1 == args.size()) {
             fail({"cli.error.missing_value", "option", arg});
         } else if (arg == "--help") {
@@ -970,6 +1061,10 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.export_glb = args[++i];
         } else if (arg == "--paper") {
             options.paper = args[++i];
+        } else if (arg == "--line") {
+            options.line = args[++i];
+        } else if (arg == "--dpi") {
+            options.dpi = args[++i];
         } else if (arg.starts_with("--")) {
             fail({"cli.error.unknown_option", "option", arg});
         } else {
@@ -982,7 +1077,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     const std::size_t positional = options.words.empty() ? 0 : options.words.size() - 1;
     const bool writes = command == "run" || command == "import" || command == "export-svg" ||
                         command == "export-dxf" || command == "export-pdf" ||
-                        command == "export-obj";
+                        command == "export-obj" || command == "trace" || command == "photo-sheet";
     const bool listing = command == "commands" || command == "fabrics";
     const bool simulate = command == "simulate";
     const bool known = writes || listing || simulate || command == "new" || command == "info" ||
@@ -994,7 +1089,10 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         } else if (!known) {
             fail({"cli.error.unknown_command", "command", command});
         } else if (positional != (listing ? 0U : 1U) || writes != options.out.has_value() ||
-                   (command != "run" && command != "import" && options.in.has_value()) ||
+                   (command != "run" && command != "import" && command != "trace" &&
+                    options.in.has_value()) ||
+                   (command != "trace" && (options.line || options.dpi)) ||
+                   (options.line && options.dpi) ||
                    (!writes && command != "new" && !simulate && options.force) ||
                    (command != "mesh" && command != "export-obj" && options.distance.has_value()) ||
                    (command != "import" && options.scale.has_value()) ||
@@ -1098,6 +1196,9 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         }
         return cli.export_pattern(command, target, out, *paper, options.force);
     }
+    if (command == "photo-sheet") {
+        return cli.photo_sheet(target, out, options.force);
+    }
     if (command == "export-obj") {
         return cli.export_mesh(target, out, *distance, obj, options.force);
     }
@@ -1108,12 +1209,23 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     if (command == "import") {
         std::optional<double> scale;
         if (options.scale) {
-            scale = parse_scale(*options.scale);
+            scale = parse_positive(*options.scale);
             if (!scale) {
                 return cli.fail("cli.error.scale", {{"value", *options.scale}});
             }
         }
         return cli.import_pattern(target, in, out, scale, options.force);
+    }
+    if (command == "trace") {
+        std::optional<double> line_mm = fuail::digitise::check_line_mm;
+        if (options.line && !(line_mm = parse_positive(*options.line))) {
+            return cli.fail("cli.error.positive", {{"value", *options.line}});
+        }
+        std::optional<double> dpi;
+        if (options.dpi && !(dpi = parse_positive(*options.dpi))) {
+            return cli.fail("cli.error.positive", {{"value", *options.dpi}});
+        }
+        return cli.trace(target, in, out, *line_mm, dpi, options.force);
     }
     return cli.run_script(target, in, out, options.force);
 }

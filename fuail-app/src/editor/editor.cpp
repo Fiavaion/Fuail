@@ -344,7 +344,7 @@ std::optional<Message> Editor::save(const std::string& path) {
     return std::nullopt;
 }
 
-bool Editor::add_pattern(std::vector<Piece> pieces) {
+bool Editor::add_pattern(std::vector<Piece> pieces, std::vector<pattern::Background> backgrounds) {
     // Beside the pieces already here, level with the foot of the pattern.
     const auto reach = [](const std::vector<Piece>& of, Vec2& lo, Vec2& hi) {
         lo = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
@@ -363,12 +363,21 @@ bool Editor::add_pattern(std::vector<Piece> pieces) {
         Vec2 new_hi;
         reach(doc_.project().pieces, here_lo, here_hi);
         reach(pieces, new_lo, new_hi);
-        io::translate(pieces, {here_hi.x + import_gap_mm - new_lo.x, here_lo.y - new_lo.y});
+        for (const pattern::Background& b : backgrounds) {
+            new_lo.x = std::min(new_lo.x, b.origin.x);
+        }
+        const Vec2 shift{here_hi.x + import_gap_mm - new_lo.x, here_lo.y - new_lo.y};
+        io::translate(pieces, shift);
+        for (pattern::Background& b : backgrounds) {
+            b.origin = b.origin + shift;
+        }
     }
     Project imported;
     imported.pieces = std::move(pieces);
+    imported.backgrounds = std::move(backgrounds);
     const json text = json::parse(pattern::to_json(imported));
-    if (!run("pattern.add", json{{"pieces", text.at("pieces")}}.dump())) {
+    if (!run("pattern.add",
+             json{{"pieces", text.at("pieces")}, {"backgrounds", text.at("backgrounds")}}.dump())) {
         return false;
     }
     fit_all();

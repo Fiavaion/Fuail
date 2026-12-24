@@ -343,3 +343,26 @@ if(NOT fabric_name STREQUAL "Raw denim" OR NOT bending EQUAL 110
    OR NOT assigned STREQUAL "5d0c6a1e-2b3f-4a5d-8e7f-9a0b1c2d3e4f")
     message(FATAL_ERROR "the fabric script did not reach the project:\n${project}")
 endif()
+
+# Paper patterns (FR-IMP-03, FR-IMP-05): the sheet to print, and a scan traced into a project. The
+# scan is 150 x 120 mm at 50 dots per inch, with paper 100 x 60 mm on a dark table.
+cli(0 photo-sheet corners --out "${WORK}/sheet.pdf")
+file(READ "${WORK}/sheet.pdf" head LIMIT 5 HEX)
+if(NOT head STREQUAL "255044462d") # %PDF-
+    message(FATAL_ERROR "photo-sheet must write a PDF, not ${head}")
+endif()
+cli(1 photo-sheet a5 --out "${WORK}/bad.pdf")
+cli(0 trace "${CORPUS}/photos/scan_50dpi.png" --dpi 50 --out "${WORK}/scan.fuail")
+if(NOT out MATCHES "Imported 1 pieces")
+    message(FATAL_ERROR "unexpected trace output:\n${out}")
+endif()
+cli(0 info "${WORK}/scan.fuail")
+if(NOT out MATCHES "Piece 1: cut 1, 4 points, area (59[0-9][0-9]|60[0-9][0-9])\\.")
+    message(FATAL_ERROR "the traced paper is not 100 x 60 mm:\n${out}")
+endif()
+cli(1 trace "${CORPUS}/photos/scan_50dpi.png" --out "${WORK}/none.fuail")
+if(NOT out MATCHES "No printed sheet was found")
+    message(FATAL_ERROR "a photo without a sheet must say so:\n${out}")
+endif()
+cli(1 trace "${CORPUS}/photos/scan_50dpi.png" --dpi 0 --out "${WORK}/none.fuail")
+cli(2 trace "${CORPUS}/photos/scan_50dpi.png" --dpi 50 --line 150 --out "${WORK}/none.fuail")

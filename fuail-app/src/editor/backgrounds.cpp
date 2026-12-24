@@ -5,8 +5,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
+#include <utility>
 
 namespace fuail::app::editor {
 
@@ -46,6 +49,32 @@ bool Editor::add_background(const std::string& name, const Image& image, double 
         return false;
     }
     fit_all();
+    return true;
+}
+
+bool Editor::add_traced(std::vector<pattern::Piece> pieces, const std::string& name,
+                        const Image& picture, double mm_per_pixel) {
+    // The picture only shows where to draw, so it is kept no finer than the eye needs.
+    constexpr std::uint32_t most_side = 2048;
+    Image kept = picture;
+    Background b;
+    while (std::max(kept.width, kept.height) > most_side) {
+        // An odd last row, the lowest, is left out.
+        b.origin.y += kept.height % 2 * mm_per_pixel;
+        kept = halved(kept, true);
+        mm_per_pixel *= 2.0;
+    }
+    const auto [entry, added] = keep_image(name, kept);
+    b.id = UuidSource().next();
+    b.image = entry;
+    b.mm_per_pixel = mm_per_pixel;
+    b.opacity = start_opacity;
+    if (!add_pattern(std::move(pieces), {b})) {
+        if (added) {
+            files_.erase(entry);
+        }
+        return false;
+    }
     return true;
 }
 

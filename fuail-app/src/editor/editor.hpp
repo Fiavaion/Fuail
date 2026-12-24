@@ -277,7 +277,12 @@ public:
     bool unlink();
 
     // Adds an imported pattern's pieces, to the right of those already here, as one step.
-    bool add_pattern(std::vector<pattern::Piece> pieces);
+    bool add_pattern(std::vector<pattern::Piece> pieces,
+                     std::vector<pattern::Background> backgrounds = {});
+    // Adds pieces traced over a picture, and the picture behind them, as one step. The pieces'
+    // coordinates are from the picture's lower left corner. `name` is the file it came from.
+    bool add_traced(std::vector<pattern::Piece> pieces, const std::string& name,
+                    const Image& picture, double mm_per_pixel);
 
     // --- pictures behind the pattern (FR-IMP-07; logic in backgrounds.cpp) ----------------------
     // Adds a picture to the project, this wide, with its lower left corner at the origin. `name`

@@ -440,6 +440,9 @@ std::optional<Message> add_pattern(const Call& c) {
     if (c.has("seams")) {
         text["seams"] = c.raw("seams");
     }
+    if (c.has("backgrounds")) {
+        text["backgrounds"] = c.raw("backgrounds");
+    }
     Message error;
     std::optional<Project> read = from_json(text.dump(), error);
     if (!read) {
@@ -447,6 +450,7 @@ std::optional<Message> add_pattern(const Call& c) {
     }
     std::ranges::move(read->pieces, std::back_inserter(c.project.pieces));
     std::ranges::move(read->seams, std::back_inserter(c.project.seams));
+    std::ranges::move(read->backgrounds, std::back_inserter(c.project.backgrounds));
     return std::nullopt;
 }
 
@@ -2653,7 +2657,8 @@ const std::vector<Command>& registry() {
              mirror_piece},
             {"pattern.add",
              {{.name = "pieces", .type = Type::objects, .min_items = 1},
-              {.name = "seams", .type = Type::objects, .required = false}},
+              {.name = "seams", .type = Type::objects, .required = false},
+              {.name = "backgrounds", .type = Type::objects, .required = false}},
              add_pattern},
             {"piece.move", {piece_arg(), {.name = "offset", .type = Type::point}}, move_piece},
             {"piece.rotate",

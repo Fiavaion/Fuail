@@ -8,10 +8,13 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <numeric>
 #include <opencv2/imgproc.hpp>
 #include <optional>
 #include <span>
+#include <string>
+#include <utility>
 
 namespace fuail::digitise {
 
@@ -482,6 +485,31 @@ std::vector<TracedPaper> trace_paper(const FlatPicture& picture, UuidSource& ids
         error = {"digitise.error.failed", {}};
         return {};
     }
+}
+
+PaperPieces paper_pieces(const FlatPicture& picture, UuidSource& ids, Message& error,
+                         i18n::Language names, std::size_t first) {
+    i18n::Translator translator;
+    translator.set_language(names);
+    const auto shown = [](double mm) { return std::format("{:.1f}", mm); };
+    PaperPieces out;
+    if (picture.residual_mm > warn_error_mm) {
+        out.warnings.push_back({"digitise.warning.bent", {{"error", shown(picture.residual_mm)}}});
+    }
+    for (TracedPaper& traced : trace_paper(picture, ids, error)) {
+        pattern::Piece piece;
+        piece.id = ids.next();
+        piece.name = translator.format("digitise.piece_name",
+                                       {{"number", std::to_string(first + out.pieces.size())}});
+        piece.outline = std::move(traced.outline);
+        out.error_mm.push_back(traced.error_mm);
+        if (traced.error_mm > warn_error_mm && picture.residual_mm <= warn_error_mm) {
+            out.warnings.push_back({"digitise.warning.far",
+                                    {{"name", piece.name}, {"error", shown(traced.error_mm)}}});
+        }
+        out.pieces.push_back(std::move(piece));
+    }
+    return out;
 }
 
 } // namespace fuail::digitise

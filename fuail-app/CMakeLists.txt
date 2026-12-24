@@ -77,6 +77,7 @@ add_executable(fuail-app
     src/pattern_canvas.cpp
     src/pattern_dialogs.cpp
     src/pattern_print.cpp
+    src/photo_dialogs.cpp
     src/properties_panel.cpp
     src/present_panel.cpp
     src/shell.cpp

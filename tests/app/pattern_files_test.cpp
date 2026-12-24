@@ -226,3 +226,38 @@ TEST_CASE("FR-IMP-07 M5-C22: a picture is laid behind the pattern at 1:1, sized 
     REQUIRE(e.delete_background(picture().id));
     CHECK(e.project().backgrounds.empty());
 }
+
+TEST_CASE("FR-IMP-03, FR-IMP-07: traced pieces lie on their picture, wherever they are put") {
+    Editor e = make_editor();
+    const auto traced_piece = [] {
+        UuidSource ids;
+        pattern::Piece piece;
+        piece.id = ids.next();
+        piece.name = "Traced";
+        for (const Vec2 p : {Vec2{100, 50}, {300, 50}, {300, 450}, {100, 450}}) {
+            pattern::Node n;
+            n.id = ids.next();
+            n.position = p;
+            piece.outline.push_back(n);
+        }
+        return piece;
+    };
+    // 4097 x 3001 pixels of 0.2 mm; the picture is kept smaller, its odd last row left out.
+    const Image photo = grey(4097, 3001);
+    for (int round = 0; round < 2; ++round) {
+        REQUIRE(e.add_traced({traced_piece()}, "C:/photos/front.jpg", photo, 0.2));
+        const pattern::Piece& piece = e.project().pieces.back();
+        const pattern::Background& b = e.project().backgrounds.back();
+        const auto corners = e.background_corners(b);
+        REQUIRE(corners.has_value());
+        const Vec2 top_left = (*corners)[3];
+        CHECK(piece.outline[0].position.x - top_left.x == doctest::Approx(100.0));
+        CHECK(top_left.y - piece.outline[0].position.y == doctest::Approx(3001 * 0.2 - 50.0));
+        CHECK((*corners)[1].x - top_left.x == doctest::Approx(4097 * 0.2).epsilon(0.002));
+    }
+    // The second lies beside the first, and each is one step to undo.
+    CHECK(e.project().pieces[1].outline[0].position.x > 300.0);
+    e.undo();
+    CHECK(e.project().pieces.size() == 1);
+    CHECK(e.project().backgrounds.size() == 1);
+}

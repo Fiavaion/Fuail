@@ -1880,6 +1880,23 @@ TEST_CASE("FR-IMP-01, FR-IMP-02, FR-APP-10: pattern.add brings in whole pieces a
     CHECK(doc.project().pieces == source.project().pieces);
     CHECK(doc.project().seams == source.project().seams);
 
+    // Pieces traced over a picture come with it.
+    const json picture{{"id", "7c1e5b0a-3d2f-4c6b-8a9e-0f1d2c3b4a5e"},
+                       {"image", "images/photo.png"},
+                       {"origin", pt(5, 6)},
+                       {"mm_per_pixel", 0.5},
+                       {"rotation_degrees", 0.0},
+                       {"opacity", 0.6},
+                       {"locked", true},
+                       {"visible", true}};
+    Document traced;
+    ok(traced, "pattern.add",
+       {{"pieces", file["pieces"]}, {"backgrounds", json::array({picture})}});
+    REQUIRE(traced.project().backgrounds.size() == 1);
+    CHECK(traced.project().backgrounds[0].image == "images/photo.png");
+    REQUIRE(traced.undo());
+    CHECK(traced.project() == Project{});
+
     const auto refused = [&doc](const json& args) {
         const Project before = doc.project();
         const std::string key = key_of(doc, "pattern.add", args.dump());

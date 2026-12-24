@@ -11,6 +11,7 @@
 #include "pattern_canvas.hpp"
 #include "pattern_dialogs.hpp"
 #include "pattern_print.hpp"
+#include "photo_dialogs.hpp"
 #include "present_panel.hpp"
 #include "properties_panel.hpp"
 
@@ -70,7 +71,7 @@ private:
     void draw_fit_panel();
     void draw_present_panel(const render::Gpu& gpu);
     void draw_garment_panel(const render::Gpu& gpu);
-    void draw_dialogs();
+    void draw_dialogs(const render::Gpu& gpu);
     void path_dialog(const char* id, const char* title_key, const char* action_key, bool saving);
     void request(Pending action);
     void carry_out(Pending action);
@@ -83,6 +84,7 @@ private:
     PatternPrint print_;
     BackgroundPictures pictures_;
     PatternDialogs pattern_dialogs_;
+    PhotoDialogs photo_dialogs_;
     PropertiesPanel properties_;
     FabricPanel fabric_;
     GarmentPanel garment_;

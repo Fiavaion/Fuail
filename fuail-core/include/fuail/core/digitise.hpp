@@ -99,4 +99,14 @@ struct TracedPaper {
 [[nodiscard]] std::vector<TracedPaper> trace_paper(const FlatPicture& picture, UuidSource& ids,
                                                    Message& error);
 
+// The traced paper as pattern pieces, called by the string table of `names` and numbered from
+// `first`.
+struct PaperPieces {
+    std::vector<pattern::Piece> pieces;
+    std::vector<double> error_mm;  // of each piece (see TracedPaper)
+    std::vector<Message> warnings; // a sheet that does not fit, and pieces above warn_error_mm
+};
+[[nodiscard]] PaperPieces paper_pieces(const FlatPicture& picture, UuidSource& ids, Message& error,
+                                       i18n::Language names, std::size_t first = 1);
+
 } // namespace fuail::digitise

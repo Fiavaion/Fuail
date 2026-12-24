@@ -118,7 +118,7 @@ void Shell::draw(const render::Gpu& gpu) {
             garment_.toggle_play(editor_, gpu);
         }
     }
-    draw_dialogs();
+    draw_dialogs(gpu);
 }
 
 bool Shell::panels_docked_in_language(std::vector<ImGuiID>& dock_ids) const {
@@ -250,6 +250,8 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
         }
         ImGui::Separator();
         pattern_dialogs_.menu_items(editor_, tr_);
+        ImGui::Separator();
+        photo_dialogs_.menu_items(tr_);
         ImGui::Separator();
         if (ImGui::MenuItem(label(tr_.get("app.file.exit"), "###exit").c_str())) {
             request(Pending::quit);
@@ -502,12 +504,13 @@ void Shell::draw_garment_panel(const render::Gpu& gpu) {
 
 // --- dialogs -----------------------------------------------------------------------------------
 
-void Shell::draw_dialogs() {
+void Shell::draw_dialogs(const render::Gpu& gpu) {
     if (open_popup_ != nullptr) {
         ImGui::OpenPopup(open_popup_);
         open_popup_ = nullptr;
     }
     pattern_dialogs_.draw(editor_, tr_);
+    photo_dialogs_.draw(gpu, editor_, tr_);
     path_dialog(open_dialog_id, "app.file.open_title", "app.file.open_action", false);
     path_dialog(save_dialog_id, "app.file.save_title", "app.file.save_action", true);
 

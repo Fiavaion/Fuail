@@ -109,3 +109,9 @@ The files in `tests/corpus/` written for this project (the drafting sources, the
 files, the sidecars and `sources/make_corpus.py`) are dedicated to the public domain under
 CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Inkscape, Seamly2D and
 Valentina were used as tools only; none of their code or data is in this repository.
+
+## photos/
+
+`scan_50dpi.png` is made for this project: a "scan" at 50 dots per inch of a piece of paper
+100 × 60 mm on a dark table (FR-IMP-05). The photos the digitiser is tested with are rendered by the
+tests themselves (`tests/unit/synthetic_camera.hpp`).
