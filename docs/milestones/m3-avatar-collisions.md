@@ -59,7 +59,9 @@ here, and the owner is asked to confirm it.
   piece through the body. So each piece goes in by the largest of 40, 30, 20 and 10 mm that
   crosses no other cloth, or stays where it is if none does. Every start still has cloth inside
   the body (16 to 5,666 vertices). The T-shirt runs at Draft and the others at Normal, their own
-  quality.
+  quality. **The circle skirt misses the 20 s:** it comes clear of the body and untangled, but
+  hangs out of level, slips round the hips about 11 s in and settles at 23.1 s. Its test allows
+  30 s. The PRD's criterion sets no time.
 - **C12.** "The edit's own displacement" is the move once the edited garment rests again.
 - **C7.** "Export" is met by the body travelling inside the `.fuail` file. An exporter that writes
   the body comes with USD in M6.
