@@ -704,6 +704,7 @@
   "sim.error.unknown_piece": "Piece {piece} is not part of the garment being simulated.",
   "sim.error.wrap_radius": "The curve radius of piece {piece} must be more than 0 mm.",
   "sim.solver.gpu_failed": "The graphics card could not run the solver ({reason}), so the garment is draped on the CPU solver.",
+  "sim.solver.gpu_preparing": "The graphics card is being prepared, which takes a minute the first time. Until it is ready, the garment is draped on the CPU solver; to use the graphics card then, reset the drape and play it again.",
   "sim.solver.no_gpu": "No suitable graphics card was found, so the garment is draped on the CPU solver.",
   "size_chart.error.bad_cell": "Row {row}, column {column}: “{value}” cannot be read. Give a number, or a size name in the first column.",
   "size_chart.error.duplicate_column": "Column {column} ({value}) repeats a measurement from an earlier column, so it is skipped.",

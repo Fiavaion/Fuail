@@ -53,7 +53,8 @@ struct Globals {
     tb5: vec4<u32>,       // seam offsets, seams, -, -
     work: vec4<u32>,      // W: body states; F: changes, closed flags; W: the common move
     ct: vec4<f32>,        // query base, least contact distance, cloth cell, body cell (m)
-    cf: vec4<u32>,        // contact on, self-collision on, clamps before redetection, period
+    cf: vec4<u32>,        // contact on; self-collision, 1 on, 3 with cloth astray; clamps before
+                          // redetection; period
     cb: vec4<u32>,        // body vertices, body triangles, record capacity, kept capacity
     tables: vec4<u32>,    // hash table sizes: cloth triangles, edges, body triangles; blocks
     ka: vec4<u32>,        // A bases: bounds, spread flags, list counts, bucket counts
@@ -89,7 +90,8 @@ struct Globals {
 // [0] the fastest speed of the frame (f32 bits); [1, 24) contact counters (F_*); from G.work.y the
 // largest move of each iteration (f32 bits, for the Chebyshev guard); from G.work.z a flag per
 // sewing pair, 1 once closed, then per vertex, bit 0 when it started on the wrong side of the other
-// layers and bit 1 while its cloth crosses one of them (hooks).
+// layers, bit 1 while its cloth crosses one of them, and bit 2 while it crosses its own layer or
+// the cloth across a seam (hooks).
 @group(0) @binding(8) var<storage, read_write> F: array<atomic<u32>>;
 // Contact work: bucket offsets, block sums, entries and item cells of the hash grids; per vertex
 // its wrong-side flag, list length and list; the body's triangles.
@@ -701,8 +703,9 @@ fn closest_on_segments(p0: vec3<f32>, p1: vec3<f32>, q0: vec3<f32>, q1: vec3<f32
 }
 
 // Records (6 words): kind | side << 2 | keep << 4 (side 0 unsigned, 1 above, 2 below, 3 dropped:
-// a pair with another layer that the `sides` pass took out, ADR 0008) | tri << 5; the distance
-// at detection (f32 bits, BIG for body pairs); v0 to v3 as in collision.hpp's ContactPair, but a
+// a pair with another layer that the `sides` pass took out, ADR 0008) | drawn << 5 | tri << 6; the
+// distance at detection (f32 bits, BIG for body pairs; for a drawn pair, whose limit is BIG too,
+// its direction, packed); v0 to v3 as in collision.hpp's ContactPair, but a
 // vb pair keeps its body triangle in v1 and a bf pair its body vertex in v3.
 fn rbase(r: u32) -> u32 { return G.kr.x + 6u * r; }
 fn rec_kind(r: u32) -> u32 { return R[rbase(r)] & 3u; }
@@ -712,7 +715,9 @@ fn rec_side(r: u32) -> f32 {
     return select(select(0.0, 1.0, s == 1u), -1.0, s == 2u);
 }
 fn rec_keep(r: u32) -> bool { return ((R[rbase(r)] >> 4u) & 1u) != 0u; }
-fn rec_tri(r: u32) -> u32 { return R[rbase(r)] >> 5u; } // VF: the cloth triangle
+// Draws an edge out of the triangle it passes through (collision.hpp, ContactPair::drawn).
+fn rec_drawn(r: u32) -> bool { return ((R[rbase(r)] >> 5u) & 1u) != 0u; }
+fn rec_tri(r: u32) -> u32 { return R[rbase(r)] >> 6u; } // VF: the cloth triangle
 fn rec_dist(r: u32) -> f32 { return bitcast<f32>(R[rbase(r) + 1u]); }
 fn rec_v(r: u32, j: u32) -> u32 { return R[rbase(r) + 2u + j]; }
 // The cloth vertices of a pair of this kind: v0 to v(count - 1).
@@ -745,6 +750,9 @@ fn mean3(a: f32, b: f32, c: f32) -> f32 { return (a + b + c) / 3.0; }
 
 // The pair's contact distance r, depth and friction coefficient (collision.cpp, Detector::detect).
 fn pair_radius(r: u32) -> f32 {
+    if (rec_drawn(r)) {
+        return G.ct.y;
+    }
     let kind = rec_kind(r);
     let v0 = rec_v(r, 0u);
     var t = 0.0;
@@ -775,6 +783,9 @@ fn pair_depth(r: u32) -> f32 {
 }
 
 fn pair_mu(r: u32) -> f32 {
+    if (rec_drawn(r)) {
+        return 0.0;
+    }
     let kind = rec_kind(r);
     let v0 = rec_v(r, 0u);
     if (kind == VF) {
@@ -793,11 +804,12 @@ fn pair_mu(r: u32) -> f32 {
 }
 
 // Where pair evaluation reads cloth vertex k: pm_mode 0 at x; 1 staged for vertex pm_own (pm_own
-// at x, or at its trial move when pm_trial; every other vertex as committed for its colour); 2 at
-// the body configuration (cpp).
+// at pm_own_at, which is x or its trial move; every other vertex as committed for its colour); 2 at
+// the body configuration (cpp). FXC inlines every call, and its time grows much faster than the
+// code: pm_own_at is worked out once, not at each of a pair's points, which alone took a minute.
 var<private> pm_mode: u32;
 var<private> pm_own: u32;
-var<private> pm_trial: bool;
+var<private> pm_own_at: Pos;
 
 fn pair_pos(k: u32) -> Pos {
     if (pm_mode == 2u) {
@@ -807,9 +819,7 @@ fn pair_pos(k: u32) -> Pos {
         if (k != pm_own) {
             return xcp(k);
         }
-        if (pm_trial) {
-            return tpp(k);
-        }
+        return pm_own_at;
     }
     return xp(k);
 }
@@ -869,6 +879,24 @@ struct PairGeo {
     n: vec3<f32>,     // unit, the direction that increases the distance
     c: vec4<f32>,     // coefficients of the cloth vertices
     motion: vec3<f32>, // the body point's move over the substep
+}
+
+// The unit vector that `octahedron` below laid out on a square.
+fn octahedral(e: vec2<f32>) -> vec3<f32> {
+    var v = vec3<f32>(e, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        v = vec3<f32>((1.0 - abs(e.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), e >= vec2<f32>()),
+                      v.z);
+    }
+    return normalize(v);
+}
+
+fn octahedron(n: vec3<f32>) -> vec2<f32> {
+    let e = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+    if (n.z < 0.0) {
+        return (1.0 - abs(e.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), e >= vec2<f32>());
+    }
+    return e;
 }
 
 fn pair_geo(r: u32) -> PairGeo {
@@ -948,6 +976,12 @@ fn pair_geo(r: u32) -> PairGeo {
         if (kind == VF) {
             delta = -on;
             g.c = vec4<f32>(1.0, -t.w.x, -t.w.y, -t.w.z);
+            if (rec_drawn(r)) {
+                g.n = octahedral(unpack2x16snorm(R[rbase(r) + 1u]));
+                g.d = dot(g.n, delta);
+                g.near = true;
+                return g;
+            }
             let n = cross(b - a, c - a);
             let len = length(n);
             if (len > 0.0) {
@@ -1021,6 +1055,9 @@ fn pair_law(r: u32, g: PairGeo) -> vec3<f32> {
     let radius = pair_radius(r);
     let depth = radius - g.d;
     let near_half = 0.5 * radius;
+    if (rec_drawn(r)) {
+        return vec3<f32>(kc * radius * depth, kc * radius, 0.0);
+    }
     let kind = rec_kind(r);
     if (kind == VB || kind == BF || g.d < 0.0 || g.d >= near_half) {
         return vec3<f32>(0.5 * kc * depth * depth, kc * depth, kc);
@@ -1063,7 +1100,7 @@ fn list_room() -> u32 { return select(0u, LIST, contact_on()); }
 fn add_pair(i: u32, s: u32) {
     pm_mode = 1u;
     pm_own = i;
-    pm_trial = false;
+    pm_own_at = xp(i);
     let e = list_entry(i, s);
     let k = e >> 2u;
     let r = kept_rec(k);
@@ -1089,10 +1126,19 @@ fn pair_energy_diff(i: u32, s: u32) -> f32 {
     pm_mode = 1u;
     pm_own = i;
     let k = list_entry(i, s) >> 2u;
-    pm_trial = true;
-    let after = pair_total(kept_rec(k), k);
-    pm_trial = false;
-    return after - pair_total(kept_rec(k), k);
+    var after = 0.0;
+    var e = 0.0;
+    for (var c = 0u; c < 2u; c++) {
+        pm_own_at = xp(i);
+        if (c == 0u) {
+            pm_own_at = tpp(i);
+        }
+        e = pair_total(kept_rec(k), k);
+        if (c == 0u) {
+            after = e;
+        }
+    }
+    return after - e;
 }
 
 // True when pair r's first vertex in body b is at `slot`, so a body counts each pair once.
@@ -2540,10 +2586,23 @@ fn tri_v(f: u32) -> vec3<u32> {
 fn tri_flags(f: u32) -> u32 { return T[G.tb4.y + 4u * f]; }
 fn facing(f: u32) -> f32 { return select(1.0, -1.0, (tri_flags(f) & 1u) != 0u); }
 
+// Whether both are where cloth passes through cloth (hooks; collision.cpp, detect).
+fn released(a: u32, b: u32) -> bool {
+    let first = G.work.z + G.counts.y;
+    return (atomicLoad(&F[first + a]) & atomicLoad(&F[first + b]) & 4u) != 0u;
+}
+
 fn apart(i: u32, f: u32) -> bool {
     let t = tri_v(f);
-    return !joined(i, t.x) && !joined(i, t.y) && !joined(i, t.z);
+    for (var k = 0u; k < 3u; k++) {
+        if (joined(i, t[k]) || released(i, t[k])) {
+            return false;
+        }
+    }
+    return true;
 }
+
+fn meet(a: u32, b: u32) -> bool { return joined(a, b) || released(a, b); }
 
 // Whether vertex i's contact at feature `feature` of triangle f counts for f, of the triangles
 // sharing that edge or corner: the lowest-numbered one i makes pairs with (collision.cpp, detect).
@@ -2551,17 +2610,26 @@ fn counts(i: u32, f: u32, feature: u32) -> bool {
     if (feature == 0u) {
         return true;
     }
-    if (feature <= 3u) {
-        let other = T[G.tb4.y + 4u * f + feature];
-        return other > f || !apart(i, other); // NONE is above every triangle
+    // The triangle across the edge, or those round the corner.
+    let edge = feature <= 3u;
+    var first = 0u;
+    var last = 1u;
+    if (!edge) {
+        let v = tri_v(f)[feature - 4u];
+        first = T[G.tb1.z + v];
+        last = T[G.tb1.z + v + 1u];
     }
-    let v = tri_v(f)[feature - 4u];
-    for (var k = T[G.tb1.z + v]; k < T[G.tb1.z + v + 1u]; k++) {
-        let packed = incidence(k);
-        if (((packed >> 3u) & 3u) != 0u) {
-            continue; // not a triangle
+    for (var k = first; k < last; k++) {
+        var other = NONE; // above every triangle
+        if (edge) {
+            other = T[G.tb4.y + 4u * f + feature];
+        } else {
+            let packed = incidence(k);
+            if (((packed >> 3u) & 3u) != 0u) {
+                continue; // not a triangle
+            }
+            other = packed >> 5u;
         }
-        let other = packed >> 5u;
         if (other < f && apart(i, other)) {
             return false;
         }
@@ -2681,6 +2749,7 @@ fn prep(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
     for (var i = id.x; i < nv(); i += stride) {
         S[16u * nv() + i].w = query_of(i, true);
         put(13u, i, xp(i));
+        atomicAnd(&F[G.work.z + G.counts.y + i], 1u);
         K[G.kk1.x + i] = 0u;
         atomicStore(&A[G.ka.y + i], 0u);
         atomicStore(&A[G.ka.z + i], 0u);
@@ -2804,7 +2873,7 @@ fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>, tri: u32) 
         return NONE;
     }
     let b = rbase(r);
-    R[b] = kind | (side << 2u) | (select(0u, 1u, keep) << 4u) | (tri << 5u);
+    R[b] = kind | (side << 2u) | (select(0u, 1u, keep) << 4u) | (tri << 6u);
     R[b + 1u] = bitcast<u32>(d);
     R[b + 2u] = v.x;
     R[b + 3u] = v.y;
@@ -2813,13 +2882,16 @@ fn put_record(kind: u32, side: u32, keep: bool, d: f32, v: vec4<u32>, tri: u32) 
     return r;
 }
 
+// collision.hpp, flat_crossing.
+const FLAT: f32 = 1e-4;
+
 // Whether the segment from 0 to q passes through triangle a, b, c (collision.cpp, pierces).
 fn pierces(q: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> bool {
     let e1 = b - a;
     let e2 = c - a;
     let h = cross(q, e2);
     let det = dot(e1, h);
-    if (det == 0.0) {
+    if (abs(det) <= FLAT * length(q) * length(e1) * length(e2)) {
         return false;
     }
     let u = dot(-a, h) / det;
@@ -2829,18 +2901,106 @@ fn pierces(q: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> bool {
     return u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t <= 1.0;
 }
 
-fn hook(v: u32) {
-    atomicOr(&F[G.work.z + G.counts.y + v], 2u);
+fn hook(v: u32, bits: u32) {
+    atomicOr(&F[G.work.z + G.counts.y + v], bits);
 }
 
-// Flags the vertices of each edge that passes through a triangle of another layer, and the
-// triangle's (collision.cpp, find_hooked). near_cloth reads the flags and clears them.
+// One vertex, or sewn to each other and closed: an edge meets a triangle there and passes through nothing.
+fn touch(a: u32, b: u32) -> bool {
+    return node_of(a) == node_of(b) && (a == b || length(diff(xp(a), xp(b))) <= G.ct.y);
+}
+
+fn touches(a: u32, t: vec3<u32>) -> bool {
+    return touch(a, t.x) || touch(a, t.y) || touch(a, t.z);
+}
+
+// Whether edge v has a vertex on one side of a seam and triangle t one on the other
+// (collision.cpp, across).
+fn across(v: vec2<u32>, t: vec3<u32>) -> bool {
+    for (var c = 0u; c < 6u; c++) {
+        let a = v[c / 3u];
+        let b = t[c % 3u];
+        for (var i = T[G.tb5.x + a]; i < T[G.tb5.x + a + 1u]; i++) {
+            for (var j = T[G.tb5.x + b]; j < T[G.tb5.x + b + 1u]; j++) {
+                if (T[G.tb5.y + 3u * i] == (T[G.tb5.y + 3u * j] ^ 1u)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Record r, of an edge that passes through a triangle (hooks), becomes the pair that moves the edge
+// along the triangle the way that shortens the line in which the two sheets cross
+// (collision.cpp, detect).
+fn draw_out(r: u32) {
+    let v = vec2<u32>(rec_v(r, 0u), rec_v(r, 1u));
+    let f = rec_v(r, 2u);
+    let t = tri_v(f);
+    let origin = xp(v.x);
+    let q = diff(xp(v.y), origin);
+    let a = diff(xp(t.x), origin);
+    let normal = unit_or_zero(cross(diff(xp(t.y), origin) - a, diff(xp(t.z), origin) - a));
+    let along = unit_or_zero(q);
+    let rise = dot(along, normal);
+    var pull = vec3<f32>(0.0);
+    for (var k = T[G.tb1.z + v.x]; k < T[G.tb1.z + v.x + 1u]; k++) {
+        let packed = incidence(k);
+        if (((packed >> 3u) & 3u) != 0u) {
+            continue; // not a triangle
+        }
+        let g = tri_v(packed >> 5u);
+        if (g.x != v.y && g.y != v.y && g.z != v.y) {
+            continue;
+        }
+        let into = diff(xp(g.x ^ g.y ^ g.z ^ v.x ^ v.y), origin);
+        // Into triangle g from the edge, along the line it shares with t.
+        var line = unit_or_zero(cross(normal, cross(along, into)));
+        if (dot(line, into - dot(into, along) * along) < 0.0) {
+            line = -line;
+        }
+        pull += line;
+        if (rise != 0.0) {
+            pull -= (2.0 * dot(along, line) / rise) * normal;
+        }
+    }
+    let size = length(pull);
+    if (!(size > 0.1)) {
+        return; // the record is not kept
+    }
+    let nearer = abs(dot(a, normal)) <= abs(dot(q - a, normal));
+    let b = rbase(r);
+    R[b] = VF | (3u << 4u) | (f << 6u);
+    R[b + 1u] = pack2x16snorm(octahedron(pull / size));
+    R[b + 2u] = select(v.y, v.x, nearer);
+    R[b + 3u] = t.x;
+    R[b + 4u] = t.y;
+    R[b + 5u] = t.z;
+}
+
+// Only the hooks pass has made records yet.
+@compute @workgroup_size(64)
+fn draws(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+         @builtin(local_invocation_index) lid: u32) {
+    if (!detecting(lid)) {
+        return;
+    }
+    for (var r = id.x; r < records(); r += groups.x * WG) {
+        draw_out(r);
+    }
+}
+
+// Flags the vertices of each edge that passes through a triangle, and the triangle's: bit 1 between
+// layers; bit 2 within a layer or across a seam the edge lies on, which also makes a record of the
+// edge and the triangle for the draws pass (collision.cpp, find_hooked). prep clears the flags.
 @compute @workgroup_size(64)
 fn hooks(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
          @builtin(local_invocation_index) lid: u32) {
     if (!detecting(lid)) {
         return;
     }
+    let any_astray = (G.cf.y & 2u) != 0u;
     for (var e = id.x; e < ne(); e += groups.x * WG) {
         let v = edge_v(e);
         let x0 = xp(v.x);
@@ -2858,14 +3018,20 @@ fn hooks(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
                             continue;
                         }
                         let t = tri_v(f);
-                        if (layer_of(v.x) != layer_of(t.x) &&
-                            pierces(q, diff(xp(t.x), x0), diff(xp(t.y), x0), diff(xp(t.z), x0))) {
-                            hook(v.x);
-                            hook(v.y);
-                            hook(t.x);
-                            hook(t.y);
-                            hook(t.z);
+                        if (!pierces(q, diff(xp(t.x), x0), diff(xp(t.y), x0), diff(xp(t.z), x0))) {
+                            continue;
                         }
+                        let layers = layer_of(v.x) != layer_of(t.x);
+                        var bits = select(0u, 2u, layers && any_astray);
+                        if ((!layers || across(v, t)) && !touches(v.x, t) && !touches(v.y, t)) {
+                            bits |= 4u;
+                            put_record(EE, 0u, false, BIG, vec4<u32>(v, f, NONE), 0u);
+                        }
+                        hook(v.x, bits);
+                        hook(v.y, bits);
+                        hook(t.x, bits);
+                        hook(t.y, bits);
+                        hook(t.z, bits);
                     }
                 }
             }
@@ -2903,17 +3069,15 @@ fn near_cloth(i: u32) {
                     let a = diff(xp(t.x), x0);
                     let bb = diff(xp(t.y), x0);
                     let cc = diff(xp(t.z), x0);
-                    if (!apart(i, f)) {
-                        if (layer_of(i) != layer_of(t.x)) {
-                            let tj = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
-                            nearest_joined = min(nearest_joined,
-                                                 length(tj.w.x * a + tj.w.y * bb + tj.w.z * cc));
-                        }
-                        continue;
-                    }
                     let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
                     let on = tp.w.x * a + tp.w.y * bb + tp.w.z * cc;
                     let d = length(on);
+                    if (!apart(i, f)) {
+                        if (layer_of(i) != layer_of(t.x)) {
+                            nearest_joined = min(nearest_joined, d);
+                        }
+                        continue;
+                    }
                     let tq = max(predq(t.x).w, max(predq(t.y).w, predq(t.z).w));
                     if (!(d < q + tq)) {
                         continue;
@@ -2941,7 +3105,7 @@ fn near_cloth(i: u32) {
     // (collision.cpp). A vertex on the wrong side from the start must be free to cross back, and
     // while its cloth crosses the other layer; any other came round an edge, and its pairs stay
     // plain contact.
-    let start = atomicAnd(&F[G.work.z + G.counts.y + i], 1u);
+    let start = atomicLoad(&F[G.work.z + G.counts.y + i]) & 3u;
     let hooked = start == 3u;
     if (nearest_r != NONE && !nearest_border && nearest < nearest_joined &&
         (nearest_side >= 0.0 || start != 0u)) {
@@ -3124,8 +3288,11 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
                             continue;
                         }
                         let o = edge_v(e2);
-                        if (joined(a.x, o.x) || joined(a.x, o.y) || joined(a.y, o.x) ||
-                            joined(a.y, o.y)) {
+                        var met = false;
+                        for (var j = 0u; j < 4u; j++) {
+                            met = met || meet(a[j & 1u], o[j >> 1u]);
+                        }
+                        if (met) {
                             continue;
                         }
                         if (layer_of(a.x) != layer_of(o.x) &&
@@ -3150,9 +3317,12 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
     }
 }
 
-// The record's distance as it limits the bounds: BIG for a body pair, for a dropped pair, and for
+// The record's distance as it limits the bounds: BIG for a body, a drawn or a dropped pair, and for
 // a one-sided pair whose vertex is on the wrong side of it.
 fn rec_limit(r: u32) -> f32 {
+    if (rec_drawn(r)) {
+        return BIG;
+    }
     if (rec_kind(r) == VF && rec_side_code(r) != 0u &&
         (rec_side_code(r) == 3u || wrong(rec_v(r, 0u)))) {
         return BIG;
@@ -3311,14 +3481,14 @@ fn entry_before(e: u32, f: u32) -> bool {
     let a = kept_rec(e >> 2u);
     let b = kept_rec(f >> 2u);
     for (var w = 0u; w < 6u; w++) {
-        if (w == 1u) {
+        if (w == 1u && !rec_drawn(a)) {
             continue; // the distance
         }
         var x = R[rbase(a) + w];
         var y = R[rbase(b) + w];
         if (w == 0u) {
-            x = x & 3u;
-            y = y & 3u;
+            x = x & 35u; // the kind, and whether it is drawn
+            y = y & 35u;
         }
         if (x != y) {
             return x < y;

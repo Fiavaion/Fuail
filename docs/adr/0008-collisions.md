@@ -55,6 +55,26 @@ kinematic triangle mesh whose positions the caller may update every frame.
   neck point 25 mm open. Skipping pairs across a seam that has closed let the lining and the shell
   pass through each other in the row of triangles along the front edge. Judging by distance alone
   let a shut armhole of the shirt cross itself when the jacket landing on it jolted it open.
+- While a seam is open its two sides can still hook through each other, and contact alone would hold
+  them so for good: about one arrangement of the shirt in three kept a hook at an armhole or the
+  collar. So each detection also looks for cloth edges that pass through a triangle of their own
+  layer, or of any layer across a seam they lie on. The vertices of such edges and triangles make no
+  pairs with each other, and each edge is moved along the triangle, with the constant force `k r_min`,
+  the way that shortens the line in which the two sheets cross (Volino and Magnenat-Thalmann,
+  "Resolving surface collisions through intersection contour minimization", 2006). In the middle of
+  a sheet the triangles on either side of the edge pull against each other; where the line ends, on
+  a border, nothing does, so the line is drawn in from its ends until it is gone. No side has to be
+  known. Two halves laid up to 100 mm over each other at their seam and tilted through each other
+  come apart and close (`tests/scenes/collision_test.cpp`); without it each of them stays hooked.
+- Weaker cures failed. Dropping the pairs without the pull let the shirt's hook grow from 2 crossings
+  to 6. Pulling the crossed edges over the nearest border of the other cloth, and dropping only
+  pairs with a sewn vertex, cured the shirt, but none of the halves.
+- An edge lying in a triangle's plane, to within 1e-4 of its length, does not count as passing
+  through it. In flat cloth every neighbouring edge does, and float32 rounding alone put some of them
+  through: on the GPU, cloth sliding down a slope was held by its own false crossings and went
+  20 mm instead of 267 mm.
+- Between layers, cloth that crosses is sorted by its layers' order instead (below): which side it
+  belongs on is known there, and may be the far one.
 - A contact on a shared edge or corner is found from every triangle there, and counts once: for the
   lowest-numbered of them the vertex makes pairs with. It has to be one of those. Counting it for the
   lowest-numbered triangle of all lost the contact when that was the vertex's own: a triangle at

@@ -442,6 +442,11 @@ void face_pieces(ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x
     }
 }
 
+static Vd unit(Vd v) {
+    const double l = length(v);
+    return l > 0.0 ? (1.0 / l) * v : Vd{};
+}
+
 // Whether the segment from p to q passes through triangle a, b, c (Moeller-Trumbore).
 static bool pierces(Vd p, Vd q, Vd a, Vd b, Vd c) {
     const Vd dir = q - p;
@@ -449,7 +454,7 @@ static bool pierces(Vd p, Vd q, Vd a, Vd b, Vd c) {
     const Vd e2 = c - a;
     const Vd h = cross(dir, e2);
     const double det = dot(e1, h);
-    if (det == 0.0) {
+    if (std::abs(det) <= flat_crossing * length(dir) * length(e1) * length(e2)) {
         return false;
     }
     const Vd s = p - a;
@@ -734,35 +739,76 @@ void nearest_first(const HashGrid& grid, std::span<const std::uint64_t> found, V
     }
 }
 
-// Sets hooked_ from the edges that pass through a triangle of another layer.
+// Sets hooked_ from the edges that pass through a triangle of another layer, and tangled_ from
+// those that pass through one of their own layer or across a seam they lie on.
 void Detector::find_hooked(std::span<const Vd> x,
                            const std::vector<std::array<std::uint32_t, 3>>& tris,
-                           const ClothTopology& topo, const ClothVertexData& data, unsigned w,
-                           unsigned count, const std::function<void()>& sync) {
+                           const ClothTopology& topo, const ClothVertexData& data,
+                           double min_contact, unsigned w, unsigned count,
+                           const std::function<void()>& sync) {
     if (w == 0) {
         hooked_.assign(x.size(), 0);
+        tangled_.assign(x.size(), 0);
     }
-    if (!any_astray_) {
-        return;
-    }
+    // Whether edge ab has a vertex on one side of a seam and triangle t one on the other.
+    const auto across = [&data](std::uint32_t a, std::uint32_t b,
+                                const std::array<std::uint32_t, 3>& t) {
+        for (const std::uint32_t u : {a, b}) {
+            for (std::uint32_t i = data.seam_offset[u]; i < data.seam_offset[u + 1]; ++i) {
+                for (const std::uint32_t v : t) {
+                    for (std::uint32_t j = data.seam_offset[v]; j < data.seam_offset[v + 1]; ++j) {
+                        if (data.seams[i].side == (data.seams[j].side ^ 1U)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    };
+    // One vertex, or sewn to each other and closed: the edge meets the triangle there and passes
+    // through nothing.
+    const auto touch = [&](std::uint32_t a, std::uint32_t b) {
+        return a == b || (data.node[a] == data.node[b] && length(x[a] - x[b]) <= min_contact);
+    };
     Scratch& s = scratch_[w];
     s.hooked.clear();
+    s.tangled.clear();
     const std::size_t m = topo.edges.size();
     for (std::size_t e = m * w / count; e < m * (w + 1) / count; ++e) {
-        const auto [a, b] = topo.edges[e];
+        const std::uint32_t a = topo.edges[e][0];
+        const std::uint32_t b = topo.edges[e][1];
         for (const std::uint64_t key : triangles_.query(box_of({x[a], x[b]}, 0.0), s.cloth)) {
-            const auto& t = tris[static_cast<std::uint32_t>(key)];
-            if (data.layer[a] != data.layer[t[0]] &&
-                pierces(x[a], x[b], x[t[0]], x[t[1]], x[t[2]])) {
+            const auto f = static_cast<std::uint32_t>(key);
+            const auto& t = tris[f];
+            const bool layers = data.layer[a] != data.layer[t[0]];
+            if (!pierces(x[a], x[b], x[t[0]], x[t[1]], x[t[2]])) {
+                continue;
+            }
+            if (layers && any_astray_) {
                 s.hooked.insert(s.hooked.end(), {a, b, t[0], t[1], t[2]});
+            }
+            if ((!layers || across(a, b, t)) && std::none_of(t.begin(), t.end(), [&](auto v) {
+                    return touch(a, v) || touch(b, v);
+                })) {
+                s.tangled.push_back({static_cast<std::uint32_t>(e), f});
             }
         }
     }
+    std::sort(s.tangled.begin(), s.tangled.end());
     sync();
     if (w == 0) {
         for (const Scratch& each : scratch_) {
             for (const std::uint32_t v : each.hooked) {
                 hooked_[v] = astray_[v];
+            }
+            for (const auto& [e, f] : each.tangled) {
+                for (const std::uint32_t v : topo.edges[e]) {
+                    tangled_[v] = 1;
+                }
+                for (const std::uint32_t v : tris[f]) {
+                    tangled_[v] = 1;
+                }
             }
         }
     }
@@ -776,7 +822,7 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
     const std::size_t n = x.size();
     prepare(x, tris, topo, data, obstacle, obstacle_moved, settings, w, count, sync);
     sync();
-    find_hooked(x, tris, topo, data, w, count, sync);
+    find_hooked(x, tris, topo, data, settings.min_contact, w, count, sync);
     sync();
     const auto mean = [&](std::span<const double> values, const std::array<std::uint32_t, 3>& t) {
         return (values[t[0]] + values[t[1]] + values[t[2]]) / 3.0;
@@ -786,9 +832,13 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                               settings.min_contact, a, b);
     };
 
+    // Whether both are where cloth passes through cloth.
+    const auto released = [&](std::uint32_t a, std::uint32_t b) {
+        return tangled_[a] != 0 && tangled_[b] != 0;
+    };
     const auto apart = [&](std::uint32_t i, std::uint32_t f) {
-        const auto& t = tris[f];
-        return !joined(i, t[0]) && !joined(i, t[1]) && !joined(i, t[2]);
+        return std::none_of(tris[f].begin(), tris[f].end(),
+                            [&](std::uint32_t v) { return joined(i, v) || released(i, v); });
     };
     // A contact on an edge or a corner is every triangle's there, and counts once: for the
     // lowest-numbered one vertex i makes pairs with. Its own triangles are none of those, and one
@@ -975,8 +1025,55 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
         const std::size_t m = topo.edges.size();
         {
             Scratch& s = scratch_[w];
+            auto tangle = s.tangled.begin(); // the same edges, in the same order
             for (std::size_t e1 = m * w / count; e1 < m * (w + 1) / count; ++e1) {
                 const auto& a = topo.edges[e1];
+                // Where an edge passes through a triangle, it is moved along it the way that
+                // shortens the line in which the two sheets cross (Volino and Magnenat-Thalmann
+                // 2006). Inside a sheet the triangles on either side of the edge pull against each
+                // other; where the line ends, on a border, nothing does, and it is drawn in from
+                // there.
+                for (; tangle != s.tangled.end() && (*tangle)[0] == e1; ++tangle) {
+                    const auto& t = tris[(*tangle)[1]];
+                    const Vd normal = unit(cross(x[t[1]] - x[t[0]], x[t[2]] - x[t[0]]));
+                    const Vd along = unit(x[a[1]] - x[a[0]]);
+                    const double rise = dot(along, normal);
+                    Vd pull{};
+                    for (std::uint32_t k = topo.ring_offset[a[0]]; k < topo.ring_offset[a[0] + 1];
+                         ++k) {
+                        const auto& g = tris[topo.ring[k] >> 2U];
+                        if (std::find(g.begin(), g.end(), a[1]) == g.end()) {
+                            continue;
+                        }
+                        const std::uint32_t third = g[0] ^ g[1] ^ g[2] ^ a[0] ^ a[1];
+                        const Vd in = x[third] - x[a[0]];
+                        // Into triangle g from the edge, along the line it shares with t.
+                        Vd line = unit(cross(normal, cross(along, in)));
+                        if (dot(line, in - dot(in, along) * along) < 0.0) {
+                            line = -1.0 * line;
+                        }
+                        pull = pull + line;
+                        if (rise != 0.0) {
+                            pull = pull - (2.0 * dot(along, line) / rise) * normal;
+                        }
+                    }
+                    const double size = length(pull);
+                    if (!(size > 0.1)) {
+                        continue;
+                    }
+                    const double from = dot(x[a[0]] - x[t[0]], normal);
+                    const double to = dot(x[a[1]] - x[t[0]], normal);
+                    Record r;
+                    r.distance = infinity;
+                    r.keep = true;
+                    r.pair.kind = PairKind::vf;
+                    r.pair.v = {std::abs(from) <= std::abs(to) ? a[0] : a[1], t[0], t[1], t[2]};
+                    r.pair.triangle = (*tangle)[1];
+                    r.pair.radius = settings.min_contact;
+                    r.pair.drawn = true;
+                    r.pair.draw = (1.0 / size) * pull;
+                    s.records[1].push_back(r);
+                }
                 s.hits.clear();
                 for (const std::uint64_t key :
                      edges_.query(box_of({x[a[0]], x[a[1]]}, edge_query_[e1]), s.cloth,
@@ -984,8 +1081,11 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                     const auto e2 = static_cast<std::uint32_t>(key);
                     {
                         const auto& b = topo.edges[e2];
-                        if (joined(a[0], b[0]) || joined(a[0], b[1]) || joined(a[1], b[0]) ||
-                            joined(a[1], b[1])) {
+                        const auto meet = [&](std::uint32_t i, std::uint32_t j) {
+                            return joined(i, j) || released(i, j);
+                        };
+                        if (meet(a[0], b[0]) || meet(a[0], b[1]) || meet(a[1], b[0]) ||
+                            meet(a[1], b[1])) {
                             continue;
                         }
                         if (data.layer[a[0]] != data.layer[b[0]] &&

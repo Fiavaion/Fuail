@@ -456,3 +456,46 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: a lined panel whose shell and lining are each s
     CHECK(under == 0U);
     CHECK(worst == 0U);
 }
+
+TEST_CASE("FR-SIM-04, FR-SIM-05: two halves that start through each other at their seam come apart "
+          "and close it (ADR 0008)") {
+    // Without the pull that shortens the line where they cross, every one of these stays hooked,
+    // its seam 0.3 mm to 3 mm open.
+    struct Run {
+        double overlap_mm = 0.0;
+        double tilt_deg = 0.0;
+        std::size_t start = 0;
+        std::size_t end = 0;
+        double gap_m = 0.0;
+    };
+    std::vector<Run> runs{{16.0, 2.0}, {18.0, 10.0}, {30.0, 10.0}, {100.0, 20.0}};
+    std::vector<std::thread> threads;
+    for (Run& run : runs) {
+        threads.emplace_back([&run] {
+            scene::Scene s = scene::crossed_seam(run.overlap_mm, run.tilt_deg, 1);
+            s.solver->setColliders(scene::two_sheets_ball());
+            const auto count = [&s] {
+                return scene::crossings(s.sim.mesh, s.positions(), s.sim.constraints.sewing);
+            };
+            run.start = count();
+            for (int f = 0; f < 60; ++f) {
+                s.solver->step(frame, normal_step());
+            }
+            run.end = count();
+            run.gap_m = scene::max_pair_gap(s);
+        });
+    }
+    for (std::thread& t : threads) {
+        t.join();
+    }
+    for (const Run& run : runs) {
+        CAPTURE(run.overlap_mm);
+        CAPTURE(run.tilt_deg);
+        std::printf("crossed seam, %.0f mm over each other, tilted %.0f degrees: %zu crossings at "
+                    "the start, %zu after 2 s, the seam %.2f mm open\n",
+                    run.overlap_mm, run.tilt_deg, run.start, run.end, 1e3 * run.gap_m);
+        CHECK(run.start > 0U);
+        CHECK(run.end == 0U);
+        CHECK(run.gap_m < 0.001);
+    }
+}
