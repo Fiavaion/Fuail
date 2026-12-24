@@ -17,6 +17,13 @@ struct Ray {
     Vec3d direction{}; // unit length
 };
 
+// Where a ray meets a triangle in front of its origin (either side of it).
+struct RayHit {
+    double distance = 0.0;           // along the ray
+    std::array<double, 3> weights{}; // of the triangle's corners
+};
+[[nodiscard]] std::optional<RayHit> ray_triangle(const Ray& ray, Vec3d p0, Vec3d p1, Vec3d p2);
+
 class OrbitCamera {
 public:
     static constexpr double fov_y_rad = 0.6109; // 35 degrees, vertical

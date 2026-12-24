@@ -82,7 +82,11 @@ bool section(const i18n::Translator& tr, const char* key, const char* id, bool o
 }
 
 void copy_to(std::span<char> buffer, std::string_view value) {
-    const std::size_t n = std::min(value.size(), buffer.size() - 1);
+    std::size_t n = std::min(value.size(), buffer.size() - 1);
+    // Never cut a character in two: back to the start of the one that did not fit.
+    while (n < value.size() && n > 0 && (static_cast<unsigned char>(value[n]) & 0xC0U) == 0x80U) {
+        --n;
+    }
     std::memcpy(buffer.data(), value.data(), n);
     buffer[n] = '\0';
 }
@@ -196,8 +200,11 @@ void AvatarPanel::show_problem(const i18n::Translator& tr, const char* where) co
     }
 }
 
-void AvatarPanel::request_fit(std::map<std::string, double> measurements, const char* where) {
+void AvatarPanel::request_fit(const editor::Editor& editor,
+                              std::map<std::string, double> measurements, const char* where) {
     fit_measurements_ = std::move(measurements);
+    fit_body_ = editor.project().scene.body;
+    fit_project_ = editor.project_number();
     fit_job_ = std::async(std::launch::async, [measurements = fit_measurements_] {
         return pattern::fit_builtin_body(measurements, {});
     });
@@ -208,6 +215,14 @@ void AvatarPanel::request_fit(std::map<std::string, double> measurements, const 
     notice_at_ = where;
 }
 
+// Pressed; greyed out while a fit is running.
+bool AvatarPanel::fit_button(const i18n::Translator& tr) const {
+    ImGui::BeginDisabled(fit_job_.valid());
+    const bool pressed = button(tr, "app.body.fit", "###fit");
+    ImGui::EndDisabled();
+    return pressed;
+}
+
 // --- the panel ---------------------------------------------------------------------------------
 
 void AvatarPanel::draw(editor::Editor& editor, const i18n::Translator& tr) {
@@ -216,16 +231,21 @@ void AvatarPanel::draw(editor::Editor& editor, const i18n::Translator& tr) {
         fit_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const std::optional<pattern::BodyFit> found = fit_job_.get();
         const char* where = problem_at_;
-        // Without a fit, the command itself says what is wrong.
-        result(editor,
-               found ? editor.fit_body(fit_measurements_, found->parameters)
-                     : editor.fit_body(fit_measurements_),
-               where);
-        fitted_ = editor.project().scene.body;
-        notice_at_ = where;
-        if (problem_ == std::nullopt &&
-            editor::unmet_messages(measures_.update(editor.project().scene.body)).empty()) {
-            notice_ = text(tr, "app.body.fit_done");
+        if (fit_project_ != editor.project_number()) {
+            // Another project is open: the fit was not for its body.
+        } else if (fit_body_ != editor.project().scene.body) {
+            notice_ = text(tr, "app.body.fit_stale");
+        } else {
+            // Without a fit, the command itself says what is wrong.
+            result(editor,
+                   found ? editor.fit_body(fit_measurements_, found->parameters)
+                         : editor.fit_body(fit_measurements_),
+                   where);
+            fitted_ = editor.project().scene.body;
+            if (problem_ == std::nullopt &&
+                editor::unmet_messages(measures_.update(editor.project().scene.body)).empty()) {
+                notice_ = text(tr, "app.body.fit_done");
+            }
         }
     }
     source(editor, tr);
@@ -235,11 +255,12 @@ void AvatarPanel::draw(editor::Editor& editor, const i18n::Translator& tr) {
     const bool builtin = editor.project().scene.body.source == pattern::BodySource::builtin;
     if (builtin) {
         measurements(editor, tr);
+        own_tape(editor, tr);
         shape(editor, tr);
         pose(editor, tr);
         arrangement(editor, tr);
         presets(editor, tr);
-        size_chart(tr);
+        size_chart(editor, tr);
     } else {
         wrapped(text(tr, "app.body.builtin_only"));
         placement(editor, tr);
@@ -372,9 +393,11 @@ void AvatarPanel::measurements(editor::Editor& editor, const i18n::Translator& t
                 tr.format("app.canvas.length",
                           {{"length", (*d >= 0.0 ? "+" : "") + editor::format_length(*d, unit)},
                            {"unit", symbol}});
-            status = row.met() ? tr.format("app.body.status_met",
-                                           {{"tolerance", std::format("{:.0f}", row.tolerance_mm)}})
-                               : tr.format("app.body.status_missed", {{"difference", difference}});
+            status = row.met()
+                         ? tr.format("app.body.status_met",
+                                     {{"tolerance", editor::format_length(row.tolerance_mm, unit)},
+                                      {"unit", symbol}})
+                         : tr.format("app.body.status_missed", {{"difference", difference}});
             flow(ImGui::GetFontSize() + spacing + ImGui::CalcTextSize(status.c_str()).x);
             status_icon(row.met());
             if (row.met()) {
@@ -393,12 +416,18 @@ void AvatarPanel::measurements(editor::Editor& editor, const i18n::Translator& t
     ImGui::Separator();
     // What the last fit could not reach, while the body is still the one it made.
     if (fitted_ && *fitted_ == editor.project().scene.body) {
-        for (const Message& m : editor::unmet_messages(rows)) {
-            problem(tr.format(m));
+        for (const MeasurementRow& row : rows) {
+            if (!row.met()) {
+                problem(tr.format("app.body.unmet",
+                                  {{"name", text(tr, editor::measurement_key(row.name))},
+                                   {"target", editor::format_length(*row.target_mm, unit)},
+                                   {"achieved", editor::format_length(row.achieved_mm, unit)},
+                                   {"unit", symbol}}));
+            }
         }
     }
 
-    if (button(tr, "app.body.fit", "###fit")) {
+    if (fit_button(tr)) {
         std::map<std::string, double> wanted;
         std::string bad;
         for (std::size_t i = 0; i < pattern::measurement_names.size(); ++i) {
@@ -417,7 +446,7 @@ void AvatarPanel::measurements(editor::Editor& editor, const i18n::Translator& t
             wanted[std::string(pattern::measurement_names[i])] = mm;
         }
         if (bad.empty()) {
-            request_fit(std::move(wanted), at_measurements);
+            request_fit(editor, std::move(wanted), at_measurements);
         } else {
             problem_.reset();
             notice_.clear();
@@ -576,7 +605,7 @@ void AvatarPanel::presets(editor::Editor& editor, const i18n::Translator& tr) {
     ImGui::PopID();
 }
 
-void AvatarPanel::size_chart(const i18n::Translator& tr) {
+void AvatarPanel::size_chart(const editor::Editor& editor, const i18n::Translator& tr) {
     if (!section(tr, "app.body.size_chart", "###chart", false)) {
         return;
     }
@@ -616,8 +645,8 @@ void AvatarPanel::size_chart(const i18n::Translator& tr) {
                     {{"size", row.name}, {"count", std::to_string(row.measurements.size())}}));
                 ImGui::PopID();
             }
-            if (button(tr, "app.body.fit", "###fit")) {
-                request_fit(chart_->rows[static_cast<std::size_t>(chart_row_)].measurements,
+            if (fit_button(tr)) {
+                request_fit(editor, chart_->rows[static_cast<std::size_t>(chart_row_)].measurements,
                             at_measurements);
             }
         }
@@ -638,8 +667,12 @@ void AvatarPanel::import_section(editor::Editor& editor, const i18n::Translator&
                 .type_name = text(tr, "app.body.import_type"),
                 .extension = "obj",
                 .more_extensions = {"gltf", "glb", "fbx"}});
-    wrapped(text(tr, "app.body.import_units"));
-    for (std::size_t i = 0; i < import_units.size(); ++i) {
+    // Only an OBJ file leaves its units open.
+    const bool ask_units = !editor::has_own_units(import_path_.data());
+    if (ask_units) {
+        wrapped(text(tr, "app.body.import_units"));
+    }
+    for (std::size_t i = 0; ask_units && i < import_units.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         if (ImGui::RadioButton("###unit", import_units_ == static_cast<int>(i))) {
             import_units_ = static_cast<int>(i);
@@ -744,14 +777,72 @@ void AvatarPanel::placement(editor::Editor& editor, const i18n::Translator& tr) 
     ImGui::PopID();
 }
 
+// --- the user's own tape -----------------------------------------------------------------------
+
+void AvatarPanel::own_tape(const editor::Editor& editor, const i18n::Translator& tr) {
+    if (!section(tr, "app.body.own_tape", "###own_tape", false)) {
+        return;
+    }
+    ImGui::PushID("own_tape");
+    wrapped(text(tr, "app.body.own_tape_tip"));
+    const std::array<const char*, 2> keys{"app.body.own_tape_from", "app.body.own_tape_to"};
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        const std::string label = text(tr, keys[i]) + "###" + keys[i];
+        if (i > 0) {
+            flow(button_width(label));
+        }
+        if (ImGui::Button(label.c_str())) {
+            picking_end_ = i;
+        }
+    }
+    if (tape_ends_[0] || tape_ends_[1]) {
+        const std::string label = text(tr, "app.body.own_tape_clear") + "###clear";
+        flow(button_width(label));
+        if (ImGui::Button(label.c_str())) {
+            tape_ends_ = {};
+            picking_end_.reset();
+        }
+    }
+    if (picking_end_) {
+        wrapped(text(tr, "app.body.own_tape_hint"));
+    }
+    if (tape_ends_[0] && tape_ends_[1]) {
+        measures_.update(editor.project().scene.body);
+        const std::string symbol(tr.get(editor::unit_symbol_key(editor.unit)));
+        if (const std::optional<editor::OwnTape> tape =
+                measures_.own_tape(*tape_ends_[0], *tape_ends_[1])) {
+            wrapped(tr.format("app.body.own_tape_surface",
+                              {{"value", editor::format_length(tape->surface_mm, editor.unit)},
+                               {"unit", symbol}}));
+            wrapped(tr.format("app.body.own_tape_straight",
+                              {{"value", editor::format_length(tape->straight_mm, editor.unit)},
+                               {"unit", symbol}}));
+        }
+    }
+    ImGui::PopID();
+}
+
 // --- tapes -------------------------------------------------------------------------------------
 
 void AvatarPanel::draw_tapes(const editor::Editor& editor, const i18n::Translator& tr,
-                             const GarmentPanel& garment) {
-    if (!show_tapes_) {
-        return;
-    }
+                             GarmentPanel& garment) {
     const std::vector<MeasurementRow>& rows = measures_.update(editor.project().scene.body);
+    if (const std::optional<editor::Ray> ray = garment.take_pick(); ray && picking_end_) {
+        if (const std::optional<editor::BodyPoint> p = measures_.pick(*ray)) {
+            tape_ends_[*picking_end_] = p;
+            // The start leads on to an end that is not there yet.
+            picking_end_ =
+                *picking_end_ == 0 && !tape_ends_[1] ? std::optional<std::size_t>(1) : std::nullopt;
+            garment.set_picking(picking_end_.has_value());
+        }
+    } else if (was_picking_ && !garment.picking()) {
+        picking_end_.reset(); // Escape
+    }
+    if (rows.empty()) {
+        picking_end_.reset(); // an imported body has no tapes
+    }
+    garment.set_picking(picking_end_.has_value());
+    was_picking_ = picking_end_.has_value();
     const std::array<float, 4> rect = garment.view_rect();
     if (rows.empty() || rect[2] <= 0.0F || rect[3] <= 0.0F) {
         return;
@@ -760,10 +851,11 @@ void AvatarPanel::draw_tapes(const editor::Editor& editor, const i18n::Translato
     dl->PushClipRect({rect[0], rect[1]}, {rect[0] + rect[2], rect[1] + rect[3]}, true);
     const float unit = ImGui::GetFontSize() / 16.0F;
     const Vec3d eye = garment.eye();
-    const auto draw_tape = [&](const MeasurementRow& row, bool selected) {
-        const std::vector<Vec3d>& points = row.tape.points;
+    const auto draw_tape = [&](const editor::BodyTape& tape, bool selected, const char* name_key,
+                               double length_mm) {
+        const std::vector<Vec3d>& points = tape.points;
         const std::size_t n = points.size();
-        const std::size_t segments = row.tape.closed ? n : (n > 0 ? n - 1 : 0);
+        const std::size_t segments = tape.closed ? n : (n > 0 ? n - 1 : 0);
         const float width = (selected ? 3.5F : 2.0F) * unit;
         std::optional<ImVec2> top; // the highest point facing the eye, for the label
         for (std::size_t s = 0; s < segments; ++s) {
@@ -775,8 +867,8 @@ void AvatarPanel::draw_tapes(const editor::Editor& editor, const i18n::Translato
             }
             const ImVec2 pa((*a)[0], (*a)[1]);
             const ImVec2 pb((*b)[0], (*b)[1]);
-            const bool facing = dot(row.tape.normals[s], sub(eye, points[s])) > 0.0 ||
-                                dot(row.tape.normals[t], sub(eye, points[t])) > 0.0;
+            const bool facing = dot(tape.normals[s], sub(eye, points[s])) > 0.0 ||
+                                dot(tape.normals[t], sub(eye, points[t])) > 0.0;
             if (!facing) {
                 dl->AddLine(pa, pb, selected ? tape_selected : tape_hidden, 1.0F * unit);
                 continue;
@@ -788,11 +880,10 @@ void AvatarPanel::draw_tapes(const editor::Editor& editor, const i18n::Translato
             }
         }
         if (selected && top) {
-            const std::string label =
-                tr.format("app.body.tape_label",
-                          {{"name", text(tr, editor::measurement_key(row.name))},
-                           {"value", editor::format_length(row.achieved_mm, editor.unit)},
-                           {"unit", tr.get(editor::unit_symbol_key(editor.unit))}});
+            const std::string label = tr.format(
+                "app.body.tape_label", {{"name", text(tr, name_key)},
+                                        {"value", editor::format_length(length_mm, editor.unit)},
+                                        {"unit", tr.get(editor::unit_symbol_key(editor.unit))}});
             const ImVec2 size = ImGui::CalcTextSize(label.c_str());
             const float pad = 0.3F * ImGui::GetFontSize();
             const ImVec2 at(std::clamp(top->x - 0.5F * size.x, rect[0] + pad,
@@ -803,13 +894,35 @@ void AvatarPanel::draw_tapes(const editor::Editor& editor, const i18n::Translato
             dl->AddText(at, tape_selected, label.c_str());
         }
     };
-    for (std::size_t i = 0; i < rows.size(); ++i) {
+    const auto draw_row = [&](const MeasurementRow& row, bool selected) {
+        draw_tape(row.tape, selected, editor::measurement_key(row.name).c_str(), row.achieved_mm);
+    };
+    for (std::size_t i = 0; show_tapes_ && i < rows.size(); ++i) {
         if (static_cast<int>(i) != selected_) {
-            draw_tape(rows[i], false);
+            draw_row(rows[i], false);
         }
     }
-    if (selected_ >= 0 && static_cast<std::size_t>(selected_) < rows.size()) {
-        draw_tape(rows[static_cast<std::size_t>(selected_)], true);
+    if (show_tapes_ && selected_ >= 0 && static_cast<std::size_t>(selected_) < rows.size()) {
+        draw_row(rows[static_cast<std::size_t>(selected_)], true);
+    }
+    const auto ring = [&](ImVec2 at) {
+        dl->AddCircle(at, 6.0F * unit, tape_ring, 0, 4.0F * unit);
+        dl->AddCircle(at, 6.0F * unit, tape_selected, 0, 2.0F * unit);
+    };
+    for (const std::optional<editor::BodyPoint>& end : tape_ends_) {
+        const std::optional<Vec3d> p = end ? measures_.at(*end) : std::nullopt;
+        if (const auto at = p ? garment.to_screen(*p) : std::nullopt) {
+            ring({(*at)[0], (*at)[1]});
+        }
+    }
+    if (tape_ends_[0] && tape_ends_[1]) {
+        if (const std::optional<editor::OwnTape> tape =
+                measures_.own_tape(*tape_ends_[0], *tape_ends_[1])) {
+            draw_tape(tape->surface, true, "app.body.own_tape", tape->surface_mm);
+        }
+    }
+    if (picking_end_) { // where Enter takes a point
+        ring({rect[0] + 0.5F * rect[2], rect[1] + 0.5F * rect[3]});
     }
     dl->PopClipRect();
 }

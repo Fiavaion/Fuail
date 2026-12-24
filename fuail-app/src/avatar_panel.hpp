@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <future>
 #include <map>
 #include <optional>
@@ -30,7 +31,7 @@ public:
     void draw(editor::Editor& editor, const i18n::Translator& tr);
     // Draws the tapes over the 3D view, inside the Garment panel's window after it has drawn.
     void draw_tapes(const editor::Editor& editor, const i18n::Translator& tr,
-                    const GarmentPanel& garment);
+                    GarmentPanel& garment);
 
 private:
     static constexpr std::size_t text_capacity = 1024;
@@ -42,22 +43,29 @@ private:
     void shape(editor::Editor& editor, const i18n::Translator& tr);
     void parameter(editor::Editor& editor, const i18n::Translator& tr, const std::string& name);
     void measurements(editor::Editor& editor, const i18n::Translator& tr);
+    void own_tape(const editor::Editor& editor, const i18n::Translator& tr);
     void pose(editor::Editor& editor, const i18n::Translator& tr);
     void presets(editor::Editor& editor, const i18n::Translator& tr);
-    void size_chart(const i18n::Translator& tr);
+    void size_chart(const editor::Editor& editor, const i18n::Translator& tr);
     void arrangement(editor::Editor& editor, const i18n::Translator& tr);
     void import_section(editor::Editor& editor, const i18n::Translator& tr);
     void placement(editor::Editor& editor, const i18n::Translator& tr);
     // Fills the target fields from the body's stored targets when those change.
     void sync_targets(const editor::Editor& editor);
-    // Asks for a fit; it runs on the next frame, once "Fitting…" has been drawn.
-    void request_fit(std::map<std::string, double> measurements, const char* where);
+    // Starts a fit for the project's body on a worker thread.
+    void request_fit(const editor::Editor& editor, std::map<std::string, double> measurements,
+                     const char* where);
+    [[nodiscard]] bool fit_button(const i18n::Translator& tr) const;
     void result(const editor::Editor& editor, bool done, const char* where);
     void show_problem(const i18n::Translator& tr, const char* where) const;
 
     editor::BodyMeasures measures_;
     bool show_tapes_ = true;
     int selected_ = -1; // the measurement whose tape is highlighted, if any
+    // The user's own tape (FR-AVA-03): its ends, and which of them the Garment view is picking.
+    std::array<std::optional<editor::BodyPoint>, 2> tape_ends_{};
+    std::optional<std::size_t> picking_end_{};
+    bool was_picking_ = false; // as the Garment view last saw it
 
     std::array<NumberBuffer, pattern::measurement_names.size()> targets_{};
     std::optional<std::map<std::string, double>> targets_of_; // the stored targets shown
@@ -66,6 +74,8 @@ private:
     // as one body.fit with all of them held, which is immediate.
     std::future<std::optional<pattern::BodyFit>> fit_job_;
     std::map<std::string, double> fit_measurements_;
+    pattern::Body fit_body_{};            // the body the fit was asked for
+    std::uint32_t fit_project_ = 0;       // and its project
     std::optional<pattern::Body> fitted_; // the body the last fit made
 
     std::string dragging_parameter_; // the slider being dragged, and its value so far

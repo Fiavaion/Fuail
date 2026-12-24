@@ -647,6 +647,12 @@ public:
             x_[i] = {positions[i].x - mesh_.origin.x, positions[i].y - mesh_.origin.y,
                      positions[i].z - mesh_.origin.z};
         }
+        for (std::size_t p = 0; p < constraints_.sewing.size(); ++p) {
+            const SewingPair& s = constraints_.sewing[p];
+            if (detail::length(x_[s.a] - x_[s.b]) > parted_distance_m) {
+                closed_[p] = 0;
+            }
+        }
         sides_known_ = false;
     }
 
@@ -756,8 +762,14 @@ private:
     // end of the substep.
     void move_obstacle(double a, double b) {
         if (!obstacle_moving()) {
-            return; // still: start, end and normals are already right
+            if (obstacle_swept_) { // the last step moved it: at rest, it starts where it ends
+                obstacle_.start = obstacle_.end;
+                obstacle_swept_ = false;
+                obstacle_moved_ = true;
+            }
+            return; // end and normals are already right
         }
+        obstacle_swept_ = true;
         for (std::size_t k = 0; k < obstacle_target_.size(); ++k) {
             const V d = obstacle_target_[k] - obstacle_now_[k];
             obstacle_.start[k] = obstacle_now_[k] + a * d;
@@ -1591,6 +1603,7 @@ private:
     std::uint32_t detections_ = 0;            // in the last step
     detail::ClothTopology cloth_topo_;
     detail::Obstacle obstacle_;
+    bool obstacle_swept_ = false;    // start and end differ
     std::vector<V> obstacle_now_;    // the body where it is now, garment-local
     std::vector<V> obstacle_target_; // where it is at the end of the next step
     bool obstacle_moved_ = true;     // its hash grid needs building

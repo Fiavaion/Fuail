@@ -23,6 +23,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace fuail::app {
 
@@ -64,6 +65,16 @@ public:
     }
     [[nodiscard]] const std::vector<pattern::Piece>& overlay_pieces() const {
         return drape_.meshed_pieces();
+    }
+
+    // Picking a point of the body for another panel (FR-AVA-03): while on, a left click in the
+    // view, or Enter with the view focused, takes the ray under the pointer (in the middle of the
+    // view when the pointer is elsewhere) instead of doing what the mouse tool does; Escape turns
+    // it off.
+    void set_picking(bool on) { picking_ = on; }
+    [[nodiscard]] bool picking() const { return picking_; }
+    [[nodiscard]] std::optional<editor::Ray> take_pick() {
+        return std::exchange(picked_, std::nullopt);
     }
 
 private:
@@ -118,7 +129,9 @@ private:
     bool focused_ = false;
     bool hovered_ = false;
     bool orbiting_ = false;
-    bool brushing_ = false;     // the left button went down on the cloth with the Paint tool
+    bool brushing_ = false; // the left button went down on the cloth with the Paint tool
+    bool picking_ = false;
+    std::optional<editor::Ray> picked_{};
     double frame_rate_ = 0.0;   // drape frames a second, measured over the last second
     double rate_seconds_ = 0.0; // wall time and cloth time counted towards the next measurement
     double rate_cloth_s_ = 0.0;

@@ -100,4 +100,5 @@ default body plus a name. A size chart is a CSV file:
 
 - An elastic or fold whose piece or path is deleted goes with it in the same command, like pins.
 - Arrangement points exist only for the built-in body. An imported avatar uses absolute
-  placements and the gizmo.
+  placements and the gizmo. `body.import` turns each arranged placement into the plain one that
+  leaves the piece where it was, in the same undo step.

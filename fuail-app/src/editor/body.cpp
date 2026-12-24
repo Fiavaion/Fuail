@@ -5,13 +5,16 @@
 #include <fuail/core/avatar.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/measure.hpp>
+#include <fuail/core/mesh_import.hpp>
 #include <fuail/core/paths.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <ios>
@@ -22,6 +25,7 @@
 namespace fuail::app::editor {
 
 using nlohmann::json;
+using Files = std::map<std::string, std::vector<std::uint8_t>>;
 
 namespace {
 
@@ -112,6 +116,17 @@ std::size_t nearest_vertex(const std::vector<avatar::Vec3>& vertices, Vec3d p) {
     return best;
 }
 
+// The point at `weights` in a triangle of `vertices`.
+Vec3d weighted(const std::vector<avatar::Vec3>& vertices,
+               const std::array<std::uint32_t, 3>& triangle, const std::array<double, 3>& weights) {
+    Vec3d out{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const avatar::Vec3& v = vertices[triangle[i]];
+        out = {out.x + weights[i] * v.x, out.y + weights[i] * v.y, out.z + weights[i] * v.z};
+    }
+    return out;
+}
+
 // A rest-pose point moved as its nearest body vertex is skinned.
 Vec3d skinned(const avatar::BodyModel& model, std::span<const avatar::SkinTransform> transforms,
               std::size_t vertex, Vec3d p) {
@@ -200,6 +215,8 @@ const std::vector<MeasurementRow>& BodyMeasures::update(const pattern::Body& bod
     }
     measured_ = body;
     rows_.clear();
+    shape_.reset();
+    own_ends_.reset();
     const avatar::BodyModel* model = builtin_model();
     if (body.source != pattern::BodySource::builtin || model == nullptr) {
         return rows_;
@@ -217,17 +234,20 @@ const std::vector<MeasurementRow>& BodyMeasures::update(const pattern::Body& bod
     }
     // The tapes are taken on the rest pose; on a posed body each point moves as the body vertex
     // nearest it does.
-    std::optional<std::vector<avatar::SkinTransform>> transforms;
-    std::vector<avatar::Vec3> posed = shape->vertices;
+    transforms_.clear();
+    posed_ = shape->vertices;
     if (!rotations->empty()) {
-        transforms = model->skin_transforms(*shape, *rotations);
+        std::optional<std::vector<avatar::SkinTransform>> transforms =
+            model->skin_transforms(*shape, *rotations);
         std::optional<avatar::Posed> p = model->pose(*shape, *rotations);
         if (!transforms || !p) {
             return rows_;
         }
-        posed = std::move(p->vertices);
+        transforms_ = std::move(*transforms);
+        posed_ = std::move(p->vertices);
     }
-    const std::vector<Vec3d> normals = vertex_normals(posed, model->triangles());
+    normals_ = vertex_normals(posed_, model->triangles());
+    shape_ = shape;
     for (const avatar::Measurement& m : *measured) {
         MeasurementRow row{.name = m.name,
                            .achieved_mm = m.value_mm,
@@ -236,16 +256,74 @@ const std::vector<MeasurementRow>& BodyMeasures::update(const pattern::Body& bod
             target != body.measurements.end()) {
             row.target_mm = target->second;
         }
-        row.tape.closed = m.tape.closed;
-        for (const avatar::Vec3& rest : m.tape.points) {
-            const Vec3d p = to_d(rest);
-            const std::size_t v = nearest_vertex(shape->vertices, p);
-            row.tape.points.push_back(transforms ? skinned(*model, *transforms, v, p) : p);
-            row.tape.normals.push_back(normals[v]);
-        }
+        row.tape = on_body(m.tape.points, m.tape.closed);
         rows_.push_back(std::move(row));
     }
     return rows_;
+}
+
+BodyTape BodyMeasures::on_body(const std::vector<avatar::Vec3>& points, bool closed) const {
+    const avatar::BodyModel& model = *builtin_model();
+    BodyTape tape;
+    tape.closed = closed;
+    for (const avatar::Vec3& rest : points) {
+        const Vec3d p = to_d(rest);
+        const std::size_t v = nearest_vertex(shape_->vertices, p);
+        tape.points.push_back(transforms_.empty() ? p : skinned(model, transforms_, v, p));
+        tape.normals.push_back(normals_[v]);
+    }
+    return tape;
+}
+
+std::optional<BodyPoint> BodyMeasures::pick(const Ray& ray) const {
+    if (!shape_) {
+        return std::nullopt;
+    }
+    std::optional<BodyPoint> best;
+    double nearest = std::numeric_limits<double>::max();
+    const auto triangles = builtin_model()->triangles();
+    for (std::uint32_t t = 0; t < triangles.size(); ++t) {
+        const Vec3d p0 = to_d(posed_[triangles[t][0]]);
+        const std::optional<RayHit> hit =
+            ray_triangle(ray, p0, to_d(posed_[triangles[t][1]]), to_d(posed_[triangles[t][2]]));
+        if (hit && hit->distance < nearest) {
+            nearest = hit->distance;
+            best = BodyPoint{t, hit->weights};
+        }
+    }
+    return best;
+}
+
+std::optional<Vec3d> BodyMeasures::at(const BodyPoint& p) const {
+    if (!shape_) {
+        return std::nullopt;
+    }
+    return weighted(posed_, builtin_model()->triangles()[p.triangle], p.weights);
+}
+
+const std::optional<OwnTape>& BodyMeasures::own_tape(const BodyPoint& from, const BodyPoint& to) {
+    const std::array<BodyPoint, 2> ends{from, to};
+    if (own_ends_ && *own_ends_ == ends) {
+        return own_tape_;
+    }
+    own_ends_ = ends;
+    own_tape_.reset();
+    if (!shape_) {
+        return own_tape_;
+    }
+    const avatar::BodyModel& model = *builtin_model();
+    const auto rest = [&](const BodyPoint& p) {
+        const Vec3d x = weighted(shape_->vertices, model.triangles()[p.triangle], p.weights);
+        return avatar::Vec3{static_cast<float>(x.x), static_cast<float>(x.y),
+                            static_cast<float>(x.z)};
+    };
+    const std::optional<avatar::CustomTape> tape =
+        avatar::custom_tape(model, *shape_, rest(from), rest(to));
+    if (tape) {
+        own_tape_ = OwnTape{tape->straight.length_mm, tape->surface.length_mm,
+                            on_body(tape->surface.points, false)};
+    }
+    return own_tape_;
 }
 
 std::vector<Message> unmet_messages(const std::vector<MeasurementRow>& rows) {
@@ -329,6 +407,14 @@ json point3(const pattern::Point3& p) {
     return json::array({p.x, p.y, p.z});
 }
 
+// Whether a file name ends in a lower-case extension, in any case.
+bool has_extension(std::string_view name, std::string_view extension) {
+    return name.size() >= extension.size() &&
+           std::equal(extension.rbegin(), extension.rend(), name.rbegin(), [](char e, char c) {
+               return e == static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+           });
+}
+
 // The last part of a path, as a container entry name may hold it.
 std::string entry_file_name(const std::string& path) {
     std::string name = path_text(to_path(path).filename());
@@ -371,29 +457,72 @@ bool Editor::load_body_preset(const pattern::BodyPreset& preset) {
                                .dump());
 }
 
-bool Editor::import_body(const std::string& path, double scale) {
-    const std::string file_name = entry_file_name(path);
-    if (file_name.empty()) {
-        status_ = file_problem("app.file.error.read", path);
-        return false;
+std::set<std::string> body_entries(const pattern::Body& body, const Files& files) {
+    std::set<std::string> out;
+    if (body.source != pattern::BodySource::mesh) {
+        return out;
     }
-    std::optional<std::string> bytes = read_file(path);
+    out.insert(body.file);
+    if (const auto found = files.find(body.file);
+        found != files.end() && has_own_units(body.file) && !has_extension(body.file, ".fbx")) {
+        const std::vector<std::string> buffers = io::gltf_buffer_entries(found->second, body.file);
+        out.insert(buffers.begin(), buffers.end());
+    }
+    return out;
+}
+
+bool has_own_units(const std::string& path) {
+    return has_extension(path, ".gltf") || has_extension(path, ".glb") ||
+           has_extension(path, ".fbx");
+}
+
+bool Editor::import_body(const std::string& path, double obj_scale) {
+    const std::string file_name = entry_file_name(path);
+    const std::optional<std::string> bytes = file_name.empty() ? std::nullopt : read_file(path);
     if (!bytes) {
         status_ = file_problem("app.file.error.read", path);
         return false;
     }
-    std::vector<std::uint8_t> data(bytes->begin(), bytes->end());
-    // "bodies/<name>", or "bodies/<n>/<name>" when another file already has that name.
-    std::string entry = "bodies/" + file_name;
-    for (int n = 2; files_.contains(entry) && files_.at(entry) != data; ++n) {
-        entry = std::format("bodies/{}/{}", n, file_name);
-    }
-    const bool added = !files_.contains(entry);
-    files_[entry] = std::move(data);
-    if (!run("body.import", json{{"file", entry}, {"scale", scale}}.dump())) {
-        if (added) {
-            files_.erase(entry);
+    // The files the body is read from, named from the folder it is in: a glTF file may keep its
+    // data in files beside it, or in folders there. One named anywhere else is left out, and the
+    // reader then reports it missing.
+    pattern::Body body;
+    body.source = pattern::BodySource::mesh;
+    body.file = file_name;
+    body.scale = has_own_units(file_name) ? 1.0 : obj_scale;
+    Files found;
+    found[file_name] = {bytes->begin(), bytes->end()};
+    for (const std::string& name : body_entries(body, found)) {
+        const std::filesystem::path relative = to_path(name).lexically_normal();
+        if (found.contains(name) || relative.has_root_path() || relative.empty() ||
+            *relative.begin() == "..") {
+            continue;
         }
+        if (const std::optional<std::string> data =
+                read_file(path_text(to_path(path).parent_path() / relative))) {
+            found[name] = {data->begin(), data->end()};
+        }
+    }
+    Message error;
+    if (!sim::scene_body_mesh(body, found, error)) {
+        status_ = error;
+        return false;
+    }
+    // Kept as "bodies/<name>", or "bodies/<n>/<name>" when another file already has a name.
+    std::string folder = "bodies/";
+    const auto taken = [&](const auto& entry) {
+        const auto there = files_.find(folder + entry.first);
+        return there != files_.end() && there->second != entry.second;
+    };
+    for (int n = 2; std::any_of(found.begin(), found.end(), taken); ++n) {
+        folder = std::format("bodies/{}/", n);
+    }
+    const Files before = files_;
+    for (auto& [name, data] : found) {
+        files_[folder + name] = std::move(data);
+    }
+    if (!run("body.import", json{{"file", folder + file_name}, {"scale", body.scale}}.dump())) {
+        files_ = before;
         return false;
     }
     return true;

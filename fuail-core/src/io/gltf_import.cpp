@@ -40,6 +40,10 @@ cgltf_result read_entry(const cgltf_memory_options* /*memory*/, const cgltf_file
         entries->missing = path;
         return cgltf_result_file_not_found;
     }
+    // cgltf asks for the length the JSON declares, and trusts it from then on.
+    if (*size > found->second.size()) {
+        return cgltf_result_data_too_short;
+    }
     // cgltf only reads a loaded buffer, and release_entry does not free it.
     *size = found->second.size();
     *data = const_cast<std::uint8_t*>(found->second.data());
@@ -184,6 +188,30 @@ private:
 };
 
 } // namespace
+
+std::vector<std::string> gltf_buffer_entries(std::span<const std::uint8_t> bytes,
+                                             const std::string& name) {
+    std::vector<std::string> out;
+    const cgltf_options options{};
+    cgltf_data* parsed = nullptr;
+    if (bytes.empty() ||
+        cgltf_parse(&options, bytes.data(), bytes.size(), &parsed) != cgltf_result_success) {
+        return out;
+    }
+    const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(parsed, cgltf_free);
+    const std::string folder = name.substr(0, name.find_last_of('/') + 1);
+    for (cgltf_size i = 0; i < data->buffers_count; ++i) {
+        const char* uri = data->buffers[i].uri;
+        if (uri == nullptr || std::strncmp(uri, "data:", 5) == 0 ||
+            std::strstr(uri, "://") != nullptr) {
+            continue;
+        }
+        std::string path(uri);
+        path.resize(cgltf_decode_uri(path.data()));
+        out.push_back(folder + path);
+    }
+    return out;
+}
 
 std::optional<sim::BodyMesh>
 import_gltf_mesh(std::span<const std::uint8_t> bytes, const std::string& name,

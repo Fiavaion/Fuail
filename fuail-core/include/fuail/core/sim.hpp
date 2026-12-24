@@ -151,6 +151,8 @@ struct SewingPair {
 };
 
 inline constexpr float closed_distance_m = 1e-4F;
+// A closed pair is only ever this far apart when it has been put there (writePositions).
+inline constexpr float parted_distance_m = 1e-3F;
 
 // A point of the cloth: barycentric weights in one triangle.
 struct BaryPoint {
@@ -408,7 +410,9 @@ public:
     virtual void setColliders(const ColliderSet& colliders) = 0;
     virtual void step(float dt, const StepSettings& settings) = 0; // one frame of dt seconds
     virtual void readPositions(std::span<Vec3f> out) = 0;
-    virtual void writePositions(std::span<const Vec3f> positions) = 0; // drag, state transfer
+    // Drag, state transfer. A welded pair written more than parted_distance_m apart is open again
+    // and has to close anew.
+    virtual void writePositions(std::span<const Vec3f> positions) = 0;
     [[nodiscard]] virtual SolverStats stats() const = 0;
     virtual ~ISolver() = default;
 };

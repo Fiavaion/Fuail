@@ -41,8 +41,8 @@ kinematic triangle mesh whose positions the caller may update every frame.
   over the sewing pairs, so closed seams do not repel themselves.
 - Nor do two vertices on opposite sides of one seam or dart (each sewing pair carries its seam's
   number), while either is still more than `r_min` from the vertex it is sewn to and has never
-  latched closed (a welded seam latches at 0.1 mm for good): both sides lie
-  along the seam's line, and an eased or gathered side slides along the other side's line on its
+  latched closed (a welded seam latches at 0.1 mm, until a caller writes its
+  vertices more than 1 mm apart): both sides lie along the seam's line, and an eased or gathered side slides along the other side's line on its
   way to its partner. The exclusion stops at the seam: cloth joined to it only through another
   seam, such as a lining's side seam and the shell's side seam joined by the hem seam, collides as
   usual, except at the corners sewn by both. Nor does it cover a seam between layers: a lining's

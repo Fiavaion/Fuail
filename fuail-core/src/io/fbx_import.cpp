@@ -22,6 +22,9 @@ namespace {
 
 using detail::BuildResult;
 
+// A file that needs more than this to read is refused, however small it is itself.
+constexpr std::size_t max_memory = std::size_t{4} << 30U;
+
 std::optional<sim::BodyMesh> fail(Message& error, const char* key) {
     error = Message{key, {}};
     return std::nullopt;
@@ -48,6 +51,8 @@ std::optional<sim::BodyMesh> import_fbx_mesh(std::span<const std::uint8_t> bytes
     options.target_axes = ufbx_axes_right_handed_y_up;
     options.target_unit_meters = 1.0;
     options.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+    options.temp_allocator.memory_limit = max_memory;
+    options.result_allocator.memory_limit = max_memory;
     ufbx_error load_error{};
     const std::unique_ptr<ufbx_scene, decltype(&ufbx_free_scene)> scene(
         ufbx_load_memory(bytes.data(), bytes.size(), &options, &load_error), ufbx_free_scene);

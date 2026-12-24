@@ -18,10 +18,8 @@
 // vertex faster than 5 mm/s over 10 frames) and then has no vertex inside the body and no cloth
 // edge crossing a cloth triangle, the two vertices of a sewing pair counting as one.
 //
-// Each sample runs at the quality listed with it (FR-SIM-08): Draft where the garment's pieces are
-// wide enough for a 20 mm mesh, to keep the CPU runs short; Normal for the pleated skirt, whose
-// fold layers are 18 to 35 mm wide (at Draft, one or two triangles across, the folds cannot form),
-// and for the shirt and the lined jacket, at the quality their samples were settled at (M2 C10).
+// Each sample runs at its own quality, Normal, but for the T-shirt, which settles at Draft too and
+// is quicker there. The circle skirt's deep folds do not come to rest on a 20 mm mesh.
 // Data-driven over the sample names; each run prints its wall time.
 #include "scene_support.hpp"
 
@@ -249,7 +247,7 @@ TEST_CASE("FR-SIM-05, FR-APP-06: each sample started up to 40 mm into the body r
         pattern::Quality quality;
     };
     for (const Case& c :
-         {Case{"t_shirt", pattern::Quality::draft}, Case{"circle_skirt", pattern::Quality::draft},
+         {Case{"t_shirt", pattern::Quality::draft}, Case{"circle_skirt", pattern::Quality::normal},
           Case{"pleated_skirt", pattern::Quality::normal}, Case{"shirt", pattern::Quality::normal},
           Case{"lined_jacket", pattern::Quality::normal}}) {
         SUBCASE(c.name) {

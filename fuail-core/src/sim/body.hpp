@@ -5,6 +5,7 @@
 #include "elements.hpp"
 
 #include <fuail/core/avatar.hpp>
+#include <fuail/core/measure.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -26,6 +28,12 @@ namespace fuail::sim::detail {
 // pose; nullopt if the model lacks the pose.
 [[nodiscard]] std::optional<std::vector<avatar::Mat3>>
 pose_rotations(const avatar::BodyModel& model, pattern::Pose pose);
+
+// The arrangement point frames of the placements that name one (FR-AVA-06), on the scene's
+// built-in body as shaped and posed (validate() allows arrangement points on no other body).
+// Nullopt, with "sim.error.body_builtin", if the body cannot be read, shaped or posed there.
+[[nodiscard]] std::optional<std::map<Uuid, avatar::ArrangementFrame>>
+arrangement_frames(const pattern::Scene& scene, Message& error);
 
 // True when the grid's sizes, spacing and samples agree: what build_distance_grid makes.
 inline bool valid(const DistanceGrid& g) {

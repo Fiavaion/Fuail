@@ -713,6 +713,21 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a lower layer placed wro
     CHECK(r.mean_m < 0.04);
 }
 
+TEST_CASE("FR-SEW-05, FR-SIM-07: on the GPU too, a welded seam whose piece is moved away is sewn "
+          "shut again") {
+    if (device() == nullptr || software_skip()) {
+        return;
+    }
+    const scene::Cantilever c = scene::make_cantilever(fabric::default_fabric().parameters, false,
+                                                       10.0, scene::Split::welded);
+    const std::unique_ptr<sim::ISolver> gpu = sim::make_gpu_solver(*device());
+    const scene::PartedSeam r = scene::part_seam(c.scene, *gpu);
+    std::printf("parted seam, GPU: fastest vertex %.2f m/s, %.4f mm open after 2 s\n",
+                r.fastest_mps, r.gap_m * 1e3);
+    CHECK(r.fastest_mps < 1.0); // snapping shut in one frame is 1.5 m/s
+    CHECK(r.gap_m < 1e-3);
+}
+
 TEST_CASE(
     "NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on two halves that start through each other at "
     "their seam (ADR 0008)") {

@@ -63,7 +63,7 @@ struct Drape {
 // settled, at most max_frames frames. Settled: no vertex has moved faster than rest_speed over the
 // last 10 frames, its displacement across them over their 1/3 s. The solver's instantaneous
 // fastest-vertex speed is not used: on these garments a few vertices at a time keep twitching by
-// a millimetre or so for many seconds (see the slice report), which never lets 10 single frames
+// a millimetre or so for many seconds, which never lets 10 single frames
 // in a row come in under 5 mm/s.
 Drape drape(const std::string& name, int max_frames) {
     Drape d;

@@ -9,9 +9,12 @@
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/measure.hpp>
+#include <fuail/core/mesh.hpp>
+#include <fuail/core/sim.hpp>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -262,6 +265,123 @@ TEST_CASE("C18, FR-AVA-07: an OBJ body is imported and moved by the gizmo's nudg
     REQUIRE_FALSE(e.save(saved));
     REQUIRE_FALSE(reopened.open(saved));
     CHECK(reopened.files().contains("bodies/form.obj"));
+}
+
+TEST_CASE(
+    "C18, FR-AVA-07: a glTF body is imported with its data file, in metres, and saved with it; "
+    "a damaged one changes nothing") {
+    const std::filesystem::path corpus(FUAIL_AVATAR_CORPUS_DIR);
+    Editor e;
+    // Whatever units an OBJ file would be taken in.
+    REQUIRE(e.import_body((corpus / "static.gltf").string(), 0.001));
+    const pattern::Body body = e.project().scene.body;
+    CHECK(body.file == "bodies/static.gltf");
+    CHECK(body.scale == 1.0);
+    CHECK(e.files().contains("bodies/static.bin"));
+    Message error;
+    CHECK(sim::scene_body_mesh(body, e.files(), error).has_value());
+
+    const std::string saved = work_file("gltf_body.fuail");
+    REQUIRE_FALSE(e.save(saved));
+    Editor reopened;
+    REQUIRE_FALSE(reopened.open(saved));
+    CHECK(sim::scene_body_mesh(reopened.project().scene.body, reopened.files(), error).has_value());
+
+    // Alone, without its data file, it is refused, naming the file; the body stays as it was.
+    const std::filesystem::path alone = std::filesystem::path(work_file("alone")) / "static.gltf";
+    std::filesystem::create_directories(alone.parent_path());
+    std::filesystem::copy_file(corpus / "static.gltf", alone,
+                               std::filesystem::copy_options::overwrite_existing);
+    CHECK_FALSE(e.import_body(alone.string(), 0.001));
+    REQUIRE(e.status());
+    CHECK(e.status()->key == "gltf.error.missing_buffer");
+    CHECK(e.project().scene.body == body);
+
+    const std::string damaged = work_file("damaged.glb");
+    write(damaged, "This is not a body.");
+    CHECK_FALSE(e.import_body(damaged, 0.001));
+    REQUIRE(e.status());
+    CHECK(e.status()->key == "gltf.error.unreadable");
+    CHECK(e.project().scene.body == body);
+}
+
+TEST_CASE("C18, FR-AVA-06, FR-AVA-07: a piece placed at an arrangement point starts in the same "
+          "place once a body is imported") {
+    for (const char* point : {"front_bodice", "side_l", "upper_arm_r", "thigh_l"}) {
+        CAPTURE(point);
+        Editor e = editor_with_piece();
+        const Uuid piece = e.project().pieces[0].id;
+        pattern::Placement placement{piece, {12.0, -30.0, 5.0}, {20.0, -35.0, 50.0}, std::nullopt};
+        placement.arrangement = point;
+        REQUIRE(e.place_piece(placement));
+        const auto start = [&] {
+            Message error;
+            const auto mesh = mesh::mesh_project(e.project(), {}, error);
+            REQUIRE(mesh);
+            const auto model = sim::build_simulation(e.project(), *mesh, error);
+            REQUIRE(model);
+            std::vector<sim::Vec3d> x;
+            for (const sim::Vec3f& p : model->mesh.positions) {
+                const sim::Vec3d& o = model->mesh.origin;
+                x.push_back({o.x + p.x, o.y + p.y, o.z + p.z});
+            }
+            return x;
+        };
+        const std::vector<sim::Vec3d> before = start();
+        const std::string path = work_file("form.obj");
+        write(path,
+              "v 0 0 0\nv 100 0 0\nv 0 100 0\nv 0 0 100\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n");
+        REQUIRE(e.import_body(path, 0.001));
+        CHECK_FALSE(e.project().scene.placements.at(0).arrangement);
+        const std::vector<sim::Vec3d> after = start();
+        REQUIRE(after.size() == before.size());
+        double furthest = 0.0;
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            furthest =
+                std::max(furthest, std::hypot(after[i].x - before[i].x, after[i].y - before[i].y,
+                                              after[i].z - before[i].z));
+        }
+        CHECK(furthest < 1e-5); // 0.01 mm
+    }
+}
+
+TEST_CASE("C3, FR-AVA-03: the user's own tape between two picked points follows the body") {
+    pattern::Body body;
+    BodyMeasures measures;
+    measures.update(body);
+    // From in front, at the chest and at the waist.
+    const auto from = measures.pick({{0.0, 1.3, 3.0}, {0.0, 0.0, -1.0}});
+    const auto to = measures.pick({{0.0, 1.0, 3.0}, {0.0, 0.0, -1.0}});
+    REQUIRE(from);
+    REQUIRE(to);
+    CHECK_FALSE(measures.pick({{0.0, 1.3, 3.0}, {0.0, 0.0, 1.0}})); // looking away
+    CHECK(measures.at(*from)->y == doctest::Approx(1.3).epsilon(1e-6));
+    CHECK(measures.at(*from)->z > 0.0); // the near side
+    const std::optional<OwnTape> tape = measures.own_tape(*from, *to);
+    REQUIRE(tape);
+    CHECK(tape->straight_mm >= 300.0);
+    CHECK(tape->straight_mm < 330.0);
+    CHECK(tape->surface_mm >= tape->straight_mm - 1e-6);
+    CHECK(tape->surface_mm < 1.1 * tape->straight_mm);
+    CHECK_FALSE(measures.own_tape(*from, *from));
+
+    // A taller body: the same two spots of skin, further apart.
+    body.parameters["height"] = 1.0;
+    measures.update(body);
+    const std::optional<OwnTape> taller = measures.own_tape(*from, *to);
+    REQUIRE(taller);
+    CHECK(taller->straight_mm > tape->straight_mm);
+
+    // On a posed body it is drawn where the skin is, and measures the same.
+    body.pose = pattern::Pose::t;
+    measures.update(body);
+    const std::optional<OwnTape> posed = measures.own_tape(*from, *to);
+    REQUIRE(posed);
+    CHECK(posed->surface_mm == doctest::Approx(taller->surface_mm));
+
+    body.source = pattern::BodySource::mesh;
+    measures.update(body);
+    CHECK_FALSE(measures.own_tape(*from, *to));
 }
 
 TEST_CASE("C18, D17: every control, measurement and arrangement point has its words in en and ga") {

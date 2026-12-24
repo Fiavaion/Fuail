@@ -1558,14 +1558,18 @@ TEST_CASE("FR-AVA-01, FR-AVA-05, FR-AVA-07, ADR 0007: body commands refuse bad a
     REQUIRE(doc.undo());
     CHECK(to_json(doc.project()) == before);
 
-    // An arrangement point needs the built-in body: importing with one in use is refused.
+    // An arrangement point needs the built-in body: on importing, a piece at one is placed plainly
+    // where it was (tests/app/body_test.cpp checks the place).
     const std::string front = id_of(doc.project().pieces[0]);
     ok(doc, "piece.place",
        {{"piece", front},
         {"position_mm", xyz(0, 0, 20)},
         {"rotation_deg", xyz(0, 0, 0)},
         {"arrangement", "front_bodice"}});
-    CHECK(key("body.import", {{"file", "bodies/form.obj"}}) == "project.error.bad_value");
+    ok(doc, "body.import", {{"file", "bodies/form.obj"}});
+    REQUIRE(doc.project().scene.placements.size() == 1);
+    CHECK_FALSE(doc.project().scene.placements[0].arrangement);
+    CHECK(doc.project().scene.placements[0].wrap_radius_mm);
 }
 
 TEST_CASE("FR-SEW-06, FR-SEW-07, FR-SEW-08, FR-SEW-10, FR-AVA-06, ADR 0007: each construction "
