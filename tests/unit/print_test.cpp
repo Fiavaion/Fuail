@@ -77,7 +77,11 @@ TEST_CASE("FR-VIS-02: a print has its size in mm, runs with the grain and follow
     // The mirror image of the piece has the mirrored place and turn, and the same size.
     const std::string copy = "0f8fad5b-d9cb-469f-a165-70867728950e";
     ok(doc, "piece.mirror",
-       {{"id", copy}, {"piece", piece_text}, {"axis_start", {0, 0}}, {"axis_end", {0, 1}}});
+       {{"id", copy},
+        {"piece", piece_text},
+        {"axis_start", {0, 0}},
+        {"axis_end", {0, 1}},
+        {"linked", false}});
     REQUIRE(doc.project().prints.size() == 2);
     const Print& turned = doc.project().prints.back();
     CHECK(turned.piece == *Uuid::parse(copy));

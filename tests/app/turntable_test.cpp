@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -61,6 +62,17 @@ void finish(TurntableJob& job, const TurntableJob::Draw& draw) {
 std::size_t files_in(const std::filesystem::path& folder) {
     return static_cast<std::size_t>(std::distance(std::filesystem::directory_iterator(folder),
                                                   std::filesystem::directory_iterator()));
+}
+
+// Gives this test a temporary folder of its own, since tests run side by side, and counts from it.
+void own_temporary(const std::string& name) {
+    const std::filesystem::path folder = work_folder(name);
+#ifdef _WIN32
+    REQUIRE(_wputenv_s(L"TMP", folder.c_str()) == 0);
+#else
+    REQUIRE(setenv("TMPDIR", folder.c_str(), 1) == 0);
+#endif
+    REQUIRE(std::filesystem::equivalent(std::filesystem::temp_directory_path(), folder));
 }
 
 std::size_t kept_temporary() {
@@ -127,7 +139,7 @@ TEST_CASE("FR-VIS-05, D18: without FFmpeg a video says so, keeps an older one an
     const std::filesystem::path folder = work_folder("missing");
     const std::filesystem::path video = folder / "turn.mp4";
     std::ofstream(video) << "older";
-    const std::size_t before = kept_temporary();
+    own_temporary("missing temporary");
     TurntableJob job;
     job.start({.turn = half_second,
                .video = fuail::path_text(video),
@@ -136,7 +148,7 @@ TEST_CASE("FR-VIS-05, D18: without FFmpeg a video says so, keeps an older one an
     CHECK(job.state() == State::failed);
     CHECK(job.error().key == "app.present.error.ffmpeg_start");
     CHECK(std::filesystem::file_size(video) == 5);
-    CHECK(kept_temporary() == before);
+    CHECK(kept_temporary() == 0);
     CHECK_FALSE(find_program("fuail-no-such-program"));
     // A relative path could name a program in the current folder.
     CHECK_FALSE(run_program("ffmpeg", {}, std::atomic<bool>{false}).started);
@@ -150,14 +162,14 @@ TEST_CASE("FR-VIS-05, D18: an FFmpeg on PATH makes the video, and its complaint 
     }
     const std::filesystem::path folder = work_folder("video");
     const std::filesystem::path video = folder / "turn.mp4";
-    const std::size_t before = kept_temporary();
+    own_temporary("path temporary");
     TurntableJob job;
     job.start({.turn = half_second, .video = fuail::path_text(video), .ffmpeg = *ffmpeg});
     finish(job, disc);
     CHECK(job.state() == State::done);
     REQUIRE(std::filesystem::exists(video));
     CHECK(std::filesystem::file_size(video) > 500);
-    CHECK(kept_temporary() == before);
+    CHECK(kept_temporary() == 0);
 
     job.start({.turn = half_second,
                .video = fuail::path_text(folder / "turn.nosuchformat"),

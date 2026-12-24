@@ -422,9 +422,8 @@ TEST_CASE("FR-SIM-07: an edit that cannot be built leaves the drape as it was, m
     const std::size_t vertices = drape.positions().size();
 
     // One piece less, a new mesh size, and a pin that is not on the cloth.
+    run(doc, "piece.delete", R"({"piece": "b0000000-0000-4000-8000-000000000001"})");
     pattern::Project broken = doc.project();
-    broken.pieces.pop_back();
-    broken.seams.clear();
     broken.scene.simulation.quality = pattern::Quality::normal;
     broken.pins.push_back({.id = *Uuid::parse("d0000000-0000-4000-8000-000000000001"),
                            .at = {front_id, {5000.0, 5000.0}},
