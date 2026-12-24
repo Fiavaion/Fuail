@@ -163,3 +163,24 @@ Entry format:
 **Fix:** The contact counts for the lowest-numbered triangle the vertex can pair with, on both solvers (ADR 0008).
 **Prevention:** Every pair that enters a motion bound must have a force, or a counted twin that has one. When cloth stands still at zero gap, check that the pair exists before blaming the force law.
 **Location:** `fuail-core/src/sim/collision.cpp`, `Detector::detect`; `vbd.wgsl`, `counts` · **Impact:** high
+
+#### LESSON-BUG-003: Flat cloth crossed itself in float32 only
+**Problem:** The GPU's search for cloth passing through itself found crossings in cloth lying flat.
+**Root cause:** In flat cloth every neighbouring edge lies in the triangle's plane, and float32 rounding alone puts some ends on either side of it. The CPU's doubles hid it.
+**Fix:** An edge within 1e-4 of its length of the plane does not count as crossing (ADR 0008).
+**Prevention:** Give every sign test that the GPU also runs a dead zone, and test it on exactly flat cloth.
+**Location:** `fuail-core/src/sim/gpu_vbd/vbd.wgsl`, `docs/adr/0008-collisions.md` · **Impact:** medium
+
+#### LESSON-PERF-004: One shader took four minutes to compile
+**Problem:** The app and the GPU scenes stood still for about four minutes at the first drape.
+**Root cause:** The D3D12 shader compiler inlines every function call, so a large function called from several places is compiled again at each, and compile time grows much faster than the code.
+**Fix:** Call the large function from one place, choosing its inputs first; compile side by side; keep compiled shaders between runs.
+**Prevention:** Time pipeline creation with an empty cache after every shader change.
+**Location:** `vbd.wgsl`, `fuail-render/src/shader_cache.cpp` · **Impact:** high
+
+#### LESSON-TEST-005: A limit guessed before measuring the fault tests nothing
+**Problem:** A new test for a parted seam allowed 3 m/s, but the fault it was written for moves at 1.5 m/s. An older test dragged a seam by exactly the new reopening limit, so both of its runs took the same path.
+**Root cause:** Limits were set without running the test against the broken code.
+**Fix:** Limit 1 m/s (0.6 to 0.7 with the fix); the older drag is half the limit.
+**Prevention:** Run a regression test once with its fix removed, and put the limit between the two readings.
+**Location:** `tests/scenes/analytic/weld_test.cpp` · **Impact:** low

@@ -1,34 +1,24 @@
 # Current Status
 
-**Last updated:** 2026-12-12
-**Phase / focus:** M3 avatar and collisions (`docs/milestones/m3-avatar-collisions.md`), on
-`m3/avatar-collisions`, rounds 1 to 3 merged, round 4 (samples and scenes) under way. M2 is built
-and reviewed on `m2/drape-core`; PR #15 to `main` waits for the owner. The owner asked on
-2026-12-08 for M2 to M6 in one run without stopping at each gate, and on 2026-12-10 to keep going
-until told to stop. D5: VBD with quality presets (ADR 0004). **Windows first** (owner,
+**Last updated:** 2026-12-24
+**Phase / focus:** M3 avatar and collisions (`docs/milestones/m3-avatar-collisions.md`), built and
+reviewed; the Windows gate and the PR are next. M4 is under way on `m4/property-maps`. PR #15
+(M2 to `main`) waits for the owner. The owner asked on 2026-12-08 for M2 to M6 in one run without
+stopping at each gate. D5: VBD with quality presets (ADR 0004). **Windows first** (owner,
 2026-12-09): macOS is parked (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
 
-**Build:** targeted tests only since the M2 gate; the M3 gate is not run yet.
-
-## M3 so far in one paragraph
-Avatar runtime v2 (ADR 0006), project data schema 4 (ADR 0007), CPU collisions (ADR 0008: hash
-grid, VF/EE/body pairs, bounds, layers, pull-out). Measurements and fitting (C1, C3, C4),
-arrangement points that keep the T-shirt clear of five body sizes (C6), glTF and FBX avatar import
-with a CC0 corpus (C7), the Avatar panel with tapes, presets in one undo, a worker-thread fit and
-3D handles for an imported body (C18, C7). Live update (C12, C14): parameter patches, remesh with
-state transfer through pattern coordinates, the CPU solver on a worker thread. C12's "edit's own
-displacement" is read as the move once the edited garment rests again. Strain and pressure
-overlays with a viridis legend and a readout (C15; pressure from static equilibrium, computed off
-the window thread). GPU collisions (C16), the base-radius re-detection with an in-query nearest
-rule, and the start-of-sim pull-out are merged; unit 224/224 and GPU scenes 10/10 pass at 1e4ff82.
-Since (2026-12-12): layer sides judged by each piece's facing from the body and by the nearest
-other-layer pair only (ADR 0008), on CPU and GPU; the pleated skirt (C10's 24 pleats) settles
-with 0 crossings and has its golden; pleat folds pressed at 180 degrees. GPU vertex solve runs a
-workgroup per node (289 ms a frame at 31k vertices, from 316). The GPU poncho's "never settles"
-was the scene, not the GPU: the CPU also swings again after its chance 10 calm frames, so that
-parity scene now compares at a fixed 12 s. GPU scenes 11/11, unit 224/224 at 51d83b1.
-Open: the lined jacket (start gaps about 200 mm at the side seams, 295 mm widest after 900 frames;
-a new arrangement is being built on `m3/jacket-fold`), then C9 (shirt under jacket).
+## M3 in one paragraph
+Avatar runtime v2 (ADR 0006), project data schema 4 (ADR 0007), collisions on both solvers (ADR
+0008), measurements and fitting, arrangement points, OBJ, glTF and FBX avatars, live update, strain
+and pressure overlays, the Avatar panel, and all five sample garments with goldens. The layer test
+(C9: shirt under the lined jacket, arms raised and lowered) and the pleated skirt (C10) end with
+nothing inside the body and no crossing. Compiled GPU shaders are kept between runs, and the app
+drapes on the CPU rather than wait for them. One review pass (2026-12-24): 0 blockers, 8 high,
+5 medium, 6 low. Fixed: a stopped body kept dragging cloth along (36 mm of drift in the scene, none
+now); a welded seam whose piece is moved away is sewn shut again instead of snapping; importing a
+body keeps arranged pieces in place; damaged and truncated glTF files are refused and their data
+files travel with the project; solver errors reach the user; the custom tape (FR-AVA-03) is in the
+app. How the scenes read C7, C8, C9, C11 and C12 is written in the milestone file.
 
 ## M2 round 4 and the gate in one paragraph
 Buckling (per-class compression ratios) and the gathered seam (C11); T-shirt and circle skirt
@@ -83,31 +73,27 @@ names; corner drags sew the short way; typed start after end refused; NFR-PERF-0
 sewn garment.
 
 ## What's broken
-- The lined jacket sample does not close its seams (arrangement; in progress on `m3/jacket-fold`),
-  so C9 cannot pass yet.
-- The T-shirt placed by arrangement points alone drapes badly (`notes/TODOs.md`).
+- NFR-PERF-01: the GPU solver takes 345 to 370 ms a frame at 31k vertices (target 33 ms).
+- In the app, the sample jacket put on over the sample shirt can catch its sleeves on the shirt's
+  cuffs; C9's scene starts them further up the arms.
 - macOS (TD-002, parked).
-- NFR-PERF-01: the GPU solver takes about 289 ms a frame at 31k vertices on the body (target
-  33 ms): detection 123 ms, vertex solve 99 ms, rigid step 33 ms. See Blockers.
 - The `ga` strings are machine-drafted and need a fluent reviewer.
 - Smaller items are in `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. Land the lined jacket's arrangement and golden; run C9; decide on the `bend` placement
-   feature (commit 2b26434) by whether the jacket uses it.
-2. One verify pass on M3, then the Windows gate (full suite; C1's fit timing on an idle machine).
-3. M4 (`docs/milestones/roadmap.md`).
+1. M3 Windows gate (full suite) and its PR onto `m2/drape-core`.
+2. M4: collar and neck-to-hem scenes, long sleeves (TD-004), presentation, fit report.
+3. M5 and M6 (`docs/milestones/roadmap.md`).
 
 ## Blockers
 - **T1 access** (lab desktop) for every timing criterion; this laptop's numbers are indicative.
 - **PR #15** (`m2/drape-core` to `main`) and the M2 decisions: C10's settled reading, C5 in CI,
   the PRD's Newton wording for C3.
-- **M3 readings to confirm:** C7 "export" is met by the body travelling in the `.fuail`; a body
-  exporter comes with USD in M6. C12's displacement as above.
-- **NFR-PERF-01 (M3 criterion):** 289 ms against 33 ms on the laptop GPU. No execution change
-  measured so far closes a 9x gap (fewer iterations: 204 ms at 5x6). Closing it needs an
-  algorithm change (detecting less often than every substep, or fewer rigid steps), which moves
-  CPU results and goldens too, or a re-agreed target measured on T1.
+- **M3 readings to confirm:** C7, C9, C11 and C12, as written in the milestone file.
+- **NFR-PERF-01 (M3 criterion):** 345 to 370 ms against 33 ms on the laptop GPU. No execution
+  change measured so far closes a 10x gap. Closing it needs an algorithm change (detecting less
+  often than every substep, or fewer rigid steps), which moves CPU results and goldens too, or a
+  re-agreed target measured on T1.
 - **Branch protection on `main`** is not set.
 - Open PRD §10 questions: Q3, Q4a, Q6 to Q8, Q10.
 

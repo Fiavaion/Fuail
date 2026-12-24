@@ -74,21 +74,8 @@ M2 (from the spikes):
       clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
-- [ ] The app steps the solver on the UI thread (Draft: 15–38 fps at about 900 points). Move
-      stepping to a worker with a position hand-off before FR-SIM-07 live editing, which needs
-      the same hand-off
-- [ ] Body contact is checked at cloth vertices only, so at 20 mm the body can cut through a
-      triangle between them (skin shows near the shoulders in the M2 poncho render). Add
-      edge/face–body contact or a finer contact sampling with FR-SIM-04's edge–edge work
-      (2026-12-10: the viewport now draws the garment 2 mm nearer the eye, which hides it on
-      screen; exports and the physics still have it)
-- [ ] The 5 mm body grid cannot resolve fingers: the circle skirt's hem rests on the hands with
-      15 vertices up to 0.26 mm inside the body mesh while the grid reads them 0.14 mm outside
-      (2026-12-10). Finer sampling near thin features, or contact against the triangles there
 - [ ] Body tacks are pins (1e4 N/m) to a fixed world point, right for the static M2 body. When
       the body moves (posing, M6 motion) they must follow the body point each step
-- [ ] Measurement-to-parameter solve (the height parameter is not in mm)
-- [ ] Bone frames (head, tail, roll) in the avatar file for retargeting
 - [ ] Twist bones or dual-quaternion skinning for forearm twist
 - [ ] File-size budget for exposed parameters; closed collider proxy; floor placement
 
@@ -112,6 +99,8 @@ M3 (found while building, 2026-12-10):
 - [ ] Imported avatars: the skinned import's skeleton is discarded (ADR 0007 keeps it for M6),
       and no exporter writes the body (C7 "export": the body travels in the `.fuail` container;
       a body exporter belongs with FR-EXP-03 USD in M6)
+- [ ] The shader cache in the user's profile is never pruned: each shader or driver change leaves
+      the old entries behind (M3 review, low)
 
 Later:
 - [ ] Fluent review of `fuail-core/i18n/ga.json`, including the `app.error.*` keys (PRD M6)

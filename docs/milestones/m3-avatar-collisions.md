@@ -43,6 +43,27 @@ Not in M3:
 | C18 | App: an Avatar panel (body controls, measurement entry with achieved value and error, presets, size-chart import, pose, arrangement placing, avatar import and gizmo) and the overlays, all from the keyboard as well as the mouse; strings in `en` and `ga`; 100% and 200% scale | App test; screenshots looked at |
 | C19 | Every criterion passes on Windows; macOS under TD-002 | CI |
 
+## How the scenes read the criteria
+
+Written 2026-12-24, after building. Where a scene does less than the wording above, it is said
+here, and the owner is asked to confirm it.
+
+- **C8.** The twisted sheet is a 120 × 300 mm satin strip pinned along both ends, one of them
+  turned two and a half times in 5 s.
+- **C9.** Run at Draft (20 mm). The shirt drapes alone for 5 s first and the jacket is put on over
+  it, as in dressing. The jacket starts 30 mm further out front and back, and its sleeves 60 mm
+  further up the arms, than in the sample file: from the sample's own arrangement its sleeve rims
+  caught on the shirt's cuffs. Both then drape for 5 s before the criterion's 10 s.
+- **C11.** The wording asks for every placement 40 mm inwards. Pushed that far along their own
+  normals, neighbouring pieces also pass through each other, which is a different fault from a
+  piece through the body. So each piece goes in by the largest of 40, 30, 20 and 10 mm that
+  crosses no other cloth, or stays where it is if none does. Every start still has cloth inside
+  the body (16 to 5,666 vertices). The T-shirt runs at Draft and the others at Normal, their own
+  quality.
+- **C12.** "The edit's own displacement" is the move once the edited garment rests again.
+- **C7.** "Export" is met by the body travelling inside the `.fuail` file. An exporter that writes
+  the body comes with USD in M6.
+
 ## Slices
 
 | Round | Slice | Criteria |
