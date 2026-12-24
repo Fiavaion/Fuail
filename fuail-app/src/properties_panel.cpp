@@ -43,16 +43,6 @@ std::string text(const i18n::Translator& tr, const char* key) {
     return std::string(tr.get(key));
 }
 
-// A checkbox with a wrapping label beside it; clicking the label toggles it too.
-void check(const std::string& label, const char* id, bool& value) {
-    ImGui::Checkbox(id, &value);
-    ImGui::SameLine();
-    wrapped(label);
-    if (ImGui::IsItemClicked()) {
-        value = !value;
-    }
-}
-
 // "Label (unit)".
 std::string with_unit(const i18n::Translator& tr, const char* key, Unit unit) {
     return tr.format("app.prop.with_unit",

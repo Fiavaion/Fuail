@@ -17,6 +17,7 @@ add_executable(fuail-scene-tests
     collision_test.cpp
     construction_test.cpp
     fit_maps_test.cpp
+    hold_test.cpp
     live_test.cpp
     paint_test.cpp
     samples_test.cpp

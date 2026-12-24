@@ -108,6 +108,13 @@ Later:
       abseil and SPIRV-Tools, and the Khronos and webgpu-headers notices (`THIRD_PARTY.md`)
 - [ ] Move CI off `windows-2025-vs2026` when VS 2027 replaces it (ADR 0001)
 
+M6 preparation (found while building M4):
+- [ ] Contact motion bounds distort cloth that moves at a moderate speed. A solidified shallow
+      dome carried at 0.18 m/s changes shape by 7 mm with self-collision on and 1.2 mm with it
+      off (4.6 mm at finer steps). Likely cause: neighbouring vertices either side of the
+      reference-move threshold get different references. A fix moves every golden; do it before
+      the walking garments
+
 ## In Progress
 
 ## Ready for Review

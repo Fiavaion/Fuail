@@ -583,3 +583,62 @@ TEST_CASE("FR-SIM-07: the CPU solver steps on a worker thread; the drape shows t
     drape.reset();
     CHECK(drape.state() == DrapeState::stopped);
 }
+
+TEST_CASE("M4 C13, FR-SIM-06: a piece is strengthened and solidified in a running drape, and the "
+          "project never knows") {
+    pattern::Document doc = garment();
+    const pattern::Project before = doc.project();
+    const sim::Model model = fresh_build(before);
+    Drape drape;
+    drape.sync(before, {});
+    Recorders recorders;
+
+    // Stopped: strengthened from the first frame; there is no shape to hold yet.
+    drape.hold(front_id, {.strengthened = true, .solid = 1000.0});
+    CHECK(drape.held(front_id) == PieceHold{.strengthened = true, .solid = std::nullopt});
+    REQUIRE(drape.play(recorders.factory()));
+    REQUIRE(recorders.made.size() == 1);
+    Recorder& solver = *recorders.made[0];
+    sim::ElementParams given = model.params;
+    const auto take = [&] {
+        apply_patches(given, solver.patches);
+        solver.patches.clear();
+    };
+    take();
+    sim::ElementParams strong = model.params;
+    const std::vector<std::uint8_t> front{1, 0};
+    sim::strengthen(model.mesh, front, sim::strengthen_factor, strong);
+    CHECK(given == strong);
+
+    // Let go: the fabric's own values again.
+    drape.hold(front_id, {});
+    frame(drape, 3);
+    take();
+    CHECK(given == model.params);
+
+    // Solidified in the shape it has then, which stays when only the strength changes.
+    const sim::PieceShape shape = sim::piece_shape(model, drape.positions(), 1);
+    drape.hold(back_id, {.strengthened = false, .solid = 1000.0});
+    take();
+    sim::ElementParams solid = model.params;
+    sim::solidify(model.mesh, 1, shape, 1000.0, solid);
+    CHECK(given == solid);
+    frame(drape, 2);
+    drape.hold(back_id, {.strengthened = false, .solid = 50.0});
+    take();
+    solid = model.params;
+    sim::solidify(model.mesh, 1, shape, 50.0, solid);
+    CHECK(given == solid);
+
+    // A remesh keeps the hold, in the shape carried across.
+    run(doc, "scene.set_simulation", R"({"quality": "normal", "solver": "cpu"})");
+    drape.sync(doc.project(), {});
+    REQUIRE(recorders.made.size() == 2);
+    CHECK_FALSE(recorders.made[1]->patches.empty());
+    CHECK(drape.held(back_id).solid == 50.0);
+
+    // A reset lets a solid piece go.
+    drape.reset();
+    CHECK(drape.held(back_id) == PieceHold{});
+    CHECK(doc.project().fabrics == before.fabrics);
+}

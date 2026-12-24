@@ -332,6 +332,7 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
         }
     }
     status(editor, tr);
+    holding(editor, tr);
     advanced(editor, tr);
     legend(tr);
 
@@ -425,6 +426,23 @@ void GarmentPanel::status(const editor::Editor& editor, const i18n::Translator& 
     if (!frozen.empty()) {
         wrapped(tr.format("app.drape.frozen", {{"pieces", frozen}}));
     }
+    std::string strong;
+    std::string solid;
+    for (const pattern::Piece& piece : editor.project().pieces) {
+        const editor::PieceHold hold = drape_.held(piece.id);
+        if (hold.strengthened) {
+            strong += (strong.empty() ? "" : ", ") + piece.name;
+        }
+        if (hold.solid) {
+            solid += (solid.empty() ? "" : ", ") + piece.name;
+        }
+    }
+    if (!strong.empty()) {
+        wrapped(tr.format("app.drape.held_strong", {{"pieces", strong}}));
+    }
+    if (!solid.empty()) {
+        wrapped(tr.format("app.drape.held_solid", {{"pieces", solid}}));
+    }
     if (const std::optional<Message>& note = drape_.solver_note()) {
         wrapped(tr.format(*note));
     }
@@ -436,6 +454,41 @@ void GarmentPanel::status(const editor::Editor& editor, const i18n::Translator& 
     }
     if (renderer_failed_) {
         problem(text(tr, "app.drape.no_view"));
+    }
+}
+
+void GarmentPanel::holding(const editor::Editor& editor, const i18n::Translator& tr) {
+    if (!ImGui::CollapsingHeader((text(tr, "app.drape.hold") + "###hold").c_str())) {
+        return;
+    }
+    const pattern::Piece* piece = editor.selected_piece();
+    if (piece == nullptr) {
+        wrapped(text(tr, "app.drape.hold_none"));
+        return;
+    }
+    wrapped(tr.format("app.drape.hold_piece", {{"name", piece->name}}));
+    const editor::PieceHold before = drape_.held(piece->id);
+    editor::PieceHold hold = before;
+    check(text(tr, "app.drape.hold_strong"), "###strengthen", hold.strengthened);
+    item_tooltip(text(tr, "app.drape.hold_strong_tip"));
+    ImGui::BeginDisabled(drape_.state() == DrapeState::stopped);
+    bool solid = hold.solid.has_value();
+    check(text(tr, "app.drape.hold_solid"), "###solidify", solid);
+    ImGui::EndDisabled();
+    item_tooltip(text(tr, "app.drape.hold_solid_tip"));
+    if (solid) {
+        double strength = hold.solid.value_or(sim::default_solidify_strength);
+        wrapped(text(tr, "app.drape.hold_strength"));
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderScalar("###strength", ImGuiDataType_Double, &strength,
+                            &sim::min_solidify_strength, &sim::max_solidify_strength, "%.0f ×",
+                            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        hold.solid = strength;
+    } else {
+        hold.solid.reset();
+    }
+    if (hold != before) {
+        drape_.hold(piece->id, hold);
     }
 }
 

@@ -100,6 +100,7 @@ add_library(fuail-core STATIC
     src/sim/build.cpp
     src/sim/collision.cpp
     src/sim/cpu_vbd.cpp
+    src/sim/hold.cpp
     src/sim/live.cpp
     src/sim/presets.cpp
     src/sim/swatch.cpp

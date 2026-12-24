@@ -111,16 +111,6 @@ float button_width(const std::string& label) {
            2.0F * ImGui::GetStyle().FramePadding.x;
 }
 
-// A checkbox with a wrapping label beside it; clicking the label toggles it too.
-void check(const std::string& label, const char* id, bool& value) {
-    ImGui::Checkbox(id, &value);
-    ImGui::SameLine();
-    wrapped(label);
-    if (ImGui::IsItemClicked()) {
-        value = !value;
-    }
-}
-
 // A full-width selectable row whose text wraps instead of being cut off. Returns true when
 // clicked or pressed.
 bool selectable_text(const std::string& label, const char* id, bool selected) {

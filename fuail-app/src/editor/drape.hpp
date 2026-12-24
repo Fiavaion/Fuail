@@ -55,6 +55,14 @@ struct ClothHit {
     pattern::ClothPoint point{}; // the same point in its pattern piece, mm (D8)
 };
 
+// How a piece is held while draping (FR-SIM-06): not project data, not undoable, never saved.
+struct PieceHold {
+    bool strengthened = false;
+    std::optional<double> solid{}; // the strength, sim::min_solidify_strength and up; or not solid
+
+    friend bool operator==(const PieceHold&, const PieceHold&) = default;
+};
+
 class Drape {
 public:
     static constexpr float frame_s = 1.0F / 30.0F;
@@ -133,6 +141,13 @@ public:
     [[nodiscard]] std::optional<sim::BaryPoint> grabbed() const;
     [[nodiscard]] std::optional<Vec3d> grab_target() const;
 
+    // Strengthen and Solidify (FR-SIM-06). A strengthened piece stays so until it is let go,
+    // through a reset too. A solidified piece takes the shape it has when the solver next takes up
+    // edits, and holds it until it is let go, placed anew or reset; there is no shape to hold while
+    // stopped, so `solid` is ignored then.
+    void hold(const Uuid& piece, const PieceHold& hold);
+    [[nodiscard]] PieceHold held(const Uuid& piece) const;
+
 private:
     struct Grab {
         sim::BaryPoint at{};
@@ -161,6 +176,7 @@ private:
     void use_solver(ActiveSolver active);
     void take_stats();
     void apply_constraints();
+    void apply_holds();
 
     std::optional<pattern::Project> seen_{}; // as of the last sync
     pattern::Project built_{};               // what the solver has taken up
@@ -192,6 +208,10 @@ private:
     DrapeState state_ = DrapeState::stopped;
     std::optional<Message> error_{};
     std::optional<Grab> grab_{};
+    std::map<Uuid, PieceHold> holds_{};
+    std::map<Uuid, sim::PieceShape> shapes_{}; // of the solidified pieces, on the current mesh
+    sim::ElementParams given_{};               // the parameters the solver has: the model's, held
+    bool holds_dirty_ = false;                 // a hold changed while a frame was in flight
 };
 
 } // namespace fuail::app::editor

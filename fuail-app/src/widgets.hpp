@@ -39,6 +39,16 @@ inline void problem(const std::string& line) {
     ImGui::PopStyleColor();
 }
 
+// A checkbox with a wrapping label beside it; clicking the label toggles it too.
+inline void check(const std::string& label, const char* id, bool& value) {
+    ImGui::Checkbox(id, &value);
+    ImGui::SameLine();
+    wrapped(label);
+    if (ImGui::IsItemClicked()) {
+        value = !value;
+    }
+}
+
 // A wrapped tooltip for the last widget, shown on mouse hover and when it has keyboard focus
 // (ImGui's ForTooltip rule).
 inline void item_tooltip(const std::string& text) {

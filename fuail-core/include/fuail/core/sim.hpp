@@ -538,4 +538,35 @@ std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, doubl
 [[nodiscard]] std::vector<Vec3f>
 transfer_positions(const SimMesh& from, std::span<const Vec3f> positions, const SimMesh& to);
 
+// Strengthen and Solidify (FR-SIM-06): aids for one piece while draping. They change a copy of the
+// model's parameters, given to the running solver as param_patches(), and are never project data.
+// `piece` is an index into SimMesh::pieces.
+
+// Strengthen's multiplier.
+inline constexpr double strengthen_factor = 10.0;
+// Multiplies the membrane, strain-limit and bending stiffness of the pieces marked 1 in `on` (one
+// entry per piece). The bending across a welded seam with one of them is multiplied too, once.
+void strengthen(const SimMesh& mesh, std::span<const std::uint8_t> on, double factor,
+                ElementParams& params);
+
+// Solidify's strength, a multiplier on the piece's bending stiffness.
+inline constexpr double min_solidify_strength = 1.0;
+inline constexpr double max_solidify_strength = 10000.0;
+inline constexpr double default_solidify_strength = 1000.0;
+// The shape a piece has: for each of its triangles its stretch from the cloth's own rest shape,
+// and for each of its hinges its angle.
+struct PieceShape {
+    std::vector<std::array<double, 3>> unstretch{}; // inverse of the stretch: uu, uv, vv
+    std::vector<float> angles{};                    // radians
+};
+// `positions` as readPositions() gives them. A triangle squeezed to nothing keeps its own rest.
+[[nodiscard]] PieceShape piece_shape(const Model& model, std::span<const Vec3f> positions,
+                                     std::size_t piece);
+// Makes `shape` the piece's rest shape, bending `strength` times as stiff and as stiff in
+// compression as in tension. The membrane keeps its stiffness: it is far stiffer than bending
+// already, and raising it made the solver converge worse and the shape hold less. Throws
+// std::invalid_argument when the shape is not of this piece.
+void solidify(const SimMesh& mesh, std::size_t piece, const PieceShape& shape, double strength,
+              ElementParams& params);
+
 } // namespace fuail::sim

@@ -107,6 +107,8 @@ private:
                                                                 float aspect) const;
     void status(const editor::Editor& editor, const i18n::Translator& tr) const;
     void advanced(editor::Editor& editor, const i18n::Translator& tr) const;
+    // Strengthen and Solidify for the piece selected in the pattern window (FR-SIM-06).
+    void holding(const editor::Editor& editor, const i18n::Translator& tr);
     // Where the keys act: the cloth under the pointer when it is over the view, otherwise the
     // cloth in the middle of the view.
     [[nodiscard]] std::optional<editor::ClothHit> aimed() const;
