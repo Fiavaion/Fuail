@@ -12,6 +12,7 @@ add_executable(fuail-scene-tests
     analytic/friction_test.cpp
     analytic/gather_test.cpp
     analytic/buckle_test.cpp
+    collar_test.cpp
     contact_test.cpp
     collision_test.cpp
     construction_test.cpp

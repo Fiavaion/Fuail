@@ -34,6 +34,13 @@ Not in M4: FR-PNT-09 (image import and export of a channel), which is priority S
 | C19 | PRD: fit report text is complete in `en` and `ga`, without simulation jargon | String check; review. **Irish: fluent reader** |
 | C20 | Every criterion passes on Windows; macOS under TD-002 | CI |
 
+## How the scenes read the criteria
+
+- **C1.** The collar is the sample shirt's, turned up round an open neck before its roll is
+  pressed, and held along the neck seam. That is the "constructed position". Turned down, a collar
+  lies on its stand and its points have nowhere to drop; closed into a ring, it stands on its
+  curvature even in plain poplin. Measured: 169 mm in plain poplin, 0.6 mm with medium fusible.
+
 ## Slices
 
 | Slice | Criteria |
