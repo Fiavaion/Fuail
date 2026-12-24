@@ -15,6 +15,24 @@
 
 namespace fuail::sim {
 
+// The GPU solver's shaders on one device. Compiling them for the first time on a machine takes tens
+// of seconds, so a program with a window starts it early and drapes on the CPU solver until they
+// are ready. Used from one thread; the device must outlive them.
+class GpuShaders {
+public:
+    GpuShaders() = default;
+    GpuShaders(const GpuShaders&) = delete;
+    GpuShaders& operator=(const GpuShaders&) = delete;
+    GpuShaders(GpuShaders&&) = delete;
+    GpuShaders& operator=(GpuShaders&&) = delete;
+    virtual ~GpuShaders() = default;
+    // Whether compiling has ended, well or not. Returns at once.
+    [[nodiscard]] virtual bool ready() = 0;
+};
+
+// Starts compiling them on the device's own threads. Destroying them waits for that to end.
+[[nodiscard]] std::shared_ptr<GpuShaders> compile_gpu_shaders(const wgpu::Device& device);
+
 // Vertex Block Descent in WGSL compute, the same algorithm as the CPU solver (make_cpu_solver) in
 // float32 and in the same garment-local frame, so the two agree within each scene's stated
 // tolerance (NFR-QUAL-04); docs/formats/simulation.md lists where they differ. Each step() records
@@ -23,7 +41,9 @@ namespace fuail::sim {
 // fuail::render::Gpu's does. Throws std::runtime_error, with the device's message, when the
 // shaders do not compile on the device; build() and setColliders() throw std::invalid_argument
 // where the CPU solver does, and also when the mesh or the body grid exceeds the device's limits.
-[[nodiscard]] std::unique_ptr<ISolver> make_gpu_solver(const wgpu::Device& device);
+// Waits for `shaders`, which only this call uses; compiles its own without them.
+[[nodiscard]] std::unique_ptr<ISolver> make_gpu_solver(const wgpu::Device& device,
+                                                       GpuShaders* shaders = nullptr);
 
 // GPU time by entry point, summed over the steps of a timed solver (NFR-PERF-01, benches only).
 struct PassTimes {
@@ -54,9 +74,12 @@ struct SolverSelection {
 
 // The GPU solver on `device` for SolverChoice::automatic, built from `model`; the CPU solver
 // when the choice is cpu, when `device` is null (no suitable adapter: "sim.solver.no_gpu"), or
-// when the GPU solver cannot start or build on it ("sim.solver.gpu_failed" with its reason).
+// when the GPU solver cannot start or build on it ("sim.solver.gpu_failed" with its reason). With
+// `shaders`, it never waits for them: until they are ready it is the CPU solver
+// ("sim.solver.gpu_preparing").
 [[nodiscard]] SolverSelection select_solver(pattern::SolverChoice choice,
                                             const wgpu::Device& device, const Model& model,
-                                            const CpuSolverOptions& cpu = {});
+                                            const CpuSolverOptions& cpu = {},
+                                            GpuShaders* shaders = nullptr);
 
 } // namespace fuail::sim

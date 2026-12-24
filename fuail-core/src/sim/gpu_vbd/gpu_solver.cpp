@@ -426,9 +426,163 @@ void put_body(std::vector<Vec4>& c, const detail::Obstacle& o) {
     }
 }
 
+constexpr std::uint32_t bindings = 11;
+
+// The entry points of vbd.wgsl, compiled.
+struct Pipelines {
+    wgpu::BindGroupLayout layout;
+    wgpu::ComputePipeline predict, start_energy, start_choose, start_clamp, rigid_gather,
+        rigid_solve, rigid_energy, rigid_apply, rigid_move, snapshot, colour, commit, chebyshev,
+        finish, latch, lag_pairs, common_partials, plan, prep, count, scan_blocks, scan_sums,
+        scan_offsets, fill, hooks, draws, near, edges, sides, spread, reference, bound, keep,
+        finalize;
+    std::vector<std::pair<WGPUComputePipeline, std::string>> entry_names;
+};
+
+class Shaders final : public GpuShaders {
+public:
+    explicit Shaders(const wgpu::Device& device) : instance_(device.GetAdapter().GetInstance()) {
+        device.PushErrorScope(wgpu::ErrorFilter::Validation);
+        std::array<wgpu::BindGroupLayoutEntry, bindings> entries{};
+        for (std::uint32_t b = 0; b < entries.size(); ++b) {
+            entries[b].binding = b;
+            entries[b].visibility = wgpu::ShaderStage::Compute;
+        }
+        entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
+        entries[0].buffer.minBindingSize = sizeof(Globals);
+        for (const std::uint32_t b : {1U, 2U}) {
+            entries[b].buffer.type = wgpu::BufferBindingType::Uniform;
+            entries[b].buffer.hasDynamicOffset = true;
+            entries[b].buffer.minBindingSize = 16;
+        }
+        for (const std::uint32_t b : {3U, 6U, 7U, 8U, 9U, 10U}) {
+            entries[b].buffer.type = wgpu::BufferBindingType::Storage;
+        }
+        for (const std::uint32_t b : {4U, 5U}) {
+            entries[b].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
+        }
+        wgpu::BindGroupLayoutDescriptor layout_descriptor;
+        layout_descriptor.entryCount = entries.size();
+        layout_descriptor.entries = entries.data();
+        pipelines_.layout = device.CreateBindGroupLayout(&layout_descriptor);
+        wgpu::PipelineLayoutDescriptor pipeline_layout_descriptor;
+        pipeline_layout_descriptor.bindGroupLayoutCount = 1;
+        pipeline_layout_descriptor.bindGroupLayouts = &pipelines_.layout;
+        const wgpu::PipelineLayout pipeline_layout =
+            device.CreatePipelineLayout(&pipeline_layout_descriptor);
+
+        const std::string_view code = detail::vbd_wgsl();
+        wgpu::ShaderSourceWGSL source;
+        source.code = {code.data(), code.size()};
+        wgpu::ShaderModuleDescriptor module_descriptor;
+        module_descriptor.nextInChain = &source;
+        module_descriptor.label = "fuail vbd.wgsl";
+        const wgpu::ShaderModule module = device.CreateShaderModule(&module_descriptor);
+        const auto pipeline = [&](wgpu::ComputePipeline Pipelines::* made, const char* entry) {
+            wgpu::ComputePipelineDescriptor descriptor;
+            descriptor.label = entry;
+            descriptor.layout = pipeline_layout;
+            descriptor.compute.module = module;
+            descriptor.compute.entryPoint = entry;
+            futures_.push_back(device.CreateComputePipelineAsync(
+                &descriptor, wgpu::CallbackMode::WaitAnyOnly,
+                [this, made, entry](wgpu::CreatePipelineAsyncStatus status,
+                                    wgpu::ComputePipeline pipeline, wgpu::StringView message) {
+                    if (status != wgpu::CreatePipelineAsyncStatus::Success) {
+                        error_ = to_string(message);
+                        return;
+                    }
+                    pipelines_.entry_names.emplace_back(pipeline.Get(), entry);
+                    pipelines_.*made = std::move(pipeline);
+                }));
+        };
+        pipeline(&Pipelines::predict, "predict");
+        pipeline(&Pipelines::start_energy, "start_energy");
+        pipeline(&Pipelines::start_choose, "start_choose");
+        pipeline(&Pipelines::start_clamp, "start_clamp");
+        pipeline(&Pipelines::rigid_gather, "rigid_gather");
+        pipeline(&Pipelines::rigid_solve, "rigid_solve");
+        pipeline(&Pipelines::rigid_energy, "rigid_energy");
+        pipeline(&Pipelines::rigid_apply, "rigid_apply");
+        pipeline(&Pipelines::rigid_move, "rigid_move");
+        pipeline(&Pipelines::snapshot, "snapshot");
+        pipeline(&Pipelines::colour, "colour_solve");
+        pipeline(&Pipelines::commit, "commit");
+        pipeline(&Pipelines::chebyshev, "chebyshev");
+        pipeline(&Pipelines::finish, "finish");
+        pipeline(&Pipelines::latch, "latch");
+        pipeline(&Pipelines::lag_pairs, "lag_pairs");
+        pipeline(&Pipelines::common_partials, "common_partials");
+        pipeline(&Pipelines::plan, "plan");
+        pipeline(&Pipelines::prep, "prep");
+        pipeline(&Pipelines::count, "count");
+        pipeline(&Pipelines::scan_blocks, "scan_blocks");
+        pipeline(&Pipelines::scan_sums, "scan_sums");
+        pipeline(&Pipelines::scan_offsets, "scan_offsets");
+        pipeline(&Pipelines::fill, "fill");
+        pipeline(&Pipelines::hooks, "hooks");
+        pipeline(&Pipelines::draws, "draws");
+        pipeline(&Pipelines::near, "near");
+        pipeline(&Pipelines::edges, "edges");
+        pipeline(&Pipelines::sides, "sides");
+        pipeline(&Pipelines::spread, "spread");
+        pipeline(&Pipelines::reference, "reference");
+        pipeline(&Pipelines::bound, "bound");
+        pipeline(&Pipelines::keep, "keep");
+        pipeline(&Pipelines::finalize, "finalize");
+        futures_.push_back(
+            device.PopErrorScope(wgpu::CallbackMode::WaitAnyOnly,
+                                 [this](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type,
+                                        wgpu::StringView message) {
+                                     if (status != wgpu::PopErrorScopeStatus::Success) {
+                                         error_ = "the device was lost";
+                                     } else if (type != wgpu::ErrorType::NoError) {
+                                         error_ = to_string(message);
+                                     }
+                                 }));
+    }
+
+    // Its callbacks hold its address.
+    Shaders(const Shaders&) = delete;
+    Shaders& operator=(const Shaders&) = delete;
+    Shaders(Shaders&&) = delete;
+    Shaders& operator=(Shaders&&) = delete;
+    // A callback still to come would find it gone.
+    ~Shaders() override { finish(std::numeric_limits<std::uint64_t>::max()); }
+
+    [[nodiscard]] bool ready() override { return finish(0); }
+
+    // Waits for them; throws std::runtime_error, with the device's message, when they did not
+    // compile.
+    [[nodiscard]] const Pipelines& get() {
+        if (!finish(std::numeric_limits<std::uint64_t>::max())) {
+            throw std::runtime_error("sim: waiting for the GPU failed");
+        }
+        if (!error_.empty()) {
+            throw std::runtime_error(error_);
+        }
+        return pipelines_;
+    }
+
+private:
+    // Whether every pipeline is done, waiting up to timeout_ns for each.
+    bool finish(std::uint64_t timeout_ns) {
+        while (!futures_.empty() &&
+               instance_.WaitAny(futures_.back(), timeout_ns) == wgpu::WaitStatus::Success) {
+            futures_.pop_back();
+        }
+        return futures_.empty();
+    }
+
+    wgpu::Instance instance_;
+    Pipelines pipelines_;
+    std::string error_;
+    std::vector<wgpu::Future> futures_;
+};
+
 class GpuSolver final : public ISolver {
 public:
-    GpuSolver(const wgpu::Device& device, PassTimes* times)
+    GpuSolver(const wgpu::Device& device, Shaders& shaders, PassTimes* times)
         : device_(device), queue_(device.GetQueue()), instance_(device.GetAdapter().GetInstance()),
           times_(times) {
         if (device_.GetLimits(&limits_) != wgpu::Status::Success) {
@@ -437,23 +591,7 @@ public:
         if (times_ != nullptr && !device_.HasFeature(wgpu::FeatureName::TimestampQuery)) {
             throw std::invalid_argument("sim: the device has no timestamp queries");
         }
-        device_.PushErrorScope(wgpu::ErrorFilter::Validation);
-        create_pipelines();
-        std::string error;
-        const wgpu::Future future =
-            device_.PopErrorScope(wgpu::CallbackMode::WaitAnyOnly,
-                                  [&error](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type,
-                                           wgpu::StringView message) {
-                                      if (status != wgpu::PopErrorScopeStatus::Success) {
-                                          error = "the device was lost";
-                                      } else if (type != wgpu::ErrorType::NoError) {
-                                          error = to_string(message);
-                                      }
-                                  });
-        wait(future);
-        if (!error.empty()) {
-            throw std::runtime_error(error);
-        }
+        pipelines_ = shaders.get();
         globals_buffer_ = make_buffer(sizeof(Globals), wgpu::BufferUsage::Uniform, "fuail globals");
         counters_readback_ =
             make_buffer(flag_counters * 4, wgpu::BufferUsage::MapRead, "fuail counters readback");
@@ -596,7 +734,7 @@ public:
         write_globals();
         const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
         wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
-        dispatch(pass, latch_, groups(pairs_), 0, plain_slot());
+        dispatch(pass, pipelines_.latch, groups(pairs_), 0, plain_slot());
         pass.End();
         const wgpu::CommandBuffer commands = encoder.Finish();
         queue_.Submit(1, &commands);
@@ -674,6 +812,7 @@ public:
                                flags.size() * 4);
         }
         sides_known_ = true;
+        globals_.cf[1] |= self && any_astray_ ? 2U : 0U;
         write_globals();
         write_loop(iterations, settings.chebyshev_rho);
         const std::uint32_t zero = 0;
@@ -698,7 +837,7 @@ public:
         const std::uint64_t body_offset =
             (colliders_.planes.size() + colliders_.spheres.size()) * sizeof(Vec4);
         // Every later substep's predict runs in the finish of the one before.
-        dispatch(pass, predict_, vgroups, 0, plain_slot());
+        dispatch(pass, pipelines_.predict, vgroups, 0, plain_slot());
         for (int sub = 0; sub < substeps; ++sub) {
             if (moving) {
                 // The body at this substep's start and end.
@@ -709,30 +848,30 @@ public:
                 pass = encoder.BeginComputePass();
             }
             if (contact) {
-                dispatch(pass, common_partials_, vgroups, 0, plain_slot());
+                dispatch(pass, pipelines_.common_partials, vgroups, 0, plain_slot());
                 detect(pass, start_slot(), self);
             }
-            dispatch(pass, start_energy_, packed_.chunks, 0, plain_slot());
-            dispatch(pass, start_choose_, bodies, 0, plain_slot());
+            dispatch(pass, pipelines_.start_energy, packed_.chunks, 0, plain_slot());
+            dispatch(pass, pipelines_.start_choose, bodies, 0, plain_slot());
             if (contact) {
-                dispatch(pass, start_clamp_, vgroups, 0, plain_slot());
+                dispatch(pass, pipelines_.start_clamp, vgroups, 0, plain_slot());
             }
             for (int it = 0; it < iterations; ++it) {
                 const auto slot = static_cast<std::uint32_t>(it);
                 if (contact) {
                     detect(pass, slot, self);
-                    dispatch(pass, lag_pairs_, record_groups, 0, slot);
+                    dispatch(pass, pipelines_.lag_pairs, record_groups, 0, slot);
                 }
                 // Lags friction for every vertex and gathers the rigid step's system.
-                dispatch(pass, rigid_gather_, packed_.chunks, 0, slot);
+                dispatch(pass, pipelines_.rigid_gather, packed_.chunks, 0, slot);
                 if (packed_.any_movable) {
-                    dispatch(pass, rigid_solve_, bodies, 0, slot);
-                    dispatch(pass, rigid_energy_, packed_.chunks, 0, slot);
-                    dispatch(pass, rigid_apply_, bodies, 0, slot);
-                    dispatch(pass, rigid_move_, groups(packed_.tb3[3]), 0, slot);
+                    dispatch(pass, pipelines_.rigid_solve, bodies, 0, slot);
+                    dispatch(pass, pipelines_.rigid_energy, packed_.chunks, 0, slot);
+                    dispatch(pass, pipelines_.rigid_apply, bodies, 0, slot);
+                    dispatch(pass, pipelines_.rigid_move, groups(packed_.tb3[3]), 0, slot);
                 }
                 if (contact) {
-                    dispatch(pass, snapshot_, vgroups, 0, slot);
+                    dispatch(pass, pipelines_.snapshot, vgroups, 0, slot);
                 }
                 for (std::uint32_t c = 0; c < colours_; ++c) {
                     const std::uint32_t nodes =
@@ -740,19 +879,20 @@ public:
                     // Pass 0 only when a node has more than one vertex.
                     for (std::uint32_t p = colour_passes_[c] > 1 ? 0 : 1; p <= colour_passes_[c];
                          ++p) {
-                        dispatch(pass, colour_, nodes, colour_slot_[c] + p, slot);
+                        dispatch(pass, pipelines_.colour, nodes, colour_slot_[c] + p, slot);
                     }
                     if (contact) {
-                        dispatch(pass, commit_, groups(nodes), colour_slot_[c], slot);
+                        dispatch(pass, pipelines_.commit, groups(nodes), colour_slot_[c], slot);
                     }
                 }
                 // The last iteration's Chebyshev step runs in finish.
                 if (settings.chebyshev_rho > 0.0F && it + 1 < iterations) {
-                    dispatch(pass, chebyshev_, vgroups, 0, slot);
+                    dispatch(pass, pipelines_.chebyshev, vgroups, 0, slot);
                 }
             }
-            dispatch(pass, finish_, vgroups, 0, sub + 1 == substeps ? record_slot() : plain_slot());
-            dispatch(pass, latch_, groups(pairs_), 0, plain_slot());
+            dispatch(pass, pipelines_.finish, vgroups, 0,
+                     sub + 1 == substeps ? record_slot() : plain_slot());
+            dispatch(pass, pipelines_.latch, groups(pairs_), 0, plain_slot());
         }
         pass.End();
         encoder.CopyBufferToBuffer(flags_, 0, counters_readback_, 0, flag_counters * 4);
@@ -848,8 +988,6 @@ public:
     }
 
 private:
-    static constexpr std::uint32_t bindings = 11;
-
     wgpu::Buffer make_buffer(std::size_t bytes, wgpu::BufferUsage usage, const char* label,
                              const void* data = nullptr) const {
         wgpu::BufferDescriptor descriptor;
@@ -890,113 +1028,33 @@ private:
         }
     }
 
-    void create_pipelines() {
-        std::array<wgpu::BindGroupLayoutEntry, bindings> entries{};
-        for (std::uint32_t b = 0; b < entries.size(); ++b) {
-            entries[b].binding = b;
-            entries[b].visibility = wgpu::ShaderStage::Compute;
-        }
-        entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
-        entries[0].buffer.minBindingSize = sizeof(Globals);
-        for (const std::uint32_t b : {1U, 2U}) {
-            entries[b].buffer.type = wgpu::BufferBindingType::Uniform;
-            entries[b].buffer.hasDynamicOffset = true;
-            entries[b].buffer.minBindingSize = 16;
-        }
-        for (const std::uint32_t b : {3U, 6U, 7U, 8U, 9U, 10U}) {
-            entries[b].buffer.type = wgpu::BufferBindingType::Storage;
-        }
-        for (const std::uint32_t b : {4U, 5U}) {
-            entries[b].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
-        }
-        wgpu::BindGroupLayoutDescriptor layout_descriptor;
-        layout_descriptor.entryCount = entries.size();
-        layout_descriptor.entries = entries.data();
-        layout_ = device_.CreateBindGroupLayout(&layout_descriptor);
-        wgpu::PipelineLayoutDescriptor pipeline_layout_descriptor;
-        pipeline_layout_descriptor.bindGroupLayoutCount = 1;
-        pipeline_layout_descriptor.bindGroupLayouts = &layout_;
-        const wgpu::PipelineLayout pipeline_layout =
-            device_.CreatePipelineLayout(&pipeline_layout_descriptor);
-
-        const std::string_view code = detail::vbd_wgsl();
-        wgpu::ShaderSourceWGSL source;
-        source.code = {code.data(), code.size()};
-        wgpu::ShaderModuleDescriptor module_descriptor;
-        module_descriptor.nextInChain = &source;
-        module_descriptor.label = "fuail vbd.wgsl";
-        const wgpu::ShaderModule module = device_.CreateShaderModule(&module_descriptor);
-        const auto pipeline = [&](const char* entry) {
-            wgpu::ComputePipelineDescriptor descriptor;
-            descriptor.label = entry;
-            descriptor.layout = pipeline_layout;
-            descriptor.compute.module = module;
-            descriptor.compute.entryPoint = entry;
-            wgpu::ComputePipeline made = device_.CreateComputePipeline(&descriptor);
-            entry_names_.emplace_back(made.Get(), entry);
-            return made;
-        };
-        predict_ = pipeline("predict");
-        start_energy_ = pipeline("start_energy");
-        start_choose_ = pipeline("start_choose");
-        start_clamp_ = pipeline("start_clamp");
-        rigid_gather_ = pipeline("rigid_gather");
-        rigid_solve_ = pipeline("rigid_solve");
-        rigid_energy_ = pipeline("rigid_energy");
-        rigid_apply_ = pipeline("rigid_apply");
-        rigid_move_ = pipeline("rigid_move");
-        snapshot_ = pipeline("snapshot");
-        colour_ = pipeline("colour_solve");
-        commit_ = pipeline("commit");
-        chebyshev_ = pipeline("chebyshev");
-        finish_ = pipeline("finish");
-        latch_ = pipeline("latch");
-        lag_pairs_ = pipeline("lag_pairs");
-        common_partials_ = pipeline("common_partials");
-        plan_ = pipeline("plan");
-        prep_ = pipeline("prep");
-        count_ = pipeline("count");
-        scan_blocks_ = pipeline("scan_blocks");
-        scan_sums_ = pipeline("scan_sums");
-        scan_offsets_ = pipeline("scan_offsets");
-        fill_ = pipeline("fill");
-        hooks_ = pipeline("hooks");
-        near_ = pipeline("near");
-        edges_ = pipeline("edges");
-        sides_ = pipeline("sides");
-        spread_ = pipeline("spread");
-        reference_ = pipeline("reference");
-        bound_ = pipeline("bound");
-        keep_ = pipeline("keep");
-        finalize_ = pipeline("finalize");
-    }
-
     // One proximity detection (ADR 0008), which runs only when plan, at loop slot `slot`, says so.
     void detect(wgpu::ComputePassEncoder& pass, std::uint32_t slot, bool self) {
         const std::size_t items = std::size_t{packed_.tb4[2]} + packed_.tb4[3] + body_tris();
         const std::uint32_t blocks = std::min(globals_.tables[3], max_groups);
-        dispatch(pass, plan_, 1, 0, slot);
-        dispatch(pass, prep_, strided(std::max<std::size_t>(n_, items)), 0, slot);
-        dispatch(pass, count_, strided(items), 0, slot);
-        dispatch(pass, scan_blocks_, blocks, 0, slot);
-        dispatch(pass, scan_sums_, 1, 0, slot);
-        dispatch(pass, scan_offsets_, blocks, 0, slot);
-        dispatch(pass, fill_, strided(items), 0, slot);
-        if (self && any_astray_) {
-            dispatch(pass, hooks_, strided(packed_.tb4[2]), 0, slot);
-        }
-        dispatch(pass, near_, strided(std::size_t{n_} + body_vertices()), 0, slot);
+        dispatch(pass, pipelines_.plan, 1, 0, slot);
+        dispatch(pass, pipelines_.prep, strided(std::max<std::size_t>(n_, items)), 0, slot);
+        dispatch(pass, pipelines_.count, strided(items), 0, slot);
+        dispatch(pass, pipelines_.scan_blocks, blocks, 0, slot);
+        dispatch(pass, pipelines_.scan_sums, 1, 0, slot);
+        dispatch(pass, pipelines_.scan_offsets, blocks, 0, slot);
+        dispatch(pass, pipelines_.fill, strided(items), 0, slot);
         if (self) {
-            dispatch(pass, edges_, strided(packed_.tb4[2]), 0, slot);
-            dispatch(pass, sides_, record_groups, 0, slot);
+            dispatch(pass, pipelines_.hooks, strided(packed_.tb4[2]), 0, slot);
+            dispatch(pass, pipelines_.draws, record_groups, 0, slot);
+        }
+        dispatch(pass, pipelines_.near, strided(std::size_t{n_} + body_vertices()), 0, slot);
+        if (self) {
+            dispatch(pass, pipelines_.edges, strided(packed_.tb4[2]), 0, slot);
+            dispatch(pass, pipelines_.sides, record_groups, 0, slot);
         }
         for (std::uint32_t k = 0; k < spread_passes; ++k) {
-            dispatch(pass, spread_, record_groups, spread_slot(k), slot);
+            dispatch(pass, pipelines_.spread, record_groups, spread_slot(k), slot);
         }
-        dispatch(pass, reference_, strided(n_), 0, slot);
-        dispatch(pass, bound_, record_groups, 0, slot);
-        dispatch(pass, keep_, record_groups, 0, slot);
-        dispatch(pass, finalize_, strided(n_), 0, slot);
+        dispatch(pass, pipelines_.reference, strided(n_), 0, slot);
+        dispatch(pass, pipelines_.bound, record_groups, 0, slot);
+        dispatch(pass, pipelines_.keep, record_groups, 0, slot);
+        dispatch(pass, pipelines_.finalize, strided(n_), 0, slot);
     }
 
     // Each colour's passes (vbd.wgsl, colour_solve), a workgroup per node: 0 to its largest node's
@@ -1287,7 +1345,7 @@ private:
             entries[b].size = buffers[b].second;
         }
         wgpu::BindGroupDescriptor descriptor;
-        descriptor.layout = layout_;
+        descriptor.layout = pipelines_.layout;
         descriptor.entryCount = entries.size();
         descriptor.entries = entries.data();
         bind_group_ = device_.CreateBindGroup(&descriptor);
@@ -1319,9 +1377,9 @@ private:
             descriptor.count = 2 * timed_per_set;
             query_sets_.push_back(device_.CreateQuerySet(&descriptor));
         }
-        const auto it = std::find_if(entry_names_.begin(), entry_names_.end(),
+        const auto it = std::find_if(pipelines_.entry_names.begin(), pipelines_.entry_names.end(),
                                      [&](const auto& e) { return e.first == pipeline.Get(); });
-        timed_.push_back(static_cast<std::uint32_t>(it - entry_names_.begin()));
+        timed_.push_back(static_cast<std::uint32_t>(it - pipelines_.entry_names.begin()));
         wgpu::PassTimestampWrites writes;
         writes.querySet = query_sets_[k / timed_per_set];
         writes.beginningOfPassWriteIndex = u32(2 * (k % timed_per_set));
@@ -1362,7 +1420,7 @@ private:
         std::vector<std::uint64_t> ticks(2 * timed_per_set * query_sets_.size());
         map_read(times_readback_, ticks.size() * sizeof(std::uint64_t), ticks.data());
         for (std::size_t k = 0; k < timed_.size(); ++k) {
-            const std::string& entry = entry_names_[timed_[k]].second;
+            const std::string& entry = pipelines_.entry_names[timed_[k]].second;
             auto row = std::find_if(times_->rows.begin(), times_->rows.end(),
                                     [&](const PassTimes::Row& r) { return r.entry == entry; });
             if (row == times_->rows.end()) {
@@ -1383,20 +1441,14 @@ private:
     wgpu::Queue queue_;
     wgpu::Instance instance_;
     wgpu::Limits limits_{};
-    wgpu::BindGroupLayout layout_;
-    wgpu::ComputePipeline predict_, start_energy_, start_choose_, start_clamp_, rigid_gather_,
-        rigid_solve_, rigid_energy_, rigid_apply_, rigid_move_, snapshot_, colour_, commit_,
-        chebyshev_, finish_, latch_, lag_pairs_, common_partials_, plan_, prep_, count_,
-        scan_blocks_, scan_sums_, scan_offsets_, fill_, hooks_, near_, edges_, sides_, spread_,
-        reference_, bound_, keep_, finalize_;
+    Pipelines pipelines_;
     wgpu::Buffer globals_buffer_, loop_, state_, topo_, colliders_buffer_, contact_atomics_, work_,
         flags_, contact_work_, records_;
     wgpu::Buffer positions_readback_, counters_readback_, body_stage_;
     wgpu::BindGroup bind_group_;
     // Timing (make_timed_gpu_solver): each pipeline's entry point, and while a step is encoded
-    // its encoder and each timed dispatch's entry, by index into entry_names_.
+    // its encoder and each timed dispatch's entry, by index into pipelines_.entry_names.
     PassTimes* times_ = nullptr;
-    std::vector<std::pair<WGPUComputePipeline, std::string>> entry_names_;
     wgpu::CommandEncoder timing_encoder_;
     std::vector<std::uint32_t> timed_;
     std::vector<wgpu::QuerySet> query_sets_;
@@ -1433,23 +1485,35 @@ private:
 
 } // namespace
 
-std::unique_ptr<ISolver> make_gpu_solver(const wgpu::Device& device) {
-    return std::make_unique<GpuSolver>(device, nullptr);
+std::shared_ptr<GpuShaders> compile_gpu_shaders(const wgpu::Device& device) {
+    return std::make_shared<Shaders>(device);
+}
+
+std::unique_ptr<ISolver> make_gpu_solver(const wgpu::Device& device, GpuShaders* shaders) {
+    if (shaders != nullptr) {
+        return std::make_unique<GpuSolver>(device, dynamic_cast<Shaders&>(*shaders), nullptr);
+    }
+    Shaders own(device);
+    return std::make_unique<GpuSolver>(device, own, nullptr);
 }
 
 std::unique_ptr<ISolver> make_timed_gpu_solver(const wgpu::Device& device, PassTimes& times) {
-    return std::make_unique<GpuSolver>(device, &times);
+    Shaders own(device);
+    return std::make_unique<GpuSolver>(device, own, &times);
 }
 
 SolverSelection select_solver(pattern::SolverChoice choice, const wgpu::Device& device,
-                              const Model& model, const CpuSolverOptions& cpu) {
+                              const Model& model, const CpuSolverOptions& cpu,
+                              GpuShaders* shaders) {
     SolverSelection out;
     if (choice == pattern::SolverChoice::automatic) {
         if (!device) {
             out.notice = {"sim.solver.no_gpu", {}};
+        } else if (shaders != nullptr && !shaders->ready()) {
+            out.notice = {"sim.solver.gpu_preparing", {}};
         } else {
             try {
-                std::unique_ptr<ISolver> gpu = make_gpu_solver(device);
+                std::unique_ptr<ISolver> gpu = make_gpu_solver(device, shaders);
                 gpu->build(model.mesh, model.params, model.constraints);
                 out.solver = std::move(gpu);
                 out.gpu = true;

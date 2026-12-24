@@ -220,6 +220,11 @@ double travelled(const Slope& s, const std::vector<fuail::sim::Vec3f>& x);
 Scene two_sheets(double gap_mm, unsigned threads);
 fuail::sim::ColliderSet two_sheets_ball();
 
+// Two 150 x 300 mm calico halves over that ball, to be sewn edge to edge down the middle, laid
+// `overlap_mm` over each other there and the right one tilted by `tilt_deg` about the line across
+// the seam's middle: they start passing through each other along it. Meshed at Draft.
+Scene crossed_seam(double overlap_mm, double tilt_deg, unsigned threads);
+
 // A ball of radius r (m) at the origin as a body mesh, its triangles anticlockwise from outside.
 fuail::sim::BodyMesh ball_body(double r);
 

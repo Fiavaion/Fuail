@@ -812,6 +812,7 @@
   "sim.error.unknown_piece": "Níl an píosa {piece} mar chuid den bhall éadaigh atá á ionsamhlú.",
   "sim.error.wrap_radius": "Caithfidh ga na lúibe i bpíosa {piece} a bheith níos mó ná 0 mm.",
   "sim.solver.gpu_failed": "Níorbh fhéidir leis an gcárta grafaice an réiteoir a rith ({reason}), mar sin crochtar an ball éadaigh ar an réiteoir LAP.",
+  "sim.solver.gpu_preparing": "Tá an cárta grafaice á ullmhú, rud a thógann nóiméad an chéad uair. Go dtí go mbeidh sé réidh, crochtar an ball éadaigh ar an réiteoir LAP; chun an cárta grafaice a úsáid ansin, athshocraigh an crochadh agus seinn arís é.",
   "sim.solver.no_gpu": "Níor aimsíodh cárta grafaice oiriúnach, mar sin crochtar an ball éadaigh ar an réiteoir LAP.",
   "size_chart.error.bad_cell": "Ró {row}, colún {column}: ní féidir “{value}” a léamh. Tabhair uimhir, nó ainm méide sa chéad cholún.",
   "size_chart.error.duplicate_column": "Déanann colún {column} ({value}) athrá ar thomhas ó cholún níos luaithe, mar sin fágtar ar lár é.",

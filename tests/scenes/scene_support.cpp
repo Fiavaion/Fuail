@@ -467,6 +467,21 @@ sim::BodyMesh ball_body(double r) {
     return mesh;
 }
 
+Scene crossed_seam(double overlap_mm, double tilt_deg, unsigned threads) {
+    UuidSource ids(89);
+    pattern::Project project;
+    for (const char* name : {"Left", "Right"}) {
+        project.pieces.push_back(rectangle(ids, name, 0.0, 0.0, 150.0, 300.0));
+    }
+    const auto& p = project.pieces;
+    project.seams.push_back(edge_seam(ids, p[0], 1, p[1], 3));
+    const double x = 75.0 - 0.5 * overlap_mm;
+    place(project, p[0].id, {-x, 160.0, 0.0}, {-90.0, 0.0, 0.0});
+    place(project, p[1].id, {x, 160.0, 0.0}, {-90.0 + tilt_deg, 0.0, 0.0});
+    return make_scene(std::move(project),
+                      sim::quality_preset(pattern::Quality::draft).particle_distance_mm, threads);
+}
+
 sim::ColliderSet two_sheets_ball() {
     sim::ColliderSet colliders;
     colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});

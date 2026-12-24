@@ -994,6 +994,43 @@ TEST_CASE("FR-SIM-04, ADR 0008: opposite sides of a seam collide once it has clo
     CHECK_FALSE(closed.joined(0, 2));
 }
 
+TEST_CASE("FR-SIM-05, ADR 0008: a piece that passes through no other layer starts on one side of "
+          "it, whatever a few of its vertices are nearest to") {
+    // A sheet, one of the layer above over it, and a smaller one of that layer under its end: the
+    // small one starts on the wrong side, and the sheet's vertices nearest to it do not.
+    SimMesh mesh;
+    std::vector<D> x;
+    mesh.piece_vertex_offset = {0};
+    mesh.piece_triangle_offset = {0};
+    mesh.layers = {0, 1, 1};
+    const auto sheet = [&](std::uint32_t columns, double from, double z) {
+        const auto first = static_cast<std::uint32_t>(x.size());
+        for (std::uint32_t row = 0; row < 3; ++row) {
+            for (std::uint32_t c = 0; c < columns; ++c) {
+                x.push_back({from + 0.01 * c, 0.01 * row, z});
+                mesh.positions.push_back({static_cast<float>(x.back().x),
+                                          static_cast<float>(x.back().y), static_cast<float>(z)});
+                if (row < 2 && c + 1 < columns) {
+                    const std::uint32_t v = first + row * columns + c;
+                    mesh.triangles.push_back({v, v + 1, v + columns});
+                    mesh.triangles.push_back({v + 1, v + columns + 1, v + columns});
+                }
+            }
+        }
+        mesh.piece_vertex_offset.push_back(static_cast<std::uint32_t>(x.size()));
+        mesh.piece_triangle_offset.push_back(static_cast<std::uint32_t>(mesh.triangles.size()));
+    };
+    sheet(5, 0.0, 0.0);
+    sheet(5, 0.0, 0.002);
+    sheet(3, 0.03, -0.0005);
+    const std::vector<std::uint8_t> wrong =
+        detail::started_wrong(detail::build_cloth_topology(mesh), mesh, x);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        CAPTURE(i);
+        CHECK(wrong[i] == (i < 30 ? 0 : 1));
+    }
+}
+
 TEST_CASE("FR-SIM-04, ADR 0008: a vertex pressed flat into its own triangle meets the triangle "
           "across the far edge, once, whichever comes first") {
     // Vertex 0 lies 0.1 mm from the edge from 1 to 2, which triangle {2, 1, 3} shares.

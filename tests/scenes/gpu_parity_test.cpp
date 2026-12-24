@@ -50,6 +50,7 @@ const Adapter& adapter() {
         std::string error;
         render::GpuOptions options;
         options.allow_fallback_adapter = true;
+        options.shader_cache = render::user_shader_cache();
         if (gpu.init(options, error) != render::GpuStatus::ok) {
             std::printf("SKIP: no WebGPU adapter: %s\n", error.c_str());
             return out;
@@ -379,10 +380,11 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in bod
     // after 11.3 s, then up to 200 mm/s again), so every run goes the full 12 s and is compared
     // there, with no settle check.
     const Parity p = run_all(s, scene::default_body(), normal_step(), 0.0, 12.0);
-    // Chaotic as the drape: nudged CPU runs differ by 11 to 19 mm on average, 85 mm at most, and
-    // settle up to 3 mm apart in height.
+    // Chaotic as the drape: nudged CPU runs differ by 11 to 26 mm on average, 102 mm at most, and
+    // over a dozen starts a float32 step or two apart either solver's mean height varies by up to
+    // 10 mm, by which way the folds fell.
     check("poncho", p, s.sim.mesh.positions.size(),
-          {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.004, .rests = false});
+          {.mean_m = 0.03, .max_m = 0.15, .height_m = 0.011, .rests = false});
 }
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on body contact, square by square, over one frame") {
@@ -708,5 +710,22 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a lower layer placed wro
     CHECK(above > 0.0);
     CHECK(r.overflow == 0U);
     CHECK(r.crossings == 0U);
+    CHECK(r.mean_m < 0.04);
+}
+
+TEST_CASE(
+    "NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on two halves that start through each other at "
+    "their seam (ADR 0008)") {
+    if (device() == nullptr || software_skip()) {
+        return;
+    }
+    scene::Scene s = scene::crossed_seam(30.0, 10.0, 1);
+    const auto& sewing = s.sim.constraints.sewing;
+    REQUIRE(scene::crossings(s.sim.mesh, s.positions(), sewing) > 0U);
+    const ContactRun r = run_contact(s, scene::two_sheets_ball(), s.positions(), 60, 60);
+    report("seam", r, r.gpu.size());
+    CHECK(scene::crossings(s.sim.mesh, r.gpu, sewing) == 0U);
+    CHECK(scene::crossings(s.sim.mesh, s.positions(), sewing) == 0U);
+    CHECK(r.overflow == 0U);
     CHECK(r.mean_m < 0.04);
 }

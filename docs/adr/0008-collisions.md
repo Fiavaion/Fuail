@@ -55,6 +55,26 @@ kinematic triangle mesh whose positions the caller may update every frame.
   neck point 25 mm open. Skipping pairs across a seam that has closed let the lining and the shell
   pass through each other in the row of triangles along the front edge. Judging by distance alone
   let a shut armhole of the shirt cross itself when the jacket landing on it jolted it open.
+- While a seam is open its two sides can still hook through each other, and contact alone would hold
+  them so for good: about one arrangement of the shirt in three kept a hook at an armhole or the
+  collar. So each detection also looks for cloth edges that pass through a triangle of their own
+  layer, or of any layer across a seam they lie on. The vertices of such edges and triangles make no
+  pairs with each other, and each edge is moved along the triangle, with the constant force `k r_min`,
+  the way that shortens the line in which the two sheets cross (Volino and Magnenat-Thalmann,
+  "Resolving surface collisions through intersection contour minimization", 2006). In the middle of
+  a sheet the triangles on either side of the edge pull against each other; where the line ends, on
+  a border, nothing does, so the line is drawn in from its ends until it is gone. No side has to be
+  known. Two halves laid up to 100 mm over each other at their seam and tilted through each other
+  come apart and close (`tests/scenes/collision_test.cpp`); without it each of them stays hooked.
+- Weaker cures failed. Dropping the pairs without the pull let the shirt's hook grow from 2 crossings
+  to 6. Pulling the crossed edges over the nearest border of the other cloth, and dropping only
+  pairs with a sewn vertex, cured the shirt, but none of the halves.
+- An edge lying in a triangle's plane, to within 1e-4 of its length, does not count as passing
+  through it. In flat cloth every neighbouring edge does, and float32 rounding alone put some of them
+  through: on the GPU, cloth sliding down a slope was held by its own false crossings and went
+  20 mm instead of 267 mm.
+- Between layers, cloth that crosses is sorted by its layers' order instead (below): which side it
+  belongs on is known there, and may be the far one.
 - A contact on a shared edge or corner is found from every triangle there, and counts once: for the
   lowest-numbered of them the vertex makes pairs with. It has to be one of those. Counting it for the
   lowest-numbered triangle of all lost the contact when that was the vertex's own: a triangle at
@@ -143,7 +163,11 @@ keep the quadratic: they are signed, have no bound, and must push from the insid
   with this rule. The test runs only while some vertex started astray.
 - Which vertices started there is judged once for each set of positions the solver is given, from
   the closest point of all the other layers' cloth, however far. A vertex beside that cloth goes
-  with most of its piece. The mark stays: clearing it once a vertex was seen on the right side
+  with most of its piece. A piece that passes through no cloth of a layer lies wholly on one side
+  of it, so there most of the vertices nearest to that layer decide for all of them. Judged one by
+  one, eight vertices near a fold of the pleated skirt, pushed into the body and pulled out, were
+  nearest to the next pleat's under layer and read as astray; set free, they passed through it in
+  the first frame and 18 crossings stayed. The mark stays: clearing it once a vertex was seen on the right side
   stranded a sheet half through the one it had to pass, with 318 crossings.
 - A wrong-side vertex's one-sided pair
   then does not limit its bound, its other pairs with other layers are dropped, and edges through

@@ -175,8 +175,9 @@ void face_pieces(ClothTopology& topo, const SimMesh& mesh, std::span<const Vd> x
 
 // Per vertex, 1 where it starts on the wrong side of the other layers, judged by the closest point
 // of all their cloth, however far, as detection judges it. A vertex beside them, its closest point
-// on their border, goes with most of its piece. Only these may pass through another layer, to get
-// back.
+// on their border, goes with most of its piece; and a piece that passes through no cloth of a layer
+// lies on one side of it, the side most of its vertices nearest to it read. Only these may pass
+// through another layer, to get back.
 [[nodiscard]] std::vector<std::uint8_t> started_wrong(const ClothTopology& topo,
                                                       const SimMesh& mesh, std::span<const Vd> x);
 
@@ -249,6 +250,10 @@ struct ContactPair {
     double radius = 0.0;               // contact distance r, m
     double depth = 0.0;                // one-sided pairs act while -depth < d < r, m
     double mu = 0.0;                   // Coulomb friction coefficient
+    // vf of an edge that passes through the triangle, a its nearer end: not contact, but a force of
+    // constant size that moves a against the triangle along `draw`, a unit vector (ADR 0008).
+    bool drawn = false;
+    Vd draw{};
 };
 
 // The obstacle in the solver's frame: positions at the start and the end of the substep, and the
@@ -317,6 +322,12 @@ template <typename X>
         delta = xv - (t.w[0] * a + t.w[1] * b + t.w[2] * c);
         g.c = {1.0, -t.w[0], -t.w[1], -t.w[2]};
         const Vd n = cross(b - a, c - a);
+        if (p.drawn) {
+            g.normal = p.draw;
+            g.distance = dot(p.draw, delta);
+            g.active = true;
+            return g;
+        }
         const double len = length(n);
         if (len > 0.0) {
             fallback = (1.0 / len) * n;
@@ -409,6 +420,9 @@ struct PairLaw {
     }
     const double depth = p.radius - g.distance;
     const double half = 0.5 * p.radius;
+    if (p.drawn) {
+        return {k * p.radius * depth, k * p.radius, 0.0};
+    }
     if (p.kind == PairKind::vb || p.kind == PairKind::bf || g.distance < 0.0 ||
         g.distance >= half) {
         return {0.5 * k * depth * depth, k * depth, k};
@@ -444,6 +458,10 @@ struct SeamLines {
                           std::span<const std::uint32_t> seam_offset,
                           std::span<const SeamSide> seams, std::span<const std::uint8_t> latched,
                           std::span<const Vd> x, double closed, std::uint32_t a, std::uint32_t b);
+
+// An edge within this of lying in a triangle's plane (the determinant of the crossing test over the
+// lengths it is made of) does not pass through it: on flat cloth the test would read rounding.
+inline constexpr double flat_crossing = 1e-4;
 
 struct ProximitySettings {
     double min_contact = 5e-4;    // r_min, m
@@ -524,6 +542,9 @@ private:
         std::vector<std::pair<double, std::uint32_t>> nearest; // box gap, item
         std::array<std::vector<Record>, 3> records;            // vertices, edges, obstacle vertices
         std::vector<std::uint32_t> hooked; // vertices of edges through another layer's triangles
+        // Edges through cloth of their own layer or across a seam they lie on, each with the
+        // triangle it passes through.
+        std::vector<std::array<std::uint32_t, 2>> tangled;
     };
 
     void prepare(std::span<const Vd> x, const std::vector<std::array<std::uint32_t, 3>>& triangles,
@@ -534,8 +555,8 @@ private:
                 unsigned w, unsigned count, const std::function<void()>& sync, Proximity& out);
     void find_hooked(std::span<const Vd> x,
                      const std::vector<std::array<std::uint32_t, 3>>& triangles,
-                     const ClothTopology& topo, const ClothVertexData& data, unsigned w,
-                     unsigned count, const std::function<void()>& sync);
+                     const ClothTopology& topo, const ClothVertexData& data, double min_contact,
+                     unsigned w, unsigned count, const std::function<void()>& sync);
 
     HashGrid triangles_;
     HashGrid edges_;
@@ -555,6 +576,8 @@ private:
     bool any_astray_ = false;
     // Per cloth vertex: astray, and on an edge or triangle that crosses another layer now.
     std::vector<std::uint8_t> hooked_;
+    // Per cloth vertex, 1 on an edge or a triangle of those: these make no contact with each other.
+    std::vector<std::uint8_t> tangled_;
     // finish(): the records in order, as segments; per worker, the least slack per vertex, kept
     // pairs and pair kinds; per record, a verdict; per vertex, when its prediction was replaced.
     std::vector<const std::vector<Record>*> segments_;
