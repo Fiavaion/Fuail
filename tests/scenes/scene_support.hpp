@@ -6,12 +6,15 @@
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/project_json.hpp>
 #include <fuail/core/sim.hpp>
 #include <fuail/core/uuid.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -52,12 +55,20 @@ struct Scene {
     }
 };
 
+// Height in mm by which ADR 0006 raised the built-in default body onto the floor: scenes written
+// in Spike C's frame (origin near the crotch) add it to their y coordinates, as schema 4 does to
+// older files.
+constexpr double body_lift_mm = fuail::pattern::schema3_body_floor_mm;
+
 // The built-in body in its rest pose as colliders (FR-SIM-03), built once per run; the build time
 // is printed.
 const fuail::sim::ColliderSet& default_body();
 
 // Meshes the project at h, builds it and makes a CPU solver with this many threads.
 Scene make_scene(fuail::pattern::Project project, double h_mm, unsigned threads = 1);
+
+// FNV-1a over the bytes of every position: equal for bit-identical runs (NFR-QUAL-03).
+std::uint64_t hash(const std::vector<fuail::sim::Vec3f>& x);
 
 // Adds `fabric` to the project and assigns it to every piece (FR-FAB-02).
 void cut_all_from(fuail::UuidSource& ids, fuail::pattern::Project& project,
@@ -142,8 +153,9 @@ struct Cantilever {
     std::vector<std::uint32_t> tip{}; // the free edge's vertices
 };
 
+// `root_stiffness` is the clamp seam's stiffness multiplier (FR-SEW-06).
 Cantilever make_cantilever(const fuail::fabric::Parameters& fabric, bool weft, double h_mm,
-                           Split split = Split::none);
+                           Split split = Split::none, double root_stiffness = 1.0);
 
 // The tip's mean drop below the clamp, m.
 double tip_drop(const Cantilever& c);
@@ -173,8 +185,31 @@ double max_principal_stretch(const Scene& s, std::size_t piece);
 // The widest gap between the two vertices of any sewing pair, m.
 double max_pair_gap(const Scene& s);
 
+// A closed welded seam whose second piece is then written 50 mm away, and 2 s after that.
+struct PartedSeam {
+    double fastest_mps = 0.0; // the most any vertex moved in one frame, as a speed
+    double gap_m = 0.0;       // the widest pair at the end
+};
+PartedSeam part_seam(const Scene& s, fuail::sim::ISolver& solver);
+
 // The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
 double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
+
+// The exact test of FR-SIM-04 (M3 C8): the number of (cloth edge, cloth triangle) pairs sharing no
+// vertex where the edge passes through the inside of the triangle (Möller-Trumbore), not a touch
+// at an edge or a corner. Zero means the cloth does not pass through itself or other cloth. As in
+// contact (ADR 0008), the two vertices of a sewing pair count as one vertex: a closed seam is one
+// line of cloth, and the triangles on either side of it meet there.
+std::size_t crossings(const fuail::sim::SimMesh& mesh, const std::vector<fuail::sim::Vec3f>& x,
+                      std::span<const fuail::sim::SewingPair> sewing = {});
+
+// The sample project fuail-app/samples/<name>/project.json (FR-APP-06).
+fuail::pattern::Project load_sample(const std::string& name);
+
+// The fastest any vertex moved between two snapshots `seconds` apart, m/s: how the sample scenes
+// read "settled" (M2 C10: no vertex faster than 5 mm/s over 10 frames).
+double window_speed(const std::vector<fuail::sim::Vec3f>& from,
+                    const std::vector<fuail::sim::Vec3f>& to, double seconds);
 
 // The friction slope (FR-SIM-03, M2 criterion C7): a 100 x 40 mm calico strip with cloth-body
 // friction mu, resting at its thickness on a plane through the origin tilted by `degrees` about Z,
@@ -188,5 +223,25 @@ Slope slope(double mu, double degrees);
 
 // How far the strip's centre is down the slope at positions x, m.
 double travelled(const Slope& s, const std::vector<fuail::sim::Vec3f>& x);
+
+// Two 400 x 400 mm calico sheets laid flat over a ball of radius 150 mm (two_sheets_ball, set on
+// the CPU solver): the lower 30 mm above its top, the upper `gap_mm` above the lower. Meshed at
+// Draft (M3 C8, C13).
+Scene two_sheets(double gap_mm, unsigned threads);
+fuail::sim::ColliderSet two_sheets_ball();
+
+// Two 150 x 300 mm calico halves over that ball, to be sewn edge to edge down the middle, laid
+// `overlap_mm` over each other there and the right one tilted by `tilt_deg` about the line across
+// the seam's middle: they start passing through each other along it. Meshed at Draft.
+Scene crossed_seam(double overlap_mm, double tilt_deg, unsigned threads);
+
+// A ball of radius r (m) at the origin as a body mesh, its triangles anticlockwise from outside.
+fuail::sim::BodyMesh ball_body(double r);
+
+// A 500 x 100 mm satin strip meshed at 10 mm, and its positions folded back over itself (M3 C8):
+// along its length 230 mm flat 1 mm above the floor, a fold of radius 15 mm, and the rest back
+// over the first part 30 mm above it. top[i] is 1 for the vertices of the upper part.
+Scene satin_strip();
+std::vector<fuail::sim::Vec3f> folded_strip(const Scene& s, std::vector<std::uint8_t>& top);
 
 } // namespace scene

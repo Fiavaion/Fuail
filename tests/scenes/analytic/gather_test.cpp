@@ -9,7 +9,9 @@
 // - gathers form: along the row of ruffle vertices 30 mm below the seam, the out-of-plane offset
 //   (from the least-squares line through the row, so a tilt or bow is not counted) changes sign
 //   at least 3 times and peaks at 3 mm or more, at 5 s and still at 30 s;
-// - stability: every position finite, and no vertex faster than 50 mm/s from 5 s on.
+// - stability: every position finite, and no vertex faster than 50 mm/s from 10 s on (until then
+//   the ruffle still swings to rest, and a dimple between two gathers may snap through);
+// - at 30 s the gathers do not pass through each other or the band (FR-SIM-04).
 #include "../scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
@@ -111,10 +113,10 @@ TEST_CASE("FR-SEW-03, FR-SIM-02: a 300 mm edge sewn to 150 mm gathers and stays 
 
     constexpr int fps = 30;
     Gathers at_5s{};
-    double fastest = 0.0; // from 5 s on, m/s
+    double fastest = 0.0; // from 10 s on, m/s
     for (int f = 1; f <= 30 * fps; ++f) {
         s.solver->step(1.0F / fps, normal.step);
-        if (f > 5 * fps) {
+        if (f > 10 * fps) {
             fastest = std::max(fastest, static_cast<double>(s.solver->stats().max_speed_m_s));
         }
         if (f == 5 * fps) {
@@ -126,12 +128,15 @@ TEST_CASE("FR-SEW-03, FR-SIM-02: a 300 mm edge sewn to 150 mm gathers and stays 
     for (const sim::Vec3f& q : s.positions()) {
         finite = finite && std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z);
     }
+    const std::size_t crossed =
+        scene::crossings(s.sim.mesh, s.positions(), s.sim.constraints.sewing);
     std::printf("gathered seam: %zu row vertices; at 5 s %d sign changes, peak %.2f mm; at 30 s %d "
-                "sign changes, peak %.2f mm; fastest vertex from 5 s %.2f mm/s; widest seam gap "
-                "%.2f mm\n",
+                "sign changes, peak %.2f mm; fastest vertex from 10 s %.2f mm/s; widest seam "
+                "gap %.2f mm; %zu crossings\n",
                 row.size(), at_5s.sign_changes, at_5s.peak_m * 1e3, at_30s.sign_changes,
-                at_30s.peak_m * 1e3, fastest * 1e3, scene::max_pair_gap(s) * 1e3);
+                at_30s.peak_m * 1e3, fastest * 1e3, scene::max_pair_gap(s) * 1e3, crossed);
     CHECK(finite);
+    CHECK(crossed == 0U);
     CHECK(at_5s.sign_changes >= 3);
     CHECK(at_5s.peak_m >= 3e-3);
     CHECK(at_30s.sign_changes >= 3);

@@ -34,6 +34,9 @@ constexpr double percent = 100.0;
 constexpr int max_quantity = 1000;
 // A piece first curved round the body: about the radius of a waist.
 constexpr double default_wrap_radius_mm = 150.0;
+// A fold first turned over the shoulder: from a little above a bodice's middle, about as round
+// as the top of a shoulder.
+constexpr pattern::Bend default_bend{.height_mm = 100.0, .radius_mm = 80.0};
 
 std::string text(const i18n::Translator& tr, const char* key) {
     return std::string(tr.get(key));
@@ -368,6 +371,25 @@ void PropertiesPanel::placement(Editor& editor, const i18n::Translator& tr) {
                      value) &&
         value > 0.0) {
         now.wrap_radius_mm = value;
+        changed = true;
+    }
+    bool bend = now.bend.has_value();
+    check(text(tr, "app.prop.bend"), "###bend", bend);
+    if (bend != now.bend.has_value()) {
+        now.bend =
+            bend ? std::optional<pattern::Bend>(default_bend) : std::optional<pattern::Bend>();
+        changed = true;
+    }
+    if (now.bend && length_field("###bend_height", tr, "app.prop.bend_height", now.bend->height_mm,
+                                 editor.unit, value)) {
+        now.bend->height_mm = value;
+        changed = true;
+    }
+    if (now.bend &&
+        length_field("###bend_radius", tr, "app.prop.bend_radius", now.bend->radius_mm, editor.unit,
+                     value) &&
+        value > 0.0) {
+        now.bend->radius_mm = value;
         changed = true;
     }
     if (changed) {

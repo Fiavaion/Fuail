@@ -7,11 +7,13 @@ namespace fuail::render {
 namespace {
 
 constexpr wgpu::TextureFormat depth_format = wgpu::TextureFormat::Depth32Float;
-constexpr std::size_t floats_per_vertex = 6;
+constexpr std::size_t floats_per_vertex = 9;
+constexpr std::size_t colour_offset = 6;
 
 // Lighting is worked out on linear colours and written gamma-encoded, as the UI's colours are
 // (the target is not an sRGB format). A side facing away from the viewer is its wrong side: it
-// takes the back colour and the flipped normal.
+// takes the back colour and the flipped normal. With per-vertex colours (an overlay), both sides
+// take the vertex's colour.
 constexpr const char* shader = R"(
 struct Uniforms {
     view_projection: mat4x4f,
@@ -20,21 +22,25 @@ struct Uniforms {
     front: vec4f, // rgb, w the ambient light
     back: vec4f,
     eye: vec4f,   // xyz the eye, w how far to draw this mesh nearer it
+    mode: vec4f,  // x 1 for the vertices' own colours
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
 struct Varyings {
     @builtin(position) position: vec4f,
     @location(0) normal: vec3f,
+    @location(1) colour: vec3f,
 };
 
-@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> Varyings {
+@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f,
+              @location(2) colour: vec3f) -> Varyings {
     var out: Varyings;
     let to_eye = u.eye.xyz - position;
     let len = length(to_eye);
     let pulled = position + select(vec3f(0.0), (u.eye.w / len) * to_eye, len > u.eye.w);
     out.position = u.view_projection * vec4f(pulled, 1.0);
     out.normal = normal;
+    out.colour = colour;
     return out;
 }
 
@@ -45,6 +51,9 @@ struct Varyings {
     if (!front) {
         n = -n;
         base = u.back.rgb;
+    }
+    if (u.mode.x > 0.5) {
+        base = in.colour;
     }
     let light = u.front.w + u.key.w * max(dot(n, u.key.xyz), 0.0) +
                 u.fill.w * max(dot(n, u.fill.xyz), 0.0);
@@ -59,6 +68,7 @@ struct Uniforms {
     std::array<float, 4> front{};
     std::array<float, 4> back{};
     std::array<float, 4> eye{};
+    std::array<float, 4> mode{};
 };
 
 std::array<float, 4> light(const Light& l) {
@@ -90,13 +100,16 @@ bool SceneRenderer::init(const Gpu& gpu, std::string& error) {
     gpu.device().PushErrorScope(wgpu::ErrorFilter::Validation);
     const wgpu::ShaderModule module = gpu.device().CreateShaderModule(&module_descriptor);
 
-    // Position, then normal.
-    const std::array<wgpu::VertexAttribute, 2> attributes{
+    // Position, normal, then colour.
+    const std::array<wgpu::VertexAttribute, 3> attributes{
         wgpu::VertexAttribute{
             .format = wgpu::VertexFormat::Float32x3, .offset = 0, .shaderLocation = 0},
         wgpu::VertexAttribute{.format = wgpu::VertexFormat::Float32x3,
                               .offset = 3 * sizeof(float),
-                              .shaderLocation = 1}};
+                              .shaderLocation = 1},
+        wgpu::VertexAttribute{.format = wgpu::VertexFormat::Float32x3,
+                              .offset = colour_offset * sizeof(float),
+                              .shaderLocation = 2}};
     wgpu::VertexBufferLayout vertex_layout;
     vertex_layout.arrayStride = floats_per_vertex * sizeof(float);
     vertex_layout.attributeCount = attributes.size();
@@ -164,6 +177,7 @@ void SceneRenderer::set_mesh(const Gpu& gpu, Layer layer, std::span<const Point3
     Mesh& mesh = meshes_.at(static_cast<std::size_t>(layer));
     mesh.triangles.assign(triangles.begin(), triangles.end());
     mesh.vertices.assign(positions.size() * floats_per_vertex, 0.0F);
+    mesh.per_vertex = false;
     mesh.vertex_buffer = nullptr;
     mesh.index_buffer = nullptr;
     if (positions.empty() || triangles.empty()) {
@@ -199,7 +213,25 @@ void SceneRenderer::set_colours(Layer layer, const Colour& front, const Colour& 
     mesh.back = back;
 }
 
-// Positions and area-weighted vertex normals, interleaved.
+void SceneRenderer::set_vertex_colours(const Gpu& gpu, Layer layer,
+                                       std::span<const Colour> colours) {
+    Mesh& mesh = meshes_.at(static_cast<std::size_t>(layer));
+    const std::size_t n = mesh.vertices.size() / floats_per_vertex;
+    mesh.per_vertex = !colours.empty() && colours.size() == n && mesh.vertex_buffer != nullptr;
+    if (!mesh.per_vertex) {
+        return;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        float* out = &mesh.vertices[i * floats_per_vertex + colour_offset];
+        out[0] = static_cast<float>(colours[i].r);
+        out[1] = static_cast<float>(colours[i].g);
+        out[2] = static_cast<float>(colours[i].b);
+    }
+    gpu.queue().WriteBuffer(mesh.vertex_buffer, 0, mesh.vertices.data(),
+                            mesh.vertices.size() * sizeof(float));
+}
+
+// Positions and area-weighted vertex normals, interleaved with the colours already there.
 void SceneRenderer::upload(const Gpu& gpu, Mesh& mesh, std::span<const Point3f> positions) const {
     std::vector<float>& v = mesh.vertices;
     for (std::size_t i = 0; i < positions.size(); ++i) {
@@ -257,6 +289,7 @@ void SceneRenderer::draw(const Gpu& gpu, const RenderTarget& target, const Scene
         u.back = colour(mesh.back, 0.0F);
         u.eye = {view.eye.x, view.eye.y, view.eye.z,
                  layer == static_cast<std::size_t>(Layer::garment) ? garment_pull_m : 0.0F};
+        u.mode = {mesh.per_vertex ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
         gpu.queue().WriteBuffer(mesh.uniforms, 0, &u, sizeof(u));
     }
 

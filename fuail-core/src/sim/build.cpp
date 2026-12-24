@@ -1,14 +1,21 @@
 // From the project and its mesh to solver input (ADR 0004, ADR 0005): placement, SI conversion
 // (D10), the property sampler (D6) and the constraints (FR-SEW-05, FR-SEW-09, FR-SIM-06).
+#include "body.hpp"
+#include "elements.hpp"
+
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
+#include <fuail/core/measure.hpp>
+#include <fuail/core/sewing.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <numbers>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -49,9 +56,23 @@ Frame grain_frame(const std::optional<pattern::Grainline>& grainline) {
 }
 
 // Pattern point (mm) to world (m) through the placement (ADR 0005), about the piece's centre.
-Vec3d place(const pattern::Placement& placement, Vec2 centre, Vec2 q) {
+// With an arrangement point's frame (FR-AVA-06, ADR 0007) the placed point is an offset in that
+// frame: origin + [x y z] * offset.
+Vec3d place(const pattern::Placement& placement, const avatar::ArrangementFrame* frame, Vec2 centre,
+            Vec2 q) {
     const pattern::Point3 p = pattern::place_point(placement, centre, q);
-    return {p.x * mm, p.y * mm, p.z * mm};
+    const Vec3d local{p.x * mm, p.y * mm, p.z * mm};
+    if (frame == nullptr) {
+        return local;
+    }
+    const auto axis = [](const avatar::Vec3& v, double s) {
+        return Vec3d{s * v.x, s * v.y, s * v.z};
+    };
+    const Vec3d o = axis(frame->origin, 1.0);
+    const Vec3d x = axis(frame->x, local.x);
+    const Vec3d y = axis(frame->y, local.y);
+    const Vec3d z = axis(frame->z, local.z);
+    return {o.x + x.x + y.x + z.x, o.y + x.y + y.y + z.y, o.z + x.z + y.z + z.z};
 }
 
 // beta(psi) of the header comment, in N·m, for an edge (du, dv) in the grain frame.
@@ -144,6 +165,93 @@ HingeParams hinge_params(const fabric::Parameters& f, double stiffness) {
     return h;
 }
 
+// The sign of a hinge's angle (elements.hpp) when the cloth folds towards its wrong side: the
+// pattern's -z side, the right side facing +z as the pattern is drawn (ADR 0005). Wing p0 stays in
+// the pattern plane and wing p1 turns about the edge p2 -> p3; pattern space, mm. A fold angle
+// above 0 turns the cloth towards its wrong side, as a pressed hem or a collar's fall does
+// (FR-SEW-07).
+double wrong_side_sign(Vec2 p0, Vec2 p1, Vec2 p2, Vec2 p3) {
+    using P = detail::V3<double>;
+    const Vec2 e = p3 - p2;
+    const Vec2 foot = p2 + (dot(p1 - p2, e) / dot(e, e)) * e;
+    const Vec2 d = p1 - foot;
+    const double r = std::sqrt(dot(d, d));
+    constexpr double tilt = 0.1; // radians
+    const P turned{foot.x + std::cos(tilt) * d.x, foot.y + std::cos(tilt) * d.y,
+                   -std::sin(tilt) * r};
+    const double angle = detail::hinge_angle<double>(
+        {P{p0.x, p0.y, 0.0}, turned, P{p2.x, p2.y, 0.0}, P{p3.x, p3.y, 0.0}}, nullptr);
+    return angle > 0.0 ? 1.0 : -1.0;
+}
+
+// p mirrored in the line through a and b.
+Vec2 mirror(Vec2 p, Vec2 a, Vec2 b) {
+    const Vec2 e = b - a;
+    const Vec2 foot = a + (dot(p - a, e) / dot(e, e)) * e;
+    return 2.0 * foot - p;
+}
+
+// Sets a hinge's rest angle and strengthens it for a fold (FR-SEW-06, FR-SEW-07).
+void apply_fold(HingeParams& h, double sign, const std::optional<double>& angle_deg,
+                const std::optional<double>& strength) {
+    if (angle_deg) {
+        h.rest_angle = static_cast<float>(sign * *angle_deg * std::numbers::pi / 180.0);
+    }
+    if (strength) {
+        h.stiffness = static_cast<float>(h.stiffness * *strength);
+    }
+}
+
+// Of two multipliers, the one that changes the stiffness more (by factor, up or down).
+double stronger(double a, double b) {
+    return std::abs(std::log(b)) > std::abs(std::log(a)) ? b : a;
+}
+
+// The vertices of a piece's mesh along a run, in the track's order (FR-SEW-08): the outline,
+// hole or path vertices whose place lies within the stretches the run covers. Empty when the run
+// is not on the piece (validate() refuses such a run).
+std::vector<std::uint32_t> run_vertices(const pattern::Piece& piece, const mesh::PieceMesh& m,
+                                        const pattern::SeamRun& run) {
+    std::vector<std::uint32_t> out;
+    const std::optional<pattern::TrackSegment> at = pattern::find_segment(piece, run.from.edge);
+    const auto spans = pattern::covered_spans(piece, run);
+    if (!at || !spans) {
+        return out;
+    }
+    const std::span<const pattern::Node> nodes = at->track.nodes;
+    std::map<Uuid, std::size_t> segment_of;
+    for (std::size_t k = 0; k < nodes.size(); ++k) {
+        segment_of[nodes[k].id] = k;
+    }
+    constexpr double eps = 1e-9; // of a segment's fraction
+    const auto covers = [&](const pattern::SegmentSpan& s, std::size_t k, double fraction) {
+        return (k == s.segment && fraction >= s.from - eps && fraction <= s.to + eps) ||
+               (s.to >= 1.0 - eps && fraction <= eps && k == (s.segment + 1) % nodes.size());
+    };
+    for (const pattern::SegmentSpan& s : *spans) {
+        std::vector<std::pair<double, std::uint32_t>> found; // (place along the span, vertex)
+        // Node UUIDs are unique within a piece, so the edge names the track: outline, hole or
+        // internal path.
+        for (const auto* list : {&m.boundary, &m.lines}) {
+            for (const mesh::TrackVertex& tv : *list) {
+                const auto k = segment_of.find(tv.edge);
+                if (k == segment_of.end() || !covers(s, k->second, tv.fraction)) {
+                    continue;
+                }
+                found.emplace_back(k->second == s.segment ? tv.fraction : 1.0 + tv.fraction,
+                                   tv.vertex);
+            }
+        }
+        std::sort(found.begin(), found.end());
+        for (const auto& [place, v] : found) {
+            if (out.empty() || out.back() != v) {
+                out.push_back(v);
+            }
+        }
+    }
+    return out;
+}
+
 // The triangle of a piece holding a pattern point, with barycentric weights.
 std::optional<BaryPoint> bind(const PieceData& p, Vec2 point) {
     const mesh::PieceMesh& m = *p.mesh;
@@ -223,6 +331,10 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             return std::nullopt;
         }
     }
+    const auto frames = detail::arrangement_frames(scene, error);
+    if (!frames) {
+        return std::nullopt;
+    }
     const std::set<Uuid> frozen(scene.frozen.begin(), scene.frozen.end());
     const pattern::Placement unplaced{}; // flat at the origin (ADR 0005)
 
@@ -258,11 +370,17 @@ std::optional<Model> build_simulation(const pattern::Project& project,
         out.piece_vertex_offset.push_back(p.vertex_offset);
         out.piece_triangle_offset.push_back(p.triangle_offset);
         const auto placed = placements.find(piece.id);
-        const pattern::Placement& placement =
-            placed == placements.end() ? unplaced : *placed->second;
+        pattern::Placement placement = placed == placements.end() ? unplaced : *placed->second;
+        out.layers.push_back(static_cast<std::uint8_t>(placement.layer)); // 0 to max_layer
+        const auto arranged = frames->find(piece.id);
+        const avatar::ArrangementFrame* frame =
+            arranged == frames->end() ? nullptr : &arranged->second;
+        if (frame != nullptr && !placement.wrap_radius_mm) {
+            placement.wrap_radius_mm = frame->wrap_radius / mm; // the point's own wrap radius
+        }
         const Vec2 centre = pattern::outline_centre(piece);
         for (const Vec2 q : m.positions) {
-            world.push_back(place(placement, centre, q));
+            world.push_back(place(placement, frame, centre, q));
             out.pattern_mm.push_back(q);
         }
         for (const auto& t : m.triangles) {
@@ -309,12 +427,16 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             params.vertices[p.vertex_offset + v].thickness =
                 static_cast<float>(f.thickness_mm * mm);
             params.vertices[p.vertex_offset + v].friction = static_cast<float>(f.friction_body);
+            params.vertices[p.vertex_offset + v].friction_cloth =
+                static_cast<float>(f.friction_cloth);
             constraints.frozen[p.vertex_offset + v] = p.frozen ? 1 : 0;
         }
     }
 
-    // Hinges inside each piece.
+    // Hinges inside each piece, and each one's index by its edge (local vertices).
     std::vector<EdgeMap> edges;
+    std::vector<std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t>> piece_hinges(
+        pieces.size());
     for (const PieceData& p : pieces) {
         edges.push_back(edge_map(*p.mesh));
         for (const auto& [key, sides] : edges.back()) {
@@ -331,6 +453,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             Hinge h;
             h.v = {p.vertex_offset + sides[0].opposite, p.vertex_offset + sides[1].opposite,
                    p.vertex_offset + key.first, p.vertex_offset + key.second};
+            piece_hinges[edges.size() - 1][key] = static_cast<std::uint32_t>(out.hinges.size());
             out.hinges.push_back(h);
             params.hinges.push_back(hinge_params(*p.fabric, k));
         }
@@ -340,7 +463,10 @@ std::optional<Model> build_simulation(const pattern::Project& project,
     const auto global = [&](const mesh::VertexRef& r) {
         return pieces[piece_index.at(r.piece)].vertex_offset + r.vertex;
     };
-    const auto add_sewn = [&](const mesh::SewnPairs& sewn, bool welded) {
+    // `seam` is null for a dart.
+    std::uint32_t seam_number = 0;
+    const auto add_sewn = [&](const mesh::SewnPairs& sewn, bool welded, const pattern::Seam* seam) {
+        const std::uint32_t number = seam_number++;
         std::vector<std::uint32_t> pair_index; // per mesher pair: its sewing pair, or none
         for (const mesh::VertexPair& vp : sewn.pairs) {
             const std::uint32_t a = global(vp.a);
@@ -350,7 +476,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
                 continue;
             }
             pair_index.push_back(static_cast<std::uint32_t>(constraints.sewing.size()));
-            constraints.sewing.push_back({a, b, welded});
+            constraints.sewing.push_back({a, b, welded, number});
         }
         if (!welded) {
             return;
@@ -396,19 +522,122 @@ std::optional<Model> build_simulation(const pattern::Project& project,
             out.hinges.push_back(h);
             const fabric::Parameters& f = pa.frozen ? *pb.fabric : *pa.fabric;
             params.hinges.push_back(hinge_params(f, 3.0 * (dua * dua + dva * dva) / area * beta));
+            if (seam != nullptr) {
+                // Across the seam, flat is piece b continuing piece a's plane.
+                const std::vector<Vec2>& at = pa.mesh->positions;
+                const Vec2 e0 = at[p0.a.vertex];
+                const Vec2 e1 = at[p1.a.vertex];
+                const Vec2 wing = at[side_a->second[0].opposite];
+                apply_fold(params.hinges.back(),
+                           wrong_side_sign(wing, mirror(wing, e0, e1), e0, e1),
+                           seam->fold_angle_deg, seam->fold_strength);
+            }
         }
     };
-    std::set<Uuid> welded;
+    std::map<Uuid, const pattern::Seam*> seams;
     for (const pattern::Seam& seam : project.seams) {
-        if (seam.welded) {
-            welded.insert(seam.id);
-        }
+        seams[seam.id] = &seam;
     }
-    for (const mesh::SewnPairs& seam : mesh.seams) {
-        add_sewn(seam, welded.contains(seam.id));
+    const pattern::Seam plain{}; // for a mesh seam the project lacks: loose, no properties
+    const auto seam_of = [&](const Uuid& id) -> const pattern::Seam& {
+        const auto found = seams.find(id);
+        return found == seams.end() ? plain : *found->second;
+    };
+    for (const mesh::SewnPairs& sewn : mesh.seams) {
+        const pattern::Seam& seam = seam_of(sewn.id);
+        add_sewn(sewn, seam.welded, &seam);
     }
     for (const mesh::SewnPairs& dart : mesh.darts) {
-        add_sewn(dart, true);
+        add_sewn(dart, true, nullptr);
+    }
+
+    // Seam stiffness (FR-SEW-06): each vertex on a seam line takes its seam's multiplier, and the
+    // triangles and hinges that touch the line take the strongest of their vertices'.
+    std::vector<double> multiplier(world.size(), 1.0);
+    for (const mesh::SewnPairs& sewn : mesh.seams) {
+        const double m = seam_of(sewn.id).stiffness;
+        for (const mesh::VertexPair& vp : sewn.pairs) {
+            for (const std::uint32_t v : {global(vp.a), global(vp.b)}) {
+                multiplier[v] = stronger(multiplier[v], m);
+            }
+        }
+    }
+    for (std::size_t t = 0; t < out.triangles.size(); ++t) {
+        double m = 1.0;
+        for (const std::uint32_t v : out.triangles[t]) {
+            m = stronger(m, multiplier[v]);
+        }
+        if (m != 1.0) {
+            TriangleParams& tp = params.triangles[t];
+            const auto scale = static_cast<float>(m);
+            tp.stretch_warp *= scale;
+            tp.stretch_weft *= scale;
+            tp.shear *= scale;
+            tp.limit_stiffness *= scale;
+        }
+    }
+    for (std::size_t h = 0; h < out.hinges.size(); ++h) {
+        double m = 1.0;
+        for (const std::uint32_t v : out.hinges[h].v) {
+            m = stronger(m, multiplier[v]);
+        }
+        params.hinges[h].stiffness = static_cast<float>(params.hinges[h].stiffness * m);
+    }
+
+    // Fold lines (FR-SEW-07): the hinges along each fold path, between its consecutive vertices.
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        const PieceData& p = pieces[i];
+        const std::vector<Vec2>& at = p.mesh->positions;
+        for (const pattern::Path& path : project.pieces[i].internals) {
+            if (path.kind != pattern::PathKind::fold ||
+                (!path.fold_angle_deg && !path.fold_strength)) {
+                continue;
+            }
+            std::set<Uuid> nodes;
+            for (const pattern::Node& n : path.nodes) {
+                nodes.insert(n.id);
+            }
+            std::vector<std::uint32_t> along;
+            for (const mesh::TrackVertex& tv : p.mesh->lines) {
+                if (nodes.contains(tv.edge) && (along.empty() || along.back() != tv.vertex)) {
+                    along.push_back(tv.vertex);
+                }
+            }
+            for (std::size_t k = 0; k + 1 < along.size(); ++k) {
+                const auto found = piece_hinges[i].find(std::minmax(along[k], along[k + 1]));
+                if (found == piece_hinges[i].end()) {
+                    continue; // on the outline: no cloth beyond it to fold
+                }
+                const Hinge& h = out.hinges[found->second];
+                const auto local = [&](std::size_t j) { return at[h.v[j] - p.vertex_offset]; };
+                apply_fold(params.hinges[found->second],
+                           wrong_side_sign(local(0), local(1), local(2), local(3)),
+                           path.fold_angle_deg, path.fold_strength);
+            }
+        }
+    }
+
+    // Elastic (FR-SEW-08): a link between each two consecutive vertices along its run, its rest
+    // length that share of their pattern distance, and its stiffness such that the whole elastic
+    // pulls with strength_n at 100% stretch.
+    for (const pattern::Elastic& elastic : project.elastics) {
+        const auto found = piece_index.find(elastic.run.piece);
+        if (found == piece_index.end()) {
+            error = error_message("sim.error.unknown_piece", elastic.run.piece);
+            return std::nullopt;
+        }
+        const PieceData& p = pieces[found->second];
+        const std::vector<std::uint32_t> along =
+            run_vertices(project.pieces[found->second], *p.mesh, elastic.run);
+        for (std::size_t k = 0; k + 1 < along.size(); ++k) {
+            const Vec2 d = p.mesh->positions[along[k + 1]] - p.mesh->positions[along[k]];
+            const double rest = elastic.ratio * std::sqrt(dot(d, d)) * mm;
+            if (rest > 0.0) {
+                constraints.elastics.push_back(
+                    {p.vertex_offset + along[k], p.vertex_offset + along[k + 1],
+                     static_cast<float>(rest), static_cast<float>(elastic.strength_n / rest)});
+            }
+        }
     }
 
     // Pins and tacks, bound to the triangles holding their points (D8).

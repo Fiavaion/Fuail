@@ -165,6 +165,7 @@ struct SideRuns {
     double length = 0.0;
     std::vector<double> run_length;
     std::vector<int> cloth;
+    std::vector<int> layer; // of each run's piece
 };
 
 std::optional<SideRuns> side_runs(const Project& project, const std::vector<SeamRun>& runs) {
@@ -187,6 +188,9 @@ std::optional<SideRuns> side_runs(const Project& project, const std::vector<Seam
                                                 [&track](const Hole& h) { return h.id == track; });
         side.run_length.push_back(length);
         side.cloth.push_back(edge ? (run.reversed ? -1 : 1) : 0);
+        const auto placement =
+            std::ranges::find(project.scene.placements, run.piece, &Placement::piece);
+        side.layer.push_back(placement == project.scene.placements.end() ? 0 : placement->layer);
         side.length += length;
     }
     return side;
@@ -269,7 +273,7 @@ std::optional<SeamMeasure> measure_seam(const Project& project, const Seam& seam
         double ub = 0.0;
         for (std::size_t k = 0; k < b->cloth.size(); ++k) {
             const double ub1 = ub + b->run_length[k] / b->length;
-            if (a->cloth[i] != 0 && a->cloth[i] == b->cloth[k] &&
+            if (a->cloth[i] != 0 && a->cloth[i] == b->cloth[k] && a->layer[i] == b->layer[k] &&
                 std::min(ua1, ub1) - std::max(ua, ub) > overlap) {
                 m.twisted = true;
             }
@@ -280,26 +284,29 @@ std::optional<SeamMeasure> measure_seam(const Project& project, const Seam& seam
     return m;
 }
 
+namespace {
+
+// Re-anchors both ends of a run; false when the run must go.
+bool reanchor_run(const Project& before, const Project& next, SeamRun& run) {
+    const Piece* piece = find_piece(next, run.piece);
+    if (piece == nullptr) {
+        return false;
+    }
+    const Piece* old = find_piece(before, run.piece);
+    return old == nullptr ||
+           (reanchor(*old, *piece, run.from, true) && reanchor(*old, *piece, run.to, false));
+}
+
+} // namespace
+
 void reanchor_seams(const Project& before, Project& next) {
     for (Seam& seam : next.seams) {
         for (std::vector<SeamRun>* side : {&seam.a, &seam.b}) {
-            std::vector<SeamRun> kept;
-            for (SeamRun run : *side) {
-                const Piece* piece = find_piece(next, run.piece);
-                if (piece == nullptr) {
-                    continue;
-                }
-                const Piece* old = find_piece(before, run.piece);
-                if (old != nullptr && (!reanchor(*old, *piece, run.from, true) ||
-                                       !reanchor(*old, *piece, run.to, false))) {
-                    continue;
-                }
-                kept.push_back(run);
-            }
-            *side = std::move(kept);
+            std::erase_if(*side, [&](SeamRun& run) { return !reanchor_run(before, next, run); });
         }
     }
     std::erase_if(next.seams, [](const Seam& s) { return s.a.empty() || s.b.empty(); });
+    std::erase_if(next.elastics, [&](Elastic& e) { return !reanchor_run(before, next, e.run); });
 }
 
 } // namespace fuail::pattern

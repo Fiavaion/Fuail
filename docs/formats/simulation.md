@@ -67,7 +67,8 @@ without a grainline the warp is pattern +x):
 
 ## Constraints
 
-- **Sewing**: each pair of matched seam vertices is a zero-length spring, 1000 N/m while open.
+- **Sewing**: each pair of matched seam vertices is a zero-length spring, 10 000 N/m while open,
+  pulling with at most 3 N (beyond 0.3 mm apart it pulls no harder).
   A pair on a welded seam (and every dart) latches closed below 0.1 mm and then holds at
   100 000 N/m; the bending hinges across a welded seam act only once their pairs have closed.
 - **Pins** (10 000 N/m) hold a pattern point to a world point, by default where it starts.
@@ -198,6 +199,22 @@ Where the GPU solver differs from the CPU solver:
 device is given and the solver compiles and builds on it; otherwise the CPU solver, with
 `sim.solver.no_gpu` (no device) or `sim.solver.gpu_failed` (with the reason) as the notice.
 
+**Compiling the shaders.** On D3D12 Dawn compiles them with FXC, which inlines every call and whose
+time grows much faster than the code: with self-collision the solver took 4 minutes to compile, every
+time one was made. Now it takes 38 s the first time on a machine and about 1 s after that (RTX 3080
+Laptop, 8 cores):
+
+- `render::Gpu` skips FXC's optimiser, two thirds of the time. The graphics driver optimises the
+  result again, and a 31,052-vertex frame takes as long either way (328 ms).
+- The entry points compile side by side (`compile_gpu_shaders`). `colour_solve` is the slowest, so
+  nothing else decides the wait. A function that evaluates a contact pair should be called from one
+  place in an entry point, in a loop if need be: each call is another copy.
+- `render::GpuOptions::shader_cache` names a folder that keeps them between runs, about 5 MB:
+  `%LOCALAPPDATA%\fuail\shaders`, `~/Library/Caches/fuail/shaders` on macOS. Nothing in it is needed;
+  deleting it costs one slow start.
+- The app starts compiling with its first frame and never waits for it. Until the shaders are ready
+  it drapes on the CPU solver, with `sim.solver.gpu_preparing` as the notice. `fuail-cli` waits.
+
 **Parity scenes** (`tests/scenes/gpu_parity_test.cpp`, CTest labels `scene` and `gpu`) settle each
 scene on both solvers and on a CPU solver started one float32 step away (every x moved by one
 ulp). The nudged run is the yardstick: draping is chaotic, and rounding alone moves its folds by
@@ -206,22 +223,24 @@ RTX 3080 Laptop GPU (D3D12):
 
 | Scene | Vertices | GPU − CPU mean / max | Nudged CPU − CPU mean / max | Mean height GPU − CPU | Tolerance mean / max / height |
 |---|---|---|---|---|---|
-| Sheet on a sphere | 509 | 14.3 / 104.1 mm | 15.8 / 62.8 mm | −2.6 mm | 25 / 130 / 6 mm |
+| Sheet on a sphere | 509 | 16.6 / 100.4 mm | 12.6 / 49.0 mm | −0.6 mm | 25 / 130 / 6 mm |
 | Calico cantilever, Fine | 48 | 0.000 / 0.001 mm | 0.002 / 0.008 mm | −0.000 mm | 0.1 / 0.5 / 0.1 mm |
-| Poncho on the body | 931 | 8.0 / 59.9 mm | 16.6 / 108.0 mm | +0.3 mm | 30 / 150 / 4 mm |
+| Poncho on the body | 931 | 27.1 / 131.3 mm | 26.4 / 101.6 mm | +6.9 mm | 30 / 150 / 11 mm |
 
 The sheet on a sphere folded more once calico's compression ratio fell to 0.01 (fabric.md). Six
 one-ulp nudges of its CPU start (each of x, y and z, up and down) then moved the settled sheet by
 8.8 to 19.8 mm on average, 62 to 104 mm at most, and its mean height by −4.3 to +1.7 mm; its
-tolerances bound that spread with about a quarter to spare.
+tolerances bound that spread with about a quarter to spare. The poncho never rests (the test
+compares it after 12 s), and over a dozen starts a float32 step or two apart its mean height varied
+by up to 10 mm on either solver, by which way the folds fell: hence its 11 mm.
 
 The strain limit (FR-SIM-09) is compared directly too: a calico strip loaded to twice its limit,
 10 s at Fine, agrees to under 0.1 µm, and the GPU strip rests (0.002 mm/s). Before the GPU's
 strain-limit block took the curvature terms of `strain_limit_block` it fluttered at 6.4 mm/s.
 
 The friction slope (C7, `friction_test.cpp`) is compared directly, 2 s at Normal: 2° past the
-friction angle the strip slid 267.42 mm on the GPU and 267.31 mm on the CPU at µ = 0.2 (rigid
-block 263.46 mm), 292.84 and 292.70 mm at µ = 0.5 (288.83 mm); 2° short of it both moved 0.12 and
+friction angle the strip slid 267.37 mm on the GPU and 267.31 mm on the CPU at µ = 0.2 (rigid
+block 263.46 mm), 292.80 and 292.71 mm at µ = 0.5 (288.83 mm); 2° short of it both moved 0.12 and
 0.15 mm. The test requires the GPU within 2% of the CPU and of the rigid block when sliding, and
 within 1 mm of the CPU when holding.
 
@@ -232,22 +251,46 @@ sphere and the poncho print `SKIP:` naming the adapter, as they are too slow to 
 `gpu`-labelled CTest case has a timeout (60 s, the parity scenes 1 200 s).
 
 **Performance (NFR-PERF-01), indicative.** `fuail-gpu-bench` (not in CTest) times 30 frames of
-1/30 s, Normal preset, on a poncho dropped round the built-in body's neck, after 5 frames; RTX 3080
-Laptop GPU (D3D12) against the CPU solver on 16 threads of the same laptop.
+1/30 s, Normal preset, on a poncho dropped round the built-in body's neck, after 5 frames, with
+proximity contact on (cloth–cloth and, with the body, cloth–body); RTX 3080 Laptop GPU (D3D12)
+against the CPU solver on 16 threads of the same laptop. Other work shared the laptop, so the CPU
+figures especially are rough.
 
 | Vertices | Body | GPU ms/frame | CPU ms/frame |
 |---|---|---|---|
-| 1 268 | no | 25 | 99 |
-| 1 268 | yes | 47 | 84 |
-| 9 962 | no | 40 | 363 |
-| 9 962 | yes | 67 | 463 |
-| 31 052 | no | 86 | 1 053 |
-| 31 052 | yes | 116 | 1 490 |
+| 1 268 | no | 45 | 224 |
+| 1 268 | yes | 100 | 305 |
+| 9 962 | no | 86 | 920 |
+| 9 962 | yes | 139 | 1 267 |
+| 31 052 | no | 175 | 2 608 |
+| 31 052 | yes | 345 to 370 | 4 013 |
 
-NFR-PERF-01 asks for 30 frames per second (33 ms) at 30 000 vertices; the GPU solver gives about
-9. The Normal preset records 716 dispatches a frame (1 + 5 substeps × (2 + 10 × (5 rigid +
-8 colours + 1) − 1 + 2)). Per iteration the rigid step costs most: without it the 31 052-vertex
-poncho on the body takes about 64 ms a frame. Encoding and submitting take about 3 ms a frame.
+NFR-PERF-01 asks for 30 frames per second (33 ms) at 30 000 vertices with body and self-collision;
+the GPU solver gives about 3. Where the adapter has timestamp queries the bench also times every
+pass (`make_timed_gpu_solver`, each dispatch in a pass of its own). At 31 052 vertices on the body
+the passes take about 350 ms of GPU time a frame:
+
+| Passes | ms/frame | Dispatches/frame |
+|---|---|---|
+| `colour_solve`: the vertex solves, 8 colours × 50 iterations | 109 | 400 |
+| Detection: `edges` 59, `near` 46, `spread` 22, `hooks` 16, `bound` 16, `keep` 14, `sides` 12, the rest 8 | 193 | 55 × 19 |
+| Rigid step: `rigid_energy` 15, `rigid_solve` 7, `rigid_gather` 7, `rigid_apply` 5 | 34 | 50 × 5 |
+| The rest: substep start, Chebyshev, commits | 12 | |
+
+`colour_solve` runs a workgroup of 32 invocations per node, which split the node's elements and
+contact pairs and add the gradient, Hessian and line-search energies by a fixed-order tree; a thread
+per node took 138 ms. FXC refuses a barrier in a loop that holds the element loops, so each of a
+node's passes is a dispatch of its own and the line search runs in two rounds (its first step, then
+the other seven at once when needed). Two nodes per workgroup of 64 was slower (115 ms). The five
+detections a frame, one per substep, cost about 40 ms each; before every edge was tested for
+passing through its own layer (ADR 0008) they cost 25. Then, with fewer iterations, the frame took
+245 ms at 5 × 8 and 204 ms at 5 × 6, against 294 ms at the preset's 5 × 10 in the same run, so
+the iteration count alone does not reach 33 ms. Earlier changes took `edges` and `near` from about
+59 and 36 ms to 32 and 26, and `rigid_solve` and `rigid_apply` from 17 and 16 to 7 and 5: no
+local arrays in the shaders (FXC keeps a dynamically indexed one in slow indexable memory), a
+thread for each vertex and item in the detection passes rather than at most 256 workgroups, and
+the rigid step's partial sums read four chunks at a time, so the loads of its one workgroup per
+body overlap. Timings on this laptop vary by about 20% from run to run.
 
 ## Quality presets (FR-SIM-08) and overrides (FR-SIM-02)
 

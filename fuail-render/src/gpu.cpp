@@ -1,3 +1,5 @@
+#include "shader_cache.hpp"
+
 #include <fuail/render/gpu.hpp>
 
 #include <cstdint>
@@ -75,6 +77,8 @@ AdapterResult request_adapter(const Gpu& gpu, const wgpu::RequestAdapterOptions&
 
 } // namespace
 
+Gpu::~Gpu() = default;
+
 Gpu::Gpu() {
     static constexpr wgpu::InstanceFeatureName features[] = {
         wgpu::InstanceFeatureName::TimedWaitAny};
@@ -132,6 +136,40 @@ GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
     }
 
     wgpu::DeviceDescriptor device_descriptor;
+    static constexpr wgpu::FeatureName timestamp_query[] = {wgpu::FeatureName::TimestampQuery};
+    static constexpr const char* unquantised[] = {"timestamp_quantization"};
+    // FXC's optimiser takes two thirds of the solver's compile time and gains nothing: the graphics
+    // driver optimises what it is given again (docs/formats/simulation.md).
+    static constexpr const char* unoptimised[] = {"d3d_skip_shader_optimizations"};
+    wgpu::DawnTogglesDescriptor device_toggles;
+    device_toggles.enabledToggleCount = std::size(unoptimised);
+    device_toggles.enabledToggles = unoptimised;
+    device_descriptor.nextInChain = &device_toggles;
+    // The C descriptor: the C++ one cannot take these callbacks in this Dawn.
+    WGPUDawnCacheDeviceDescriptor cache = WGPU_DAWN_CACHE_DEVICE_DESCRIPTOR_INIT;
+    if (!options.shader_cache.empty()) {
+        shader_cache_ = std::make_unique<ShaderCache>(options.shader_cache);
+        cache.dawnLoadCacheDataCallbackInfo.callback =
+            [](std::size_t key_size, const std::uint8_t* key, std::size_t value_size,
+               std::uint8_t* value, void* self, void*) {
+                return static_cast<const ShaderCache*>(self)->load({key, key_size},
+                                                                   {value, value_size});
+            };
+        cache.dawnLoadCacheDataCallbackInfo.userdata1 = shader_cache_.get();
+        cache.dawnStoreCacheDataCallbackInfo.callback =
+            [](std::size_t key_size, const std::uint8_t* key, std::size_t value_size,
+               const std::uint8_t* value, void* self, void*) {
+                static_cast<const ShaderCache*>(self)->store({key, key_size}, {value, value_size});
+            };
+        cache.dawnStoreCacheDataCallbackInfo.userdata1 = shader_cache_.get();
+        device_toggles.nextInChain = reinterpret_cast<const wgpu::ChainedStruct*>(&cache);
+    }
+    if (options.timestamps && adapter_.HasFeature(wgpu::FeatureName::TimestampQuery)) {
+        device_descriptor.requiredFeatureCount = std::size(timestamp_query);
+        device_descriptor.requiredFeatures = timestamp_query;
+        device_toggles.disabledToggleCount = std::size(unquantised);
+        device_toggles.disabledToggles = unquantised;
+    }
     device_descriptor.SetUncapturedErrorCallback(
         [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message, Gpu* self) {
             self->errors_.push_back(describe(type) + " error: " + to_string(message));

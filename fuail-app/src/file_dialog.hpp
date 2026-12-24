@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace fuail::app {
 
@@ -19,6 +20,7 @@ struct FileDialog {
     std::string title;
     std::string type_name; // such as "Fabric files"; with `extension`, filters the files shown
     std::string extension; // without the dot; also added to a saved name that has none
+    std::vector<std::string> more_extensions{}; // also shown by the filter, without the dot
 };
 
 // Whether this platform has native file dialogs.

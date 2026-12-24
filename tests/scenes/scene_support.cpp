@@ -7,12 +7,20 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
+#include <set>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -84,9 +92,8 @@ const sim::ColliderSet& default_body() {
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         REQUIRE_MESSAGE(body.has_value(), message.key);
-        const sim::DistanceGrid& g = *body->body;
-        std::printf("body grid: %u x %u x %u samples at %.0f mm, built in %.2f s\n", g.size[0],
-                    g.size[1], g.size[2], g.spacing * 1e3, seconds);
+        std::printf("body mesh: %zu triangles, read in %.2f s\n", body->body->triangles.size(),
+                    seconds);
         return std::move(*body);
     }();
     return colliders;
@@ -147,6 +154,21 @@ double elastica_drop_steps(double ratio, int steps) {
 
 } // namespace
 
+std::uint64_t hash(const std::vector<sim::Vec3f>& x) {
+    std::uint64_t h = 1469598103934665603ULL;
+    for (const sim::Vec3f& p : x) {
+        for (const float c : {p.x, p.y, p.z}) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &c, sizeof bits);
+            for (int b = 0; b < 4; ++b) {
+                h ^= (bits >> (8 * b)) & 0xFFU;
+                h *= 1099511628211ULL;
+            }
+        }
+    }
+    return h;
+}
+
 double elastica_drop(double ratio) {
     return elastica_drop_steps(ratio, 4000);
 }
@@ -165,7 +187,8 @@ double elastica_bending_length(double overhang, double drop) {
     return overhang / std::sqrt(lo * hi);
 }
 
-Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h_mm, Split split) {
+Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h_mm, Split split,
+                           double root_stiffness) {
     Cantilever c;
     const double rigidity = (weft ? fabric.bending_weft_un_m : fabric.bending_warp_un_m) * 1e-6;
     c.bending_length_m = bending_length(rigidity, fabric.density_g_m2 * 1e-3);
@@ -193,6 +216,7 @@ Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h
     }
     project.seams.push_back(edge_seam(ids, project.pieces[0], 1, project.pieces[1], 3));
     project.seams.back().welded = true;
+    project.seams.back().stiffness = root_stiffness;
     if (split != Split::none) {
         project.seams.push_back(edge_seam(ids, project.pieces[1], 1, project.pieces[2], 3));
         project.seams.back().welded = split == Split::welded;
@@ -296,8 +320,8 @@ double max_principal_stretch(const Scene& s, std::size_t piece) {
     return most;
 }
 
-double max_pair_gap(const Scene& s) {
-    const auto x = s.positions();
+namespace {
+double widest_pair(const Scene& s, const std::vector<sim::Vec3f>& x) {
     double most = 0.0;
     for (const sim::SewingPair& p : s.sim.constraints.sewing) {
         most = std::max(most, std::hypot(static_cast<double>(x[p.a].x) - x[p.b].x,
@@ -305,6 +329,49 @@ double max_pair_gap(const Scene& s) {
                                          static_cast<double>(x[p.a].z) - x[p.b].z));
     }
     return most;
+}
+} // namespace
+
+double max_pair_gap(const Scene& s) {
+    return widest_pair(s, s.positions());
+}
+
+PartedSeam part_seam(const Scene& s, sim::ISolver& solver) {
+    const sim::StepSettings normal = sim::quality_preset(pattern::Quality::normal).step;
+    constexpr float dt = 1.0F / 30.0F;
+    solver.build(s.sim.mesh, s.sim.params, s.sim.constraints);
+    for (int f = 0; f < 30; ++f) { // the seam closes
+        solver.step(dt, normal);
+    }
+    std::vector<sim::Vec3f> x(s.sim.mesh.positions.size());
+    solver.readPositions(x);
+    for (const std::uint32_t v : s.vertices(2, [](pattern::Vec2) { return true; })) {
+        x[v].x += 0.05F;
+    }
+    solver.writePositions(x);
+    PartedSeam r;
+    std::vector<sim::Vec3f> next(x.size());
+    for (int f = 0; f < 60; ++f) {
+        solver.step(dt, normal);
+        solver.readPositions(next);
+        r.fastest_mps = std::max(r.fastest_mps, window_speed(x, next, dt));
+        std::swap(x, next);
+    }
+    r.gap_m = widest_pair(s, x);
+    return r;
+}
+
+const sim::BodyDistance& body_distance(const sim::BodyMesh& body) {
+    // Tests run on one thread; a body is measured often, so its hierarchy is built once per
+    // distinct mesh (compared by value: a freed mesh's address can be reused).
+    static std::vector<std::pair<sim::BodyMesh, std::unique_ptr<sim::BodyDistance>>> cache;
+    for (const auto& [mesh, distance] : cache) {
+        if (mesh == body) {
+            return *distance;
+        }
+    }
+    cache.emplace_back(body, std::make_unique<sim::BodyDistance>(body));
+    return *cache.back().second;
 }
 
 double min_distance(const Scene& s, const sim::ColliderSet& colliders) {
@@ -321,10 +388,142 @@ double min_distance(const Scene& s, const sim::ColliderSet& colliders) {
                                         sphere.radius);
         }
         if (colliders.body) {
-            least = std::min(least, sim::signed_distance(*colliders.body, x));
+            least = std::min(least, body_distance(*colliders.body).signed_distance(x));
         }
     }
     return least;
+}
+
+namespace {
+
+sim::Vec3d sub(sim::Vec3d a, sim::Vec3d b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+sim::Vec3d cross(sim::Vec3d a, sim::Vec3d b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+double dot(sim::Vec3d a, sim::Vec3d b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// Whether segment pq passes through the inside of triangle abc (Möller-Trumbore): a crossing, not
+// a touch at an edge or a corner.
+bool crosses(sim::Vec3d p, sim::Vec3d q, sim::Vec3d a, sim::Vec3d b, sim::Vec3d c) {
+    const sim::Vec3d d = sub(q, p);
+    const sim::Vec3d e1 = sub(b, a);
+    const sim::Vec3d e2 = sub(c, a);
+    const sim::Vec3d s = cross(d, e2);
+    const double det = dot(e1, s);
+    if (std::abs(det) < 1e-18) {
+        return false;
+    }
+    const sim::Vec3d o = sub(p, a);
+    const double u = dot(o, s) / det;
+    const sim::Vec3d r = cross(o, e1);
+    const double v = dot(d, r) / det;
+    const double t = dot(e2, r) / det;
+    constexpr double eps = 1e-9;
+    return u > eps && v > eps && u + v < 1.0 - eps && t > eps && t < 1.0 - eps;
+}
+
+std::string read_text(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE_MESSAGE(in.good(), path.string());
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+} // namespace
+
+std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& xf,
+                      std::span<const sim::SewingPair> sewing) {
+    // Sewn vertices are one point of the cloth (ADR 0008): each vertex's representative.
+    std::vector<std::uint32_t> node(xf.size());
+    for (std::uint32_t v = 0; v < node.size(); ++v) {
+        node[v] = v;
+    }
+    const auto root = [&](std::uint32_t v) {
+        while (node[v] != v) {
+            node[v] = node[node[v]];
+            v = node[v];
+        }
+        return v;
+    };
+    for (const sim::SewingPair& p : sewing) {
+        node[root(p.a)] = root(p.b);
+    }
+    for (std::uint32_t v = 0; v < node.size(); ++v) {
+        node[v] = root(v);
+    }
+    std::vector<sim::Vec3d> x(xf.size());
+    std::transform(xf.begin(), xf.end(), x.begin(),
+                   [](sim::Vec3f p) { return sim::Vec3d{p.x, p.y, p.z}; });
+    std::set<std::pair<std::uint32_t, std::uint32_t>> edges;
+    for (const auto& t : mesh.triangles) {
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t a = t[k];
+            const std::uint32_t b = t[(k + 1) % 3];
+            edges.emplace(std::min(a, b), std::max(a, b));
+        }
+    }
+    struct Box {
+        sim::Vec3d lo, hi;
+    };
+    std::vector<Box> boxes;
+    boxes.reserve(mesh.triangles.size());
+    for (const auto& t : mesh.triangles) {
+        Box box{x[t[0]], x[t[0]]};
+        for (int k = 1; k < 3; ++k) {
+            const sim::Vec3d p = x[t[k]];
+            box.lo = {std::min(box.lo.x, p.x), std::min(box.lo.y, p.y), std::min(box.lo.z, p.z)};
+            box.hi = {std::max(box.hi.x, p.x), std::max(box.hi.y, p.y), std::max(box.hi.z, p.z)};
+        }
+        boxes.push_back(box);
+    }
+    std::size_t count = 0;
+    for (const auto& [a, b] : edges) {
+        const sim::Vec3d p = x[a];
+        const sim::Vec3d q = x[b];
+        const sim::Vec3d lo{std::min(p.x, q.x), std::min(p.y, q.y), std::min(p.z, q.z)};
+        const sim::Vec3d hi{std::max(p.x, q.x), std::max(p.y, q.y), std::max(p.z, q.z)};
+        for (std::size_t k = 0; k < mesh.triangles.size(); ++k) {
+            const Box& box = boxes[k];
+            if (box.lo.x > hi.x || box.hi.x < lo.x || box.lo.y > hi.y || box.hi.y < lo.y ||
+                box.lo.z > hi.z || box.hi.z < lo.z) {
+                continue;
+            }
+            const auto& t = mesh.triangles[k];
+            const auto shares = [&](std::uint32_t v) {
+                return node[t[0]] == node[v] || node[t[1]] == node[v] || node[t[2]] == node[v];
+            };
+            if (shares(a) || shares(b)) {
+                continue;
+            }
+            count += crosses(p, q, x[t[0]], x[t[1]], x[t[2]]) ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+pattern::Project load_sample(const std::string& name) {
+    const std::string text =
+        read_text(std::filesystem::path(FUAIL_SAMPLES_DIR) / name / "project.json");
+    Message error;
+    std::optional<pattern::Project> project = pattern::from_json(text, error);
+    REQUIRE_MESSAGE(project.has_value(), error.key);
+    return std::move(*project);
+}
+
+double window_speed(const std::vector<sim::Vec3f>& from, const std::vector<sim::Vec3f>& to,
+                    double seconds) {
+    double most = 0.0;
+    for (std::size_t v = 0; v < to.size(); ++v) {
+        most = std::max(most, std::hypot(static_cast<double>(to[v].x) - from[v].x,
+                                         static_cast<double>(to[v].y) - from[v].y,
+                                         static_cast<double>(to[v].z) - from[v].z));
+    }
+    return most / seconds;
 }
 
 Slope slope(double mu, double degrees) {
@@ -354,6 +553,106 @@ double travelled(const Slope& s, const std::vector<sim::Vec3f>& x) {
         sum += p.x * s.downhill.x + p.y * s.downhill.y;
     }
     return sum / static_cast<double>(x.size());
+}
+
+Scene two_sheets(double gap_mm, unsigned threads) {
+    UuidSource ids(67);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Lower", 0.0, 0.0, 400.0, 400.0));
+    project.pieces.push_back(rectangle(ids, "Upper", 0.0, 0.0, 400.0, 400.0));
+    place(project, project.pieces[0].id, {0.0, 180.0, 0.0}, {-90.0, 0.0, 0.0});
+    place(project, project.pieces[1].id, {0.0, 180.0 + gap_mm, 0.0}, {-90.0, 0.0, 0.0});
+    Scene s = make_scene(project, sim::quality_preset(pattern::Quality::draft).particle_distance_mm,
+                         threads);
+    s.solver->setColliders(two_sheets_ball());
+    return s;
+}
+
+// A ball of radius r (m) at the origin as a body mesh, its triangles anticlockwise from outside.
+sim::BodyMesh ball_body(double r) {
+    constexpr int rings = 16;
+    constexpr int sectors = 32;
+    sim::BodyMesh mesh;
+    mesh.positions.push_back({0.0F, static_cast<float>(r), 0.0F});
+    for (int j = 1; j < rings; ++j) {
+        const double polar = std::numbers::pi * j / rings;
+        for (int k = 0; k < sectors; ++k) {
+            const double a = 2.0 * std::numbers::pi * k / sectors;
+            mesh.positions.push_back({static_cast<float>(r * std::sin(polar) * std::cos(a)),
+                                      static_cast<float>(r * std::cos(polar)),
+                                      static_cast<float>(r * std::sin(polar) * std::sin(a))});
+        }
+    }
+    mesh.positions.push_back({0.0F, static_cast<float>(-r), 0.0F});
+    const auto at = [](int j, int k) {
+        return static_cast<std::uint32_t>(1 + (j - 1) * sectors + (k % sectors));
+    };
+    const auto south = static_cast<std::uint32_t>(mesh.positions.size() - 1);
+    for (int k = 0; k < sectors; ++k) {
+        mesh.triangles.push_back({0, at(1, k + 1), at(1, k)});
+        for (int j = 1; j + 1 < rings; ++j) {
+            mesh.triangles.push_back({at(j, k), at(j, k + 1), at(j + 1, k)});
+            mesh.triangles.push_back({at(j, k + 1), at(j + 1, k + 1), at(j + 1, k)});
+        }
+        mesh.triangles.push_back({south, at(rings - 1, k), at(rings - 1, k + 1)});
+    }
+    return mesh;
+}
+
+Scene crossed_seam(double overlap_mm, double tilt_deg, unsigned threads) {
+    UuidSource ids(89);
+    pattern::Project project;
+    for (const char* name : {"Left", "Right"}) {
+        project.pieces.push_back(rectangle(ids, name, 0.0, 0.0, 150.0, 300.0));
+    }
+    const auto& p = project.pieces;
+    project.seams.push_back(edge_seam(ids, p[0], 1, p[1], 3));
+    const double x = 75.0 - 0.5 * overlap_mm;
+    place(project, p[0].id, {-x, 160.0, 0.0}, {-90.0, 0.0, 0.0});
+    place(project, p[1].id, {x, 160.0, 0.0}, {-90.0 + tilt_deg, 0.0, 0.0});
+    return make_scene(std::move(project),
+                      sim::quality_preset(pattern::Quality::draft).particle_distance_mm, threads);
+}
+
+sim::ColliderSet two_sheets_ball() {
+    sim::ColliderSet colliders;
+    colliders.spheres.push_back({{0.0, 0.0, 0.0}, 0.15});
+    return colliders;
+}
+
+Scene satin_strip() {
+    UuidSource ids(71);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Strip", 0.0, 0.0, 500.0, 100.0));
+    const fabric::Preset* satin = fabric::find_preset("satin");
+    REQUIRE(satin != nullptr);
+    cut_all_from(ids, project, satin->fabric.parameters);
+    return make_scene(project, 10.0);
+}
+
+std::vector<sim::Vec3f> folded_strip(const Scene& s, std::vector<std::uint8_t>& top) {
+    constexpr double flat = 0.23;
+    constexpr double radius = 0.015;
+    constexpr double floor_gap = 0.001;
+    std::vector<sim::Vec3f> folded(s.sim.mesh.positions.size());
+    top.assign(folded.size(), 0);
+    for (std::size_t i = 0; i < folded.size(); ++i) {
+        const double u = 1e-3 * s.sim.mesh.pattern_mm[i].x;
+        const double v = 1e-3 * s.sim.mesh.pattern_mm[i].y;
+        double x = u;
+        double y = floor_gap;
+        if (u > flat + std::numbers::pi * radius) {
+            x = flat - (u - flat - std::numbers::pi * radius);
+            y = floor_gap + 2.0 * radius;
+            top[i] = 1;
+        } else if (u > flat) {
+            const double a = (u - flat) / radius;
+            x = flat + radius * std::sin(a);
+            y = floor_gap + radius * (1.0 - std::cos(a));
+        }
+        folded[i] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(v)};
+    }
+    return folded;
 }
 
 } // namespace scene

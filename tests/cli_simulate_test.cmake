@@ -142,9 +142,10 @@ cli(0 run "${WORK}/tack.json" --in "${WORK}/garment.fuail" --out "${WORK}/tacked
 cli(0 simulate "${WORK}/tacked.fuail" --frames 1 --quality draft)
 
 # A 700 x 500 mm calico poncho with a neck hole 280 mm across (a 16-gon), laid flat round the
-# built-in body's neck just above its shoulders (the neck is at about y = 765 mm, z = 50 mm), drapes
-# for 60 frames (2 s) at Draft. The CLI reports the least signed distance of any point to the body;
-# it must be at least 0: no point inside. The draped OBJ is kept for viewing beside the body.
+# built-in body's neck just above its shoulders (the body stands on y = 0; the neck is at about
+# y = 1583 mm, z = 50 mm), drapes for 60 frames (2 s) at Draft. The CLI reports the least signed
+# distance of any point to the body; it must be at least 0: no point inside. The draped OBJ is
+# kept for viewing beside the body.
 file(WRITE "${WORK}/poncho.json" [=[
 [{"command": "piece.create_rectangle",
   "args": {"id": "e0000000-0000-4000-8000-000000000001", "name": "Poncho", "origin": [0, 0],
@@ -166,7 +167,7 @@ file(WRITE "${WORK}/poncho.json" [=[
                         "e0000000-0000-4000-8000-00000000002c", "e0000000-0000-4000-8000-00000000002d",
                         "e0000000-0000-4000-8000-00000000002e", "e0000000-0000-4000-8000-00000000002f"]}},
  {"command": "piece.place",
-  "args": {"piece": "e0000000-0000-4000-8000-000000000001", "position_mm": [0, 765, 50],
+  "args": {"piece": "e0000000-0000-4000-8000-000000000001", "position_mm": [0, 1583, 50],
            "rotation_deg": [-90, 0, 0]}},
  {"command": "scene.set_simulation", "args": {"quality": "draft", "solver": "auto"}}]
 ]=])

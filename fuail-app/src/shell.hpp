@@ -2,6 +2,7 @@
 // (3D) panels, and the file dialogs.
 #pragma once
 
+#include "avatar_panel.hpp"
 #include "editor/editor.hpp"
 #include "fabric_panel.hpp"
 #include "garment_panel.hpp"
@@ -60,6 +61,7 @@ private:
     void draw_pattern_panel();
     void draw_properties_panel();
     void draw_fabric_panel();
+    void draw_avatar_panel();
     void draw_garment_panel(const render::Gpu& gpu);
     void draw_dialogs();
     void path_dialog(const char* id, const char* title_key, const char* action_key, bool saving);
@@ -74,6 +76,7 @@ private:
     PropertiesPanel properties_;
     FabricPanel fabric_;
     GarmentPanel garment_;
+    AvatarPanel avatar_;
     bool layout_built_ = false;
     bool play_on_start_ = false;
 

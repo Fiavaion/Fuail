@@ -1,6 +1,7 @@
 // The cloth model and the simulation build step (D6, D8, D10, ADR 0004): finite-difference checks
 // of every energy's gradient, convergence of the bending energy to the plate energy under mesh
 // refinement, SI conversion, placement, and barycentric binding of pins and tacks.
+#include "collision.hpp"
 #include "elements.hpp"
 
 #include <fuail/core/fabric.hpp>
@@ -116,6 +117,37 @@ TEST_CASE("D6: hinge gradient matches finite differences, with stiffening and a 
     h.rest_angle = 0.2F;
     const std::array<D, 4> x{D{0.004, 0.006, 0.001}, D{0.005, -0.007, 0.003}, D{0.0, 0.0, 0.0},
                              D{0.01, 0.0005, -0.0002}};
+    for (std::size_t l = 0; l < 4; ++l) {
+        check_gradient<4>(
+            x, l, [&](const std::array<D, 4>& p) { return detail::hinge_energy(h, p); },
+            [&](const std::array<D, 4>& p) {
+                detail::Block<double> b;
+                detail::hinge_block(h, p, static_cast<std::uint32_t>(l), 1.0, b);
+                return b;
+            });
+    }
+}
+
+TEST_CASE("FR-SEW-07: a fold pressed near 180 degrees that turns past it is a small turn") {
+    // Wings 0.1 rad either side of folded flat: the angle is +-(pi - 0.1), past +-pi from the
+    // other side of a 170-degree rest. Pick the wing that puts it at -(pi - 0.1).
+    std::array<D, 4> x{D{0.005, 0.006, 0.0}, D{}, D{0.0, 0.0, 0.0}, D{0.01, 0.0, 0.0}};
+    for (const double beta : {0.1, -0.1}) {
+        x[1] = D{0.005, 0.006 * std::cos(beta), 0.006 * std::sin(beta)};
+        if (detail::hinge_angle<double>(x, nullptr) < 0.0) {
+            break;
+        }
+    }
+    const double theta = detail::hinge_angle<double>(x, nullptr);
+    REQUIRE(theta == doctest::Approx(-(std::numbers::pi - 0.1)).epsilon(1e-9));
+    HingeParams h;
+    h.stiffness = 2e-5F;
+    h.stiffening = 0.7F;
+    h.rest_angle = static_cast<float>(std::numbers::pi - 0.17);
+    const double d = theta - h.rest_angle + 2.0 * std::numbers::pi; // about 0.27 rad
+    CHECK(detail::hinge_turn(theta, h.rest_angle) == doctest::Approx(d));
+    CHECK(detail::hinge_energy(h, x) ==
+          doctest::Approx(0.5 * h.stiffness * (d * d + 0.5 * h.stiffening * d * d * d * d)));
     for (std::size_t l = 0; l < 4; ++l) {
         check_gradient<4>(
             x, l, [&](const std::array<D, 4>& p) { return detail::hinge_energy(h, p); },
@@ -528,6 +560,21 @@ TEST_CASE("D10: the build converts to SI and simulates in a garment-local frame"
     CHECK(mass == doctest::Approx(calico.density_g_m2 * 1e-3 * 0.009).epsilon(1e-5));
 }
 
+TEST_CASE("FR-SEW-10, ADR 0008: each piece's layer comes from its placement") {
+    UuidSource ids(9);
+    TwoPieces t = two_pieces(ids);
+    Message error;
+    const auto flat = build_simulation(t.project, t.mesh, error);
+    REQUIRE(flat.has_value());
+    CHECK(flat->mesh.layers == std::vector<std::uint8_t>{0, 0}); // unplaced: layer 0
+    Placement over{t.project.pieces[1].id, {}, {}, std::nullopt};
+    over.layer = 2;
+    t.project.scene.placements.push_back(over);
+    const auto layered = build_simulation(t.project, t.mesh, error);
+    REQUIRE(layered.has_value());
+    CHECK(layered->mesh.layers == std::vector<std::uint8_t>{0, 2});
+}
+
 TEST_CASE("ADR 0005: placement rotates, translates and wraps the pattern plane") {
     UuidSource ids(8);
     TwoPieces t = two_pieces(ids);
@@ -701,6 +748,118 @@ TEST_CASE("FR-SEW-05: sewn vertex pairs become springs, and welded seams get hin
     CHECK(error.key == "sim.error.wrap_radius");
 }
 
+TEST_CASE("FR-SEW-06, FR-SEW-07, FR-SEW-08: the build applies seam stiffness, fold angles and "
+          "elastic") {
+    UuidSource ids(12);
+    TwoPieces t = two_pieces(ids);
+    place_flat(t.project);
+    Message error;
+    const auto plain = build_simulation(t.project, t.mesh, error);
+    REQUIRE(plain.has_value());
+
+    // Seam stiffness: the triangles and hinges with a vertex on the seam line, and only they.
+    Seam& seam = t.project.seams.front();
+    seam.welded = true;
+    const auto welded = build_simulation(t.project, t.mesh, error);
+    REQUIRE(welded.has_value());
+    seam.stiffness = 5.0;
+    seam.fold_angle_deg = 30.0;
+    seam.fold_strength = 2.0;
+    const auto stiff = build_simulation(t.project, t.mesh, error);
+    REQUIRE(stiff.has_value());
+    std::vector<std::uint8_t> on_line(stiff->mesh.positions.size(), 0);
+    for (const SewingPair& p : stiff->constraints.sewing) {
+        on_line[p.a] = 1;
+        on_line[p.b] = 1;
+    }
+    std::size_t touched = 0;
+    for (std::size_t i = 0; i < stiff->mesh.triangles.size(); ++i) {
+        const auto& tri = stiff->mesh.triangles[i];
+        const bool touches = on_line[tri[0]] + on_line[tri[1]] + on_line[tri[2]] > 0;
+        touched += touches ? 1 : 0;
+        const float k = touches ? 5.0F : 1.0F;
+        CHECK(stiff->params.triangles[i].stretch_warp ==
+              doctest::Approx(k * welded->params.triangles[i].stretch_warp));
+        CHECK(stiff->params.triangles[i].shear ==
+              doctest::Approx(k * welded->params.triangles[i].shear));
+    }
+    CHECK(touched > 0);
+    const std::size_t inside = plain->mesh.hinges.size();
+    for (std::size_t i = 0; i < stiff->mesh.hinges.size(); ++i) {
+        const auto& v = stiff->mesh.hinges[i].v;
+        const bool touches = on_line[v[0]] + on_line[v[1]] + on_line[v[2]] + on_line[v[3]] > 0;
+        const bool across = i >= inside;
+        const float k = (touches ? 5.0F : 1.0F) * (across ? 2.0F : 1.0F);
+        CHECK(stiff->params.hinges[i].stiffness ==
+              doctest::Approx(k * welded->params.hinges[i].stiffness));
+        CHECK(std::abs(stiff->params.hinges[i].rest_angle) ==
+              doctest::Approx(across ? 30.0 * std::numbers::pi / 180.0 : 0.0));
+    }
+
+    // Fold lines: along the path only.
+    seam = Seam{seam.id, seam.a, seam.b};
+    Path fold;
+    fold.id = ids.next();
+    fold.kind = PathKind::fold;
+    for (const Vec2 q : {Vec2{50.0, 0.0}, Vec2{50.0, 50.0}}) {
+        Node n;
+        n.id = ids.next();
+        n.position = q;
+        fold.nodes.push_back(n);
+    }
+    fold.fold_angle_deg = 45.0;
+    t.project.pieces[0].internals.push_back(fold);
+    auto mesh = fuail::mesh::mesh_project(t.project, {.particle_distance_mm = 10.0}, error);
+    REQUIRE_MESSAGE(mesh.has_value(), error.key);
+    const auto folded = build_simulation(t.project, *mesh, error);
+    REQUIRE(folded.has_value());
+    // Piece 0 folded 45 degrees about the line towards its wrong side (-z): there, every hinge
+    // along the line is at its rest angle.
+    const auto folded_at = [&](std::uint32_t v) {
+        const Vec2 q = folded->mesh.pattern_mm[v];
+        const double d = std::max(q.x - 50.0, 0.0);
+        const double a = std::numbers::pi / 4.0;
+        return D{50.0 + d * std::cos(a) + std::min(q.x - 50.0, 0.0), q.y, -d * std::sin(a)};
+    };
+    std::size_t along = 0;
+    for (std::size_t i = 0; i < folded->mesh.hinges.size(); ++i) {
+        const auto& v = folded->mesh.hinges[i].v;
+        const bool on_fold = folded->mesh.hinges[i].seam_pairs[0] == no_index &&
+                             v[2] < folded->mesh.piece_vertex_offset[1] &&
+                             std::abs(folded->mesh.pattern_mm[v[2]].x - 50.0) < 1e-6 &&
+                             std::abs(folded->mesh.pattern_mm[v[3]].x - 50.0) < 1e-6;
+        if (!on_fold) {
+            CHECK(folded->params.hinges[i].rest_angle == 0.0F);
+            continue;
+        }
+        ++along;
+        const double there = detail::hinge_angle<double>(
+            {folded_at(v[0]), folded_at(v[1]), folded_at(v[2]), folded_at(v[3])}, nullptr);
+        CHECK(folded->params.hinges[i].rest_angle == doctest::Approx(there).epsilon(1e-5));
+    }
+    CHECK(along >= 4); // a 50 mm line at 10 mm
+
+    // Elastic: links along the run, their rest lengths ratio times its 50 mm.
+    t.project.elastics.push_back({ids.next(),
+                                  SeamRun{t.project.pieces[1].id,
+                                          {t.project.pieces[1].outline[1].id, 0.0},
+                                          {t.project.pieces[1].outline[1].id, 1.0},
+                                          false},
+                                  0.6, 10.0});
+    const auto elastic = build_simulation(t.project, *mesh, error);
+    REQUIRE(elastic.has_value());
+    const auto& links = elastic->constraints.elastics;
+    REQUIRE(links.size() >= 4);
+    double rest = 0.0;
+    for (const ElasticLink& l : links) {
+        rest += l.rest_length;
+        CHECK(l.stiffness * l.rest_length == doctest::Approx(10.0)); // 10 N at 100% stretch
+        CHECK(std::abs(elastic->mesh.pattern_mm[l.a].x - 180.0) < 1e-6);
+        CHECK(std::abs(elastic->mesh.pattern_mm[l.b].x - 180.0) < 1e-6);
+    }
+    CHECK(rest == doctest::Approx(0.6 * 0.05).epsilon(1e-5));
+}
+
 TEST_CASE("FR-SIM-08: quality presets, and Fine is the accurate setting of ADR 0004") {
     const QualityPreset fine = quality_preset(Quality::fine);
     CHECK(fine.step.substeps == 10);
@@ -734,4 +893,199 @@ TEST_CASE("FR-SIM-02: the project's overrides replace the preset's values") {
     CHECK(set.step.air_damping == 0.0F);
     CHECK(set.step.global_damping == 5.0F);
     CHECK(set.step.chebyshev_rho == draft.step.chebyshev_rho);
+}
+
+namespace {
+
+// Two strips of cloth, a and b, each a seam edge of three vertices 10 mm apart along X and two
+// vertices 9 mm in from it: a in the plane z = 0, b `apart` mm above it, layer 1 over layer 0. The
+// seam edges are sewn together vertex by vertex: a's vertices are 0 to 4, b's 5 to 9.
+struct Strips {
+    SimMesh mesh{};
+    std::vector<SewingPair> sewing{};
+    std::vector<std::uint8_t> latched{0, 0, 0}; // per sewing pair
+    std::vector<D> x{};
+
+    explicit Strips(double apart) {
+        for (std::uint32_t k = 0; k < 2; ++k) {
+            const double z = 1e-3 * apart * k;
+            for (const D& p : {D{0.0, 0.0, z}, D{0.01, 0.0, z}, D{0.02, 0.0, z},
+                               D{0.005, -0.009, z}, D{0.015, -0.009, z}}) {
+                x.push_back(p);
+                mesh.positions.push_back(
+                    {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
+            }
+            const std::uint32_t v = 5 * k;
+            // Anticlockwise from +Z.
+            mesh.triangles.push_back({v, v + 3, v + 1});
+            mesh.triangles.push_back({v + 1, v + 3, v + 4});
+            mesh.triangles.push_back({v + 1, v + 4, v + 2});
+        }
+        mesh.piece_vertex_offset = {0, 5, 10};
+        mesh.piece_triangle_offset = {0, 3, 6};
+        mesh.layers = {0, 1};
+        for (std::uint32_t i = 0; i < 3; ++i) {
+            sewing.push_back({i, i + 5, false, 0});
+        }
+    }
+
+    [[nodiscard]] bool joined(std::uint32_t v, std::uint32_t w) const {
+        const detail::SeamLines seam = detail::seam_lines(x.size(), mesh, sewing);
+        const std::vector<std::uint32_t> node{0, 1, 2, 3, 4, 0, 1, 2, 8, 9};
+        return detail::joined(node, seam.offset, seam.seams, latched, x, 5e-4, v, w);
+    }
+
+    [[nodiscard]] std::vector<std::uint8_t> wrong() const {
+        return detail::started_wrong(detail::build_cloth_topology(mesh), mesh, x);
+    }
+};
+
+} // namespace
+
+TEST_CASE(
+    "FR-SIM-04, ADR 0008: the contact force between cloth is linear down to half the contact "
+    "distance, then grows as 1/d; its energy's slope is the force, its force's the stiffness") {
+    constexpr double k = 1e4;
+    constexpr double r = 5e-4;
+    detail::ContactPair pair;
+    pair.radius = r;
+    detail::PairGeometry g;
+    g.active = true;
+    const auto law = [&](detail::PairKind kind, double d) {
+        pair.kind = kind;
+        g.distance = d;
+        return detail::pair_law(pair, g, k);
+    };
+    using detail::PairKind;
+    CHECK(law(PairKind::vf, 0.7 * r).force == doctest::Approx(0.3 * k * r));
+    CHECK(law(PairKind::vf, 0.1 * r).force == doctest::Approx(2.5 * k * r));
+    CHECK(law(PairKind::vf, 0.0).force > 20.0 * k * r);
+    // The body, and the wrong side of another layer: linear, however deep.
+    CHECK(law(PairKind::vb, 0.1 * r).force == doctest::Approx(0.9 * k * r));
+    CHECK(law(PairKind::vf, -2.0 * r).force == doctest::Approx(3.0 * k * r));
+    for (const double d : {0.9, 0.5, 0.3, 0.05, 0.01, 0.004}) {
+        CAPTURE(d);
+        constexpr double h = 1e-6 * r;
+        const detail::PairLaw a = law(PairKind::ee, d * r - h);
+        const detail::PairLaw b = law(PairKind::ee, d * r + h);
+        CHECK((a.energy - b.energy) / (2.0 * h) ==
+              doctest::Approx(law(PairKind::ee, d * r).force).epsilon(1e-4));
+    }
+}
+
+TEST_CASE("FR-SIM-04, ADR 0008: opposite sides of a seam collide once it has closed, and one side "
+          "always collides with itself") {
+    Strips open(5.0);
+    CHECK(open.joined(0, 5));
+    CHECK_FALSE(open.joined(0, 6)); // between layers, as a lining on its shell
+    open.mesh.layers = {0, 0};
+    CHECK(open.joined(0, 5));       // sewn together
+    CHECK(open.joined(0, 6));       // along the seam's other side
+    CHECK_FALSE(open.joined(0, 2)); // along its own side
+    CHECK_FALSE(open.joined(0, 8)); // cloth off the seam
+    open.latched = {1, 1, 0};       // sewn shut and jolted apart again
+    CHECK(open.joined(0, 5));
+    CHECK_FALSE(open.joined(0, 6));
+    CHECK(open.joined(0, 7));
+    Strips closed(0.0);
+    closed.mesh.layers = {0, 0};
+    CHECK(closed.joined(0, 5));
+    CHECK_FALSE(closed.joined(0, 6));
+    CHECK_FALSE(closed.joined(0, 2));
+}
+
+TEST_CASE("FR-SIM-05, ADR 0008: a piece that passes through no other layer starts on one side of "
+          "it, whatever a few of its vertices are nearest to") {
+    // A sheet, one of the layer above over it, and a smaller one of that layer under its end: the
+    // small one starts on the wrong side, and the sheet's vertices nearest to it do not.
+    SimMesh mesh;
+    std::vector<D> x;
+    mesh.piece_vertex_offset = {0};
+    mesh.piece_triangle_offset = {0};
+    mesh.layers = {0, 1, 1};
+    const auto sheet = [&](std::uint32_t columns, double from, double z) {
+        const auto first = static_cast<std::uint32_t>(x.size());
+        for (std::uint32_t row = 0; row < 3; ++row) {
+            for (std::uint32_t c = 0; c < columns; ++c) {
+                x.push_back({from + 0.01 * c, 0.01 * row, z});
+                mesh.positions.push_back({static_cast<float>(x.back().x),
+                                          static_cast<float>(x.back().y), static_cast<float>(z)});
+                if (row < 2 && c + 1 < columns) {
+                    const std::uint32_t v = first + row * columns + c;
+                    mesh.triangles.push_back({v, v + 1, v + columns});
+                    mesh.triangles.push_back({v + 1, v + columns + 1, v + columns});
+                }
+            }
+        }
+        mesh.piece_vertex_offset.push_back(static_cast<std::uint32_t>(x.size()));
+        mesh.piece_triangle_offset.push_back(static_cast<std::uint32_t>(mesh.triangles.size()));
+    };
+    sheet(5, 0.0, 0.0);
+    sheet(5, 0.0, 0.002);
+    sheet(3, 0.03, -0.0005);
+    const std::vector<std::uint8_t> wrong =
+        detail::started_wrong(detail::build_cloth_topology(mesh), mesh, x);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        CAPTURE(i);
+        CHECK(wrong[i] == (i < 30 ? 0 : 1));
+    }
+}
+
+TEST_CASE("FR-SIM-04, ADR 0008: a vertex pressed flat into its own triangle meets the triangle "
+          "across the far edge, once, whichever comes first") {
+    // Vertex 0 lies 0.1 mm from the edge from 1 to 2, which triangle {2, 1, 3} shares.
+    const std::vector<D> x{
+        {0.0, 1e-4, 0.0}, {-0.005, 0.0, 0.0}, {0.005, 0.0, 0.0}, {0.0, -0.009, 0.0}};
+    const std::vector<double> thickness(4, 5e-4);
+    const std::vector<double> friction(4, 0.3);
+    const std::vector<double> query(4, 1e-3);
+    const std::vector<std::uint8_t> layer(4, 0);
+    const std::vector<std::uint32_t> node{0, 1, 2, 3};
+    const std::vector<std::uint32_t> seam_offset(5, 0);
+    for (const std::uint32_t own : {0U, 1U}) { // the number of vertex 0's own triangle
+        CAPTURE(own);
+        SimMesh mesh;
+        mesh.positions.resize(4);
+        mesh.triangles.assign(2, {2, 1, 3});
+        mesh.triangles[own] = {0, 1, 2};
+        const detail::ClothTopology topo = detail::build_cloth_topology(mesh);
+        const detail::ClothVertexData data{node,     seam_offset, {},    {}, layer, thickness,
+                                           friction, friction,    query, {}, D{}};
+        detail::Detector detector;
+        detector.start_sides(std::vector<std::uint8_t>(4, 0));
+        detail::Proximity found;
+        detector.detect(x, mesh.triangles, topo, data, {}, false, {}, 0, 1, [] {}, found);
+        std::uint32_t pairs = 0;
+        for (const detail::ContactPair& pair : found.pairs) {
+            pairs += pair.kind == detail::PairKind::vf && pair.v[0] == 0 ? 1U : 0U;
+        }
+        CHECK(pairs == 1);
+    }
+}
+
+TEST_CASE("FR-SEW-10, FR-SIM-05: only cloth that starts over or under the wrong side of another "
+          "layer starts astray, however far off") {
+    const std::vector<std::uint8_t> none(10, 0);
+    CHECK(Strips(5.0).wrong() == none); // layer 1 above layer 0
+    // Layer 1 under layer 0, and shifted so that some vertices lie over the other strip's inside
+    // and the rest beside it, nearest to its border.
+    Strips under(-300.0);
+    for (std::uint32_t i = 5; i < 10; ++i) {
+        under.x[i].x += 0.004;
+        under.x[i].y -= 0.003;
+    }
+    const std::vector<std::uint8_t> wrong = under.wrong();
+    CHECK(wrong[5] == 1); // (4, -3) mm: inside strip a
+    CHECK(wrong[6] == 1); // (14, -3) mm
+    CHECK(wrong[7] == 1); // (24, -3) mm: beside it, and goes with its piece
+    // Laid off to one side, every vertex of both is beside the other.
+    Strips beside(-5.0);
+    for (std::uint32_t i = 5; i < 10; ++i) {
+        beside.x[i].x += 0.05;
+    }
+    CHECK(beside.wrong() == none);
+    // One layer: nothing to be on the wrong side of.
+    Strips same(-5.0);
+    same.mesh.layers = {0, 0};
+    CHECK(same.wrong() == none);
 }
