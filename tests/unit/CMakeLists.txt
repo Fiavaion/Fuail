@@ -1,5 +1,5 @@
 add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp cloth_test.cpp commands_test.cpp
-    construction_test.cpp
+    construction_test.cpp digitise_test.cpp
     body_data_test.cpp body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
     fabric_test.cpp fabric_tests_test.cpp i18n_test.cpp live_test.cpp measure_test.cpp mesh_test.cpp pattern_test.cpp
     image_test.cpp paper_test.cpp print_test.cpp

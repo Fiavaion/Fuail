@@ -71,6 +71,10 @@ add_library(fuail-core STATIC
     src/avatar/measure.cpp
     src/cloth/gltf_export.cpp
     src/cloth/surface.cpp
+    src/digitise/boards.cpp
+    src/digitise/curve_fit.cpp
+    src/digitise/flatten.cpp
+    src/digitise/trace.cpp
     src/fit/maps.cpp
     src/fit/report.cpp
     src/fabric/fabric.cpp
@@ -125,7 +129,8 @@ target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
     PRIVATE src/i18n src/fabric src/avatar)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
-    FastFloat::fast_float CDT::CDT cgltf ufbx Threads::Threads)
+    FastFloat::fast_float CDT::CDT cgltf ufbx Threads::Threads
+    ${OpenCV_LIBS})
 if(WIN32)
     # The UTF-16 command line (paths.cpp, utf8_arguments) needs CommandLineToArgvW.
     target_compile_definitions(fuail-core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

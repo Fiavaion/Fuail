@@ -24,6 +24,7 @@ two parts:
 | `CDT` | see manifest | runtime: constrained Delaunay triangulation in the mesher (FR-SIM-01), header-only, files unmodified. CDT's own code is MPL-2.0 (`LICENSE`); it bundles `predicates.h` (BSD-3-Clause, `LICENSE-predicates.txt`) and `portable_nth_element.hpp` from LLVM (Apache-2.0 WITH LLVM-exception, `LICENSE-LLVM.txt`). Checked from the 2.1.0 archive, 2026-12-07 | MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception | https://github.com/artem-ogre/CDT |
 | `cgltf` | see manifest | runtime: glTF 2.0 reader (`.gltf`, `.glb`) for imported avatars (FR-AVA-07); the single header `cgltf.h` built unmodified as C | MIT (`LICENSE` read at release v1.15, 2026-12-10) | https://github.com/jkuhlmann/cgltf |
 | `ufbx` | see manifest | runtime: FBX reader for imported avatars (FR-AVA-07); `ufbx.c` and `ufbx.h` built unmodified as C | MIT OR Unlicense (we elect MIT; `LICENSE` read at tag v0.24.0, 2026-12-10) | https://github.com/ufbx/ufbx |
+| `OpenCV` | see manifest | runtime: finding the printed markers and tracing paper in photos (FR-IMP-03, ADR 0012); only the modules `core`, `imgproc`, `flann`, `features2d`, `calib3d` and `objdetect`, built from unmodified source with every optional and binary third-party part off (`cmake/opencv.cmake`). Those modules carry SoftFloat, KAZE, AKAZE and the MSCR table (BSD-3-Clause), DLPack headers (Apache-2.0) and zlib (Zlib); each licence text was read from the build's `etc/licenses`, 2026-12-24 | Apache-2.0 AND BSD-3-Clause AND Zlib | https://github.com/opencv/opencv |
 | `noto_sans` | see manifest | runtime: UI font NotoSans-Regular.ttf, embedded; covers Irish orthography (NFR-UX-04) | OFL-1.1 | https://github.com/notofonts/notofonts.github.io (release site of https://github.com/notofonts/latin-greek-cyrillic) |
 | `makehuman-body` | see manifest | runtime: parametric body `assets/avatar/body.fuavatar`, baked by `tools/bake_avatar` from MakeHuman base mesh, rig, weights, macro targets, `measure-*` modifier targets and T pose (D11, ADR 0006; files and SHA256s in `tools/bake_avatar/sources.json`) | CC0-1.0 | https://github.com/makehumancommunity/mpfb2 |
 
@@ -47,7 +48,7 @@ licence detector reports NOASSERTION for several of these, so the text was read 
 | stb | Image I/O (not used: PNG is read and written in-house) | MIT OR Unlicense | `LICENSE`, github.com/nothings/stb | Allowed; we elect MIT |
 | nanosvg | SVG parsing (optional) | Zlib | `LICENSE.txt`, github.com/memononen/nanosvg | Allowed |
 | PDFium | PDF import (M5) | BSD-3-Clause | `LICENSE`, github.com/chromium/pdfium | Allowed; ship notices for its `third_party` code; elect FreeType's FTL licence, not GPLv2 |
-| OpenCV | Photo digitising (M5) | Apache-2.0 | `LICENSE`, github.com/opencv/opencv | Allowed; build with `WITH_IPP=OFF`, `WITH_FFMPEG=OFF` and a minimal `BUILD_LIST` |
+| OpenCV | Photo digitising (M5) | Apache-2.0 | `LICENSE`, github.com/opencv/opencv | Allowed (in use) |
 | ufbx | FBX import | MIT OR Unlicense | `LICENSE`, github.com/ufbx/ufbx | Allowed; we elect MIT |
 | TinyUSDZ | USD import | Apache-2.0 | `LICENSE`, github.com/lighttransport/LightUSD (repo renamed from syoyo/tinyusdz) | Allowed; elect BSD for bundled zstd; disable unused modules (OpenSubdiv uses a modified Apache licence) |
 | Alembic | Alembic export (optional, PRD Q8) | BSD-3-Clause | `LICENSE.txt`, github.com/alembic/alembic | Allowed; keep HDF5 off (Ogawa backend only) |
@@ -103,8 +104,8 @@ component enters the build:
 
 - **PDFium `third_party`**: agg23, lcms, openjpeg, libtiff, libjpeg-turbo, libpng, zlib and ICU
   are permissive. NotoSansCJK fonts (OFL) were not read and only matter if bundled.
-- **OpenCV `3rdparty`**: ippicv (Intel binary) and the bundled FFmpeg are excluded by the build
-  flags above; fastcv, orbbecsdk and tim-vx were not read and must stay off.
+- **OpenCV `3rdparty`** (closed 2026-12-24 for the modules in use): ippicv, FFmpeg, fastcv,
+  orbbecsdk and tim-vx are off in `cmake/opencv.cmake` and must stay off.
 - **TinyUSDZ**: quickjs, wamr, mimalloc and civetweb were not checked; disable them.
 - **Newton and Warp** Python dependency trees are dev-only and outside D14; see section 3.
 

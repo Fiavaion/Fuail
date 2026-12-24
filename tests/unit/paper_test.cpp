@@ -1,6 +1,7 @@
 // Patterns out: the paper pattern as a PDF (FR-EXP-05; M5 criterion C9) and DXF-AAMA export
 // (FR-EXP-06; M5 criterion C11). The PDF is read back from its bytes, as a printer would.
 #include <fuail/core/construction.hpp>
+#include <fuail/core/digitise.hpp>
 #include <fuail/core/dxf.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/pattern_pdf.hpp>
@@ -25,6 +26,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+namespace digitise = fuail::digitise;
+namespace i18n = fuail::i18n;
 
 using fuail::Message;
 using fuail::UuidSource;
@@ -611,6 +614,35 @@ TEST_CASE("FR-EXP-06, M5 C11: a pattern written as DXF-AAMA reads back the same"
                 CHECK(length(b.grainline->end - a.grainline->end) < 0.01);
             }
             CHECK(b.fold_edge.has_value() == a.fold_edge.has_value());
+        }
+    }
+}
+
+TEST_CASE("PRD 4.2.1, M5 C1: the printed sheets hold the boards at their true size, and the line") {
+    for (const digitise::Sheet sheet :
+         {digitise::Sheet::a4, digitise::Sheet::a3, digitise::Sheet::corners}) {
+        const digitise::PrintedSheet printed = digitise::printed_sheet(sheet);
+        for (const i18n::Language language : {i18n::Language::en, i18n::Language::ga}) {
+            const std::vector<Page> pages = read_pdf(digitise::sheet_pdf(sheet, language));
+            REQUIRE(pages.size() == 1);
+            CHECK(length(pages[0].size - printed.size) < 0.01);
+            std::size_t shapes = 0;
+            double worst = 0.0;
+            double check_line = 0.0;
+            for (const Drawn& d : pages[0].paths) {
+                if (d.filled) {
+                    REQUIRE(shapes < printed.black.size());
+                    const auto& [low, high] = printed.black[shapes++];
+                    worst = std::max({worst, length(d.nodes.at(0).position - low),
+                                      length(d.nodes.at(2).position - high)});
+                } else if (d.nodes.size() == 2) {
+                    check_line = std::max(check_line,
+                                          std::abs(d.nodes[1].position.x - d.nodes[0].position.x));
+                }
+            }
+            CHECK(shapes == printed.black.size());
+            CHECK(worst < 0.01);
+            CHECK(check_line == doctest::Approx(digitise::check_line_mm).epsilon(1e-4));
         }
     }
 }

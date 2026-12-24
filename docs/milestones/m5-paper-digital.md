@@ -20,8 +20,8 @@ photos need people, and those criteria stay open until the owner supplies them.
 | # | Criterion | Check |
 |---|---|---|
 | C1 | Calibration sheets (A4 and A3) and the four corner markers print at 1:1, with the marker positions the detector expects | Unit test on the PDF's own numbers |
-| C2 | FR-IMP-03, NFR-QUAL-06: over 60 rendered photos (6 pieces, camera up to 35° off square, 3 lens distortions, 2 light levels), edge lengths within 2 mm over 1 m wherever the reported residual is under 1 mm; that is at least 90% of them | Unit test |
-| C3 | The residual is reported in mm, and a photo whose residual is above 1 mm is warned about, never silently used | Unit test with a bent sheet and a wrong print scale |
+| C2 | FR-IMP-03, NFR-QUAL-06: over 60 rendered photos (6 pieces, camera up to 35° off square, 3 lens distortions, 2 light levels), edge lengths within 2 mm on at least 90%, and every other one flagged by a reported error above 1 mm (the larger of the residual and what the sheets' place leaves unsure) | Unit test |
+| C3 | The residual is reported in mm, and a photo whose residual is above 1 mm is warned about, never silently used | Unit test with a bent sheet. A wrong print scale looks just like a camera further away, so the student measures the sheet's 150 mm line and types it in: a sheet printed at 97% then measures true |
 | C4 | Auto-trace: on at least 80% of the rendered photos the traced outline has every corner of the piece within 2 mm and needs 10 or fewer point edits | Unit test that counts the edits |
 | C5 | PRD: 30 real photos of 10 pieces on 3 phones meet C2 and C4 | **Owner:** photos |
 | C6 | FR-IMP-05: a scan of known DPI becomes a 1:1 background layer and traces like a photo | Unit test |
