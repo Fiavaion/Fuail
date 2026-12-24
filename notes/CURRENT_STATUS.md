@@ -19,6 +19,10 @@ exception that no input was found to cause was left alone. Writing a test the re
 showed that drag lines had been read at half their strength and in the wrong direction; fixed. How
 the scenes read C1, C2, C13, C14, C17 and C18 is written in the milestone file.
 
+**Gate, Windows, 2026-12-24:** `ctest --preset windows` in four parts at cb3a6e5 (no code change
+since 805cae3). Quick tests 371 of 374; the three failures were in the tests themselves, fixed in
+e0caa2f and re-run green. Lighter scenes 80 of 80, GPU 20 of 20, garments 8 of 8.
+
 ## M3 in one paragraph
 Avatar runtime v2 (ADR 0006), project data schema 4 (ADR 0007), collisions on both solvers (ADR
 0008), measurements and fitting, arrangement points, OBJ, glTF and FBX avatars, live update, strain
