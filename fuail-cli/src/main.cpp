@@ -593,7 +593,9 @@ public:
         wgpu::Device device;
         if (settings.solver == pattern::SolverChoice::automatic) {
             std::string unused;
-            if (gpu.init({}, unused) == fuail::render::GpuStatus::ok) {
+            fuail::render::GpuOptions gpu_options;
+            gpu_options.shader_cache = fuail::render::user_shader_cache();
+            if (gpu.init(gpu_options, unused) == fuail::render::GpuStatus::ok) {
                 device = gpu.device();
             }
         }

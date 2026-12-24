@@ -156,6 +156,7 @@ ExitCode Application::start() {
     std::string error;
     render::GpuOptions gpu_options;
     gpu_options.compatible_surface = surface_;
+    gpu_options.shader_cache = render::user_shader_cache();
     switch (gpu_.init(gpu_options, error)) {
     case render::GpuStatus::ok:
         break;

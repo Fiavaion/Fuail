@@ -8,9 +8,9 @@
 namespace fuail::app {
 
 editor::ActiveSolver make_solver_for(const pattern::Project& project, const sim::Model& model,
-                                     const wgpu::Device& device) {
+                                     const wgpu::Device& device, sim::GpuShaders* shaders) {
     sim::SolverSelection selection =
-        sim::select_solver(project.scene.simulation.solver, device, model);
+        sim::select_solver(project.scene.simulation.solver, device, model, {}, shaders);
     editor::ActiveSolver out;
     out.solver = std::move(selection.solver);
     out.name_key = selection.gpu ? "app.drape.solver_gpu" : "app.drape.solver_cpu";

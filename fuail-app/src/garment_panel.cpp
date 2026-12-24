@@ -167,14 +167,21 @@ void GarmentPanel::update(const editor::Editor& editor) {
     last_cloth_s_ = cloth_s;
 }
 
+void GarmentPanel::prepare_shaders(const render::Gpu& gpu) {
+    if (shaders_ == nullptr) {
+        shaders_ = sim::compile_gpu_shaders(gpu.device());
+    }
+}
+
 void GarmentPanel::toggle_play(const editor::Editor& editor, const render::Gpu& gpu) {
     if (drape_.state() == DrapeState::playing) {
         drape_.pause();
         return;
     }
+    prepare_shaders(gpu);
     drape_.sync(editor.project(), editor.files());
-    drape_.play([&gpu](const pattern::Project& project, const sim::Model& model) {
-        return make_solver_for(project, model, gpu.device());
+    drape_.play([this, &gpu](const pattern::Project& project, const sim::Model& model) {
+        return make_solver_for(project, model, gpu.device(), shaders_.get());
     });
 }
 
@@ -238,6 +245,7 @@ void GarmentPanel::sync_renderer(const render::Gpu& gpu) {
 void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
                         const render::Gpu& gpu) {
     focused_ = ImGui::IsWindowFocused();
+    prepare_shaders(gpu);
 
     // Controls: play or pause, reset, quality, and what the mouse does on the cloth.
     const bool playing = drape_.state() == DrapeState::playing;

@@ -15,6 +15,7 @@
 #include <fuail/render/gpu.hpp>
 #include <fuail/render/scene.hpp>
 #include <fuail/render/target.hpp>
+#include <fuail/sim/gpu_solver.hpp>
 
 #include <array>
 #include <cstdint>
@@ -56,6 +57,8 @@ public:
     }
 
 private:
+    // Starts compiling the GPU solver's shaders, once.
+    void prepare_shaders(const render::Gpu& gpu);
     void sync_renderer(const render::Gpu& gpu);
     // Recomputes the overlay's values when the garment, its time or the choice has changed, and
     // gives the renderer its colours.
@@ -95,6 +98,7 @@ private:
     std::uint32_t garment_revision_ = 0;
     std::uint32_t body_revision_ = 0;
     bool framed_ = false;
+    std::shared_ptr<sim::GpuShaders> shaders_{}; // compiling from the first frame
     MouseTool tool_ = MouseTool::grab;
     bool focused_ = false;
     bool hovered_ = false;
