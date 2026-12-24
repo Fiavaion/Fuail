@@ -6,6 +6,7 @@
 
 #include "editor/editor.hpp"
 #include "editor/fabrics.hpp"
+#include "fabric_tests_section.hpp"
 
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/i18n.hpp>
@@ -45,15 +46,15 @@ private:
                    const pattern::ProjectFabric& pf, const editor::FabricField& field);
     // Records the result of an action: a refusal is shown beside `where`.
     void result(const editor::Editor& editor, bool done, const char* where);
-    // A fabric edit's result; notes when it turned a measured fabric provisional.
+    // The result of editing the parameter `where`; notes when it was measured and no longer is.
     void edited(const editor::Editor& editor, editor::Editor::FabricEdit edit, const char* where);
     // An added fabric's result; selects it.
     void added(const editor::Editor& editor, const std::optional<Uuid>& id, const char* where);
     void show_problem(const i18n::Translator& tr, const char* where) const;
 
     std::optional<Uuid> selected_;
-    // The fabric whose measured values a hand edit replaced, until another fabric is chosen.
-    std::optional<Uuid> now_provisional_;
+    // The parameter whose measured value a hand edit replaced last, until another fabric is chosen.
+    std::optional<std::string> now_provisional_;
     std::optional<Message> problem_;
     const char* problem_at_ = ""; // the place the problem belongs to
     std::string notice_;          // a success message, such as an export's path
@@ -63,6 +64,7 @@ private:
     bool name_editing_ = false;
     TextBuffer import_path_{};
     TextBuffer export_path_{};
+    FabricTestsSection tests_;
 
     TextBuffer library_folder_{};
     std::optional<std::vector<fabric::LibraryEntry>> library_;

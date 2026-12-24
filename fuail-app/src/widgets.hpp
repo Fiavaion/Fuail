@@ -1,17 +1,21 @@
 // Small ImGui helpers shared by the panels: wrapping text, so long Irish text is never clipped
 // (NFR-UX-04), tooltips that also show for the keyboard-focused widget (NFR-UX-03), path fields
-// with a Browse button, and the colour of problems.
+// with a Browse button, reading typed numbers, and the colour of problems.
 #pragma once
 
 #include "file_dialog.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <imgui.h>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 namespace fuail::app {
 
@@ -45,6 +49,23 @@ inline void item_tooltip(const std::string& text) {
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
+}
+
+// A number typed in a field; nullopt for an empty or unreadable one.
+inline std::optional<double> parse_number(const char* typed) {
+    std::string_view s(typed);
+    while (!s.empty() && s.front() == ' ') {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && s.back() == ' ') {
+        s.remove_suffix(1);
+    }
+    double value = 0.0;
+    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
+    if (s.empty() || error != std::errc{} || end != s.data() + s.size() || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
 }
 
 // A path field filling the width, with a Browse button beside it where the platform has file

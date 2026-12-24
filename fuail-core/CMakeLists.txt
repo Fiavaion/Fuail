@@ -71,6 +71,7 @@ add_library(fuail-core STATIC
     src/avatar/measure.cpp
     src/fit/maps.cpp
     src/fabric/fabric.cpp
+    src/fabric/fabric_tests.cpp
     src/fabric/library.cpp
     src/fabric/map_image.cpp
     src/fabric/presets.cpp
@@ -101,6 +102,7 @@ add_library(fuail-core STATIC
     src/sim/cpu_vbd.cpp
     src/sim/live.cpp
     src/sim/presets.cpp
+    src/sim/swatch.cpp
     src/sim/topology.cpp
     ${table_sources}
     ${preset_sources}

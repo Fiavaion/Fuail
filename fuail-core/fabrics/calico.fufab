@@ -1,4 +1,5 @@
 {
+  "measured": {},
   "name": "Calico",
   "parameters": {
     "air_drag": 0.02,
@@ -16,8 +17,5 @@
     "stretch_weft_n_m": 4000.0,
     "thickness_mm": 0.35
   },
-  "provenance": {
-    "status": "provisional"
-  },
-  "schema": 1
+  "schema": 2
 }

@@ -7,6 +7,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -15,7 +17,7 @@
 
 namespace fuail::fabric {
 
-inline constexpr int fabric_schema = 1;
+inline constexpr int fabric_schema = 2;
 
 // The D6 material model's base values. Field names carry their units.
 struct Parameters {
@@ -38,15 +40,19 @@ struct Parameters {
     friend bool operator==(const Parameters&, const Parameters&) = default;
 };
 
-// Where a fabric's values came from (FR-FAB-03): every preset starts provisional and becomes
-// measured, with a date and a swatch reference, once a real swatch has been tested.
-enum class Provenance : std::uint8_t { provisional, measured };
+// The test a measured value came from.
+struct Measurement {
+    std::string date;   // ISO 8601 (YYYY-MM-DD)
+    std::string swatch; // the swatch's reference
+
+    friend bool operator==(const Measurement&, const Measurement&) = default;
+};
 
 struct Fabric {
     std::string name;
-    Provenance provenance = Provenance::provisional;
-    std::string measured_on; // ISO 8601 date (YYYY-MM-DD); measured only
-    std::string swatch;      // the swatch's reference; measured only
+    // Where each value came from (FR-FAB-03), by parameter key: a value listed here was measured
+    // on a real swatch; any other is provisional, as all of a preset's are at first.
+    std::map<std::string, Measurement, std::less<>> measured;
     Parameters parameters;
 
     friend bool operator==(const Fabric&, const Fabric&) = default;
@@ -71,7 +77,7 @@ inline constexpr const char* bias_key = "bending_bias_un_m";
 inline constexpr double min_bending_un_m = 0.01;
 inline constexpr double max_bending_un_m = 1e5;
 
-// Checks names (non-empty UTF-8), ranges and provenance. Returns the first problem as a
+// Checks names (non-empty UTF-8), ranges and measurements. Returns the first problem as a
 // "<prefix>.error.*" key with a {path} under `path`.
 [[nodiscard]] std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
                                               const std::string& path);

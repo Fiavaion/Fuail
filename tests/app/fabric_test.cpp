@@ -3,6 +3,7 @@
 // the measured-to-provisional rule, assignment, undo, and .fufab export.
 #include "editor/editor.hpp"
 #include "editor/fabrics.hpp"
+#include "editor/swatches.hpp"
 
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/i18n.hpp>
@@ -10,12 +11,15 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <limits>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace fuail;
 using namespace fuail::app::editor;
@@ -176,12 +180,10 @@ TEST_CASE("FR-FAB-01: the bias is set, then cleared so it is interpolated again"
     CHECK(status_key(e) == "app.fabric.out_of_range");
 }
 
-TEST_CASE("FR-FAB-03: editing a measured fabric by hand makes it provisional, visibly") {
+TEST_CASE("FR-FAB-03: editing a measured value by hand makes it provisional, visibly") {
     Editor e = editor_with_piece();
     fabric::Fabric measured = fabric::default_fabric();
-    measured.provenance = fabric::Provenance::measured;
-    measured.measured_on = "2026-12-01";
-    measured.swatch = "S-14";
+    measured.measured["density_g_m2"] = {"2026-12-01", "S-14"};
     const std::optional<Uuid> id = e.add_fabric(measured);
     REQUIRE(id);
     CHECK(find_fabric(e.project(), *id)->fabric == measured);
@@ -191,17 +193,18 @@ TEST_CASE("FR-FAB-03: editing a measured fabric by hand makes it provisional, vi
     const Editor::FabricEdit same = e.set_fabric_parameter(*id, "density_g_m2", weight);
     CHECK_FALSE(same.now_provisional);
     REQUIRE(e.rename_fabric(*id, "Lab calico"));
-    CHECK(find_fabric(e.project(), *id)->fabric.provenance == fabric::Provenance::measured);
+    CHECK(find_fabric(e.project(), *id)->fabric.measured.size() == 1);
+    // A value that was provisional already says nothing.
+    CHECK_FALSE(e.set_fabric_parameter(*id, "thickness_mm", 0.4).now_provisional);
 
     const Editor::FabricEdit changed = e.set_fabric_parameter(*id, "density_g_m2", weight + 10.0);
     CHECK(changed.done);
     CHECK(changed.now_provisional);
     const fabric::Fabric& now = find_fabric(e.project(), *id)->fabric;
-    CHECK(now.provenance == fabric::Provenance::provisional);
-    CHECK(now.swatch.empty());
+    CHECK(now.measured.empty());
 
     REQUIRE(e.undo());
-    CHECK(find_fabric(e.project(), *id)->fabric.provenance == fabric::Provenance::measured);
+    CHECK(find_fabric(e.project(), *id)->fabric.measured.contains("density_g_m2"));
 }
 
 TEST_CASE("FR-FAB-02: rename, and delete returns its pieces to the default") {
@@ -285,4 +288,47 @@ TEST_CASE("FR-FAB-06: .fufab export, import and library read take UTF-8 paths wi
     CHECK(file_name(library->front()) == file);
     REQUIRE(library->front().fabric);
     CHECK(*library->front().fabric == original);
+}
+
+TEST_CASE(
+    "FR-FAB-04, FR-FAB-05: measuring through the panel's logic, and the virtual tests that go "
+    "with the readings") {
+    Editor e = editor_with_piece();
+    const std::optional<Uuid> id = e.add_preset_fabric("poplin", "Poplin");
+    REQUIRE(id);
+    fabric::Readings r;
+    r.overhang_warp_mm = 35.0;
+    CHECK(today().size() == 10);
+    REQUIRE(e.measure_fabric(*id, today(), "Shelf 3", r));
+    const fabric::Fabric& f = find_fabric(e.project(), *id)->fabric;
+    CHECK(f.measured.size() == 1);
+    CHECK(f.measured.at("bending_warp_un_m") == fabric::Measurement{today(), "Shelf 3"});
+    CHECK_FALSE(e.measure_fabric(*id, today(), "Shelf 3", {}));
+    CHECK(status_key(e) == "fabric.measure.error.nothing");
+
+    // Two cantilevers and the drape always; a hang test once its strip and weight are known.
+    CHECK(plan_swatches(r).size() == 3);
+    r.load_weft_g = 500.0;
+    CHECK(plan_swatches(r).size() == 3);
+    r.strip_width_mm = 50.0;
+    r.strip_length_mm = 200.0;
+    const std::vector<SwatchPlan> plans = plan_swatches(r);
+    REQUIRE(plans.size() == 4);
+    CHECK(plans[0].read == r.overhang_warp_mm);
+    CHECK_FALSE(plans[1].read);
+    CHECK(plans[2].setup.load_g == 500.0);
+
+    // The first cantilever to its end, then stopped in the middle of the next.
+    SwatchRun run;
+    run.start(f.parameters, plans);
+    while (run.results()[0].state == fuail::sim::SwatchState::running) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    run.stop();
+    CHECK_FALSE(run.running());
+    const std::vector<SwatchRun::Result> results = run.results();
+    CHECK(results[0].state == fuail::sim::SwatchState::settled);
+    CHECK(std::abs(results[0].reading / 35.0 - 1.0) < 0.10);
+    CHECK(results[1].state == fuail::sim::SwatchState::running);
+    CHECK_FALSE(results[3].started);
 }

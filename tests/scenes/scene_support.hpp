@@ -1,13 +1,14 @@
 // Shared set-up for the headless solver scenes (D22): rectangular pieces, the clamp used by the
-// cantilever and hang tests, running to rest, and the analytic cantilever (Peirce 1930; the exact
-// elastica of Spike B, tools/oracle/scenes.py).
+// cantilever and hang tests, and running to rest.
 #pragma once
 
 #include <fuail/core/fabric.hpp>
+#include <fuail/core/fabric_tests.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/project_json.hpp>
 #include <fuail/core/sim.hpp>
+#include <fuail/core/swatch.hpp>
 #include <fuail/core/uuid.hpp>
 
 #include <cmath>
@@ -21,7 +22,7 @@
 
 namespace scene {
 
-inline constexpr double gravity = 9.81;
+inline constexpr double gravity = fuail::fabric::gravity_m_s2;
 
 // An axis-aligned rectangle [x0, x1] x [y0, y1], mm, anticlockwise from (x0, y0). Edges 0 to 3
 // are bottom, right, top, left.
@@ -129,15 +130,11 @@ std::vector<double> run_all_to_rest(std::vector<Item>& items, const fuail::sim::
     return settled;
 }
 
-// Peirce bending length c = (B / (rho g))^(1/3), m, from SI rigidity and areal density.
-double bending_length(double rigidity_n_m, double density_kg_m2);
+using fuail::fabric::bending_length;
+using fuail::fabric::elastica_bending_length;
 
-// The exact inextensible elastica of a clamped horizontal strip under its own weight: the tip
-// drop as a fraction of the overhang, for overhang / bending length `ratio` in (0, 4].
+// The elastica's tip drop as a fraction of the overhang (fabric::elastica_tip).
 double elastica_drop(double ratio);
-
-// The bending length whose elastica gives this tip drop for this overhang (same units).
-double elastica_bending_length(double overhang, double drop);
 
 // A horizontal cantilever (NFR-QUAL-01, FR-FAB-05): a strip of `fabric`, the overhang cut along
 // the warp or the weft, clamped by a frozen piece welded to its root (Spike A2: the clamp hinge

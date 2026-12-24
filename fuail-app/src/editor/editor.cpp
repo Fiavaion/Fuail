@@ -188,8 +188,8 @@ Message refusal(const Message& error) {
         {"project.error.bad_value", "app.refusal.value"},
         {"project.error.bad_reference", "app.refusal.value"},
     }};
-    if (error.key.starts_with("map.error.")) {
-        return error; // written for the painter already
+    if (error.key.starts_with("map.error.") || error.key.starts_with("fabric.measure.error.")) {
+        return error; // written for the user already
     }
     for (const auto& [core, app] : plain) {
         if (core == error.key) {

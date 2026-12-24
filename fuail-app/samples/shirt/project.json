@@ -13,6 +13,7 @@
   "fabrics": [
     {
       "id": "92bcd98e-7ad8-4195-9555-66e2ed96e6cc",
+      "measured": {},
       "name": "Cotton poplin",
       "parameters": {
         "air_drag": 0.02,
@@ -29,9 +30,6 @@
         "stretch_warp_n_m": 5000.0,
         "stretch_weft_n_m": 4000.0,
         "thickness_mm": 0.2
-      },
-      "provenance": {
-        "status": "provisional"
       }
     }
   ],

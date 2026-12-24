@@ -4,6 +4,7 @@
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
 #include <fuail/core/fabric.hpp>
+#include <fuail/core/fabric_tests.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/property_maps.hpp>
@@ -1310,18 +1311,10 @@ std::vector<ProjectFabric>::iterator find_fabric(const Call& c) {
     return find_by_id(c.project.fabrics, c.id("fabric"));
 }
 
-// A measured fabric changed by hand no longer holds the measured values, so it becomes
-// provisional again.
-void edited_by_hand(fabric::Fabric& f) {
-    f.provenance = fabric::Provenance::provisional;
-    f.measured_on.clear();
-    f.swatch.clear();
-}
-
 std::optional<Message> add_fabric(const Call& c) {
     Message error;
     std::optional<fabric::Fabric> f =
-        fabric::detail::from_json(c.raw("fabric"), "command", "fabric", {}, error);
+        fabric::detail::from_json(c.raw("fabric"), "command", "fabric", {}, false, error);
     if (!f) {
         // The reader names the place as {path}; command messages call it {field}.
         return c.fail(error.key.c_str(), error.args.empty() ? "fabric" : error.args[0].second);
@@ -1371,8 +1364,8 @@ std::optional<Message> set_fabric_parameter(const Call& c) {
             p.*info.value = value;
         }
     }
-    if (changed) {
-        edited_by_hand(it->fabric);
+    if (changed) { // no longer the value that was measured
+        it->fabric.measured.erase(key);
     }
     return std::nullopt;
 }
@@ -1384,7 +1377,40 @@ std::optional<Message> clear_fabric_bias(const Call& c) {
     }
     if (it->fabric.parameters.bending_bias_un_m) {
         it->fabric.parameters.bending_bias_un_m.reset();
-        edited_by_hand(it->fabric);
+        it->fabric.measured.erase(fabric::bias_key);
+    }
+    return std::nullopt;
+}
+
+std::vector<const char*> reading_names() {
+    std::vector<const char*> out;
+    for (const fabric::ReadingInfo& r : fabric::reading_table()) {
+        out.push_back(r.key);
+    }
+    return out;
+}
+
+std::optional<Message> measure_fabric(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    const std::map<std::string, double> given = c.numbers("readings");
+    fabric::Readings readings;
+    for (const fabric::ReadingInfo& r : fabric::reading_table()) {
+        if (const auto value = given.find(r.key); value != given.end()) {
+            readings.*r.value = value->second;
+        }
+    }
+    Message error;
+    std::optional<fabric::Measured> measured =
+        fabric::measure(it->fabric.parameters, readings, error);
+    if (!measured) {
+        return error;
+    }
+    it->fabric.parameters = measured->parameters;
+    for (std::string& key : measured->keys) {
+        it->fabric.measured[std::move(key)] = {c.text("date"), c.text("swatch")};
     }
     return std::nullopt;
 }
@@ -2365,6 +2391,12 @@ const std::vector<Command>& registry() {
              assign_fabric},
             {"fabric.clear_bias", {{.name = "fabric", .type = Type::uuid}}, clear_fabric_bias},
             {"fabric.delete", {{.name = "fabric", .type = Type::uuid}}, delete_fabric},
+            {"fabric.measure",
+             {{.name = "fabric", .type = Type::uuid},
+              {.name = "date", .type = Type::text},
+              {.name = "swatch", .type = Type::text},
+              {.name = "readings", .type = Type::numbers, .choices = reading_names()}},
+             measure_fabric},
             {"fabric.rename",
              {{.name = "fabric", .type = Type::uuid}, {.name = "name", .type = Type::text}},
              rename_fabric},
@@ -2769,23 +2801,29 @@ json fabric_schema() {
         required.push_back(p.key);
     }
     parameters[fabric::bias_key] = number(fabric::min_bending_un_m, fabric::max_bending_un_m);
-    const json provenance{{"type", "object"},
-                          {"properties",
-                           {{"status", {{"type", "string"}, {"enum", {"provisional", "measured"}}}},
-                            {"date", {{"type", "string"}, {"format", "date"}}},
-                            {"swatch", {{"type", "string"}, {"minLength", 1}}}}},
-                          {"required", {"status"}},
-                          {"additionalProperties", false}};
+    const json test{{"type", "object"},
+                    {"properties",
+                     {{"date", {{"type", "string"}, {"format", "date"}}},
+                      {"swatch", {{"type", "string"}, {"minLength", 1}}}}},
+                    {"required", {"date", "swatch"}},
+                    {"additionalProperties", false}};
+    json measured = json::object();
+    for (const char* key : fabric_parameter_names()) {
+        measured[key] = test;
+    }
     return {{"type", "object"},
             {"properties",
              {{"name", {{"type", "string"}, {"minLength", 1}}},
-              {"provenance", provenance},
+              {"measured",
+               {{"type", "object"},
+                {"properties", std::move(measured)},
+                {"additionalProperties", false}}},
               {"parameters",
                {{"type", "object"},
                 {"properties", std::move(parameters)},
                 {"required", std::move(required)},
                 {"additionalProperties", false}}}}},
-            {"required", {"name", "provenance", "parameters"}},
+            {"required", {"name", "measured", "parameters"}},
             {"additionalProperties", false}};
 }
 

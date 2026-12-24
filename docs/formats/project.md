@@ -45,7 +45,8 @@ them add them, with a schema bump and a migration in the reader.
 
 Older schemas still load, and save as schema 5:
 
-- **Schema 4** (ADR 0007) had no `maps` or `interfacing`. It reads with neither.
+- **Schema 4** (ADR 0007) had no `maps` or `interfacing`, and its fabrics one `provenance` each in
+  place of `measured` (see [fabric.md](fabric.md)). It reads with neither maps nor interfacing.
 - **Schema 3** (ADR 0005) also had no `elastics`, no seam `stiffness` or fold, no fold angle or
   strength on fold lines, no placement `arrangement`, `layer` or `bend`, and a `default` body
   with no other keys and a `mesh` body with no `transform`. It reads with no elastics, seams of

@@ -11,6 +11,7 @@
 #include <fuail/core/construction.hpp>
 #include <fuail/core/container.hpp>
 #include <fuail/core/fabric.hpp>
+#include <fuail/core/fabric_tests.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/property_maps.hpp>
@@ -314,13 +315,16 @@ public:
     std::optional<Uuid> add_fabric(const fabric::Fabric& fabric);
     // Sets one parameter (a key of fabric_fields()). A value out of its range is refused with
     // "app.fabric.out_of_range". `now_provisional` is true when the edit turned a measured
-    // fabric provisional (docs/formats/fabric.md).
+    // value provisional (docs/formats/fabric.md).
     struct FabricEdit {
         bool done = false;
         bool now_provisional = false;
     };
     FabricEdit set_fabric_parameter(const Uuid& fabric, std::string_view key, double value);
     FabricEdit clear_fabric_bias(const Uuid& fabric);
+    // Sets the values a student's readings give, marked as measured on that date and swatch.
+    bool measure_fabric(const Uuid& fabric, const std::string& date, const std::string& swatch,
+                        const fabric::Readings& readings);
     bool rename_fabric(const Uuid& fabric, const std::string& name);
     bool delete_fabric(const Uuid& fabric);
     // Cuts the selected piece from the fabric, or returns it to the default fabric.
@@ -399,7 +403,8 @@ private:
     void sew_click(Vec2 press, Vec2 release, bool dragged);
     bool sew_enter();
     void sew_cycle(bool backwards);
-    FabricEdit edit_fabric(const Uuid& fabric, std::string_view name, const std::string& args_json);
+    FabricEdit edit_fabric(const Uuid& fabric, std::string_view key, std::string_view name,
+                           const std::string& args_json);
     void after_change();
     void cancel_tool();
     [[nodiscard]] Vec2 snapped(Vec2 at, Modifiers mods, std::optional<Vec2> from);

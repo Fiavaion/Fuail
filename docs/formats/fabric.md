@@ -1,4 +1,4 @@
-# Fabric file (`.fufab`), schema 1
+# Fabric file (`.fufab`), schema 2
 
 One fabric's physical parameters (PRD D6, D7, §4.5; FR-FAB-03, FR-FAB-06; ADR 0003). Read and
 written by `fuail::fabric::to_fufab` and `from_fufab`
@@ -20,14 +20,21 @@ Values are in the units students measure (D7). Keys name their unit; the solver 
 
 | Key | Type | Notes |
 |---|---|---|
-| `schema` | integer | `1` |
+| `schema` | integer | `2` |
 | `name` | string | non-empty |
-| `provenance` | object | where the values came from (FR-FAB-03), below |
+| `measured` | object | which values were measured, and on what (FR-FAB-03), below |
 | `parameters` | object | below |
 
-**Provenance** is `{"status": "provisional"}` for values not yet measured, or
-`{"status": "measured", "date": "YYYY-MM-DD", "swatch": "<reference>"}` once a real swatch has
-been tested; `swatch` is non-empty. A provisional fabric has neither `date` nor `swatch`.
+**Provenance** is kept per value (ADR 0010), because a student rarely measures all of them.
+`measured` maps the key of each measured parameter to
+`{"date": "YYYY-MM-DD", "swatch": "<reference>"}`, `swatch` non-empty. A parameter not listed is
+provisional: a starting value, not yet measured. `bending_bias_un_m` may be listed only when the
+fabric has it.
+
+**Schema 1** still loads, and saves as schema 2. It had one `provenance` for the whole fabric in
+place of `measured`: `{"status": "provisional"}` reads as nothing measured, and
+`{"status": "measured", "date": …, "swatch": …}` as every required parameter measured in that
+test. The fabrics of a project file up to schema 4 are in the same older form.
 
 ## Parameters
 
@@ -66,7 +73,7 @@ Every rejection names a string-table key; `{path}` is a location such as
 | `fabric.error.missing` | a required key is absent |
 | `fabric.error.unknown_field` | a key this schema does not define |
 | `fabric.error.wrong_type` | a value of the wrong JSON type |
-| `fabric.error.bad_value` | a value outside its range, an empty name, or a bad provenance |
+| `fabric.error.bad_value` | a value outside its range, an empty name, or a bad entry of `measured` |
 
 Fabrics inside `project.json` report the same problems with the `project.error.*` keys.
 
@@ -139,13 +146,46 @@ fabric without a name, is refused and changes nothing.
 | `fabric.add` | `id` (new), `fabric` | adds a copy of a fabric given as its JSON object (this file's keys without `schema`), for example one read from a library |
 | `fabric.add_preset` | `id` (new), `preset`, optional `name` | adds a copy of a preset; `name` replaces the English name, so a shell can pass the name in the user's language |
 | `fabric.set` | `fabric`, `parameter`, `value` | sets one parameter, named by its key in the table above (including `bending_bias_un_m`) |
+| `fabric.measure` | `fabric`, `date`, `swatch`, `readings` | works out parameters from a student's readings (below) and marks them measured |
 | `fabric.clear_bias` | `fabric` | removes the explicit bias bending stiffness, so the bias is interpolated again |
 | `fabric.rename` | `fabric`, `name` | renames the fabric |
 | `fabric.delete` | `fabric` | removes the fabric and its assignments; those pieces are cut from the default fabric again |
 | `fabric.assign` | `pieces`, `fabric` | cuts the pieces from the fabric |
 | `fabric.unassign` | `pieces` | returns the pieces to the default fabric |
 
-**Editing a measured fabric by hand makes it provisional again.** When `fabric.set` changes a
-value, or `fabric.clear_bias` removes one, of a fabric tagged `measured`, its provenance becomes
-`provisional` and its date and swatch are cleared, because the values are no longer the ones
-measured. Setting a parameter to the value it already has, and renaming, keep the tag.
+**Editing a measured value by hand makes it provisional again.** When `fabric.set` changes a
+value, or `fabric.clear_bias` removes one, that is in `measured`, its entry goes, because the value
+is no longer the one measured. The other values keep theirs. Setting a parameter to the value it
+already has, and renaming, change nothing.
+
+## Measuring a fabric
+
+`fabric.measure` (FR-FAB-04, `fuail::fabric::measure`) takes any of these readings; a test not
+done is left out, and its parameters stay as they are. With ρ the areal density in kg/m² and
+g = 9.81 m/s²:
+
+| Test | Readings | Gives |
+|---|---|---|
+| Weigh a cut rectangle | `swatch_width_mm`, `swatch_length_mm`, `swatch_weight_g` | `density_g_m2` = weight / area |
+| Thickness gauge | `thickness_mm` | `thickness_mm` |
+| Cantilever: slide a strip out until its tip reaches a 41.5° slope from the edge | `overhang_warp_mm`, `overhang_weft_mm`, `overhang_bias_mm` | bending stiffness B = ρ g c³, with the bending length c half the overhang |
+| Hang a strip by one end with a weight along the other | `strip_width_mm`, `strip_length_mm` (clamp to weight, flat), `load_*_g`, `hung_*_mm` (length with the weight on) for `warp`, `weft`, `bias` | stretch stiffness = pull / strain, where the pull per metre of width is that of the weight and half the strip's own; on the bias, shear stiffness from 4 strain / pull = 1/warp + 1/weft + 1/shear |
+| Tilt a covered board until the cloth slides | `slide_body_deg`, `slide_cloth_deg` | friction = tan(angle) |
+
+The factor of a half is why Peirce chose 41.5°; the exact elastica gives 2.0003 for overhang over
+bending length there (`fabric::cantilever_ratio`). The errors are listed in
+`fuail-core/include/fuail/core/fabric_tests.hpp`.
+
+## Virtual swatches
+
+`fuail::sim::SwatchTest` (FR-FAB-05) runs the cantilever, the hang test and the circular drape in
+the simulation, on the CPU solver at a particle distance of 5 mm (the strips with the Fine
+settings, the drape with the Normal ones), and gives the reading a student would take: the overhang at 41.5°, the length with the weight on, or the
+drape coefficient. The drape is Cusick's: a 300 mm swatch on a 180 mm disc that holds its middle
+flat; the coefficient is the share of the ring outside the disc that its shadow still covers. The
+presets, on their provisional values, run from 25% (cotton jersey) and 30% (chiffon) through 69%
+(calico) to 88% (organza), in the order of their bending lengths but for two close pairs.
+
+A strip on the bias narrows as it stretches, except where the clamp and the weight hold its ends,
+so it stretches less than the formula above expects: at 50 x 200 mm the virtual strip's stretch is
+13% short. Long, narrow strips come closer.

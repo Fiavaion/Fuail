@@ -85,7 +85,7 @@ void FabricPanel::edited(const editor::Editor& editor, editor::Editor::FabricEdi
                          const char* where) {
     result(editor, edit.done, where);
     if (edit.now_provisional) {
-        now_provisional_ = selected_;
+        now_provisional_ = where;
     }
 }
 
@@ -280,15 +280,12 @@ void FabricPanel::fabric_editor(editor::Editor& editor, const i18n::Translator& 
     }
     show_problem(tr, "name");
 
-    // Where the values came from (FR-FAB-03), and the moment a hand edit replaced measured ones.
-    if (f.provenance == fabric::Provenance::measured) {
-        wrapped(tr.format("fabric.provenance.measured",
-                          {{"date", f.measured_on}, {"swatch", f.swatch}}));
-    } else {
+    // Where the values came from (FR-FAB-03); each measured one says so below.
+    if (f.measured.empty()) {
         wrapped(text(tr, "fabric.provenance.provisional"));
-    }
-    if (now_provisional_ == pf->id) {
-        problem(text(tr, "app.fabric.now_provisional"));
+    } else {
+        wrapped(tr.format("fabric.provenance.measured_count",
+                          {{"count", std::to_string(f.measured.size())}}));
     }
     wrapped(text(tr, "app.fabric.tip_note"));
 
@@ -297,6 +294,7 @@ void FabricPanel::fabric_editor(editor::Editor& editor, const i18n::Translator& 
         parameter(editor, tr, *pf, field);
         ImGui::PopID();
     }
+    tests_.draw(editor, tr, *pf);
 
     ImGui::Spacing();
     path_field(tr, "app.fabric.export_path", "###export_path", export_path_, Browse::save_file,
@@ -368,6 +366,12 @@ void FabricPanel::parameter(editor::Editor& editor, const i18n::Translator& tr,
             edited(editor, edit, field.key);
         }
         item_tooltip(tip);
+    }
+    if (const auto test = f.measured.find(field.key); test != f.measured.end()) {
+        wrapped(tr.format("fabric.provenance.measured",
+                          {{"date", test->second.date}, {"swatch", test->second.swatch}}));
+    } else if (now_provisional_ == field.key) {
+        problem(text(tr, "app.fabric.now_provisional"));
     }
     show_problem(tr, field.key);
 }

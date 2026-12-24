@@ -96,13 +96,11 @@ TEST_CASE("FR-FAB-06: a .fufab file round-trips to the same bytes") {
         if (f.name.empty()) { // a measured fabric with no bias value
             f = denim();
             f.parameters.bending_bias_un_m.reset();
-            f.provenance = Provenance::measured;
-            f.measured_on = "2026-12-08";
-            f.swatch = "Swatch 4, lab stock";
+            f.measured["density_g_m2"] = {"2026-12-08", "Swatch 4, lab stock"};
         }
         REQUIRE_FALSE(validate(f, "fabric", "fabric").has_value());
         const std::string text = to_fufab(f);
-        CHECK(text.find("\"schema\": 1") != std::string::npos);
+        CHECK(text.find("\"schema\": 2") != std::string::npos);
         CHECK(text.back() == '\n');
         Message error;
         const std::optional<Fabric> read = from_fufab(text, error);
@@ -122,8 +120,8 @@ TEST_CASE("FR-FAB-06: the .fufab reader rejects bad files with a string-table ke
     rejects("", "fabric.error.not_json");
     rejects("[]", "fabric.error.wrong_type");
     rejects("{}", "fabric.error.missing");
-    rejects(replaced(good, "\"schema\": 1", "\"schema\": 2"), "fabric.error.schema");
-    rejects(replaced(good, "\"schema\": 1", "\"schema\": \"1\""), "fabric.error.wrong_type");
+    rejects(replaced(good, "\"schema\": 2", "\"schema\": 3"), "fabric.error.schema");
+    rejects(replaced(good, "\"schema\": 2", "\"schema\": \"2\""), "fabric.error.wrong_type");
     rejects(replaced(good, "\"damping\": 0.1", "\"damping\": 2"), "fabric.error.bad_value");
     rejects(replaced(good, "\"damping\": 0.1", "\"damping\": \"0.1\""), "fabric.error.wrong_type");
     rejects(replaced(good, "\"damping\": 0.1,", ""), "fabric.error.missing");
@@ -133,20 +131,45 @@ TEST_CASE("FR-FAB-06: the .fufab reader rejects bad files with a string-table ke
             "fabric.error.bad_value");
     rejects(replaced(good, "\"name\": \"Denim (12 oz twill)\"", "\"name\": \"\""),
             "fabric.error.bad_value");
-    rejects(replaced(good, "\"status\": \"provisional\"", "\"status\": \"guessed\""),
-            "fabric.error.bad_value");
-    // Measured needs a date and a swatch; provisional has neither.
-    rejects(replaced(good, "\"status\": \"provisional\"", "\"status\": \"measured\""),
-            "fabric.error.missing");
-    rejects(replaced(good, "\"status\": \"provisional\"",
-                     "\"date\": \"2026-12-08\", \"status\": \"provisional\""),
+    // Each entry of `measured` names a value the fabric has, with a date and a swatch.
+    const auto measured = [&good](const std::string& entry) {
+        return replaced(good, "\"measured\": {}", "\"measured\": {" + entry + "}");
+    };
+    rejects(measured(R"("damping": {"date": "2026-12-08"})"), "fabric.error.missing");
+    rejects(measured(R"("damping": {"date": "2026-12-08", "swatch": "A", "by": "B"})"),
             "fabric.error.unknown_field");
-    rejects(replaced(good, "\"status\": \"provisional\"",
-                     "\"date\": \"2026-13-08\", \"status\": \"measured\", \"swatch\": \"A\""),
+    rejects(measured(R"("damping": {"date": "2026-13-08", "swatch": "A"})"),
             "fabric.error.bad_value");
-    rejects(replaced(good, "\"status\": \"provisional\"",
-                     "\"date\": \"2026-12-08\", \"status\": \"measured\", \"swatch\": \"\""),
+    rejects(measured(R"("damping": {"date": "2026-12-08", "swatch": ""})"),
             "fabric.error.bad_value");
+    rejects(measured(R"("colour": {"date": "2026-12-08", "swatch": "A"})"),
+            "fabric.error.bad_value");
+    rejects(measured(R"("damping": 3)"), "fabric.error.wrong_type");
+}
+
+TEST_CASE("FR-FAB-03, FR-FAB-06: a schema 1 file, with one provenance for the whole fabric, still "
+          "reads") {
+    const auto older = [](const std::string& provenance) {
+        return replaced(
+            replaced(to_fufab(denim()), "\"measured\": {}", "\"provenance\": " + provenance),
+            "\"schema\": 2", "\"schema\": 1");
+    };
+    Message error;
+    const std::optional<Fabric> plain = from_fufab(older(R"({"status": "provisional"})"), error);
+    REQUIRE_MESSAGE(plain.has_value(), error.key);
+    CHECK(*plain == denim());
+    const std::optional<Fabric> tested = from_fufab(
+        older(R"({"status": "measured", "date": "2026-12-08", "swatch": "S-3"})"), error);
+    REQUIRE_MESSAGE(tested.has_value(), error.key);
+    CHECK(tested->measured.size() == parameter_table().size());
+    CHECK(tested->measured.at("damping") == Measurement{"2026-12-08", "S-3"});
+    for (const char* bad : {R"({"status": "guessed"})", R"({"status": "measured"})",
+                            R"({"status": "provisional", "date": "2026-12-08"})"}) {
+        CHECK_FALSE(from_fufab(older(bad), error).has_value());
+    }
+    // The two forms do not mix.
+    CHECK_FALSE(from_fufab(replaced(to_fufab(denim()), "\"schema\": 2", "\"schema\": 1"), error)
+                    .has_value());
 }
 
 namespace {
@@ -209,7 +232,7 @@ TEST_CASE("FR-FAB-03: the twelve presets carry the PRD values, provisional, in P
         CAPTURE(p.id);
         CHECK(std::string_view(p.id) == expected[i].id);
         CHECK(p.fabric.parameters == expected[i].parameters);
-        CHECK(p.fabric.provenance == Provenance::provisional);
+        CHECK(p.fabric.measured.empty());
         CHECK_FALSE(validate(p.fabric, "fabric", "fabric").has_value());
         CHECK(find_preset(p.id) == &p);
         const std::string name_key = std::string("fabric.preset.").append(p.id);

@@ -78,6 +78,7 @@
   "fabrics": [
     {
       "id": "61544441-1071-40da-983a-9d54ac6cccc9",
+      "measured": {},
       "name": "Wool suiting",
       "parameters": {
         "air_drag": 0.02,
@@ -94,9 +95,6 @@
         "stretch_warp_n_m": 2500.0,
         "stretch_weft_n_m": 2000.0,
         "thickness_mm": 0.45
-      },
-      "provenance": {
-        "status": "provisional"
       }
     }
   ],

@@ -10,6 +10,7 @@
   "fabrics": [
     {
       "id": "9e354097-2bad-4340-b453-04255af67f71",
+      "measured": {},
       "name": "Satin",
       "parameters": {
         "air_drag": 0.02,
@@ -26,9 +27,6 @@
         "stretch_warp_n_m": 4000.0,
         "stretch_weft_n_m": 3500.0,
         "thickness_mm": 0.15
-      },
-      "provenance": {
-        "status": "provisional"
       }
     }
   ],

@@ -856,7 +856,7 @@ public:
         f.id = uuid(j["id"], path + ".id");
         if (ok()) {
             std::optional<fabric::Fabric> read =
-                fabric::detail::from_json(j, "project", path, {"id"}, error);
+                fabric::detail::from_json(j, "project", path, {"id"}, version < 5, error);
             if (read) {
                 f.fabric = std::move(*read);
             }

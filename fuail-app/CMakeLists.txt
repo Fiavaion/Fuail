@@ -45,6 +45,7 @@ add_library(fuail-editor STATIC
     src/editor/paint.cpp
     src/editor/project_file.cpp
     src/editor/seams.cpp
+    src/editor/swatches.cpp
     src/editor/view.cpp)
 target_include_directories(fuail-editor PUBLIC src)
 target_link_libraries(fuail-editor PUBLIC fuail::core PRIVATE nlohmann_json::nlohmann_json)
@@ -55,6 +56,7 @@ add_executable(fuail-app
     src/application.cpp
     src/avatar_panel.cpp
     src/fabric_panel.cpp
+    src/fabric_tests_section.cpp
     src/garment_panel.cpp
     src/legend.cpp
     src/pattern_canvas.cpp

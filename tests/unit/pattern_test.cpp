@@ -54,6 +54,14 @@ std::vector<Node> circle(UuidSource& ids, double r) {
     return nodes;
 }
 
+// Fabrics as they were up to schema 4 (ADR 0010): one provenance each, here provisional.
+void older_fabrics(json& file) {
+    for (json& f : file["fabrics"]) {
+        f.erase("measured");
+        f["provenance"] = {{"status", "provisional"}};
+    }
+}
+
 // A bodice-like piece with a dart, a notch, a grainline, a hole, an internal line and a point.
 Project sample_project(std::uint64_t seed = 7) {
     UuidSource ids(seed);
@@ -464,6 +472,7 @@ TEST_CASE("ADR 0005: a schema 2 project reads with no pins or tacks, seams not w
         seam.erase("welded");
         seam.erase("stiffness");
     }
+    older_fabrics(file);
     file["schema"] = 2;
     Message error;
     const std::optional<Project> read = from_json(file.dump(2), error);
@@ -953,6 +962,7 @@ Project schema3_content(Project project) {
 json as_schema3(const Project& project) {
     json file = json::parse(to_json(project));
     file["schema"] = 3;
+    older_fabrics(file);
     for (const char* key : {"elastics", "maps", "interfacing"}) {
         file.erase(key);
     }

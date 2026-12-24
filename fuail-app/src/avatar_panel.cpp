@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -16,7 +15,6 @@
 #include <imgui.h>
 #include <span>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -94,23 +92,6 @@ void path_field(const i18n::Translator& tr, const char* label_key, const char* i
                 std::span<char> buffer, FileDialog dialog) {
     wrapped(text(tr, label_key));
     path_input(id, buffer, text(tr, "app.file.browse"), dialog);
-}
-
-// A number typed in a field; nullopt for an empty or unreadable one.
-std::optional<double> parse_number(const char* typed) {
-    std::string_view s(typed);
-    while (!s.empty() && s.front() == ' ') {
-        s.remove_prefix(1);
-    }
-    while (!s.empty() && s.back() == ' ') {
-        s.remove_suffix(1);
-    }
-    double value = 0.0;
-    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
-    if (s.empty() || error != std::errc{} || end != s.data() + s.size() || !std::isfinite(value)) {
-        return std::nullopt;
-    }
-    return value;
 }
 
 // Puts the next item on the same line when `width` more fits, so buttons wrap at 200%.

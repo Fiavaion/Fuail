@@ -152,18 +152,17 @@ std::optional<Uuid> Editor::add_fabric(const fabric::Fabric& fabric) {
                : std::nullopt;
 }
 
-Editor::FabricEdit Editor::edit_fabric(const Uuid& fabric, std::string_view name,
-                                       const std::string& args_json) {
+Editor::FabricEdit Editor::edit_fabric(const Uuid& fabric, std::string_view key,
+                                       std::string_view name, const std::string& args_json) {
     const pattern::ProjectFabric* before = find_fabric(project(), fabric);
-    const bool measured =
-        before != nullptr && before->fabric.provenance == fabric::Provenance::measured;
+    const bool measured = before != nullptr && before->fabric.measured.contains(key);
     if (!run(name, args_json)) {
         return {};
     }
     const pattern::ProjectFabric* after = find_fabric(project(), fabric);
     return {.done = true,
-            .now_provisional = measured && after != nullptr &&
-                               after->fabric.provenance == fabric::Provenance::provisional};
+            .now_provisional =
+                measured && after != nullptr && !after->fabric.measured.contains(key)};
 }
 
 Editor::FabricEdit Editor::set_fabric_parameter(const Uuid& fabric, std::string_view key,
@@ -178,12 +177,28 @@ Editor::FabricEdit Editor::set_fabric_parameter(const Uuid& fabric, std::string_
         return {};
     }
     return edit_fabric(
-        fabric, "fabric.set",
+        fabric, key, "fabric.set",
         json{{"fabric", fabric.to_string()}, {"parameter", key}, {"value", value}}.dump());
 }
 
 Editor::FabricEdit Editor::clear_fabric_bias(const Uuid& fabric) {
-    return edit_fabric(fabric, "fabric.clear_bias", json{{"fabric", fabric.to_string()}}.dump());
+    return edit_fabric(fabric, fabric::bias_key, "fabric.clear_bias",
+                       json{{"fabric", fabric.to_string()}}.dump());
+}
+
+bool Editor::measure_fabric(const Uuid& fabric, const std::string& date, const std::string& swatch,
+                            const fabric::Readings& readings) {
+    json given = json::object();
+    for (const fabric::ReadingInfo& r : fabric::reading_table()) {
+        if (const std::optional<double>& value = readings.*r.value) {
+            given[r.key] = *value;
+        }
+    }
+    return run("fabric.measure", json{{"fabric", fabric.to_string()},
+                                      {"date", date},
+                                      {"swatch", swatch},
+                                      {"readings", std::move(given)}}
+                                     .dump());
 }
 
 bool Editor::rename_fabric(const Uuid& fabric, const std::string& name) {

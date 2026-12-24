@@ -19,6 +19,7 @@ add_executable(fuail-scene-tests
     live_test.cpp
     paint_test.cpp
     samples_test.cpp
+    swatch_test.cpp
     layer_test.cpp
     pleat_test.cpp
     pushed_in_test.cpp

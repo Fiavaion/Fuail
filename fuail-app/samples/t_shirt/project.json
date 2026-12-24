@@ -10,6 +10,7 @@
   "fabrics": [
     {
       "id": "70c5c0dc-17a6-4322-af3c-67071d7eb376",
+      "measured": {},
       "name": "Cotton single jersey",
       "parameters": {
         "air_drag": 0.02,
@@ -26,9 +27,6 @@
         "stretch_warp_n_m": 600.0,
         "stretch_weft_n_m": 150.0,
         "thickness_mm": 0.5
-      },
-      "provenance": {
-        "status": "provisional"
       }
     }
   ],
