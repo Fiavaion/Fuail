@@ -194,6 +194,68 @@ TEST_CASE("FR-SIM-04: two sheets dropped on a ball drape one over the other with
     CHECK(gap.distance < 0.002);  // and resting on it
 }
 
+TEST_CASE("FR-SIM-04: a sheet twisted between its pinned ends wraps round itself without crossing "
+          "(M3 C8)") {
+    // A 120 x 300 mm satin strip hangs between pins along its top and bottom edges. The bottom
+    // edge turns two and a half times about the strip's middle in 5 s, and is held for 1 s.
+    UuidSource ids(79);
+    pattern::Project project;
+    project.pieces.push_back(piece(ids, "Strip", 120.0, 300.0));
+    const Uuid strip = project.pieces[0].id;
+    const fabric::Preset* satin = fabric::find_preset("satin");
+    REQUIRE(satin != nullptr);
+    scene::cut_all_from(ids, project, satin->fabric.parameters);
+    scene::place(project, strip, {0.0, 1000.0, 0.0});
+    constexpr int along = 12; // pins every 10 mm
+    std::vector<double> across;
+    for (int k = 0; k <= along; ++k) {
+        const double u = 120.0 * k / along;
+        across.push_back(u - 60.0);
+        project.pins.push_back({ids.next(), {strip, {u, 300.0}}, std::nullopt});
+    }
+    for (const double u : across) {
+        project.pins.push_back({ids.next(), {strip, {u + 60.0, 0.0}}, std::nullopt});
+    }
+    scene::Scene s = scene::make_scene(project, 10.0);
+    sim::ConstraintSet constraints = s.sim.constraints;
+    REQUIRE(constraints.pins.size() == 2 * across.size());
+    std::size_t worst = 0;
+    std::uint32_t most_pairs = 0;
+    for (int f = 1; f <= 180; ++f) {
+        const double angle = 5.0 * std::numbers::pi * std::min(1.0, f / 150.0);
+        // Shorter as it twists, as a rope is.
+        const double lift = 0.06 * std::min(1.0, f / 150.0);
+        for (std::size_t k = 0; k < across.size(); ++k) {
+            const double r = 1e-3 * across[k];
+            constraints.pins[across.size() + k].target = {r * std::cos(angle), 0.85 + lift,
+                                                          r * std::sin(angle)};
+        }
+        s.solver->updateConstraints(constraints);
+        s.solver->step(frame, normal_step());
+        most_pairs = std::max(most_pairs, s.solver->stats().vertex_triangle_pairs);
+        if (f % 10 == 0) {
+            worst = std::max(worst, scene::crossings(s.sim.mesh, s.positions()));
+        }
+    }
+    const auto x = s.positions();
+    double narrowest = std::numeric_limits<double>::infinity();
+    for (double y = 0.92; y < 1.08; y += 0.02) {
+        double reach = 0.0;
+        for (const sim::Vec3f& p : x) {
+            if (std::abs(p.y - y) < 0.01) {
+                reach = std::max(reach, std::hypot(double{p.x}, double{p.z}));
+            }
+        }
+        narrowest = std::min(narrowest, reach);
+    }
+    std::printf("twisted strip: %zu vertices, narrowest %.1f mm from its axis, up to %u "
+                "vertex-triangle pairs, worst crossings %zu\n",
+                x.size(), 1e3 * narrowest, most_pairs, worst);
+    CHECK(narrowest < 0.045); // from 60 mm: it has rolled up on itself
+    CHECK(most_pairs > 0U);
+    CHECK(worst == 0U);
+}
+
 TEST_CASE("NFR-QUAL-03: two sheets in contact hash the same on two runs of four threads "
           "(M3 C16)") {
     std::uint64_t h[2] = {0, 0};
@@ -345,6 +407,48 @@ TEST_CASE("FR-SIM-03: a ball swept through a hanging sheet pushes it aside and s
     CHECK(least > -0.001); // no vertex more than 1 mm into the moving ball
     CHECK(pushed > 0.1F);  // the ball carried the sheet's centre forward
     CHECK(worst == 0U);
+}
+
+TEST_CASE("FR-SIM-03: a body that stops moving stops dragging the cloth on it") {
+    // A sheet draped over a ball, which slides 30 mm sideways in half a second and stops. The sheet
+    // stays where it comes to rest; friction against the last motion would carry it off the ball
+    // at 60 mm/s.
+    UuidSource ids(83);
+    pattern::Project project;
+    project.pieces.push_back(piece(ids, "Sheet", 300.0, 300.0));
+    lay_flat(project, 0, {0.0, 155.0, 0.0});
+    scene::Scene s = scene::make_scene(project, draft_h());
+    sim::BodyMesh ball = scene::ball_body(0.15);
+    s.solver->setColliders(with_body(ball));
+    for (int f = 0; f < 45; ++f) {
+        s.solver->step(frame, normal_step());
+    }
+    for (int f = 0; f < 15; ++f) {
+        for (sim::Vec3f& p : ball.positions) {
+            p.x += 0.002F;
+        }
+        s.solver->setColliders(with_body(ball));
+        s.solver->step(frame, normal_step());
+    }
+    const auto middle = [&] {
+        double sum = 0.0;
+        const auto x = s.positions();
+        for (const sim::Vec3f& p : x) {
+            sum += p.x;
+        }
+        return sum / static_cast<double>(x.size());
+    };
+    for (int f = 0; f < 45; ++f) { // the swing dies down
+        s.solver->step(frame, normal_step());
+    }
+    const double stopped = middle();
+    for (int f = 0; f < 60; ++f) {
+        s.solver->step(frame, normal_step());
+    }
+    const double crept = middle() - stopped;
+    std::printf("stopped ball: the sheet's middle moved %.3f mm in the 2 s after they settled\n",
+                1e3 * crept);
+    CHECK(std::abs(crept) < 0.005);
 }
 
 TEST_CASE("FR-SIM-05, FR-SEW-10: pull out of the body keeps layers in order: two layered sheets "

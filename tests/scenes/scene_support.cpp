@@ -320,8 +320,8 @@ double max_principal_stretch(const Scene& s, std::size_t piece) {
     return most;
 }
 
-double max_pair_gap(const Scene& s) {
-    const auto x = s.positions();
+namespace {
+double widest_pair(const Scene& s, const std::vector<sim::Vec3f>& x) {
     double most = 0.0;
     for (const sim::SewingPair& p : s.sim.constraints.sewing) {
         most = std::max(most, std::hypot(static_cast<double>(x[p.a].x) - x[p.b].x,
@@ -329,6 +329,36 @@ double max_pair_gap(const Scene& s) {
                                          static_cast<double>(x[p.a].z) - x[p.b].z));
     }
     return most;
+}
+} // namespace
+
+double max_pair_gap(const Scene& s) {
+    return widest_pair(s, s.positions());
+}
+
+PartedSeam part_seam(const Scene& s, sim::ISolver& solver) {
+    const sim::StepSettings normal = sim::quality_preset(pattern::Quality::normal).step;
+    constexpr float dt = 1.0F / 30.0F;
+    solver.build(s.sim.mesh, s.sim.params, s.sim.constraints);
+    for (int f = 0; f < 30; ++f) { // the seam closes
+        solver.step(dt, normal);
+    }
+    std::vector<sim::Vec3f> x(s.sim.mesh.positions.size());
+    solver.readPositions(x);
+    for (const std::uint32_t v : s.vertices(2, [](pattern::Vec2) { return true; })) {
+        x[v].x += 0.05F;
+    }
+    solver.writePositions(x);
+    PartedSeam r;
+    std::vector<sim::Vec3f> next(x.size());
+    for (int f = 0; f < 60; ++f) {
+        solver.step(dt, normal);
+        solver.readPositions(next);
+        r.fastest_mps = std::max(r.fastest_mps, window_speed(x, next, dt));
+        std::swap(x, next);
+    }
+    r.gap_m = widest_pair(s, x);
+    return r;
 }
 
 const sim::BodyDistance& body_distance(const sim::BodyMesh& body) {

@@ -940,6 +940,15 @@ public:
                          {positions[i].x - o.x, positions[i].y - o.y, positions[i].z - o.z});
         }
         queue_.WriteBuffer(state_, 0, x.data(), x.size() * sizeof(Vec4)); // x's h and l
+        const std::uint32_t open = 0;
+        for (std::size_t p = 0; p < constraints_.sewing.size(); ++p) {
+            const Vec3f& a = positions[constraints_.sewing[p].a];
+            const Vec3f& b = positions[constraints_.sewing[p].b];
+            if (std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) >
+                static_cast<float>(parted_distance_m)) {
+                queue_.WriteBuffer(flags_, (globals_.work[2] + p) * 4, &open, 4);
+            }
+        }
         sides_known_ = false;
     }
 

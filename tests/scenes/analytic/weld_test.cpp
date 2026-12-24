@@ -86,7 +86,7 @@ TEST_CASE("FR-SEW-05: a welded seam bends like uncut cloth, an unwelded one hing
 // sim.hpp: a welded pair that has closed stays stiff. The app updates the constraints on every
 // grab, pin and freeze (fuail-app/src/editor/drape.cpp), so an update that leaves the seams as they
 // were must not reopen them, even where a drag has pulled a pair further apart than
-// closed_distance_m. Two identical settled welded cantilevers have their tip half dragged 1 mm
+// closed_distance_m. Two identical settled welded cantilevers have their tip half dragged 0.5 mm
 // away from the seam; one also gets its unchanged constraints again. Both then drape bit for bit
 // alike.
 TEST_CASE("FR-SEW-05, FR-SIM-06: a closed welded seam stays closed when the constraints are "
@@ -105,7 +105,7 @@ TEST_CASE("FR-SEW-05, FR-SIM-06: a closed welded seam stays closed when the cons
         scene::Scene& s = runs[k].scene;
         std::vector<fuail::sim::Vec3f> x = s.positions();
         for (const std::uint32_t v : s.vertices(2, [](fuail::pattern::Vec2) { return true; })) {
-            x[v].x += 1e-3F;
+            x[v].x += 5e-4F;
         }
         s.solver->writePositions(x);
         if (k == 1) {
@@ -117,4 +117,17 @@ TEST_CASE("FR-SEW-05, FR-SIM-06: a closed welded seam stays closed when the cons
         after.push_back(s.positions());
     }
     CHECK(after[0] == after[1]);
+}
+
+// sim.hpp: a welded pair written more than parted_distance_m apart is open again. The app writes
+// positions when a piece is moved and after a remesh; a seam that stayed closed would snap shut
+// with the stiffness of a closed one.
+TEST_CASE("FR-SEW-05, FR-SIM-07: a welded seam whose piece is moved away is sewn shut again") {
+    const fuail::fabric::Parameters& calico = fuail::fabric::default_fabric().parameters;
+    scene::Cantilever c = scene::make_cantilever(calico, false, 10.0, scene::Split::welded);
+    const scene::PartedSeam r = scene::part_seam(c.scene, *c.scene.solver);
+    std::printf("parted seam, CPU: fastest vertex %.2f m/s, %.4f mm open after 2 s\n",
+                r.fastest_mps, r.gap_m * 1e3);
+    CHECK(r.fastest_mps < 1.0); // snapping shut in one frame is 1.5 m/s
+    CHECK(r.gap_m < 1e-3);
 }

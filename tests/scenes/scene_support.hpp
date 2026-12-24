@@ -185,6 +185,13 @@ double max_principal_stretch(const Scene& s, std::size_t piece);
 // The widest gap between the two vertices of any sewing pair, m.
 double max_pair_gap(const Scene& s);
 
+// A closed welded seam whose second piece is then written 50 mm away, and 2 s after that.
+struct PartedSeam {
+    double fastest_mps = 0.0; // the most any vertex moved in one frame, as a speed
+    double gap_m = 0.0;       // the widest pair at the end
+};
+PartedSeam part_seam(const Scene& s, fuail::sim::ISolver& solver);
+
 // The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
 double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 
