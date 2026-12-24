@@ -171,15 +171,13 @@ render::SceneView GarmentPanel::scene_view(const editor::OrbitCamera& camera, fl
     return view;
 }
 
-std::optional<Image> GarmentPanel::picture(const render::Gpu& gpu, std::uint32_t width,
-                                           std::uint32_t height, bool transparent,
-                                           double turned_rad) {
+std::optional<Image> GarmentPanel::picture(const render::Gpu& gpu,
+                                           const editor::OrbitCamera& camera, std::uint32_t width,
+                                           std::uint32_t height, bool transparent) {
     sync_renderer(gpu);
     if (!renderer_ready_ || width == 0 || height == 0) {
         return std::nullopt;
     }
-    editor::OrbitCamera camera = camera_;
-    camera.orbit(turned_rad, 0.0);
     render::SceneView view =
         scene_view(camera, static_cast<float>(width) / static_cast<float>(height));
     view.transparent = transparent;

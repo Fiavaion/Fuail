@@ -75,7 +75,7 @@ How the fabric looks (FR-FAB-07, ADR 0011). Every key is required except the ima
 | `roughness` | 0 to 1 | 0 shines like a mirror, 1 is matt |
 | `opacity` | 0.05 to 1 | 1 hides what is behind |
 | `print_width_mm` | 1 to 10 000 | how wide the image is on the cloth, across the grain |
-| `texture`, `normal_map` | string, optional | image files (PNG or JPEG) of the project's container. Refused in a `.fufab` file, which has no images |
+| `texture`, `normal_map` | string, optional | image files of the project's container: PNG, 8-bit RGB or RGBA, not interlaced, at most 8192 pixels a side. Refused in a `.fufab` file, which has no images |
 
 ## Errors
 

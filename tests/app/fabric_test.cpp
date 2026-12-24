@@ -332,3 +332,57 @@ TEST_CASE(
     CHECK(results[1].state == fuail::sim::SwatchState::running);
     CHECK_FALSE(results[3].started);
 }
+
+TEST_CASE("FR-FAB-07, FR-VIS-02: the fabric's look and its print on a piece are undoable edits, "
+          "and pictures travel in the project file") {
+    Editor e = editor_with_piece();
+    const std::optional<Uuid> id = e.add_preset_fabric("poplin", "Poplin");
+    REQUIRE(id);
+    const auto look = [&]() -> const fabric::Appearance& {
+        return find_fabric(e.project(), *id)->fabric.appearance;
+    };
+    CHECK(e.set_look(*id, "front", fabric::Rgb{1.0, 0.5, 0.0}));
+    CHECK(look().front == fabric::Rgb{1.0, 0.5, 0.0});
+    CHECK(e.set_look(*id, "print_width_mm", 80.0));
+    CHECK(look().print_width_mm == 80.0);
+    CHECK_FALSE(e.set_look(*id, "opacity", 0.0));
+    CHECK(status_key(e) == "app.fabric.out_of_range_plain");
+
+    // The same picture twice is one file; another of the same name is a second.
+    const fuail::Image red{2, 1, {255, 0, 0, 255, 255, 0, 0, 255}};
+    const fuail::Image blue{1, 1, {0, 0, 255, 255}};
+    REQUIRE(e.add_fabric_image(*id, "texture", "C:/pictures/Rós.jpg", red));
+    CHECK(look().texture == "images/Rós.png");
+    REQUIRE(e.add_fabric_image(*id, "texture", "Rós.png", red));
+    CHECK(look().texture == "images/Rós.png");
+    REQUIRE(e.add_fabric_image(*id, "normal_map", "Rós.png", blue));
+    CHECK(look().normal_map == "images/Rós-2.png");
+    CHECK(fuail::io::decode_png(e.files().at("images/Rós-2.png")) == blue);
+    const std::size_t files = e.files().size();
+    CHECK_FALSE(e.add_fabric_image(e.project().pieces.front().id, "texture", "other.png", blue));
+    CHECK(e.files().size() == files);
+
+    // A picture taken off stays for undo, but is not saved.
+    REQUIRE(e.remove_fabric_image(*id, "normal_map"));
+    CHECK(look().normal_map.empty());
+    const std::string path = std::string(FUAIL_TEST_WORK_DIR) + "/look.fuail";
+    REQUIRE_FALSE(e.save(path));
+    Editor opened;
+    REQUIRE_FALSE(opened.open(path));
+    CHECK(opened.project() == e.project());
+    CHECK(opened.files().contains("images/Rós.png"));
+    CHECK_FALSE(opened.files().contains("images/Rós-2.png"));
+    e.undo();
+    CHECK(look().normal_map == "images/Rós-2.png");
+
+    const Uuid piece = e.project().pieces.front().id;
+    fuail::pattern::Print print{
+        .piece = piece, .offset_mm = {5.0, -3.0}, .rotation_degrees = 45.0, .scale = 2.0};
+    REQUIRE(e.set_print(print));
+    CHECK(e.project().prints == std::vector{print});
+    print.scale = 0.0;
+    CHECK_FALSE(e.set_print(print));
+    CHECK(status_key(e) == "app.fabric.out_of_range_plain");
+    REQUIRE(e.reset_print(piece));
+    CHECK(e.project().prints.empty());
+}

@@ -28,6 +28,7 @@ constexpr const char* properties_id = "###properties";
 constexpr const char* garment_id = "###garment";
 constexpr const char* fabric_id = "###fabric";
 constexpr const char* avatar_id = "###avatar";
+constexpr const char* present_id = "###present";
 constexpr const char* open_dialog_id = "###open_dialog";
 constexpr const char* save_dialog_id = "###save_dialog";
 constexpr const char* unsaved_dialog_id = "###unsaved_dialog";
@@ -52,9 +53,10 @@ void build_default_layout(ImGuiID dockspace) {
     ImGui::DockBuilderSplitNode(right, ImGuiDir_Left, properties_share, &middle, &far_right);
     ImGui::DockBuilderDockWindow(pattern_id, left);
     ImGui::DockBuilderDockWindow(properties_id, middle);
-    // The Body panel shares the middle column with Properties, so the 3D view and its tapes stay
-    // in sight beside it.
+    // The Body and Present panels share the middle column with Properties, so the 3D view and its
+    // tapes stay in sight beside them.
     ImGui::DockBuilderDockWindow(avatar_id, middle);
+    ImGui::DockBuilderDockWindow(present_id, middle);
     // The Fabric panel shares the right-hand column with the 3D view (see Shell::draw for the
     // tab order).
     ImGui::DockBuilderDockWindow(fabric_id, far_right);
@@ -96,14 +98,17 @@ void Shell::draw(const render::Gpu& gpu) {
         layout_built_ = true;
     }
     ImGui::DockSpaceOverViewport(dockspace, ImGui::GetMainViewport());
-    draw_pattern_panel();
+    draw_pattern_panel(gpu);
     draw_properties_panel();
     draw_avatar_panel();
+    draw_present_panel(gpu);
     // Submitted before the garment view so its tab comes first, and brought to the front once
     // every panel exists (a new window takes the focus when it is created).
     draw_fabric_panel();
     draw_garment_panel(gpu);
+    present_.update(gpu, garment_);
     if (first_frame) {
+        ImGui::SetWindowFocus(properties_id);
         ImGui::SetWindowFocus(play_on_start_ ? garment_id : fabric_id);
         if (play_on_start_) {
             garment_.toggle_play(editor_, gpu);
@@ -307,6 +312,18 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
             }
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu(label(tr_.get("app.view.navigation"), "###navigation").c_str())) {
+            editor::Navigation& navigation = garment_.view_settings().navigation;
+            for (const auto [value, key] :
+                 {std::pair{editor::Navigation::blender, "app.view.navigation_blender"},
+                  std::pair{editor::Navigation::maya, "app.view.navigation_maya"}}) {
+                if (ImGui::MenuItem(label(tr_.get(key), key).c_str(), nullptr,
+                                    navigation == value)) {
+                    navigation = value;
+                }
+            }
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu(label(tr_.get("app.view.snap"), "###snap").c_str())) {
             editor::SnapOptions& snap = editor_.snapping();
             ImGui::MenuItem(label(tr_.get("app.snap.points"), "###points").c_str(), nullptr,
@@ -340,7 +357,7 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
 
 // --- panels ------------------------------------------------------------------------------------
 
-void Shell::draw_pattern_panel() {
+void Shell::draw_pattern_panel(const render::Gpu& gpu) {
     // The canvas handles its own keys (Tab, arrows, Escape), so ImGui navigation stays out of
     // this window; Ctrl+Tab and the menu bar (Alt) still reach the other panels.
     // ImGui's flag type is a plain int, so the bitwise OR is on signed values by design.
@@ -390,7 +407,13 @@ void Shell::draw_pattern_panel() {
                        ImGui::CalcTextSize(value.c_str(), nullptr, false, wrap).y +
                        style.ItemSpacing.y;
         }
-        draw_pattern_canvas(editor_, tr_, canvas_, {overlay, &garment_.overlay_pieces()}, reserve);
+        const auto prints = [&] {
+            return print_.draw(gpu, garment_.look(), garment_.drape(), editor_.display(),
+                               editor_.view(), ImGui::GetIO().DisplayFramebufferScale.x,
+                               canvas_paper);
+        };
+        draw_pattern_canvas(editor_, tr_, canvas_, {overlay, &garment_.overlay_pieces()}, prints,
+                            reserve);
         if (overlay != nullptr) {
             draw_legend(overlay->map, tr_);
             ImGui::TextWrapped("%s", value.c_str());
@@ -423,6 +446,13 @@ void Shell::draw_fabric_panel() {
 void Shell::draw_avatar_panel() {
     if (ImGui::Begin(label(tr_.get("app.panel.avatar"), avatar_id).c_str())) {
         avatar_.draw(editor_, tr_);
+    }
+    ImGui::End();
+}
+
+void Shell::draw_present_panel(const render::Gpu& gpu) {
+    if (ImGui::Begin(label(tr_.get("app.panel.present"), present_id).c_str())) {
+        present_.draw(editor_, tr_, gpu, garment_);
     }
     ImGui::End();
 }

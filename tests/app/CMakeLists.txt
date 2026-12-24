@@ -2,7 +2,8 @@
 # M1 criterion A2). Links the editor library and fuail-core, not ImGui.
 add_executable(fuail-editor-tests body_test.cpp drape_test.cpp editor_test.cpp fabric_test.cpp overlay_test.cpp paint_test.cpp
     present_test.cpp
-    sew_test.cpp)
+    sew_test.cpp
+    turntable_test.cpp)
 target_link_libraries(fuail-editor-tests PRIVATE fuail-editor doctest::doctest_with_main)
 target_compile_definitions(fuail-editor-tests PRIVATE
     FUAIL_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}"

@@ -60,11 +60,14 @@ public:
     void reset() { drape_.reset(); }
 
     [[nodiscard]] ViewSettings& view_settings() { return view_; }
-    // The garment as the view shows it, without marks or handles, gone round it by `turned_rad`;
-    // as high as the view is, wider or narrower at the sides. nullopt when the GPU cannot.
-    [[nodiscard]] std::optional<Image> picture(const render::Gpu& gpu, std::uint32_t width,
-                                               std::uint32_t height, bool transparent,
-                                               double turned_rad = 0.0);
+    // The garment as the view shows it, without marks or handles, from `camera`; as high as the
+    // view is, wider or narrower at the sides. nullopt when the GPU cannot.
+    [[nodiscard]] std::optional<Image> picture(const render::Gpu& gpu,
+                                               const editor::OrbitCamera& camera,
+                                               std::uint32_t width, std::uint32_t height,
+                                               bool transparent);
+    [[nodiscard]] const editor::OrbitCamera& camera() const { return camera_; }
+    void pause() { drape_.pause(); }
     [[nodiscard]] const editor::Drape& drape() const { return drape_; }
     [[nodiscard]] const ClothLook& look() const { return look_; }
 

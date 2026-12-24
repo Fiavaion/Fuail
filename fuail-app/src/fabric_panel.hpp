@@ -16,7 +16,9 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fuail::app {
@@ -42,6 +44,18 @@ private:
     void add_fabrics(editor::Editor& editor, const i18n::Translator& tr);
     void library(editor::Editor& editor, const i18n::Translator& tr);
     void fabric_editor(editor::Editor& editor, const i18n::Translator& tr);
+    // How the fabric looks (FR-FAB-07), and its print on the selected piece (FR-VIS-02).
+    void look(editor::Editor& editor, const i18n::Translator& tr, const pattern::ProjectFabric& pf);
+    void look_colour(editor::Editor& editor, const i18n::Translator& tr,
+                     const pattern::ProjectFabric& pf, const char* key,
+                     fabric::Rgb fabric::Appearance::* colour);
+    void look_number(editor::Editor& editor, const i18n::Translator& tr,
+                     const pattern::ProjectFabric& pf, std::string_view key);
+    void look_picture(editor::Editor& editor, const i18n::Translator& tr,
+                      const pattern::ProjectFabric& pf, const char* slot,
+                      const std::string& current, std::span<char> path);
+    void print_placement(editor::Editor& editor, const i18n::Translator& tr,
+                         const pattern::Piece& piece);
     void parameter(editor::Editor& editor, const i18n::Translator& tr,
                    const pattern::ProjectFabric& pf, const editor::FabricField& field);
     // Records the result of an action: a refusal is shown beside `where`.
@@ -64,6 +78,15 @@ private:
     bool name_editing_ = false;
     TextBuffer import_path_{};
     TextBuffer export_path_{};
+    TextBuffer texture_path_{};
+    TextBuffer normal_map_path_{};
+    // A colour being chosen: set once, when the mouse or the field lets go, so it is one undo.
+    struct ColourEdit {
+        Uuid fabric;
+        std::string key;
+        fabric::Rgb value{};
+    };
+    std::optional<ColourEdit> colour_edit_{};
     FabricTestsSection tests_;
 
     TextBuffer library_folder_{};

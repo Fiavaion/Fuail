@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <imgui.h>
 #include <span>
 #include <string>
@@ -822,7 +823,8 @@ void forward_keys(Editor& e) {
 } // namespace
 
 void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState& state,
-                         const CanvasOverlay& overlay, float reserve_height) {
+                         const CanvasOverlay& overlay, const DrawPrints& prints,
+                         float reserve_height) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImVec2 size = ImGui::GetContentRegionAvail();
     size.y -= reserve_height;
@@ -882,6 +884,12 @@ void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState
     const ImVec2 end(origin.x + size.x, origin.y + size.y);
     dl->PushClipRect(origin, end, true);
     dl->AddRectFilled(origin, end, paper_colour);
+    // The prints at half strength, so that the drawing over them stays readable (3:1 on black).
+    if (const wgpu::TextureView* const picture = overlay.values == nullptr ? prints() : nullptr) {
+        const auto texture = reinterpret_cast<std::uintptr_t>(picture->Get());
+        dl->AddImage(ImTextureRef(static_cast<ImTextureID>(texture)), origin, end, {0.0F, 0.0F},
+                     {1.0F, 1.0F}, IM_COL32(0xFF, 0xFF, 0xFF, 0x80));
+    }
     const Painter painter(dl, editor, tr);
     painter.grid();
     painter.values(overlay);

@@ -12,6 +12,7 @@
 #include <fuail/core/container.hpp>
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/fabric_tests.hpp>
+#include <fuail/core/image.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/property_maps.hpp>
@@ -330,6 +331,20 @@ public:
     // Cuts the selected piece from the fabric, or returns it to the default fabric.
     bool assign_fabric(const Uuid& fabric);
     bool unassign_fabric();
+
+    // --- how the cloth looks (FR-FAB-07, FR-VIS-02; ADR 0011) --------------------------------
+    // One number (a key of fabric::appearance_numbers()) or colour ("front", "back", "sheen").
+    bool set_look(const Uuid& fabric, std::string_view key, double value);
+    bool set_look(const Uuid& fabric, std::string_view key, const fabric::Rgb& colour);
+    // Adds a picture to the project container as "images/<name>.png" and makes it the fabric's
+    // `slot`: "texture" (the print) or "normal_map". `name` is the file it came from.
+    bool add_fabric_image(const Uuid& fabric, std::string_view slot, const std::string& name,
+                          const Image& image);
+    bool remove_fabric_image(const Uuid& fabric, std::string_view slot);
+    // Where the print lies on the selected piece (print.set), or back where it starts
+    // (print.reset).
+    bool set_print(const pattern::Print& print);
+    bool reset_print(const Uuid& piece);
 
     // --- draping (ADR 0005; FR-SIM-06, FR-SIM-08, FR-SIM-11) ---------------------------------
     // The container's other entries, such as a body mesh (scene.body).

@@ -6,6 +6,8 @@
 #include "file_dialog.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cfloat>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -104,6 +106,35 @@ inline bool path_input(const char* id, std::span<char> buffer, const std::string
         }
     }
     return result;
+}
+
+// A colour: a swatch that opens a picker, and its red, green and blue to type, 0 to 255. True when
+// it changed this frame. (ImGui's own popup would show words of its own, in English.)
+inline bool colour_field(const char* id, std::array<float, 3>& colour) {
+    // ImGui's flag types are plain ints, so the bitwise ORs are on signed values by design.
+    // NOLINTBEGIN(bugprone-signed-bitwise)
+    constexpr ImGuiColorEditFlags plain = ImGuiColorEditFlags_NoTooltip |
+                                          ImGuiColorEditFlags_NoOptions |
+                                          ImGuiColorEditFlags_NoDragDrop;
+    ImGui::PushID(id);
+    if (ImGui::ColorButton("###swatch", {colour[0], colour[1], colour[2], 1.0F}, plain)) {
+        ImGui::OpenPopup("###picker");
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    bool changed = ImGui::ColorEdit3("###values", colour.data(),
+                                     plain | ImGuiColorEditFlags_NoPicker |
+                                         ImGuiColorEditFlags_NoSmallPreview);
+    if (ImGui::BeginPopup("###picker")) {
+        changed = ImGui::ColorPicker3("###wheel", colour.data(),
+                                      plain | ImGuiColorEditFlags_NoSidePreview |
+                                          ImGuiColorEditFlags_NoInputs) ||
+                  changed;
+        ImGui::EndPopup();
+    }
+    // NOLINTEND(bugprone-signed-bitwise)
+    ImGui::PopID();
+    return changed;
 }
 
 } // namespace fuail::app

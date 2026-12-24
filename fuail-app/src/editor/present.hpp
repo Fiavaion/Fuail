@@ -1,10 +1,16 @@
 // Presenting the garment (FR-VIS-04, 05, 06): what the mouse does in the 3D window under each
 // navigation convention, the sizes and steps of pictures and turntables, and the command that makes
-// a video of them. No ImGui, Dawn or processes here.
+// a video of them, and exporting the garment to a file. No ImGui, Dawn or processes here.
 #pragma once
+
+#include "drape.hpp"
+
+#include <fuail/core/message.hpp>
+#include <fuail/core/obj.hpp>
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,5 +59,12 @@ struct Turntable {
 // takes the format, and the codec it prefers for it, from the file's extension.
 [[nodiscard]] std::vector<std::string>
 ffmpeg_arguments(const std::string& folder, int frames_per_second, const std::string& video);
+
+// Exports the garment as it hangs now (FR-EXP-01, FR-EXP-02): a .glb with its materials, or an
+// OBJ in world axes. Returns the reason when it was not written.
+[[nodiscard]] std::optional<Message> save_glb(const Drape& drape, const Files& files, bool thick,
+                                              const std::string& path);
+[[nodiscard]] std::optional<Message> save_obj(const Drape& drape, bool thick, io::ObjUnits units,
+                                              const std::string& path);
 
 } // namespace fuail::app::editor

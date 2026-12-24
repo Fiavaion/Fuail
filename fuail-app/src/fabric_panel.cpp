@@ -1,10 +1,13 @@
 #include "fabric_panel.hpp"
 
 #include "editor/fabrics.hpp"
+#include "image_import.hpp"
 #include "widgets.hpp"
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <imgui.h>
 #include <span>
@@ -172,8 +175,13 @@ void FabricPanel::selected_piece(editor::Editor& editor, const i18n::Translator&
     }
     if (current != nullptr && button(tr, "app.fabric.unassign", "###unassign")) {
         result(editor, editor.unassign_fabric(), "piece");
+        current = nullptr;
     }
     show_problem(tr, "piece");
+    if (current != nullptr && (!current->fabric.appearance.texture.empty() ||
+                               !current->fabric.appearance.normal_map.empty())) {
+        print_placement(editor, tr, *piece);
+    }
     ImGui::PopID();
 }
 
@@ -280,6 +288,8 @@ void FabricPanel::fabric_editor(editor::Editor& editor, const i18n::Translator& 
     }
     show_problem(tr, "name");
 
+    look(editor, tr, *pf);
+
     // Where the values came from (FR-FAB-03); each measured one says so below.
     if (f.measured.empty()) {
         wrapped(text(tr, "fabric.provenance.provisional"));
@@ -320,6 +330,162 @@ void FabricPanel::fabric_editor(editor::Editor& editor, const i18n::Translator& 
     }
     show_problem(tr, "delete");
     ImGui::PopID();
+}
+
+// --- how it looks ------------------------------------------------------------------------------
+
+void FabricPanel::look(editor::Editor& editor, const i18n::Translator& tr,
+                       const pattern::ProjectFabric& pf) {
+    if (!ImGui::CollapsingHeader((text(tr, "app.fabric.look.heading") + "###look").c_str())) {
+        return;
+    }
+    // A command replaces the project's fabrics, so each control reads the fabric afresh.
+    const Uuid id = pf.id;
+    const auto now = [&]() -> const pattern::ProjectFabric& {
+        return *editor::find_fabric(editor.project(), id);
+    };
+    look_colour(editor, tr, now(), "front", &fabric::Appearance::front);
+    look_colour(editor, tr, now(), "back", &fabric::Appearance::back);
+    look_picture(editor, tr, now(), "texture", std::string(now().fabric.appearance.texture),
+                 texture_path_);
+    look_picture(editor, tr, now(), "normal_map", std::string(now().fabric.appearance.normal_map),
+                 normal_map_path_);
+    if (const fabric::Appearance& a = now().fabric.appearance;
+        !a.texture.empty() || !a.normal_map.empty()) {
+        look_number(editor, tr, now(), "print_width_mm");
+    }
+    look_number(editor, tr, now(), "roughness");
+    look_colour(editor, tr, now(), "sheen", &fabric::Appearance::sheen);
+    look_number(editor, tr, now(), "sheen_roughness");
+    look_number(editor, tr, now(), "opacity");
+    ImGui::Separator();
+}
+
+void FabricPanel::look_colour(editor::Editor& editor, const i18n::Translator& tr,
+                              const pattern::ProjectFabric& pf, const char* key,
+                              fabric::Rgb fabric::Appearance::* colour) {
+    wrapped(text(tr, std::string("app.fabric.look.") + key));
+    const bool editing = colour_edit_ && colour_edit_->fabric == pf.id && colour_edit_->key == key;
+    const fabric::Rgb& shown = editing ? colour_edit_->value : pf.fabric.appearance.*colour;
+    std::array<float, 3> value{static_cast<float>(shown[0]), static_cast<float>(shown[1]),
+                               static_cast<float>(shown[2])};
+    const Uuid id = pf.id;
+    if (colour_field(key, value)) {
+        // As a screen has them: whole steps of 1/255.
+        fabric::Rgb rounded{};
+        for (std::size_t c = 0; c < rounded.size(); ++c) {
+            rounded[c] = std::round(std::clamp(value[c], 0.0F, 1.0F) * 255.0F) / 255.0;
+        }
+        colour_edit_ = ColourEdit{id, key, rounded};
+    } else if (editing && !ImGui::IsAnyItemActive()) {
+        const fabric::Rgb chosen = colour_edit_->value;
+        colour_edit_.reset();
+        result(editor, editor.set_look(id, key, chosen), key);
+    }
+    show_problem(tr, key);
+}
+
+void FabricPanel::look_number(editor::Editor& editor, const i18n::Translator& tr,
+                              const pattern::ProjectFabric& pf, std::string_view key) {
+    const auto numbers = fabric::appearance_numbers();
+    const auto number = std::ranges::find_if(
+        numbers, [key](const fabric::AppearanceNumber& n) { return n.key == key; });
+    ImGui::PushID(number->key);
+    wrapped(tr.format("app.fabric.param_plain",
+                      {{"label", tr.get(std::string("app.fabric.look.").append(key))},
+                       {"min", editor::format_value(number->minimum)},
+                       {"max", editor::format_value(number->maximum)}}));
+    const double current = pf.fabric.appearance.*(number->value);
+    double value = current;
+    const Uuid id = pf.id;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputDouble("###value", &value, 0.0, 0.0, "%g");
+    if (ImGui::IsItemDeactivatedAfterEdit() && value != current) {
+        result(editor, editor.set_look(id, key, value), number->key);
+    }
+    show_problem(tr, number->key);
+    ImGui::PopID();
+}
+
+void FabricPanel::look_picture(editor::Editor& editor, const i18n::Translator& tr,
+                               const pattern::ProjectFabric& pf, const char* slot,
+                               const std::string& current, std::span<char> path) {
+    const Uuid id = pf.id;
+    ImGui::PushID(slot);
+    ImGui::Spacing();
+    wrapped(text(tr, std::string("app.fabric.look.") + slot));
+    if (current.empty()) {
+        wrapped(text(tr, "app.fabric.look.picture_none"));
+    } else {
+        wrapped(tr.format("app.fabric.look.picture_now",
+                          {{"name", current.substr(current.rfind('/') + 1)}}));
+        if (button(tr, "app.fabric.look.picture_remove", "###remove")) {
+            result(editor, editor.remove_fabric_image(id, slot), slot);
+        }
+    }
+    wrapped(text(tr, "app.fabric.look.picture_path"));
+    std::vector<std::string> extensions = picture_extensions();
+    FileDialog dialog{.kind = Browse::open_file,
+                      .title = text(tr, "app.fabric.look.picture_title"),
+                      .type_name = text(tr, "app.fabric.look.picture_type"),
+                      .extension = extensions.front()};
+    dialog.more_extensions.assign(extensions.begin() + 1, extensions.end());
+    path_input("###path", path, text(tr, "app.file.browse"), dialog);
+    if (button(tr, "app.fabric.look.picture_use", "###use") && path.front() != '\0') {
+        const std::string file(path.data());
+        Message error;
+        if (const std::optional<Image> image = read_picture(file, error)) {
+            result(editor, editor.add_fabric_image(id, slot, file, *image), slot);
+        } else {
+            problem_ = error;
+            problem_at_ = slot;
+        }
+    }
+    show_problem(tr, slot);
+    ImGui::PopID();
+}
+
+void FabricPanel::print_placement(editor::Editor& editor, const i18n::Translator& tr,
+                                  const pattern::Piece& piece) {
+    if (!ImGui::CollapsingHeader((text(tr, "app.fabric.print.heading") + "###print").c_str(),
+                                 ImGuiTreeNodeFlags_DefaultOpen)) {
+        return;
+    }
+    const std::vector<pattern::Print>& prints = editor.project().prints;
+    const auto placed = std::ranges::find(prints, piece.id, &pattern::Print::piece);
+    const bool is_placed = placed != prints.end();
+    const pattern::Print start{.piece = piece.id, .offset_mm = {}};
+    const pattern::Print before = is_placed ? *placed : start;
+    pattern::Print print = before;
+    const editor::Unit unit = editor.unit;
+    bool edited = false;
+    const auto number = [&](const std::string& label, const char* id, double& value) {
+        wrapped(label);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputDouble(id, &value, 0.0, 0.0, "%g");
+        edited = ImGui::IsItemDeactivatedAfterEdit() || edited;
+    };
+    const auto length = [&](const char* label, const char* id, double& mm) {
+        double value = editor::to_unit(mm, unit);
+        const double was = value;
+        number(tr.format("app.prop.with_unit", {{"label", tr.get(label)},
+                                                {"unit", tr.get(editor::unit_symbol_key(unit))}}),
+               id, value);
+        if (value != was) {
+            mm = editor::from_unit(value, unit);
+        }
+    };
+    length("app.fabric.print.across", "###across", print.offset_mm.x);
+    length("app.fabric.print.along", "###along", print.offset_mm.y);
+    number(tr.format("app.prop.degrees", {{"label", tr.get("app.fabric.print.turn")}}), "###turn",
+           print.rotation_degrees);
+    number(text(tr, "app.fabric.print.scale"), "###scale", print.scale);
+    if (edited && print != before) {
+        result(editor, editor.set_print(print), "print");
+    } else if (is_placed && button(tr, "app.fabric.print.reset", "###reset")) {
+        result(editor, editor.reset_print(start.piece), "print");
+    }
+    show_problem(tr, "print");
 }
 
 void FabricPanel::parameter(editor::Editor& editor, const i18n::Translator& tr,

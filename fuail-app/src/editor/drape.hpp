@@ -116,6 +116,11 @@ public:
     // The garment's model as built (mesh in pattern and world space, element parameters,
     // constraints), and what it collides with; the overlays read them (FR-VIS-03).
     [[nodiscard]] const sim::Model& model() const { return model_; }
+    // The project the model was built from, and its mesh; nullptr without one. For the exports.
+    [[nodiscard]] const pattern::Project& built_from() const { return built_; }
+    [[nodiscard]] const mesh::ProjectMesh* garment_mesh() const {
+        return meshed_.mesh ? &*meshed_.mesh : nullptr;
+    }
     // The pattern pieces the garment's mesh was made from, in the mesh's order.
     [[nodiscard]] const std::vector<pattern::Piece>& meshed_pieces() const {
         return meshed_.pieces;
