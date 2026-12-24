@@ -30,6 +30,13 @@ set_tests_properties(FR-VIS-05.render_clear_readback PROPERTIES
     TIMEOUT 60
     LABELS gpu)
 
+# fuail-render: the folder of compiled shaders. shader_cache.hpp is internal to fuail-render.
+add_executable(fuail-shader-cache-test shader_cache_test.cpp)
+target_link_libraries(fuail-shader-cache-test PRIVATE fuail::render)
+target_include_directories(fuail-shader-cache-test PRIVATE ${PROJECT_SOURCE_DIR}/fuail-render/src)
+fuail_first_party_options(fuail-shader-cache-test)
+add_test(NAME FR-SIM-11.shader_cache COMMAND fuail-shader-cache-test)
+
 # fuail-render: the lit, double-sided scene pass, offscreen (FR-VIS-01, M2 criterion C13).
 add_executable(fuail-render-scene-test render_scene_test.cpp)
 target_link_libraries(fuail-render-scene-test PRIVATE fuail::render)

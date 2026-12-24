@@ -3,6 +3,8 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 #include <webgpu/webgpu_cpp.h>
@@ -24,7 +26,15 @@ struct GpuOptions {
     // Ask for timestamp queries, unquantised, where the adapter has them: for benches that time
     // GPU passes (NFR-PERF-01). Check with device().HasFeature(wgpu::FeatureName::TimestampQuery).
     bool timestamps = false;
+    // The folder compiled shaders are kept in between runs; empty keeps none.
+    std::filesystem::path shader_cache;
 };
+
+// The user's folder for compiled shaders, in their profile's cache folder; empty when they have
+// none.
+[[nodiscard]] std::filesystem::path user_shader_cache();
+
+class ShaderCache;
 
 // Owns the instance, adapter and device. Neither copyable nor movable: device callbacks hold
 // its address. Use from one thread.
@@ -32,7 +42,7 @@ class Gpu {
 public:
     // Creates the instance; init() then picks the adapter and creates the device.
     Gpu();
-    ~Gpu() = default;
+    ~Gpu();
     Gpu(const Gpu&) = delete;
     Gpu& operator=(const Gpu&) = delete;
     Gpu(Gpu&&) = delete;
@@ -54,8 +64,9 @@ public:
     [[nodiscard]] std::vector<std::string> take_errors();
 
 private:
-    // Declared first so it outlives the device, whose callbacks write to it.
+    // Declared first so they outlive the device, whose callbacks use them.
     std::vector<std::string> errors_;
+    std::unique_ptr<ShaderCache> shader_cache_;
     wgpu::Instance instance_;
     wgpu::Adapter adapter_;
     wgpu::Device device_;
