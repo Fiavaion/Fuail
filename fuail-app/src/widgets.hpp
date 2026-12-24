@@ -25,6 +25,12 @@ namespace fuail::app {
 // colour is not the only signal.
 inline constexpr ImVec4 problem_colour{1.0F, 0.62F, 0.58F, 1.0F};
 
+// The place of a finding of the fit report, on the garment and on its pieces: a light fill and a
+// line with a dark ring, which reads on any cloth.
+inline constexpr ImU32 mark_fill = IM_COL32(0xFF, 0x9A, 0x1F, 0x60);
+inline constexpr ImU32 mark_line = IM_COL32(0xFF, 0x9A, 0x1F, 0xFF);
+inline constexpr ImU32 mark_ring = IM_COL32(0x10, 0x10, 0x10, 0xFF);
+
 inline void wrapped(const std::string& line) {
     ImGui::TextWrapped("%s", line.c_str());
 }

@@ -41,6 +41,7 @@ add_library(fuail-editor STATIC
     src/editor/drape.cpp
     src/editor/editor.cpp
     src/editor/fabrics.cpp
+    src/editor/fit_reader.cpp
     src/editor/overlay.cpp
     src/editor/paint.cpp
     src/editor/present.cpp
@@ -67,6 +68,7 @@ add_executable(fuail-app
     src/cloth_look.cpp
     src/fabric_panel.cpp
     src/fabric_tests_section.cpp
+    src/fit_panel.cpp
     src/garment_panel.cpp
     src/legend.cpp
     src/pattern_canvas.cpp

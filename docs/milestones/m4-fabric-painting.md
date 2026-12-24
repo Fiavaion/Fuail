@@ -45,6 +45,13 @@ Not in M4: FR-PNT-09 (image import and export of a channel), which is priority S
   widens its folds downwards, and how many folds either dress settles in depends on how it starts,
   so this test alone does not show what the paint does. The collar test (C1) and the checks that
   each painted channel reaches the solver (C5) show that. The dress needs 24 s to settle.
+- **C18.** Nine garments with one planted fault each, and one that fits (`tests/golden/fit/`). The
+  PRD gives its faults as examples; two are not among the nine as written. "Sleeve cap too short" is
+  a sleeve too narrow for the arm. "Back length too long" is a back 100 mm longer than the front it
+  is eased onto: with both cut long, the surplus slides down over the hips and there is nothing to
+  see. Whether the report misses a collapsed collar, or invents one, is also checked on the two
+  collars of C1. The thresholds were set on these ten garments (`docs/formats/fit-report.md`), so
+  the scene shows that they hold together, not how they do on garments they have not seen.
 
 ## Slices
 

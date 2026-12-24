@@ -7,8 +7,10 @@
 
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/sim.hpp>
 #include <fuail/render/target.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -25,6 +27,10 @@ struct CanvasState {
 struct CanvasOverlay {
     const editor::FabricOverlay* values = nullptr;
     const std::vector<pattern::Piece>* pieces = nullptr;
+    // The cloth marked as a finding of the fit report (FR-AI-02), by the triangles of the garment's
+    // mesh, which was made from `pieces` too; nullptr for none.
+    const std::vector<std::uint32_t>* marked = nullptr;
+    const sim::SimMesh* mesh = nullptr;
 };
 
 // The pattern paper's colour, behind everything.

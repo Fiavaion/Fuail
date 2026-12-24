@@ -28,8 +28,9 @@ into texture coordinates; both windows and the exports call it.
 **Environments are computed, not photographed.** Each preset is a small set of soft lights over a
 gradient, written for this project and evaluated in code. FR-VIS-04 asks for CC0 images; these are
 ours, so there is no licence to track, no download and nothing to bundle. The renderer builds from
-one function the diffuse light (nine spherical harmonics), the reflections (a prefiltered map by
-roughness) and the visible background.
+one function the diffuse light (nine spherical harmonics) and the reflections (a prefiltered map by
+roughness). The visible background is separate: two colours the user chooses, top and bottom, so
+that a still can have a plain or a graded backdrop under any light.
 
 **Shading** is the metallic-roughness model of glTF 2.0 with metalness 0 and the Charlie sheen of
 `KHR_materials_sheen`, so that what the window shows is what the `.glb` describes. One light casts

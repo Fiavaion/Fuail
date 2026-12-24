@@ -67,6 +67,8 @@ public:
                                                std::uint32_t width, std::uint32_t height,
                                                bool transparent);
     [[nodiscard]] const editor::OrbitCamera& camera() const { return camera_; }
+    // Turns the view round the garment, radians, as a drag does.
+    void turn_view(double yaw_rad) { camera_.orbit(yaw_rad, 0.0); }
     void pause() { drape_.pause(); }
     [[nodiscard]] const editor::Drape& drape() const { return drape_; }
     [[nodiscard]] const ClothLook& look() const { return look_; }

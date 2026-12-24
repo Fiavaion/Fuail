@@ -10,6 +10,7 @@
 #include "scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
+#include <fuail/core/fit.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/property_maps.hpp>
 #include <fuail/core/sim.hpp>
@@ -38,8 +39,13 @@ pattern::Node node(UuidSource& ids, pattern::Vec2 p) {
     return n;
 }
 
-// How far each of the two points has dropped after 10 s, mm.
-std::vector<double> points_drop(const pattern::InterfacingValues* interfacing) {
+// The collar after 10 s.
+struct Stood {
+    std::vector<double> drop; // of each point, mm
+    fit::Report report;
+};
+
+Stood stood(const pattern::InterfacingValues* interfacing) {
     UuidSource ids(17);
     pattern::Project project = scene::load_sample("shirt");
     const auto named = std::ranges::find(project.pieces, "Collar", &pattern::Piece::name);
@@ -109,15 +115,23 @@ std::vector<double> points_drop(const pattern::InterfacingValues* interfacing) {
     }
     std::printf("collar %-14s: %zu vertices; the points drop %.1f and %.1f mm\n",
                 interfacing != nullptr ? "medium fusible" : "plain", x.size(), drop[0], drop[1]);
-    return drop;
+    return {std::move(drop), fit::fit_report(s.sim, x, {}, {}, nullptr, step)};
+}
+
+bool collapsed(const fit::Report& report) {
+    return std::ranges::any_of(report.findings, [](const fit::Finding& f) {
+        return f.kind == fit::FindingKind::collapse;
+    });
 }
 
 } // namespace
 
 TEST_CASE("FR-PNT-05: the points of a plain poplin shirt collar fall more than 25 mm (M4 C1)") {
-    for (const double drop : points_drop(nullptr)) {
+    const Stood plain = stood(nullptr);
+    for (const double drop : plain.drop) {
         CHECK(drop > 25.0);
     }
+    CHECK(collapsed(plain.report)); // and the fit report says so (FR-AI-02, M4 C18)
 }
 
 TEST_CASE("FR-PNT-05: with medium fusible interfacing the same collar stands, its points within "
@@ -126,7 +140,9 @@ TEST_CASE("FR-PNT-05: with medium fusible interfacing the same collar stands, it
     const auto medium = std::ranges::find_if(
         presets, [](const auto& p) { return std::string_view(p.id) == "medium_fusible"; });
     REQUIRE(medium != presets.end());
-    for (const double drop : points_drop(&medium->values)) {
+    const Stood fused = stood(&medium->values);
+    for (const double drop : fused.drop) {
         CHECK(std::abs(drop) < 8.0);
     }
+    CHECK_FALSE(collapsed(fused.report));
 }

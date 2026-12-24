@@ -72,6 +72,7 @@ add_library(fuail-core STATIC
     src/cloth/gltf_export.cpp
     src/cloth/surface.cpp
     src/fit/maps.cpp
+    src/fit/report.cpp
     src/fabric/fabric.cpp
     src/fabric/fabric_tests.cpp
     src/fabric/library.cpp

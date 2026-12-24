@@ -28,6 +28,7 @@ constexpr const char* properties_id = "###properties";
 constexpr const char* garment_id = "###garment";
 constexpr const char* fabric_id = "###fabric";
 constexpr const char* avatar_id = "###avatar";
+constexpr const char* fit_id = "###fit";
 constexpr const char* present_id = "###present";
 constexpr const char* open_dialog_id = "###open_dialog";
 constexpr const char* save_dialog_id = "###save_dialog";
@@ -56,6 +57,7 @@ void build_default_layout(ImGuiID dockspace) {
     // The Body and Present panels share the middle column with Properties, so the 3D view and its
     // tapes stay in sight beside them.
     ImGui::DockBuilderDockWindow(avatar_id, middle);
+    ImGui::DockBuilderDockWindow(fit_id, middle);
     ImGui::DockBuilderDockWindow(present_id, middle);
     // The Fabric panel shares the right-hand column with the 3D view (see Shell::draw for the
     // tab order).
@@ -89,6 +91,7 @@ bool Shell::may_close() {
 
 void Shell::draw(const render::Gpu& gpu) {
     garment_.update(editor_);
+    fit_.update(editor_, garment_);
     handle_shortcuts(gpu);
     draw_menu_bar(gpu);
     const ImGuiID dockspace = ImGui::GetID(dockspace_id);
@@ -101,6 +104,7 @@ void Shell::draw(const render::Gpu& gpu) {
     draw_pattern_panel(gpu);
     draw_properties_panel();
     draw_avatar_panel();
+    draw_fit_panel();
     draw_present_panel(gpu);
     // Submitted before the garment view so its tab comes first, and brought to the front once
     // every panel exists (a new window takes the focus when it is created).
@@ -412,8 +416,13 @@ void Shell::draw_pattern_panel(const render::Gpu& gpu) {
                                editor_.view(), ImGui::GetIO().DisplayFramebufferScale.x,
                                canvas_paper);
         };
-        draw_pattern_canvas(editor_, tr_, canvas_, {overlay, &garment_.overlay_pieces()}, prints,
-                            reserve);
+        const fit::Finding* finding = fit_.marked(garment_);
+        draw_pattern_canvas(editor_, tr_, canvas_,
+                            {.values = overlay,
+                             .pieces = &garment_.overlay_pieces(),
+                             .marked = finding != nullptr ? &finding->triangles : nullptr,
+                             .mesh = &garment_.drape().model().mesh},
+                            prints, reserve);
         if (overlay != nullptr) {
             draw_legend(overlay->map, tr_);
             ImGui::TextWrapped("%s", value.c_str());
@@ -450,6 +459,15 @@ void Shell::draw_avatar_panel() {
     ImGui::End();
 }
 
+void Shell::draw_fit_panel() {
+    if (ImGui::Begin(label(tr_.get("app.panel.fit"), fit_id).c_str())) {
+        fit_.draw(editor_, tr_, garment_);
+    } else {
+        fit_.hidden();
+    }
+    ImGui::End();
+}
+
 void Shell::draw_present_panel(const render::Gpu& gpu) {
     if (ImGui::Begin(label(tr_.get("app.panel.present"), present_id).c_str())) {
         present_.draw(editor_, tr_, gpu, garment_);
@@ -468,7 +486,11 @@ void Shell::draw_garment_panel(const render::Gpu& gpu) {
     // NOLINTEND(bugprone-signed-bitwise)
     if (ImGui::Begin(label(tr_.get("app.panel.garment"), garment_id).c_str(), nullptr, flags)) {
         garment_.draw(editor_, tr_, gpu);
-        avatar_.draw_tapes(editor_, tr_, garment_);
+        if (fit_.marked(garment_) != nullptr) {
+            fit_.draw_mark(garment_); // alone: the tapes would cross it
+        } else {
+            avatar_.draw_tapes(editor_, tr_, garment_);
+        }
     } else {
         garment_.hidden();
     }

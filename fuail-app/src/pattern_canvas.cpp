@@ -1,6 +1,7 @@
 #include "pattern_canvas.hpp"
 
 #include "editor/seams.hpp"
+#include "widgets.hpp"
 
 #include <fuail/core/construction.hpp>
 #include <fuail/core/geometry.hpp>
@@ -11,8 +12,10 @@
 #include <cmath>
 #include <cstdint>
 #include <imgui.h>
+#include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fuail::app {
@@ -261,6 +264,44 @@ public:
                         editor::ramp(editor::ramp_position(o.map, o.values[v]));
                     dl_->PrimVtx(im(view_.to_screen(o.points[v])), white,
                                  ImGui::ColorConvertFloat4ToU32({c[0], c[1], c[2], 1.0F}));
+                }
+            }
+        }
+    }
+
+    // The place of a finding of the fit report.
+    void mark(const CanvasOverlay& overlay) const {
+        if (overlay.marked == nullptr || overlay.pieces == nullptr || overlay.mesh == nullptr) {
+            return;
+        }
+        const sim::SimMesh& mesh = *overlay.mesh;
+        std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
+        const auto at = [&](std::uint32_t v) { return im(view_.to_screen(mesh.pattern_mm[v])); };
+        const ImDrawFlags flags = dl_->Flags;
+        dl_->Flags = ImDrawFlags_None; // smoothed edges would show between the triangles
+        for (std::size_t p = 0; p < mesh.pieces.size(); ++p) {
+            const Piece& meshed = (*overlay.pieces)[p];
+            const Piece* now = pattern::find_piece(e_.display(), meshed.id);
+            if (now == nullptr || !(*now == meshed)) {
+                continue;
+            }
+            for (const std::uint32_t t : *overlay.marked) {
+                if (t < mesh.piece_triangle_offset[p] || t >= mesh.piece_triangle_offset[p + 1]) {
+                    continue;
+                }
+                const std::array<std::uint32_t, 3>& tri = mesh.triangles[t];
+                dl_->AddTriangleFilled(at(tri[0]), at(tri[1]), at(tri[2]), mark_fill);
+                for (std::size_t c = 0; c < 3; ++c) {
+                    ++edges[std::minmax(tri[c], tri[(c + 1) % 3])];
+                }
+            }
+        }
+        dl_->Flags = flags;
+        for (const auto [width, colour] :
+             {std::pair{4.5F * k_, mark_ring}, std::pair{2.0F * k_, mark_line}}) {
+            for (const auto& [e, count] : edges) {
+                if (count == 1) {
+                    dl_->AddLine(at(e.first), at(e.second), colour, width);
                 }
             }
         }
@@ -898,6 +939,7 @@ void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState
         painter.piece(p, placed);
     }
     painter.seams(placed, overlay.values != nullptr);
+    painter.mark(overlay);
     painter.selection();
     painter.sew_draft();
     painter.tool_feedback(hovered);

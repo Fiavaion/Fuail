@@ -5,6 +5,7 @@
 #include "avatar_panel.hpp"
 #include "editor/editor.hpp"
 #include "fabric_panel.hpp"
+#include "fit_panel.hpp"
 #include "garment_panel.hpp"
 #include "pattern_canvas.hpp"
 #include "pattern_print.hpp"
@@ -64,6 +65,7 @@ private:
     void draw_properties_panel();
     void draw_fabric_panel();
     void draw_avatar_panel();
+    void draw_fit_panel();
     void draw_present_panel(const render::Gpu& gpu);
     void draw_garment_panel(const render::Gpu& gpu);
     void draw_dialogs();
@@ -81,6 +83,7 @@ private:
     FabricPanel fabric_;
     GarmentPanel garment_;
     AvatarPanel avatar_;
+    FitPanel fit_;
     PresentPanel present_;
     bool layout_built_ = false;
     bool play_on_start_ = false;
