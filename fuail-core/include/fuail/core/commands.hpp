@@ -8,6 +8,7 @@
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/uuid.hpp>
 
+#include <array>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -50,6 +51,10 @@ public:
     explicit Document(Project project, UuidSource ids = UuidSource{},
                       std::size_t history_budget = default_history_budget);
 
+    // A pointer or reference to something inside a list here (a piece, a seam, a fabric) stays
+    // readable, with its old contents, through the next kept_projects changes: a panel can go on
+    // drawing the piece it holds after one of its fields has changed it.
+    static constexpr std::size_t kept_projects = 8;
     [[nodiscard]] const Project& project() const { return project_; }
 
     // Runs a command. On failure returns the reason and leaves the project and history unchanged.
@@ -94,9 +99,12 @@ private:
     // the new copies to `added`.
     static Snapshot share(const Project& project, const Snapshot& previous, std::size_t& added);
     static Project restore(const Snapshot& snapshot);
+    void replace_project(Project next);
 
     Snapshot base_;
     Project project_;
+    std::array<Project, kept_projects> replaced_; // the latest ones, oldest overwritten first
+    std::size_t next_replaced_ = 0;
     UuidSource ids_;
     std::vector<Entry> history_;
     std::size_t position_ = 0;

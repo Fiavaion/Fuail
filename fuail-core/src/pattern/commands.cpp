@@ -3215,6 +3215,11 @@ Project Document::restore(const Snapshot& snapshot) {
     return p;
 }
 
+void Document::replace_project(Project next) {
+    replaced_.at(next_replaced_) = std::exchange(project_, std::move(next));
+    next_replaced_ = (next_replaced_ + 1) % kept_projects;
+}
+
 Document::Document(Project project, UuidSource ids, std::size_t history_budget)
     : project_(std::move(project)), ids_(ids), history_budget_(history_budget) {
     std::size_t ignored = 0;
@@ -3252,7 +3257,7 @@ std::optional<Message> Document::run(std::string_view name, std::string_view arg
     Snapshot after = share(next, position_ == 0 ? base_ : history_.back().after, added);
     history_.push_back({{cmd->name, args.dump()}, std::move(after), added});
     history_bytes_ += added;
-    project_ = std::move(next);
+    replace_project(std::move(next));
     ids_ = ids;
     ++position_;
     // Over budget: forget the oldest steps, keeping the one just run.
@@ -3270,7 +3275,7 @@ bool Document::undo() {
         return false;
     }
     --position_;
-    project_ = restore(position_ == 0 ? base_ : history_[position_ - 1].after);
+    replace_project(restore(position_ == 0 ? base_ : history_[position_ - 1].after));
     return true;
 }
 
@@ -3278,7 +3283,7 @@ bool Document::redo() {
     if (!can_redo()) {
         return false;
     }
-    project_ = restore(history_[position_].after);
+    replace_project(restore(history_[position_].after));
     ++position_;
     return true;
 }

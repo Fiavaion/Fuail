@@ -363,6 +363,20 @@ TEST_CASE("FR-PAT-11: undo and redo; a new command discards the redo list") {
     CHECK(last_piece(doc).quantity == 2);
 }
 
+TEST_CASE("FR-PAT-11: a piece held across a change stays readable, with its old values") {
+    Document doc = rectangle_document();
+    const Piece& held = last_piece(doc);
+    const std::string id = id_of(held);
+    for (std::size_t i = 0; i + 2 < Document::kept_projects; ++i) {
+        ok(doc, "piece.set_name", {{"piece", id}, {"name", "Name " + std::to_string(i)}});
+    }
+    CHECK(doc.undo());
+    CHECK(doc.redo());
+    CHECK(held.name == "Front");
+    CHECK(held.outline.size() == 4);
+    CHECK(last_piece(doc).name != "Front");
+}
+
 TEST_CASE("FR-PAT-11: the history forgets its oldest steps only past its memory budget") {
     // A two-piece project; moving one piece copies only that piece into the history.
     Document doc(Project{}, UuidSource(3), 200'000);
