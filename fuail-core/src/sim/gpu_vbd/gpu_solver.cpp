@@ -649,9 +649,11 @@ public:
     }
 
     void updateParams(std::span<const ElementParamPatch> patches) override {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> changed; // words: first, end
+        changed.reserve(patches.size());
         for (const ElementParamPatch& patch : patches) {
             std::visit(
-                [this](const auto& p) {
+                [this, &changed](const auto& p) {
                     using P = std::decay_t<decltype(p)>;
                     std::uint32_t first = 0;
                     std::uint32_t count = 0;
@@ -671,10 +673,22 @@ public:
                         count = 4;
                         put_vertex_params(&packed_.words[first], p.params);
                     }
-                    queue_.WriteBuffer(topo_, std::uint64_t{first} * 4, &packed_.words[first],
-                                       std::size_t{count} * 4);
+                    changed.emplace_back(first, first + count);
                 },
                 patch);
+        }
+        // One write for each run of changes, with the short gaps in it, not one for each patch: a
+        // stroke may change every element of a piece (NFR-PERF-05).
+        constexpr std::uint32_t gap_words = 1024;
+        std::sort(changed.begin(), changed.end());
+        for (std::size_t i = 0; i < changed.size();) {
+            const std::uint32_t first = changed[i].first;
+            std::uint32_t end = changed[i].second;
+            for (++i; i < changed.size() && changed[i].first <= end + gap_words; ++i) {
+                end = std::max(end, changed[i].second);
+            }
+            queue_.WriteBuffer(topo_, std::uint64_t{first} * 4, &packed_.words[first],
+                               std::size_t{end - first} * 4);
         }
     }
 

@@ -1,6 +1,7 @@
 #include "pattern_canvas.hpp"
 
 #include "editor/seams.hpp"
+#include "widgets.hpp"
 
 #include <fuail/core/construction.hpp>
 #include <fuail/core/geometry.hpp>
@@ -9,9 +10,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <imgui.h>
+#include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fuail::app {
@@ -239,6 +243,94 @@ public:
         }
     }
 
+    // The fabric's values over the pieces, as smooth colour between the overlay's points.
+    void values(const CanvasOverlay& overlay) const {
+        if (overlay.values == nullptr || overlay.pieces == nullptr) {
+            return;
+        }
+        const editor::FabricOverlay& o = *overlay.values;
+        const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+        for (std::size_t p = 0; p + 1 < o.piece_triangle_offset.size(); ++p) {
+            const Piece& meshed = (*overlay.pieces)[p];
+            const Piece* now = pattern::find_piece(e_.display(), meshed.id);
+            if (now == nullptr || !(*now == meshed)) {
+                continue;
+            }
+            for (std::uint32_t t = o.piece_triangle_offset[p]; t < o.piece_triangle_offset[p + 1];
+                 ++t) {
+                dl_->PrimReserve(3, 3);
+                for (const std::uint32_t v : o.triangles[t]) {
+                    const std::array<float, 3> c =
+                        editor::ramp(editor::ramp_position(o.map, o.values[v]));
+                    dl_->PrimVtx(im(view_.to_screen(o.points[v])), white,
+                                 ImGui::ColorConvertFloat4ToU32({c[0], c[1], c[2], 1.0F}));
+                }
+            }
+        }
+    }
+
+    // The place of a finding of the fit report.
+    void mark(const CanvasOverlay& overlay) const {
+        if (overlay.marked == nullptr || overlay.pieces == nullptr || overlay.mesh == nullptr) {
+            return;
+        }
+        const sim::SimMesh& mesh = *overlay.mesh;
+        std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
+        const auto at = [&](std::uint32_t v) { return im(view_.to_screen(mesh.pattern_mm[v])); };
+        const ImDrawFlags flags = dl_->Flags;
+        dl_->Flags = ImDrawFlags_None; // smoothed edges would show between the triangles
+        for (std::size_t p = 0; p < mesh.pieces.size(); ++p) {
+            const Piece& meshed = (*overlay.pieces)[p];
+            const Piece* now = pattern::find_piece(e_.display(), meshed.id);
+            if (now == nullptr || !(*now == meshed)) {
+                continue;
+            }
+            for (const std::uint32_t t : *overlay.marked) {
+                if (t < mesh.piece_triangle_offset[p] || t >= mesh.piece_triangle_offset[p + 1]) {
+                    continue;
+                }
+                const std::array<std::uint32_t, 3>& tri = mesh.triangles[t];
+                dl_->AddTriangleFilled(at(tri[0]), at(tri[1]), at(tri[2]), mark_fill);
+                for (std::size_t c = 0; c < 3; ++c) {
+                    ++edges[std::minmax(tri[c], tri[(c + 1) % 3])];
+                }
+            }
+        }
+        dl_->Flags = flags;
+        for (const auto [width, colour] :
+             {std::pair{4.5F * k_, mark_ring}, std::pair{2.0F * k_, mark_line}}) {
+            for (const auto& [e, count] : edges) {
+                if (count == 1) {
+                    dl_->AddLine(at(e.first), at(e.second), colour, width);
+                }
+            }
+        }
+    }
+
+    // The brush where it would paint, and where its mirror image would.
+    void brush(bool hovered) const {
+        const editor::PaintOptions& o = e_.options().paint;
+        if (e_.tool() != editor::Tool::paint || o.mode != editor::PaintMode::brush ||
+            !(hovered || e_.keyboard_cursor())) {
+            return;
+        }
+        const auto ring = [&](Vec2 at) {
+            const ImVec2 c = im(view_.to_screen(at));
+            const float r = static_cast<float>(o.radius_mm * view_.scale());
+            dl_->AddCircle(c, r, paper_colour, 0, 4.0F * k_);
+            dl_->AddCircle(c, r, snap_colour, 0, 2.0F * k_);
+        };
+        ring(e_.cursor());
+        const Piece* p = o.mirror ? e_.selected_piece() : nullptr;
+        if (p != nullptr && editor::inside_piece(*p, e_.cursor())) {
+            const std::array<Vec2, 2> line = Editor::middle_line(*p);
+            const Vec2 d = line[1] - line[0];
+            const Vec2 q = e_.cursor() - line[0];
+            const double along = (q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y);
+            ring(e_.cursor() - 2.0 * (q - along * d));
+        }
+    }
+
     // The piece; the boxes of its name lines go into `placed`, for seam labels to keep clear of.
     void piece(const Piece& p, std::vector<Box>& placed) const {
         const bool selected =
@@ -332,12 +424,14 @@ public:
         }
     }
 
+    // Edged in the paper's colour, so that it reads over dark painted values too.
     void grainline(const Piece& p) const {
         if (!p.grainline) {
             return;
         }
         const ImVec2 a = im(view_.to_screen(p.grainline->start));
         const ImVec2 b = im(view_.to_screen(p.grainline->end));
+        dl_->AddLine(a, b, paper_colour, 5.0F * k_);
         dl_->AddLine(a, b, ink_colour, 1.5F * k_);
         const float length = std::hypot(b.x - a.x, b.y - a.y);
         if (length <= 0.0F) {
@@ -347,8 +441,10 @@ public:
         const ImVec2 side(-dir.y, dir.x);
         const float head = 0.6F * ImGui::GetFontSize();
         const ImVec2 base = offset(b, dir, -head);
-        dl_->AddTriangleFilled(b, offset(base, side, 0.45F * head),
-                               offset(base, side, -0.45F * head), ink_colour);
+        const ImVec2 left = offset(base, side, 0.45F * head);
+        const ImVec2 right = offset(base, side, -0.45F * head);
+        dl_->AddTriangle(b, left, right, paper_colour, 3.5F * k_);
+        dl_->AddTriangleFilled(b, left, right, ink_colour);
     }
 
     // The piece's name and cutting notes, stacked at its middle; each line only if it fits
@@ -490,7 +586,8 @@ public:
     // depends on colour (NFR-UX-03). The selected seam is drawn thicker, with square marks at the
     // ends of its stretches and a frame round its label. `placed` holds the piece names drawn
     // already; tags and labels are added as they are drawn, and labels keep clear of them all.
-    void seams(std::vector<Box>& placed) const {
+    // While the fabric's values are shown, the ties and labels would hide them: they are left out.
+    void seams(std::vector<Box>& placed, bool values_shown) const {
         const pattern::Project& project = e_.display();
         const float gap =
             0.25F * ImGui::GetFontSize(); // the panel behind the text, and a little more
@@ -513,6 +610,9 @@ public:
                     placed.push_back(text_box(at, tag, gap));
                 }
             }
+            if (values_shown) {
+                continue;
+            }
             for (const double t : seam_ticks) {
                 const std::optional<Vec2> a = editor::side_point(project, seam.a, t);
                 const std::optional<Vec2> b = editor::side_point(project, seam.b, t);
@@ -521,6 +621,9 @@ public:
                            k_, dash_short);
                 }
             }
+        }
+        if (values_shown) {
+            return;
         }
         // Labels last, so they keep clear of every seam's tags: the selected seam's first, then
         // those carrying a warning, which are always drawn, then the rest, each in project order.
@@ -761,6 +864,7 @@ void forward_keys(Editor& e) {
 } // namespace
 
 void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState& state,
+                         const CanvasOverlay& overlay, const DrawPrints& prints,
                          float reserve_height) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImVec2 size = ImGui::GetContentRegionAvail();
@@ -821,16 +925,25 @@ void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState
     const ImVec2 end(origin.x + size.x, origin.y + size.y);
     dl->PushClipRect(origin, end, true);
     dl->AddRectFilled(origin, end, paper_colour);
+    // The prints at half strength, so that the drawing over them stays readable (3:1 on black).
+    if (const wgpu::TextureView* const picture = overlay.values == nullptr ? prints() : nullptr) {
+        const auto texture = reinterpret_cast<std::uintptr_t>(picture->Get());
+        dl->AddImage(ImTextureRef(static_cast<ImTextureID>(texture)), origin, end, {0.0F, 0.0F},
+                     {1.0F, 1.0F}, IM_COL32(0xFF, 0xFF, 0xFF, 0x80));
+    }
     const Painter painter(dl, editor, tr);
     painter.grid();
+    painter.values(overlay);
     std::vector<Box> placed; // piece names, seam tags and labels, which seam labels keep clear of
     for (const Piece& p : editor.display().pieces) {
         painter.piece(p, placed);
     }
-    painter.seams(placed);
+    painter.seams(placed, overlay.values != nullptr);
+    painter.mark(overlay);
     painter.selection();
     painter.sew_draft();
     painter.tool_feedback(hovered);
+    painter.brush(hovered);
     if (editor.display().pieces.empty()) {
         const std::string hint(tr.get("app.pattern.empty"));
         const float margin = ImGui::GetFontSize();

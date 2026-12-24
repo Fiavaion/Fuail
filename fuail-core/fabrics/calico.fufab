@@ -1,4 +1,26 @@
 {
+  "appearance": {
+    "back": [
+      0.88,
+      0.84,
+      0.74
+    ],
+    "front": [
+      0.9,
+      0.86,
+      0.76
+    ],
+    "opacity": 1.0,
+    "print_width_mm": 200.0,
+    "roughness": 0.9,
+    "sheen": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "sheen_roughness": 0.5
+  },
+  "measured": {},
   "name": "Calico",
   "parameters": {
     "air_drag": 0.02,
@@ -16,8 +38,5 @@
     "stretch_weft_n_m": 4000.0,
     "thickness_mm": 0.35
   },
-  "provenance": {
-    "status": "provisional"
-  },
-  "schema": 1
+  "schema": 2
 }

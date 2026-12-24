@@ -1,0 +1,15 @@
+{
+  "format": "fuail-scene-golden",
+  "scene": "neck_to_hem",
+  "tolerance": 0.15,
+  "wavelength_mm": [
+    158,
+    177,
+    232,
+    268,
+    305,
+    342,
+    378,
+    461
+  ]
+}

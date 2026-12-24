@@ -1,5 +1,6 @@
 // Fit maps (FR-VIS-03): see fuail/core/fit.hpp.
 #include "../sim/elements.hpp"
+#include "parallel.hpp"
 
 #include <fuail/core/fit.hpp>
 
@@ -52,7 +53,7 @@ std::vector<float> vertex_pressure_kpa(const sim::Model& model,
     }
     const std::vector<sim::Vec3d> support = sim::static_support(model, positions, step);
     std::vector<float> out(positions.size(), 0.0F);
-    for (std::size_t v = 0; v < positions.size(); ++v) {
+    const auto press = [&](std::size_t v) {
         const V x = to_v(positions[v]);
         const double t = model.params.vertices[v].thickness;
         // The nearest collider in touch, by its gap beyond the contact distance, and its normal.
@@ -92,7 +93,9 @@ std::vector<float> vertex_pressure_kpa(const sim::Model& model,
         if (area[v] > 0.0 && push > 0.0) {
             out[v] = static_cast<float>(1e-3 * push / area[v]); // Pa to kPa
         }
-    }
+    };
+    // Each vertex stands alone, and the exact distance to the body is slow: share them out.
+    detail::each(positions.size(), press);
     return out;
 }
 

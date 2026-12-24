@@ -39,9 +39,6 @@ constexpr std::array<ParameterInfo, 14> table{{
     {"air_drag", "", 0.0, 1.0, &Parameters::air_drag},
 }};
 
-constexpr const char* provisional_name = "provisional";
-constexpr const char* measured_name = "measured";
-
 // `path` followed by ".name".
 std::string child(const std::string& path, std::string_view name) {
     return std::string(path).append(".").append(name);
@@ -121,10 +118,104 @@ private:
     Message& error_;
 };
 
+constexpr std::array<AppearanceNumber, 4> look_numbers{
+    {{"opacity", 0.05, 1.0, &Appearance::opacity},
+     {"print_width_mm", 1.0, 10000.0, &Appearance::print_width_mm},
+     {"roughness", 0.0, 1.0, &Appearance::roughness},
+     {"sheen_roughness", 0.0, 1.0, &Appearance::sheen_roughness}}};
+struct LookColour {
+    const char* key;
+    Rgb Appearance::* value;
+};
+constexpr std::array<LookColour, 3> look_colours{
+    {{"back", &Appearance::back}, {"front", &Appearance::front}, {"sheen", &Appearance::sheen}}};
+struct LookImage {
+    const char* key;
+    std::string Appearance::* value;
+};
+constexpr std::array<LookImage, 2> look_images{
+    {{"normal_map", &Appearance::normal_map}, {"texture", &Appearance::texture}}};
+
+json appearance_json(const Appearance& a, bool images) {
+    json j = json::object();
+    for (const LookColour& c : look_colours) {
+        j[c.key] = a.*c.value;
+    }
+    for (const AppearanceNumber& n : look_numbers) {
+        j[n.key] = a.*n.value;
+    }
+    for (const LookImage& i : look_images) {
+        if (images && !(a.*i.value).empty()) {
+            j[i.key] = a.*i.value;
+        }
+    }
+    return j;
+}
+
+Appearance read_appearance(Reader& read, const json& j, const std::string& path, bool images) {
+    Appearance a;
+    if (!read.keys(
+            j, path,
+            {"back", "front", "sheen", "opacity", "print_width_mm", "roughness", "sheen_roughness"},
+            {"normal_map", "texture"})) {
+        return a;
+    }
+    for (const LookColour& c : look_colours) {
+        const json& parts = j[c.key];
+        const std::string at = child(path, c.key);
+        if (!parts.is_array() || parts.size() != 3) {
+            read.fail("wrong_type", at);
+            return a;
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            (a.*c.value)[i] = read.number(parts[i], at);
+        }
+    }
+    for (const AppearanceNumber& n : look_numbers) {
+        a.*n.value = read.number(j[n.key], child(path, n.key));
+    }
+    for (const LookImage& i : look_images) {
+        if (!j.contains(i.key)) {
+            continue;
+        }
+        a.*i.value = read.text(j[i.key], child(path, i.key));
+        if (!images || (a.*i.value).empty()) {
+            read.fail("bad_value", child(path, i.key));
+        }
+    }
+    return a;
+}
+
+// The older form's one provenance: {"status": "provisional"}, or "measured" with the date and the
+// swatch of every value.
+void read_provenance(Reader& read, const json& j, const std::string& path, Fabric& fabric) {
+    if (!read.keys(j, path, {"status"}, {"date", "swatch"})) {
+        return;
+    }
+    const std::string status = read.text(j["status"], path + ".status");
+    if (status == "measured") {
+        if (read.keys(j, path, {"status", "date", "swatch"})) {
+            const Measurement test{read.text(j["date"], path + ".date"),
+                                   read.text(j["swatch"], path + ".swatch")};
+            for (const ParameterInfo& p : table) {
+                fabric.measured[p.key] = test;
+            }
+        }
+    } else if (status == "provisional") {
+        read.keys(j, path, {"status"});
+    } else {
+        read.fail("bad_value", path + ".status");
+    }
+}
+
 } // namespace
 
 std::span<const ParameterInfo> parameter_table() {
     return table;
+}
+
+std::span<const AppearanceNumber> appearance_numbers() {
+    return look_numbers;
 }
 
 std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
@@ -135,15 +226,21 @@ std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
     if (fabric.name.empty() || !pattern::is_utf8(fabric.name)) {
         return bad(path + ".name");
     }
-    if (fabric.provenance == Provenance::measured) {
-        if (!iso_date(fabric.measured_on)) {
-            return bad(path + ".provenance.date");
+    for (const auto& [k, test] : fabric.measured) {
+        const std::string at = path + ".measured." + k;
+        const bool has_value =
+            k == bias_key ? fabric.parameters.bending_bias_un_m.has_value()
+                          : std::any_of(table.begin(), table.end(),
+                                        [&](const ParameterInfo& p) { return k == p.key; });
+        if (!has_value) {
+            return bad(at);
         }
-        if (fabric.swatch.empty() || !pattern::is_utf8(fabric.swatch)) {
-            return bad(path + ".provenance.swatch");
+        if (!iso_date(test.date)) {
+            return bad(at + ".date");
         }
-    } else if (!fabric.measured_on.empty() || !fabric.swatch.empty()) {
-        return bad(path + ".provenance");
+        if (test.swatch.empty() || !pattern::is_utf8(test.swatch)) {
+            return bad(at + ".swatch");
+        }
     }
     for (const ParameterInfo& p : table) {
         const double v = fabric.parameters.*p.value;
@@ -155,12 +252,30 @@ std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
         bias && !(*bias >= min_bending_un_m && *bias <= max_bending_un_m)) {
         return bad(path + ".parameters." + bias_key);
     }
+    for (const LookColour& c : look_colours) {
+        for (const double part : fabric.appearance.*c.value) {
+            if (!(part >= 0.0 && part <= 1.0)) {
+                return bad(path + ".appearance." + c.key);
+            }
+        }
+    }
+    for (const AppearanceNumber& n : look_numbers) {
+        const double v = fabric.appearance.*n.value;
+        if (!(v >= n.minimum && v <= n.maximum)) {
+            return bad(path + ".appearance." + n.key);
+        }
+    }
+    for (const LookImage& i : look_images) {
+        if (!pattern::is_utf8(fabric.appearance.*i.value)) {
+            return bad(path + ".appearance." + i.key);
+        }
+    }
     return std::nullopt;
 }
 
 namespace detail {
 
-json to_json(const Fabric& fabric) {
+json to_json(const Fabric& fabric, bool images) {
     json parameters = json::object();
     for (const ParameterInfo& p : table) {
         parameters[p.key] = fabric.parameters.*p.value;
@@ -168,25 +283,30 @@ json to_json(const Fabric& fabric) {
     if (fabric.parameters.bending_bias_un_m) {
         parameters[bias_key] = *fabric.parameters.bending_bias_un_m;
     }
-    json provenance{
-        {"status", fabric.provenance == Provenance::measured ? measured_name : provisional_name}};
-    if (fabric.provenance == Provenance::measured) {
-        provenance["date"] = fabric.measured_on;
-        provenance["swatch"] = fabric.swatch;
+    json measured = json::object();
+    for (const auto& [k, test] : fabric.measured) {
+        measured[k] = {{"date", test.date}, {"swatch", test.swatch}};
     }
-    return {{"name", fabric.name},
-            {"parameters", std::move(parameters)},
-            {"provenance", std::move(provenance)}};
+    json out{{"name", fabric.name},
+             {"measured", std::move(measured)},
+             {"parameters", std::move(parameters)}};
+    if (json look = appearance_json(fabric.appearance, images);
+        look != appearance_json(Appearance{}, images)) {
+        out["appearance"] = std::move(look);
+    }
+    return out;
 }
 
 std::optional<Fabric> from_json(const json& j, std::string_view prefix, const std::string& path,
-                                std::initializer_list<const char*> extra, Message& error) {
+                                std::initializer_list<const char*> extra, bool one_provenance,
+                                bool images, Message& error) {
     Reader read(prefix, error);
+    const char* const origin = one_provenance ? "provenance" : "measured";
     if (!j.is_object()) {
         read.fail("wrong_type", path);
         return std::nullopt;
     }
-    for (const char* k : {"name", "parameters", "provenance"}) {
+    for (const char* k : {"name", "parameters", origin}) {
         if (!j.contains(k)) {
             read.fail("missing", child(path, k));
             return std::nullopt;
@@ -194,7 +314,8 @@ std::optional<Fabric> from_json(const json& j, std::string_view prefix, const st
     }
     for (const auto& [k, value] : j.items()) {
         const bool known =
-            k == "name" || k == "parameters" || k == "provenance" ||
+            k == "name" || k == "parameters" || k == origin ||
+            (k == "appearance" && !one_provenance) ||
             std::any_of(extra.begin(), extra.end(), [&k](const char* name) { return k == name; });
         if (!known) {
             read.fail("unknown_field", child(path, k));
@@ -204,23 +325,22 @@ std::optional<Fabric> from_json(const json& j, std::string_view prefix, const st
     Fabric fabric;
     fabric.name = read.text(j["name"], path + ".name");
 
-    const json& prov = j["provenance"];
-    const std::string prov_path = path + ".provenance";
-    if (read.keys(prov, prov_path, {"status"}, {"date", "swatch"})) {
-        const std::string status = read.text(prov["status"], prov_path + ".status");
-        if (status == measured_name) {
-            fabric.provenance = Provenance::measured;
-            if (!read.keys(prov, prov_path, {"status", "date", "swatch"})) {
-                return std::nullopt;
+    if (one_provenance) {
+        read_provenance(read, j["provenance"], path + ".provenance", fabric);
+    } else {
+        const json& measured = j["measured"];
+        const std::string at = path + ".measured";
+        if (!measured.is_object()) {
+            read.fail("wrong_type", at);
+        } else {
+            for (const auto& [k, value] : measured.items()) {
+                const std::string entry = child(at, k);
+                if (!read.keys(value, entry, {"date", "swatch"})) {
+                    break;
+                }
+                fabric.measured[k] = {read.text(value["date"], entry + ".date"),
+                                      read.text(value["swatch"], entry + ".swatch")};
             }
-            fabric.measured_on = read.text(prov["date"], prov_path + ".date");
-            fabric.swatch = read.text(prov["swatch"], prov_path + ".swatch");
-        } else if (status == provisional_name) {
-            if (!read.keys(prov, prov_path, {"status"})) {
-                return std::nullopt;
-            }
-        } else if (read.ok()) {
-            read.fail("bad_value", prov_path + ".status");
         }
     }
 
@@ -253,6 +373,9 @@ std::optional<Fabric> from_json(const json& j, std::string_view prefix, const st
                 read.number(params[bias_key], child(params_path, bias_key));
         }
     }
+    if (read.ok() && j.contains("appearance")) {
+        fabric.appearance = read_appearance(read, j["appearance"], path + ".appearance", images);
+    }
     if (!read.ok()) {
         return std::nullopt;
     }
@@ -262,7 +385,7 @@ std::optional<Fabric> from_json(const json& j, std::string_view prefix, const st
 } // namespace detail
 
 std::string to_fufab(const Fabric& fabric) {
-    json root = detail::to_json(fabric);
+    json root = detail::to_json(fabric, false);
     root["schema"] = fabric_schema;
     return root.dump(2) + "\n";
 }
@@ -273,21 +396,24 @@ std::optional<Fabric> from_fufab(std::string_view text, Message& error) {
         error = Message{"fabric.error.not_json", {}};
         return std::nullopt;
     }
+    bool one_provenance = false; // schema 1
     if (root.is_object() && root.contains("schema")) {
         const json& schema = root["schema"];
         if (!schema.is_number_integer()) {
             error = Message{"fabric.error.wrong_type", {{"path", "fabric.schema"}}};
             return std::nullopt;
         }
-        if (schema.get<std::int64_t>() != fabric_schema) {
+        if (schema < 1 || schema > fabric_schema) {
             error = Message{"fabric.error.schema", {{"version", schema.dump()}}};
             return std::nullopt;
         }
+        one_provenance = schema == 1;
     } else if (root.is_object()) {
         error = Message{"fabric.error.missing", {{"path", "fabric.schema"}}};
         return std::nullopt;
     }
-    std::optional<Fabric> fabric = detail::from_json(root, "fabric", "fabric", {"schema"}, error);
+    std::optional<Fabric> fabric =
+        detail::from_json(root, "fabric", "fabric", {"schema"}, one_provenance, false, error);
     if (!fabric) {
         return std::nullopt;
     }

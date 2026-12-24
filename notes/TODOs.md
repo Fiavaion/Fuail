@@ -80,10 +80,9 @@ M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
 - [ ] File-size budget for exposed parameters; closed collider proxy; floor placement
 
 M3 (found while building, 2026-12-10):
-- [ ] The pressure overlay takes about 1.8 s for the 8,513-vertex T-shirt (exact body distance
-      per vertex plus a fresh force assembly). It runs off the window thread, so the view stays
-      smooth, but the M4 fit report must refresh in under 1 s (NFR-PERF-07): reuse the solver's
-      assembly and the body grid instead of rebuilding them.
+- [x] The pressure overlay took about 1.8 s for an 8,513-vertex T-shirt, too slow for the fit report
+      (NFR-PERF-07) (2026-12-24: each vertex's body query runs on all cores; the pressure of a
+      2,300-vertex garment went from 0.3 s to 0.05 s, the same values)
 - [ ] A remesh during a drape restarts the new solver at rest: `ISolver` cannot read or write
       velocities (both solvers would need it). Fine at rest; a small hitch while moving.
 - [ ] CPU drape speed with the body: the T-shirt at Normal measured 30-57 s a frame while builds
@@ -107,6 +106,13 @@ Later:
 - [ ] Credits screen (FR-APP-07) carries the OFL text for Noto Sans, the Apache-2.0 notices for
       abseil and SPIRV-Tools, and the Khronos and webgpu-headers notices (`THIRD_PARTY.md`)
 - [ ] Move CI off `windows-2025-vs2026` when VS 2027 replaces it (ADR 0001)
+
+M6 preparation (found while building M4):
+- [ ] Contact motion bounds distort cloth that moves at a moderate speed. A solidified shallow
+      dome carried at 0.18 m/s changes shape by 7 mm with self-collision on and 1.2 mm with it
+      off (4.6 mm at finer steps). Likely cause: neighbouring vertices either side of the
+      reference-move threshold get different references. A fix moves every golden; do it before
+      the walking garments
 
 ## In Progress
 

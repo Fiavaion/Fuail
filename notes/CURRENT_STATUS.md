@@ -1,11 +1,27 @@
 # Current Status
 
 **Last updated:** 2026-12-24
-**Phase / focus:** M3 avatar and collisions (`docs/milestones/m3-avatar-collisions.md`), built and
-reviewed; the Windows gate and the PR are next. M4 is under way on `m4/property-maps`. PR #15
-(M2 to `main`) waits for the owner. The owner asked on 2026-12-08 for M2 to M6 in one run without
-stopping at each gate. D5: VBD with quality presets (ADR 0004). **Windows first** (owner,
-2026-12-09): macOS is parked (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
+**Phase / focus:** M4 fabric, painting and presentation (`docs/milestones/m4-fabric-painting.md`),
+built and reviewed on `m4/property-maps`. M5 is next. PRs #15 (M2 to `main`) and #16 (M3) wait for
+the owner. The owner asked on 2026-12-08 for M2 to M6 in one run without stopping at each gate. D5:
+VBD with quality presets (ADR 0004). **Windows first** (owner, 2026-12-09): macOS is parked
+(TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
+
+## M4 in one paragraph
+Painted property maps and interfacing (ADR 0009), brushes in both windows with overlays in real
+units, all 12 fabrics, the measurement wizard and virtual swatch tests (ADR 0010), fabric looks and
+prints, the PBR viewport with computed environments, stills to 4K, turntables, video through FFmpeg,
+two navigation styles and glTF (ADR 0011), Strengthen and Solidify, and the fit report
+(`docs/formats/fit-report.md`). The collar falls 169 mm in plain poplin and 0.6 mm with medium
+fusible; the neck-to-hem dress is a golden. One review pass (2026-12-24): 0 blockers, 1 high, 9
+medium, 7 low. Fixed all but two: the environments are not CC0 images (owner), and a swatch-test
+exception that no input was found to cause was left alone. Writing a test the review asked for
+showed that drag lines had been read at half their strength and in the wrong direction; fixed. How
+the scenes read C1, C2, C13, C14, C17 and C18 is written in the milestone file.
+
+**Gate, Windows, 2026-12-24:** `ctest --preset windows` in four parts at cb3a6e5 (no code change
+since 805cae3). Quick tests 371 of 374; the three failures were in the tests themselves, fixed in
+e0caa2f and re-run green. Lighter scenes 80 of 80, GPU 20 of 20, garments 8 of 8.
 
 ## M3 in one paragraph
 Avatar runtime v2 (ADR 0006), project data schema 4 (ADR 0007), collisions on both solvers (ADR
@@ -81,15 +97,17 @@ sewn garment.
 - Smaller items are in `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. M3 Windows gate (full suite) and its PR onto `m2/drape-core`.
-2. M4: collar and neck-to-hem scenes, long sleeves (TD-004), presentation, fit report.
-3. M5 and M6 (`docs/milestones/roadmap.md`).
+1. M5: paper to digital and back (`docs/milestones/roadmap.md`).
+2. M6, starting with the contact motion bounds (`notes/TODOs.md`) and long sleeves (TD-004, TD-005).
+3. macOS (TD-002), when the owner takes it off hold.
 
 ## Blockers
 - **T1 access** (lab desktop) for every timing criterion; this laptop's numbers are indicative.
 - **PR #15** (`m2/drape-core` to `main`) and the M2 decisions: C10's settled reading, C5 in CI,
   the PRD's Newton wording for C3.
 - **M3 readings to confirm:** C7, C9, C11 and C12, as written in the milestone file.
+- **M4 readings to confirm:** C1, C2, C14 (computed lights in place of CC0 images) and C18, as
+  written in the milestone file. The fit report's thresholds need a fashion tutor's view.
 - **NFR-PERF-01 (M3 criterion):** 345 to 370 ms against 33 ms on the laptop GPU. No execution
   change measured so far closes a 10x gap. Closing it needs an algorithm change (detecting less
   often than every substep, or fewer rigid steps), which moves CPU results and goldens too, or a

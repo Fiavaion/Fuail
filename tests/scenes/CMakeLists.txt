@@ -12,12 +12,19 @@ add_executable(fuail-scene-tests
     analytic/friction_test.cpp
     analytic/gather_test.cpp
     analytic/buckle_test.cpp
+    collar_test.cpp
     contact_test.cpp
     collision_test.cpp
     construction_test.cpp
+    dress_test.cpp
+    fit_findings_test.cpp
     fit_maps_test.cpp
+    fit_report_test.cpp
+    hold_test.cpp
     live_test.cpp
+    paint_test.cpp
     samples_test.cpp
+    swatch_test.cpp
     layer_test.cpp
     pleat_test.cpp
     pushed_in_test.cpp
@@ -29,7 +36,9 @@ target_include_directories(fuail-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail
 target_compile_definitions(fuail-scene-tests PRIVATE
     FUAIL_ORACLE_DIR="${PROJECT_SOURCE_DIR}/tests/golden/oracle"
     FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples"
-    FUAIL_GARMENT_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/golden/garments")
+    FUAIL_GARMENT_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/golden/garments"
+    FUAIL_FIT_DIR="${PROJECT_SOURCE_DIR}/tests/golden/fit"
+    FUAIL_NECK_TO_HEM_GOLDEN="${PROJECT_SOURCE_DIR}/tests/golden/scenes/neck_to_hem.json")
 fuail_first_party_options(fuail-scene-tests)
 # doctest always includes <ciso646> under Clang, and libstdc++ 15 / libc++ flag that header with a
 # #warning in C++20; -Werror would turn it into an error. Test target only.

@@ -77,6 +77,15 @@ without a grainline the warp is pattern +x):
   to that point, mm in the body's frame and so in the world frame, as a pin (10 000 N/m): the
   body is static in its rest pose, and the solver's tacks join two cloth points only.
 - **Frozen** pieces do not move at all.
+- **Painted pin weight** m above 1 holds each vertex to its start with (m - 1) × 500 N/m per m² of
+  the cloth it carries (ADR 0009).
+
+## Painted maps and interfacing (FR-PNT)
+
+Every triangle has its own values: the fabric's, times its painted maps (the exponent averaged over
+the centroid and the three edge midpoints), times its interfacing's multipliers, plus the
+interfacing's weight. A hinge takes the mean bending of its two triangles. Thickness and friction
+are sampled at vertices. Painted shrink s scales the rest shape by s and keeps the mass (ADR 0009).
 
 ## Body contact (FR-SIM-03)
 

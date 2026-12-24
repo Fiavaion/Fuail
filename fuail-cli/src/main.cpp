@@ -4,6 +4,7 @@
 // on the GPU solver or the CPU one (FR-SIM-02, FR-SIM-08, FR-SIM-11). Every message comes from the
 // string tables (D17);
 // --lang switches them (FR-APP-03).
+#include <fuail/core/cloth.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
 #include <fuail/core/dxf.hpp>
@@ -82,6 +83,7 @@ struct Options {
     std::optional<std::string_view> quality;
     std::optional<std::string_view> solver;
     std::optional<std::string_view> export_obj;
+    std::optional<std::string_view> export_glb;
 };
 
 // simulate: frames of 1/30 s, 90 (3 s) unless --frames says otherwise.
@@ -103,6 +105,7 @@ void print_help(const Translator& tr, std::string_view program) {
     const std::string svg(tr.get("cli.arg.svg"));
     const std::string fabric(tr.get("cli.arg.fabric"));
     const std::string obj(tr.get("cli.arg.obj"));
+    const std::string glb(tr.get("cli.arg.glb"));
     row("commands", "cli.command.commands");
     row("new " + project, "cli.command.new");
     row("info " + project, "cli.command.info");
@@ -116,13 +119,15 @@ void print_help(const Translator& tr, std::string_view program) {
         "cli.command.export_obj");
     row("simulate " + project +
             " [--frames <N>] [--quality draft|normal|fine] [--solver auto|cpu]" +
-            " [--export-obj " + obj + " [--units mm|cm|m] [--weld] [--thick]]",
+            " [--export-obj " + obj + " [--units mm|cm|m] [--weld]] [--export-glb " + glb +
+            "] [--thick]",
         "cli.command.simulate");
     row("fabrics", "cli.command.fabrics");
     row("fabric-check " + fabric, "cli.command.fabric_check");
     std::cout << '\n' << tr.get("cli.options") << '\n';
     row("--distance <mm>", "cli.option.distance");
     row("--export-obj " + obj, "cli.option.export_obj");
+    row("--export-glb " + glb, "cli.option.export_glb");
     std::cout << "  --frames <N>" << std::string(22, ' ')
               << tr.format("cli.option.frames", {{"default", std::to_string(default_frames)}})
               << '\n';
@@ -549,13 +554,15 @@ public:
     // pulling the garment out of the body (FR-SIM-05); `quality` and `solver_choice` replace the
     // project's own. Reports how many points the pull-out moved, progress once per simulated
     // second, a summary and the garment's least distance to the body, and writes the draped
-    // garment to `export_path` as OBJ in world axes (FR-EXP-01).
+    // garment as OBJ in world axes (FR-EXP-01) and as .glb (FR-EXP-02) to the paths given.
     int simulate(const std::string& path, int frames, std::optional<pattern::Quality> quality,
                  std::optional<pattern::SolverChoice> solver_choice,
-                 const std::optional<std::string>& export_path, fuail::io::ObjOptions options,
-                 bool force) const {
-        if (export_path && !may_write(*export_path, std::nullopt, force)) {
-            return 1;
+                 const std::optional<std::string>& obj_path, fuail::io::ObjOptions options,
+                 const std::optional<std::string>& glb_path, bool force) const {
+        for (const std::optional<std::string>* out : {&obj_path, &glb_path}) {
+            if (*out && !may_write(**out, std::nullopt, force)) {
+                return 1;
+            }
         }
         int status = 0;
         const std::optional<pattern::ProjectFile> file = open(path, status);
@@ -662,7 +669,21 @@ public:
         }
         std::cout << tr_.format("cli.simulate.clearance", {{"distance", fixed(clearance * 1e3, 2)}})
                   << '\n';
-        if (!export_path) {
+        if (glb_path) {
+            const auto glb =
+                fuail::cloth::export_glb(project, *model, x, file->files, options.thick, error);
+            if (!glb) {
+                return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+            }
+            if (!write_file(*glb_path, *glb)) {
+                return fail("cli.error.write", {{"path", *glb_path}});
+            }
+            std::cout << tr_.format("cli.simulate.exported_glb",
+                                    {{"path", *glb_path},
+                                     {"pieces", std::to_string(meshed->pieces.size())}})
+                      << '\n';
+        }
+        if (!obj_path) {
             return 0;
         }
         // Piece by piece, to millimetres for the exporter.
@@ -676,7 +697,7 @@ public:
             }
         }
         options.axes = fuail::io::ObjAxes::world;
-        return write_obj(path, *export_path, project, *meshed, draped, options);
+        return write_obj(path, *obj_path, project, *meshed, draped, options);
     }
 
     // The built-in fabrics (FR-FAB-03).
@@ -883,7 +904,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         const bool takes_value = arg == "--lang" || arg == "--in" || arg == "--out" ||
                                  arg == "--distance" || arg == "--scale" || arg == "--units" ||
                                  arg == "--frames" || arg == "--quality" || arg == "--solver" ||
-                                 arg == "--export-obj";
+                                 arg == "--export-obj" || arg == "--export-glb";
         if (takes_value && i + 1 == args.size()) {
             fail({"cli.error.missing_value", "option", arg});
         } else if (arg == "--help") {
@@ -921,6 +942,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.solver = args[++i];
         } else if (arg == "--export-obj") {
             options.export_obj = args[++i];
+        } else if (arg == "--export-glb") {
+            options.export_glb = args[++i];
         } else if (arg.starts_with("--")) {
             fail({"cli.error.unknown_option", "option", arg});
         } else {
@@ -937,7 +960,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     const bool simulate = command == "simulate";
     const bool known = writes || listing || simulate || command == "new" || command == "info" ||
                        command == "mesh" || command == "fabric-check";
-    const bool obj_options = options.units.has_value() || options.weld || options.thick;
+    const bool obj_options = options.units.has_value() || options.weld;
     if (!error && !options.help && !options.version) {
         if (command.empty()) {
             options.help = true;
@@ -948,9 +971,11 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
                    (!writes && command != "new" && !simulate && options.force) ||
                    (command != "mesh" && command != "export-obj" && options.distance.has_value()) ||
                    (command != "import" && options.scale.has_value()) ||
-                   (!simulate &&
-                    (options.frames || options.quality || options.solver || options.export_obj)) ||
-                   (obj_options && command != "export-obj" && !(simulate && options.export_obj))) {
+                   (!simulate && (options.frames || options.quality || options.solver ||
+                                  options.export_obj || options.export_glb)) ||
+                   (obj_options && command != "export-obj" && !options.export_obj) ||
+                   (options.thick && command != "export-obj" && !options.export_obj &&
+                    !options.export_glb)) {
             fail({"cli.error.arguments", "command", command});
         }
     }
@@ -1016,11 +1041,11 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
                 return cli.fail("cli.error.solver", {{"value", *options.solver}});
             }
         }
-        std::optional<std::string> export_path;
-        if (options.export_obj) {
-            export_path = std::string(*options.export_obj);
-        }
-        return cli.simulate(target, *frames, quality, solver, export_path, obj, options.force);
+        const auto path = [](std::optional<std::string_view> given) {
+            return given ? std::optional(std::string(*given)) : std::nullopt;
+        };
+        return cli.simulate(target, *frames, quality, solver, path(options.export_obj), obj,
+                            path(options.export_glb), options.force);
     }
     const std::optional<double> distance = parse_distance(options.distance);
     if (!distance) {

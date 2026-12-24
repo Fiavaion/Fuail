@@ -104,56 +104,6 @@ void place(pattern::Project& project, const Uuid& piece, pattern::Point3 positio
     project.scene.placements.push_back({piece, position_mm, rotation_deg, std::nullopt});
 }
 
-double bending_length(double rigidity_n_m, double density_kg_m2) {
-    return std::cbrt(rigidity_n_m / (density_kg_m2 * gravity));
-}
-
-namespace {
-
-struct ElasticaEnd {
-    double slope_rate = 0.0;
-    double z = 0.0;
-};
-
-// theta'' = -(ratio - s) cos(theta), theta(0) = 0, theta'(0) = p, in units of c; RK4.
-ElasticaEnd integrate(double ratio, double p, int steps) {
-    const double h = ratio / steps;
-    double th = 0.0;
-    double om = p;
-    double z = 0.0;
-    double s = 0.0;
-    const auto f = [ratio](double s_, double th_, double om_) {
-        return std::array<double, 3>{om_, -(ratio - s_) * std::cos(th_), std::sin(th_)};
-    };
-    for (int i = 0; i < steps; ++i) {
-        const auto k1 = f(s, th, om);
-        const auto k2 = f(s + h / 2, th + h / 2 * k1[0], om + h / 2 * k1[1]);
-        const auto k3 = f(s + h / 2, th + h / 2 * k2[0], om + h / 2 * k2[1]);
-        const auto k4 = f(s + h, th + h * k3[0], om + h * k3[1]);
-        th += h / 6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
-        om += h / 6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
-        z += h / 6 * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
-        s += h;
-    }
-    return {om, z};
-}
-
-double elastica_drop_steps(double ratio, int steps) {
-    double lo = 0.0;
-    double hi = ratio * ratio; // theta'(ratio) rises with theta'(0); linear theory gives ratio²/2
-    for (int i = 0; i < 60; ++i) {
-        const double mid = 0.5 * (lo + hi);
-        if (integrate(ratio, mid, steps).slope_rate > 0.0) {
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-    return integrate(ratio, 0.5 * (lo + hi), steps).z / ratio;
-}
-
-} // namespace
-
 std::uint64_t hash(const std::vector<sim::Vec3f>& x) {
     std::uint64_t h = 1469598103934665603ULL;
     for (const sim::Vec3f& p : x) {
@@ -170,21 +120,7 @@ std::uint64_t hash(const std::vector<sim::Vec3f>& x) {
 }
 
 double elastica_drop(double ratio) {
-    return elastica_drop_steps(ratio, 4000);
-}
-
-double elastica_bending_length(double overhang, double drop) {
-    double lo = 0.05;
-    double hi = 4.0;
-    for (int i = 0; i < 60; ++i) {
-        const double mid = std::sqrt(lo * hi);
-        if (elastica_drop_steps(mid, 1000) * overhang < drop) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    return overhang / std::sqrt(lo * hi);
+    return fabric::elastica_tip(ratio).drop;
 }
 
 Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h_mm, Split split,
@@ -197,38 +133,28 @@ Cantilever make_cantilever(const fabric::Parameters& fabric, bool weft, double h
     const double cells = std::clamp(std::round(2.0 * c.bending_length_m / h), 2.0, most);
     c.overhang_m = cells * h;
     const double length = c.overhang_m * 1e3; // mm
-    const double width = std::max(25.0, 4.0 * h_mm);
-
-    UuidSource ids(7);
-    pattern::Project project;
-    project.pieces.push_back(rectangle(ids, "Clamp", -2.0 * h_mm, 0.0, 0.0, width));
-    if (split == Split::none) {
-        project.pieces.push_back(rectangle(ids, "Strip", 0.0, 0.0, length, width));
-    } else {
-        project.pieces.push_back(rectangle(ids, "Root", 0.0, 0.0, 0.5 * length, width));
-        project.pieces.push_back(rectangle(ids, "Tip", 0.5 * length, 0.0, length, width));
-    }
-    // The strip runs along +x: the warp for a warp test, the weft for a weft test.
-    const pattern::Grainline grain = weft ? pattern::Grainline{{0.0, 0.0}, {0.0, 1.0}}
-                                          : pattern::Grainline{{0.0, 0.0}, {1.0, 0.0}};
-    for (pattern::Piece& p : project.pieces) {
-        p.grainline = grain;
-    }
-    project.seams.push_back(edge_seam(ids, project.pieces[0], 1, project.pieces[1], 3));
-    project.seams.back().welded = true;
-    project.seams.back().stiffness = root_stiffness;
+    pattern::Project project = sim::cantilever_project(
+        fabric, weft ? fabric::Direction::weft : fabric::Direction::warp, length, h_mm);
+    project.seams[0].stiffness = root_stiffness;
     if (split != Split::none) {
-        project.seams.push_back(edge_seam(ids, project.pieces[1], 1, project.pieces[2], 3));
+        // Cut across its middle: the strip keeps the half at the clamp, and a second piece like it
+        // is sewn on where the cut was.
+        UuidSource ids(17);
+        pattern::Piece& root = project.pieces[1];
+        root.outline[1].position.x = root.outline[2].position.x = 0.5 * length;
+        pattern::Piece tip =
+            rectangle(ids, "Tip", 0.5 * length, 0.0, length, root.outline[2].position.y);
+        tip.grainline = root.grainline;
+        project.assignments[tip.id] = project.fabrics[0].id;
+        pattern::Placement place = project.scene.placements[1];
+        place.piece = tip.id;
+        place.position_mm.x = 0.75 * length;
+        project.scene.placements[1].position_mm.x = 0.25 * length;
+        project.scene.placements.push_back(place);
+        project.seams.push_back(edge_seam(ids, root, 1, tip, 3));
         project.seams.back().welded = split == Split::welded;
+        project.pieces.push_back(std::move(tip));
     }
-    cut_all_from(ids, project, fabric);
-    for (const pattern::Piece& p : project.pieces) {
-        // The pattern plane laid horizontal at y = 0, pattern +y towards -z, each piece about its
-        // own centre.
-        const pattern::Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
-        place(project, p.id, {centre.x, 0.0, -centre.y}, {-90.0, 0.0, 0.0});
-    }
-    project.scene.frozen.push_back(project.pieces[0].id);
     c.scene = make_scene(std::move(project), h_mm);
     const std::size_t last = c.scene.project.pieces.size() - 1;
     c.tip = c.scene.vertices(last, [&](pattern::Vec2 q) { return std::abs(q.x - length) < 1e-6; });
@@ -248,30 +174,12 @@ Hang make_hang(const fabric::Parameters& fabric, bool weft, double h_mm, double 
     Hang hang;
     const double width = 50.0;   // mm
     const double length = 100.0; // mm
-    UuidSource ids(11);
-    pattern::Project project;
-    project.pieces.push_back(rectangle(ids, "Clamp", 0.0, 0.0, width, 2.0 * h_mm));
-    project.pieces.push_back(rectangle(ids, "Strip", 0.0, -length, width, 0.0));
-    // The strip hangs along -y: the warp for a warp test, the weft for a weft test.
-    const pattern::Grainline grain = weft ? pattern::Grainline{{0.0, 0.0}, {1.0, 0.0}}
-                                          : pattern::Grainline{{0.0, 0.0}, {0.0, 1.0}};
-    project.seams.push_back(edge_seam(ids, project.pieces[0], 0, project.pieces[1], 2));
-    project.seams.back().welded = true;
-    cut_all_from(ids, project, fabric);
-    for (pattern::Piece& p : project.pieces) {
-        p.grainline = grain;
-        // The pattern plane is the world's x-y plane, each piece where it lies in the pattern.
-        const pattern::Vec2 centre = 0.5 * (p.outline[0].position + p.outline[2].position);
-        place(project, p.id, {centre.x, centre.y, 0.0});
-    }
-    project.scene.frozen.push_back(project.pieces[0].id);
-    hang.scene = make_scene(std::move(project), h_mm);
+    hang.scene = make_scene(
+        sim::hang_project(fabric, weft ? fabric::Direction::weft : fabric::Direction::warp, width,
+                          length, h_mm),
+        h_mm);
     hang.bottom =
         hang.scene.vertices(1, [&](pattern::Vec2 q) { return std::abs(q.y + length) < 1e-6; });
-    std::sort(hang.bottom.begin(), hang.bottom.end(), [&](std::uint32_t a, std::uint32_t b) {
-        return hang.scene.sim.mesh.pattern_mm[a].x < hang.scene.sim.mesh.pattern_mm[b].x;
-    });
-
     const double k = weft ? fabric.stretch_weft_n_m : fabric.stretch_warp_n_m;
     const double w = width * 1e-3;
     hang.length_m = length * 1e-3;
@@ -280,17 +188,7 @@ Hang make_hang(const fabric::Parameters& fabric, bool weft, double h_mm, double 
     hang.extension_m =
         (hang.load_n * hang.length_m + 0.5 * rho * gravity * w * hang.length_m * hang.length_m) /
         (k * w);
-    // The weight, as extra mass on the bottom vertices in proportion to their share of the edge.
-    for (std::size_t i = 0; i < hang.bottom.size(); ++i) {
-        const auto x = [&](std::size_t j) {
-            return hang.scene.sim.mesh.pattern_mm[hang.bottom[j]].x;
-        };
-        const double lo = i == 0 ? x(0) : 0.5 * (x(i - 1) + x(i));
-        const double hi = i + 1 == hang.bottom.size() ? x(i) : 0.5 * (x(i) + x(i + 1));
-        sim::VertexParams v = hang.scene.sim.params.vertices[hang.bottom[i]];
-        v.mass += static_cast<float>(hang.load_n / gravity * (hi - lo) / width);
-        hang.load.emplace_back(sim::VertexPatch{hang.bottom[i], v});
-    }
+    hang.load = sim::hang_load(hang.scene.sim, hang.load_n);
     hang.scene.solver->updateParams(hang.load);
     return hang;
 }

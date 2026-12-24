@@ -114,8 +114,8 @@ struct VertexParams {
     friend bool operator==(const VertexParams&, const VertexParams&) = default;
 };
 
-// Plain arrays, one entry per triangle, hinge and vertex of the SimMesh, so a painted map (M4)
-// patches values without a rebuild.
+// Plain arrays, one entry per triangle, hinge and vertex of the SimMesh, so a painted map
+// (FR-PNT-07) patches values without a rebuild.
 struct ElementParams {
     std::vector<TriangleParams> triangles{};
     std::vector<HingeParams> hinges{};
@@ -189,12 +189,22 @@ struct ElasticLink {
     friend bool operator==(const ElasticLink&, const ElasticLink&) = default;
 };
 
+// Holds one vertex to a world point with its own stiffness: painted pin weight (FR-PNT-01).
+struct Anchor {
+    std::uint32_t vertex = 0;
+    float stiffness = 0.0F; // N/m
+    Vec3d target{};         // world, m
+
+    friend bool operator==(const Anchor&, const Anchor&) = default;
+};
+
 struct ConstraintSet {
     // Changing the order of `sewing` needs a rebuild: welded hinges name their pairs by index.
     std::vector<SewingPair> sewing{};
     std::vector<Pin> pins{};
     std::vector<Tack> tacks{};
     std::vector<ElasticLink> elastics{};
+    std::vector<Anchor> anchors{};
     std::vector<std::uint8_t> frozen{}; // per vertex, 1 = held still (FR-SIM-06); empty = none
     float sewing_stiffness = 1e4F;      // N/m, while draping
     // N, the most an open sewing pair pulls: past sewing_force / sewing_stiffness the spring pulls
@@ -527,5 +537,36 @@ std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, doubl
 // Throws std::invalid_argument when `positions` does not match `from`.
 [[nodiscard]] std::vector<Vec3f>
 transfer_positions(const SimMesh& from, std::span<const Vec3f> positions, const SimMesh& to);
+
+// Strengthen and Solidify (FR-SIM-06): aids for one piece while draping. They change a copy of the
+// model's parameters, given to the running solver as param_patches(), and are never project data.
+// `piece` is an index into SimMesh::pieces.
+
+// Strengthen's multiplier.
+inline constexpr double strengthen_factor = 10.0;
+// Multiplies the membrane, strain-limit and bending stiffness of the pieces marked 1 in `on` (one
+// entry per piece). The bending across a welded seam with one of them is multiplied too, once.
+void strengthen(const SimMesh& mesh, std::span<const std::uint8_t> on, double factor,
+                ElementParams& params);
+
+// Solidify's strength, a multiplier on the piece's bending stiffness.
+inline constexpr double min_solidify_strength = 1.0;
+inline constexpr double max_solidify_strength = 10000.0;
+inline constexpr double default_solidify_strength = 1000.0;
+// The shape a piece has: for each of its triangles its stretch from the cloth's own rest shape,
+// and for each of its hinges its angle.
+struct PieceShape {
+    std::vector<std::array<double, 3>> unstretch{}; // inverse of the stretch: uu, uv, vv
+    std::vector<float> angles{};                    // radians
+};
+// `positions` as readPositions() gives them. A triangle squeezed to nothing keeps its own rest.
+[[nodiscard]] PieceShape piece_shape(const Model& model, std::span<const Vec3f> positions,
+                                     std::size_t piece);
+// Makes `shape` the piece's rest shape, bending `strength` times as stiff and as stiff in
+// compression as in tension. The membrane keeps its stiffness: it is far stiffer than bending
+// already, and raising it made the solver converge worse and the shape hold less. Throws
+// std::invalid_argument when the shape is not of this piece.
+void solidify(const SimMesh& mesh, std::size_t piece, const PieceShape& shape, double strength,
+              ElementParams& params);
 
 } // namespace fuail::sim

@@ -1,6 +1,7 @@
 #include "properties_panel.hpp"
 
 #include "editor/fabrics.hpp"
+#include "editor/overlay.hpp"
 #include "editor/seams.hpp"
 #include "fabric_panel.hpp"
 #include "widgets.hpp"
@@ -40,16 +41,6 @@ constexpr pattern::Bend default_bend{.height_mm = 100.0, .radius_mm = 80.0};
 
 std::string text(const i18n::Translator& tr, const char* key) {
     return std::string(tr.get(key));
-}
-
-// A checkbox with a wrapping label beside it; clicking the label toggles it too.
-void check(const std::string& label, const char* id, bool& value) {
-    ImGui::Checkbox(id, &value);
-    ImGui::SameLine();
-    wrapped(label);
-    if (ImGui::IsItemClicked()) {
-        value = !value;
-    }
 }
 
 // "Label (unit)".
@@ -124,16 +115,28 @@ void choice(const std::array<std::pair<E, const char*>, N>& items, E& value,
 } // namespace
 
 void PropertiesPanel::draw(Editor& editor, const i18n::Translator& tr) {
+    // While painting, the brush comes first: its settings change from stroke to stroke.
+    const bool painting = editor.tool() == Tool::paint;
+    if (painting) {
+        tool(editor, tr);
+    }
     if (const pattern::Seam* s = editor.selected_seam()) {
         seam(editor, tr, *s);
     } else if (editor.selected_piece() == nullptr) {
         ImGui::TextWrapped("%s", text(tr, "app.prop.nothing").c_str());
     } else {
         piece(editor, tr);
-        item(editor, tr);
-        placement(editor, tr);
+        // Each section's buttons may delete the piece.
+        for (const auto section :
+             {&PropertiesPanel::item, &PropertiesPanel::interfacing, &PropertiesPanel::placement}) {
+            if (editor.selected_piece() != nullptr) {
+                section(editor, tr);
+            }
+        }
     }
-    tool(editor, tr);
+    if (!painting) {
+        tool(editor, tr);
+    }
 }
 
 void PropertiesPanel::piece(Editor& editor, const i18n::Translator& tr) {
@@ -477,6 +480,158 @@ void PropertiesPanel::sew_draft(Editor& editor, const i18n::Translator& tr) {
     }
 }
 
+// The interfacing on the selected piece, or, with a closed region selected, in that region
+// (FR-PNT-05): what it is, its values, and buttons that fuse another.
+void PropertiesPanel::interfacing(Editor& editor, const i18n::Translator& tr) {
+    const pattern::Piece p = *editor.selected_piece(); // copies: the buttons edit the project
+    const editor::Selection s = editor.selection();
+    std::optional<Uuid> region;
+    if (s.kind == SelectionKind::internal) {
+        for (const pattern::Path& path : p.internals) {
+            if (path.id == s.item && path.kind == pattern::PathKind::region) {
+                region = path.id;
+            }
+        }
+    }
+    if (s.kind != SelectionKind::piece && !region) {
+        return;
+    }
+    ImGui::PushID("interfacing");
+    heading(text(tr, region ? "app.interfacing.region" : "app.interfacing.piece"));
+    const auto shown_name = [&](const std::string& name) {
+        for (const fabric::InterfacingPreset& preset : fabric::interfacing_presets()) {
+            if (name == preset.name) {
+                return text(tr, (std::string("interfacing.preset.") + preset.id).c_str());
+            }
+        }
+        return name;
+    };
+    const std::vector<pattern::Interfacing> layers = editor.project().interfacing;
+    bool any = false;
+    for (const pattern::Interfacing& f : layers) {
+        if (f.piece != p.id || f.region != region) {
+            continue;
+        }
+        any = true;
+        ImGui::PushID(f.id.to_string().c_str());
+        if (ImGui::TreeNodeEx("###layer", ImGuiTreeNodeFlags_DefaultOpen, "%s",
+                              shown_name(f.name).c_str())) {
+            for (const fabric::InterfacingField& field : fabric::interfacing_fields()) {
+                double value = 0.0;
+                if (number_field((std::string("##") + field.key).c_str(),
+                                 text(tr, (std::string("app.interfacing.") + field.key).c_str()),
+                                 f.values.*field.value, 2, value)) {
+                    editor.set_interfacing(f.id, field.key,
+                                           std::clamp(value, field.minimum, field.maximum));
+                }
+            }
+            if (button(tr, "app.interfacing.remove", "###remove")) {
+                editor.delete_interfacing(f.id);
+            }
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    if (!any) {
+        wrapped(text(tr, "app.interfacing.none"));
+    }
+    wrapped(text(tr, "app.interfacing.add"));
+    for (const fabric::InterfacingPreset& preset : fabric::interfacing_presets()) {
+        const std::string id = std::string("###add_") + preset.id;
+        if (button(tr, (std::string("interfacing.preset.") + preset.id).c_str(), id.c_str())) {
+            editor.add_interfacing(preset.id);
+        }
+    }
+    ImGui::PopID();
+}
+
+// The Paint tool's settings (FR-PNT-01, 02, 04).
+void PropertiesPanel::paint(Editor& editor, const i18n::Translator& tr) {
+    using fabric::BrushOperation;
+    editor::PaintOptions& o = editor.options().paint;
+    const auto channel_name = [&](const std::optional<pattern::Channel>& channel) {
+        return text(tr, channel ? editor::channel_label_key(*channel) : "app.paint.channel_all");
+    };
+    wrapped(text(tr, "app.paint.channel"));
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("###channel", channel_name(o.channel).c_str())) {
+        if (ImGui::Selectable(channel_name(std::nullopt).c_str(), !o.channel)) {
+            o.channel.reset();
+        }
+        for (std::size_t i = 0; i < pattern::channel_names.size(); ++i) {
+            const auto channel = static_cast<pattern::Channel>(i);
+            if (ImGui::Selectable(channel_name(channel).c_str(), o.channel == channel)) {
+                o.channel = channel;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    wrapped(text(tr, "app.paint.mode"));
+    editor::PaintMode mode = o.mode;
+    choice(std::array{std::pair{editor::PaintMode::brush, "app.paint.mode_brush"},
+                      std::pair{editor::PaintMode::fill, "app.paint.mode_fill"},
+                      std::pair{editor::PaintMode::gradient, "app.paint.mode_gradient"}},
+           mode, tr);
+    if (mode != o.mode) {
+        o.mode = mode;
+        editor.set_tool(Tool::paint); // drops a gradient begun
+    }
+
+    double value = 0.0;
+    // A multiple of the fabric's own value, over the painted range (FR-PNT-02).
+    const auto multiple = [&](const char* id, const char* key, double& multiplier) {
+        if (number_field(id, text(tr, key), multiplier, 2, value)) {
+            multiplier = std::clamp(value, pattern::min_multiplier, pattern::max_multiplier);
+        }
+        const double least = pattern::min_multiplier;
+        const double most = pattern::max_multiplier;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::PushID(id);
+        ImGui::SliderScalar("###slider", ImGuiDataType_Double, &multiplier, &least, &most, "%.2f",
+                            ImGuiSliderFlags_Logarithmic);
+        ImGui::PopID();
+    };
+    const auto share = [&](const char* id, const char* key, double& part) {
+        if (number_field(id, text(tr, key), percent * part, 0, value)) {
+            part = std::clamp(value / percent, 0.0, 1.0);
+        }
+    };
+    switch (o.mode) {
+    case editor::PaintMode::brush:
+        wrapped(text(tr, "app.paint.operation"));
+        choice(std::array{std::pair{BrushOperation::set, "app.paint.op_set"},
+                          std::pair{BrushOperation::add, "app.paint.op_add"},
+                          std::pair{BrushOperation::subtract, "app.paint.op_subtract"},
+                          std::pair{BrushOperation::smooth, "app.paint.op_smooth"}},
+               o.operation, tr);
+        if (o.operation != BrushOperation::smooth) {
+            multiple("###value", "app.paint.value_times", o.value);
+        }
+        if (length_field("###radius", tr, "app.paint.radius", o.radius_mm, editor.unit, value)) {
+            constexpr double least_mm = 0.5; // the limits of map.stroke
+            constexpr double most_mm = 2000.0;
+            o.radius_mm = std::clamp(value, least_mm, most_mm);
+        }
+        share("###hardness", "app.paint.hardness", o.hardness);
+        share("###strength", "app.paint.strength", o.strength);
+        check(text(tr, "app.paint.partner"), "###partner", o.partner);
+        check(text(tr, "app.paint.mirror"), "###mirror", o.mirror);
+        break;
+    case editor::PaintMode::fill:
+        multiple("###value", "app.paint.value_times", o.value);
+        break;
+    case editor::PaintMode::gradient:
+        multiple("###from", "app.paint.from_times", o.from_value);
+        multiple("###to", "app.paint.to_times", o.to_value);
+        break;
+    }
+    ImGui::BeginDisabled(editor.selected_piece() == nullptr);
+    if (button(tr, "app.paint.clear", "###clear")) {
+        editor.clear_paint();
+    }
+    ImGui::EndDisabled();
+}
+
 void PropertiesPanel::tool(Editor& editor, const i18n::Translator& tr) {
     ImGui::PushID("tool");
     for (const editor::ToolInfo& t : editor::tools()) {
@@ -536,6 +691,9 @@ void PropertiesPanel::tool(Editor& editor, const i18n::Translator& tr) {
         break;
     case Tool::sew:
         sew_draft(editor, tr);
+        break;
+    case Tool::paint:
+        paint(editor, tr);
         break;
     case Tool::select:
     case Tool::polygon:

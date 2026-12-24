@@ -3,6 +3,7 @@
 // the measured-to-provisional rule, assignment, undo, and .fufab export.
 #include "editor/editor.hpp"
 #include "editor/fabrics.hpp"
+#include "editor/swatches.hpp"
 
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/i18n.hpp>
@@ -10,12 +11,15 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <limits>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace fuail;
 using namespace fuail::app::editor;
@@ -176,12 +180,10 @@ TEST_CASE("FR-FAB-01: the bias is set, then cleared so it is interpolated again"
     CHECK(status_key(e) == "app.fabric.out_of_range");
 }
 
-TEST_CASE("FR-FAB-03: editing a measured fabric by hand makes it provisional, visibly") {
+TEST_CASE("FR-FAB-03: editing a measured value by hand makes it provisional, visibly") {
     Editor e = editor_with_piece();
     fabric::Fabric measured = fabric::default_fabric();
-    measured.provenance = fabric::Provenance::measured;
-    measured.measured_on = "2026-12-01";
-    measured.swatch = "S-14";
+    measured.measured["density_g_m2"] = {"2026-12-01", "S-14"};
     const std::optional<Uuid> id = e.add_fabric(measured);
     REQUIRE(id);
     CHECK(find_fabric(e.project(), *id)->fabric == measured);
@@ -191,17 +193,18 @@ TEST_CASE("FR-FAB-03: editing a measured fabric by hand makes it provisional, vi
     const Editor::FabricEdit same = e.set_fabric_parameter(*id, "density_g_m2", weight);
     CHECK_FALSE(same.now_provisional);
     REQUIRE(e.rename_fabric(*id, "Lab calico"));
-    CHECK(find_fabric(e.project(), *id)->fabric.provenance == fabric::Provenance::measured);
+    CHECK(find_fabric(e.project(), *id)->fabric.measured.size() == 1);
+    // A value that was provisional already says nothing.
+    CHECK_FALSE(e.set_fabric_parameter(*id, "thickness_mm", 0.4).now_provisional);
 
     const Editor::FabricEdit changed = e.set_fabric_parameter(*id, "density_g_m2", weight + 10.0);
     CHECK(changed.done);
     CHECK(changed.now_provisional);
     const fabric::Fabric& now = find_fabric(e.project(), *id)->fabric;
-    CHECK(now.provenance == fabric::Provenance::provisional);
-    CHECK(now.swatch.empty());
+    CHECK(now.measured.empty());
 
     REQUIRE(e.undo());
-    CHECK(find_fabric(e.project(), *id)->fabric.provenance == fabric::Provenance::measured);
+    CHECK(find_fabric(e.project(), *id)->fabric.measured.contains("density_g_m2"));
 }
 
 TEST_CASE("FR-FAB-02: rename, and delete returns its pieces to the default") {
@@ -285,4 +288,109 @@ TEST_CASE("FR-FAB-06: .fufab export, import and library read take UTF-8 paths wi
     CHECK(file_name(library->front()) == file);
     REQUIRE(library->front().fabric);
     CHECK(*library->front().fabric == original);
+}
+
+TEST_CASE(
+    "FR-FAB-04, FR-FAB-05: measuring through the panel's logic, and the virtual tests that go "
+    "with the readings") {
+    Editor e = editor_with_piece();
+    const std::optional<Uuid> id = e.add_preset_fabric("poplin", "Poplin");
+    REQUIRE(id);
+    fabric::Readings r;
+    r.overhang_warp_mm = 35.0;
+    CHECK(today().size() == 10);
+    // The stiffness rests on the weight, which has only been guessed so far.
+    CHECK_FALSE(e.measure_fabric(*id, today(), "Shelf 3", r));
+    CHECK(status_key(e) == "fabric.measure.error.weigh_first");
+    fabric::Readings weighed;
+    weighed.swatch_width_mm = 100.0;
+    weighed.swatch_length_mm = 100.0;
+    weighed.swatch_weight_g = 1.2;
+    REQUIRE(e.measure_fabric(*id, today(), "Shelf 3", weighed));
+    REQUIRE(e.measure_fabric(*id, today(), "Shelf 3", r));
+    const fabric::Fabric& f = find_fabric(e.project(), *id)->fabric;
+    CHECK(f.measured.size() == 2);
+    CHECK(f.measured.at("bending_warp_un_m") == fabric::Measurement{today(), "Shelf 3"});
+    CHECK_FALSE(e.measure_fabric(*id, today(), "Shelf 3", {}));
+    CHECK(status_key(e) == "fabric.measure.error.nothing");
+
+    // Two cantilevers and the drape always; a hang test once its strip and weight are known.
+    CHECK(plan_swatches(r).size() == 3);
+    r.load_weft_g = 500.0;
+    CHECK(plan_swatches(r).size() == 3);
+    r.strip_width_mm = 50.0;
+    r.strip_length_mm = 200.0;
+    const std::vector<SwatchPlan> plans = plan_swatches(r);
+    REQUIRE(plans.size() == 4);
+    CHECK(plans[0].read == r.overhang_warp_mm);
+    CHECK_FALSE(plans[1].read);
+    CHECK(plans[2].setup.load_g == 500.0);
+
+    // The first cantilever to its end, then stopped in the middle of the next.
+    SwatchRun run;
+    run.start(f.parameters, plans);
+    while (run.results()[0].state == fuail::sim::SwatchState::running) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    run.stop();
+    CHECK_FALSE(run.running());
+    const std::vector<SwatchRun::Result> results = run.results();
+    CHECK(results[0].state == fuail::sim::SwatchState::settled);
+    CHECK(std::abs(results[0].reading / 35.0 - 1.0) < 0.10);
+    CHECK(results[1].state == fuail::sim::SwatchState::running);
+    CHECK_FALSE(results[3].started);
+}
+
+TEST_CASE("FR-FAB-07, FR-VIS-02: the fabric's look and its print on a piece are undoable edits, "
+          "and pictures travel in the project file") {
+    Editor e = editor_with_piece();
+    const std::optional<Uuid> id = e.add_preset_fabric("poplin", "Poplin");
+    REQUIRE(id);
+    const auto look = [&]() -> const fabric::Appearance& {
+        return find_fabric(e.project(), *id)->fabric.appearance;
+    };
+    CHECK(e.set_look(*id, "front", fabric::Rgb{1.0, 0.5, 0.0}));
+    CHECK(look().front == fabric::Rgb{1.0, 0.5, 0.0});
+    CHECK(e.set_look(*id, "print_width_mm", 80.0));
+    CHECK(look().print_width_mm == 80.0);
+    CHECK_FALSE(e.set_look(*id, "opacity", 0.0));
+    CHECK(status_key(e) == "app.fabric.out_of_range_plain");
+
+    // The same picture twice is one file; another of the same name is a second.
+    const fuail::Image red{2, 1, {255, 0, 0, 255, 255, 0, 0, 255}};
+    const fuail::Image blue{1, 1, {0, 0, 255, 255}};
+    REQUIRE(e.add_fabric_image(*id, "texture", "C:/pictures/Rós.jpg", red));
+    CHECK(look().texture == "images/Rós.png");
+    REQUIRE(e.add_fabric_image(*id, "texture", "Rós.png", red));
+    CHECK(look().texture == "images/Rós.png");
+    REQUIRE(e.add_fabric_image(*id, "normal_map", "Rós.png", blue));
+    CHECK(look().normal_map == "images/Rós-2.png");
+    CHECK(fuail::io::decode_png(e.files().at("images/Rós-2.png")) == blue);
+    const std::size_t files = e.files().size();
+    CHECK_FALSE(e.add_fabric_image(e.project().pieces.front().id, "texture", "other.png", blue));
+    CHECK(e.files().size() == files);
+
+    // A picture taken off stays for undo, but is not saved.
+    REQUIRE(e.remove_fabric_image(*id, "normal_map"));
+    CHECK(look().normal_map.empty());
+    const std::string path = std::string(FUAIL_TEST_WORK_DIR) + "/look.fuail";
+    REQUIRE_FALSE(e.save(path));
+    Editor opened;
+    REQUIRE_FALSE(opened.open(path));
+    CHECK(opened.project() == e.project());
+    CHECK(opened.files().contains("images/Rós.png"));
+    CHECK_FALSE(opened.files().contains("images/Rós-2.png"));
+    e.undo();
+    CHECK(look().normal_map == "images/Rós-2.png");
+
+    const Uuid piece = e.project().pieces.front().id;
+    fuail::pattern::Print print{
+        .piece = piece, .offset_mm = {5.0, -3.0}, .rotation_degrees = 45.0, .scale = 2.0};
+    REQUIRE(e.set_print(print));
+    CHECK(e.project().prints == std::vector{print});
+    print.scale = 0.0;
+    CHECK_FALSE(e.set_print(print));
+    CHECK(status_key(e) == "app.fabric.out_of_range_plain");
+    REQUIRE(e.reset_print(piece));
+    CHECK(e.project().prints.empty());
 }

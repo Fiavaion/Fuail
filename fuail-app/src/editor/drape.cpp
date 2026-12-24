@@ -82,6 +82,27 @@ void Drape::sync(const pattern::Project& project, const Files& files) {
     }
 }
 
+std::optional<sim::Model> Drape::build(const pattern::Project& project, Message& error) {
+    const double distance = preset_.particle_distance_mm;
+    Meshed fresh{};
+    if (!meshed_.mesh || meshed_.particle_distance_mm != distance ||
+        meshed_.pieces != project.pieces || meshed_.seams != project.seams) {
+        mesh::MeshSettings settings;
+        settings.particle_distance_mm = distance;
+        std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error);
+        if (!mesh) {
+            return std::nullopt;
+        }
+        fresh = {project.pieces, project.seams, distance, std::move(mesh)};
+    }
+    std::optional<sim::Model> model =
+        sim::build_simulation(project, fresh.mesh ? *fresh.mesh : *meshed_.mesh, error);
+    if (model && fresh.mesh) {
+        meshed_ = std::move(fresh); // only with its model: the views read the two together
+    }
+    return model;
+}
+
 void Drape::rebuild(const pattern::Project& project) {
     built_ = project;
     error_ = body_error_;
@@ -92,13 +113,8 @@ void Drape::rebuild(const pattern::Project& project) {
     if (project.pieces.empty()) {
         return;
     }
-    mesh::MeshSettings settings;
-    settings.particle_distance_mm = preset_.particle_distance_mm;
     Message error;
-    std::optional<sim::Model> model;
-    if (std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error)) {
-        model = sim::build_simulation(project, *mesh, error);
-    }
+    std::optional<sim::Model> model = build(project, error);
     if (!model) {
         error_ = error;
         return;
@@ -145,6 +161,7 @@ bool Drape::play(const SolverFactory& make) {
         0) {
         solver_->writePositions(positions_);
     }
+    apply_holds();
     error_.reset();
     state_ = DrapeState::playing;
     return true;
@@ -156,6 +173,8 @@ void Drape::use_solver(ActiveSolver active) {
     solver_name_key_ = active.name_key;
     solver_note_ = std::move(active.note);
     solver_->setColliders(*colliders_);
+    given_ = model_.params;
+    shapes_.clear();
     take_stats();
 }
 
@@ -182,6 +201,11 @@ void Drape::reset() {
     project_dirty_ = false;
     colliders_dirty_ = false;
     constraints_dirty_ = false;
+    holds_dirty_ = false;
+    for (auto& [piece, hold] : holds_) {
+        hold.solid.reset();
+    }
+    shapes_.clear();
     colliders_.reset();
     state_ = DrapeState::stopped;
     if (seen_) {
@@ -275,26 +299,26 @@ void Drape::apply_edits() {
     if (constraints_dirty_) {
         apply_constraints();
     }
+    if (holds_dirty_) {
+        apply_holds();
+    }
 }
 
 void Drape::apply_project(const pattern::Project& project) {
-    const pattern::Project before = std::exchange(built_, project);
-    preset_ = sim::simulation_settings(project.scene.simulation);
     if (project.pieces.empty()) {
         reset();
         return;
     }
-    mesh::MeshSettings settings;
-    settings.particle_distance_mm = preset_.particle_distance_mm;
+    const sim::QualityPreset was =
+        std::exchange(preset_, sim::simulation_settings(project.scene.simulation));
     Message error;
-    std::optional<sim::Model> model;
-    if (std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error)) {
-        model = sim::build_simulation(project, *mesh, error);
-    }
+    std::optional<sim::Model> model = build(project, error);
     if (!model) {
         error_ = error; // the drape carries on as it was until an edit builds again
+        preset_ = was;
         return;
     }
+    const pattern::Project before = std::exchange(built_, project);
     error_ = body_error_; // the body's problem is still there
     const bool same = sim::same_topology(model_, *model) &&
                       project.scene.simulation.solver == before.scene.simulation.solver;
@@ -312,15 +336,18 @@ void Drape::apply_project(const pattern::Project& project) {
              v < model->mesh.piece_vertex_offset[p + 1]; ++v) {
             positions[v] = start_of(*model, v);
         }
+        if (const auto it = holds_.find(id); it != holds_.end()) {
+            it->second.solid.reset();
+            shapes_.erase(id);
+        }
     }
     if (same) {
-        const std::vector<sim::ElementParamPatch> patches =
-            sim::param_patches(model_.params, model->params);
+        const bool held_alike = model_.constraints == model->constraints;
         model_ = std::move(*model);
-        if (!patches.empty()) {
-            solver_->updateParams(patches);
+        apply_holds();
+        if (!held_alike) { // else skipped: it costs the solver more than all the rest
+            apply_constraints();
         }
-        apply_constraints();
         if (moved) {
             positions_ = std::move(positions);
             solver_->writePositions(positions_);
@@ -337,6 +364,7 @@ void Drape::apply_project(const pattern::Project& project) {
     positions_ = std::move(positions);
     ++revision_;
     apply_constraints();
+    apply_holds();
 }
 
 std::optional<ClothHit> Drape::pick(const Ray& ray) const {
@@ -417,6 +445,53 @@ void Drape::release_grab() {
     if (grab_) {
         grab_.reset();
         apply_constraints();
+    }
+}
+
+void Drape::hold(const Uuid& piece, const PieceHold& hold) {
+    PieceHold& now = holds_[piece];
+    now = hold;
+    if (!solver_) {
+        now.solid.reset();
+        return;
+    }
+    if (!now.solid) {
+        shapes_.erase(piece);
+    }
+    holds_dirty_ = true;
+    if (!in_flight()) {
+        apply_edits();
+    }
+}
+
+PieceHold Drape::held(const Uuid& piece) const {
+    const auto it = holds_.find(piece);
+    return it == holds_.end() ? PieceHold{} : it->second;
+}
+
+// Gives the solver the model's parameters with the holds in them, where they differ from what it
+// has. A solidified piece without a shape yet takes the one it has now.
+void Drape::apply_holds() {
+    holds_dirty_ = false;
+    sim::ElementParams params = model_.params;
+    std::vector<std::uint8_t> strong;
+    for (std::size_t p = 0; p < model_.mesh.pieces.size(); ++p) {
+        const Uuid& id = model_.mesh.pieces[p];
+        const PieceHold hold = held(id);
+        strong.push_back(hold.strengthened ? 1 : 0);
+        if (hold.solid) {
+            auto it = shapes_.find(id);
+            if (it == shapes_.end()) {
+                it = shapes_.emplace(id, sim::piece_shape(model_, positions_, p)).first;
+            }
+            sim::solidify(model_.mesh, p, it->second, *hold.solid, params);
+        }
+    }
+    sim::strengthen(model_.mesh, strong, sim::strengthen_factor, params);
+    const std::vector<sim::ElementParamPatch> patches = sim::param_patches(given_, params);
+    if (!patches.empty()) {
+        solver_->updateParams(patches);
+        given_ = std::move(params);
     }
 }
 

@@ -22,7 +22,8 @@ endforeach()
 
 # The fabric presets, compiled in for the same reason (FR-FAB-03).
 set(preset_sources "")
-foreach(preset IN ITEMS calico poplin denim wool_suiting satin viscose_lining cotton_jersey)
+foreach(preset IN ITEMS calico poplin linen denim wool_suiting wool_coating satin chiffon organza
+        viscose_lining cotton_jersey scuba)
     set(preset_file ${CMAKE_CURRENT_SOURCE_DIR}/fabrics/${preset}.fufab)
     set(preset_cpp ${generated_dir}/preset_${preset}.cpp)
     add_custom_command(
@@ -68,13 +69,22 @@ target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/avatar/measure.cpp
+    src/cloth/gltf_export.cpp
+    src/cloth/surface.cpp
     src/fit/maps.cpp
+    src/fit/report.cpp
     src/fabric/fabric.cpp
+    src/fabric/fabric_tests.cpp
     src/fabric/library.cpp
+    src/fabric/map_image.cpp
     src/fabric/presets.cpp
+    src/fabric/print.cpp
+    src/fabric/property_maps.cpp
     src/i18n/i18n.cpp
     src/io/body_file.cpp
     src/io/container.cpp
+    src/io/image.cpp
+    src/io/png.cpp
     src/io/dxf_import.cpp
     src/io/fbx_import.cpp
     src/io/gltf_import.cpp
@@ -96,8 +106,10 @@ add_library(fuail-core STATIC
     src/sim/build.cpp
     src/sim/collision.cpp
     src/sim/cpu_vbd.cpp
+    src/sim/hold.cpp
     src/sim/live.cpp
     src/sim/presets.cpp
+    src/sim/swatch.cpp
     src/sim/topology.cpp
     ${table_sources}
     ${preset_sources}

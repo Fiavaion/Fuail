@@ -5,8 +5,10 @@
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
 #include <fuail/core/fabric.hpp>
+#include <fuail/core/fabric_tests.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/property_maps.hpp>
 #include <fuail/core/sewing.hpp>
 
 #include <nlohmann/json.hpp>
@@ -299,9 +301,10 @@ void map_piece(Piece& p, F f) {
     }
 }
 
-// Applies `f` to the cloth points of pins and tacks on `piece` (ADR 0005).
+// Applies the rigid motion `f` to what lies on the cloth of `piece`: the cloth points of pins and
+// tacks (ADR 0005) and the painted maps (ADR 0009).
 template <typename F>
-void carry_cloth_points(Project& project, const Uuid& piece, F f) {
+void carry_cloth(Project& project, const Uuid& piece, F f) {
     const auto carry = [&](ClothPoint& p) {
         if (p.piece == piece) {
             p.point_mm = f(p.point_mm);
@@ -316,17 +319,23 @@ void carry_cloth_points(Project& project, const Uuid& piece, F f) {
             carry(*b);
         }
     }
+    for (PropertyMap& map : project.maps) {
+        if (map.piece == piece) {
+            map = fabric::moved(map, f);
+        }
+    }
 }
 
-// Moves a piece rigidly with the pins and tacks on it. A linked partner is rebuilt as the piece's
-// mirror image after the command (sync_symmetry), so its own cloth points take the mirrored motion.
+// Moves a piece rigidly with the pins, tacks and paint on it. A linked partner is rebuilt as the
+// piece's mirror image after the command (sync_symmetry), so what lies on it takes the mirrored
+// motion.
 template <typename F>
 void move_rigidly(Project& project, Piece& p, F f) {
     map_piece(p, f);
-    carry_cloth_points(project, p.id, f);
+    carry_cloth(project, p.id, f);
     if (p.symmetry) {
         const Symmetry s = *p.symmetry;
-        carry_cloth_points(project, s.partner, [&](Vec2 v) {
+        carry_cloth(project, s.partner, [&](Vec2 v) {
             return reflect(f(reflect(v, s.axis_start, s.axis_end)), s.axis_start, s.axis_end);
         });
     }
@@ -1030,6 +1039,17 @@ std::optional<Message> set_dart_width(const Call& c) {
     return std::nullopt;
 }
 
+// Interfacing copied onto the mirror image of its piece, or the mirrored half of an unfolded one.
+Interfacing mirrored_interfacing(const Interfacing& f, const Uuid& piece, const Uuid& mask) {
+    Interfacing out = f;
+    out.id = xor_uuid(f.id, mask);
+    out.piece = piece;
+    if (f.region) {
+        out.region = xor_uuid(*f.region, mask);
+    }
+    return out;
+}
+
 std::optional<Message> mirror_piece(const Call& c) {
     // A mirror image of the piece in the axis line, optionally linked so that editing either
     // piece changes the other (FR-PAT-05).
@@ -1055,6 +1075,28 @@ std::optional<Message> mirror_piece(const Call& c) {
     if (linked) {
         copy.symmetry = Symmetry{p->id, a, b};
         p->symmetry = Symmetry{copy.id, a, b};
+    }
+    const std::vector<PropertyMap> maps = c.project.maps;
+    for (const PropertyMap& map : maps) {
+        if (map.piece == p->id) {
+            c.project.maps.push_back(fabric::mirrored(map, a, b));
+            c.project.maps.back().piece = copy.id;
+        }
+    }
+    const std::vector<Interfacing> interfacing = c.project.interfacing;
+    for (const Interfacing& f : interfacing) {
+        if (f.piece == p->id) {
+            c.project.interfacing.push_back(mirrored_interfacing(f, copy.id, mask));
+        }
+    }
+    if (const auto print = std::ranges::find(c.project.prints, p->id, &Print::piece);
+        print != c.project.prints.end()) {
+        // Its place on the cloth turns over with the piece; the print itself never does.
+        Print turned = *print;
+        turned.piece = copy.id;
+        turned.offset_mm.x = -turned.offset_mm.x;
+        turned.rotation_degrees = -turned.rotation_degrees;
+        c.project.prints.push_back(turned);
     }
     c.project.pieces.push_back(std::move(copy)); // invalidates p
     return std::nullopt;
@@ -1152,6 +1194,19 @@ std::optional<Message> unfold_piece(const Call& c) {
         line_nodes({a, b}, {xor_uuid(old[fold_at].id, mask), xor_uuid(old[after].id, mask)});
     out.internals.push_back(centre);
     *p = std::move(out);
+    // The mirrored half takes the paint and the interfacing regions of the other; interfacing on
+    // the whole piece now covers both.
+    const std::vector<Interfacing> interfacing = c.project.interfacing;
+    for (const Interfacing& f : interfacing) {
+        if (f.piece == p->id && f.region) {
+            c.project.interfacing.push_back(mirrored_interfacing(f, p->id, mask));
+        }
+    }
+    // The outline runs anticlockwise, so the cloth lay to the left of the fold edge.
+    const Vec2 inside = a + Vec2{a.y - b.y, b.x - a.x};
+    if (!fabric::unfold_maps(c.project, p->id, a, b, inside)) {
+        return Message{"map.error.too_large", {}};
+    }
     return std::nullopt;
 }
 
@@ -1186,7 +1241,8 @@ void sync_symmetry(const Project& before, Project& next) {
 }
 
 // Drops what belonged to deleted pieces: assignments, pins, tacks, placements and frozen entries
-// (ADR 0005), and keeps seams and elastics on their stretch (ADRs 0003, 0007).
+// (ADR 0005), maps, and interfacing, also of deleted regions (ADR 0009); and keeps seams and
+// elastics on their stretch (ADRs 0003, 0007).
 void prune_references(const Project& before, Project& next) {
     const auto gone = [&next](const Uuid& piece) { return find_piece(next, piece) == nullptr; };
     std::erase_if(next.assignments, [&](const auto& entry) { return gone(entry.first); });
@@ -1197,6 +1253,14 @@ void prune_references(const Project& before, Project& next) {
     });
     std::erase_if(next.scene.placements, [&](const Placement& p) { return gone(p.piece); });
     std::erase_if(next.scene.frozen, gone);
+    std::erase_if(next.maps, [&](const PropertyMap& map) { return gone(map.piece); });
+    std::erase_if(next.prints, [&](const Print& p) { return gone(p.piece); });
+    std::erase_if(next.interfacing, [&](const Interfacing& f) {
+        const Piece* piece = find_piece(next, f.piece);
+        return piece == nullptr ||
+               (f.region && std::none_of(piece->internals.begin(), piece->internals.end(),
+                                         [&f](const Path& p) { return p.id == *f.region; }));
+    });
     reanchor_seams(before, next); // and elastics (ADR 0007)
 }
 
@@ -1258,18 +1322,10 @@ std::vector<ProjectFabric>::iterator find_fabric(const Call& c) {
     return find_by_id(c.project.fabrics, c.id("fabric"));
 }
 
-// A measured fabric changed by hand no longer holds the measured values, so it becomes
-// provisional again.
-void edited_by_hand(fabric::Fabric& f) {
-    f.provenance = fabric::Provenance::provisional;
-    f.measured_on.clear();
-    f.swatch.clear();
-}
-
 std::optional<Message> add_fabric(const Call& c) {
     Message error;
     std::optional<fabric::Fabric> f =
-        fabric::detail::from_json(c.raw("fabric"), "command", "fabric", {}, error);
+        fabric::detail::from_json(c.raw("fabric"), "command", "fabric", {}, false, true, error);
     if (!f) {
         // The reader names the place as {path}; command messages call it {field}.
         return c.fail(error.key.c_str(), error.args.empty() ? "fabric" : error.args[0].second);
@@ -1319,8 +1375,8 @@ std::optional<Message> set_fabric_parameter(const Call& c) {
             p.*info.value = value;
         }
     }
-    if (changed) {
-        edited_by_hand(it->fabric);
+    if (changed) { // no longer the value that was measured
+        it->fabric.measured.erase(key);
     }
     return std::nullopt;
 }
@@ -1332,7 +1388,119 @@ std::optional<Message> clear_fabric_bias(const Call& c) {
     }
     if (it->fabric.parameters.bending_bias_un_m) {
         it->fabric.parameters.bending_bias_un_m.reset();
-        edited_by_hand(it->fabric);
+        it->fabric.measured.erase(fabric::bias_key);
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> set_fabric_appearance(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    fabric::Appearance& a = it->fabric.appearance;
+    for (const auto& [key, colour] : {std::pair{"front", &fabric::Appearance::front},
+                                      std::pair{"back", &fabric::Appearance::back},
+                                      std::pair{"sheen", &fabric::Appearance::sheen}}) {
+        if (c.has(key)) {
+            const Point3 p = c.point3(key);
+            a.*colour = {p.x, p.y, p.z};
+        }
+    }
+    for (const fabric::AppearanceNumber& n : fabric::appearance_numbers()) {
+        if (c.has(n.key)) {
+            a.*n.value = c.number(n.key);
+        }
+    }
+    if (c.has("texture")) {
+        a.texture = c.text("texture");
+    }
+    if (c.has("normal_map")) {
+        a.normal_map = c.text("normal_map");
+    }
+    return std::nullopt;
+}
+
+std::vector<Arg> appearance_args() {
+    std::vector<Arg> args{{.name = "fabric", .type = Type::uuid}};
+    for (const char* colour : {"front", "back", "sheen"}) {
+        args.push_back({.name = colour,
+                        .type = Type::point3,
+                        .required = false,
+                        .minimum = 0.0,
+                        .maximum = 1.0});
+    }
+    for (const fabric::AppearanceNumber& n : fabric::appearance_numbers()) {
+        args.push_back({.name = n.key,
+                        .type = Type::number,
+                        .required = false,
+                        .minimum = n.minimum,
+                        .maximum = n.maximum});
+    }
+    args.push_back({.name = "texture", .type = Type::text, .required = false});
+    args.push_back({.name = "normal_map", .type = Type::text, .required = false});
+    return args;
+}
+
+// Places a piece's print; what is not given stays as it is.
+std::optional<Message> set_print(const Call& c) {
+    const Uuid piece = c.id("piece");
+    if (find_piece(c.project, piece) == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    auto it = std::ranges::find(c.project.prints, piece, &Print::piece);
+    if (it == c.project.prints.end()) {
+        it = c.project.prints.insert(it, Print{.piece = piece, .offset_mm = {}});
+    }
+    if (c.has("offset_mm")) {
+        it->offset_mm = c.point("offset_mm");
+    }
+    if (c.has("rotation_degrees")) {
+        it->rotation_degrees = c.number("rotation_degrees");
+    }
+    if (c.has("scale")) {
+        it->scale = c.number("scale");
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> reset_print(const Call& c) {
+    std::erase_if(c.project.prints, [&](const Print& p) { return p.piece == c.id("piece"); });
+    return std::nullopt;
+}
+
+std::vector<const char*> reading_names() {
+    std::vector<const char*> out;
+    for (const fabric::ReadingInfo& r : fabric::reading_table()) {
+        out.push_back(r.key);
+    }
+    return out;
+}
+
+std::optional<Message> measure_fabric(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    const std::map<std::string, double> given = c.numbers("readings");
+    fabric::Readings readings;
+    for (const fabric::ReadingInfo& r : fabric::reading_table()) {
+        if (const auto value = given.find(r.key); value != given.end()) {
+            readings.*r.value = value->second;
+        }
+    }
+    Message error;
+    if (fabric::needs_weighing(it->fabric, readings)) {
+        return Message{"fabric.measure.error.weigh_first", {}};
+    }
+    std::optional<fabric::Measured> measured =
+        fabric::measure(it->fabric.parameters, readings, error);
+    if (!measured) {
+        return error;
+    }
+    it->fabric.parameters = measured->parameters;
+    for (std::string& key : measured->keys) {
+        it->fabric.measured[std::move(key)] = {c.text("date"), c.text("swatch")};
     }
     return std::nullopt;
 }
@@ -1920,6 +2088,258 @@ std::vector<Command> construction_commands() {
     };
 }
 
+// --- painting and interfacing (FR-PNT, ADR 0009) --------------------------------------------
+
+constexpr const char* all_stiffness = "stiffness"; // paints stiffness_channels together
+
+constexpr Choice<fabric::BrushOperation> brush_operations[] = {
+    {fabric::BrushOperation::add, "add"},
+    {fabric::BrushOperation::subtract, "subtract"},
+    {fabric::BrushOperation::set, "set"},
+    {fabric::BrushOperation::smooth, "smooth"}};
+
+std::vector<Channel> channels_of(const Call& c) {
+    const std::string name = c.text("channel");
+    if (name == all_stiffness) {
+        return {fabric::stiffness_channels.begin(), fabric::stiffness_channels.end()};
+    }
+    return {fabric::channel_of(name).value_or(Channel::stretch_warp)}; // the check allows no other
+}
+
+// The closed region named by `field`, if one is given. False when it is not one of the piece's.
+bool region_of(const Call& c, const Piece& piece, const Path*& region) {
+    region = nullptr;
+    if (!c.has("region")) {
+        return true;
+    }
+    const Uuid id = c.id("region");
+    for (const Path& path : piece.internals) {
+        if (path.id == id && path.kind == PathKind::region) {
+            region = &path;
+        }
+    }
+    return region != nullptr;
+}
+
+std::optional<Message> stroke_map(const Call& c) {
+    const Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    fabric::Stroke stroke;
+    stroke.operation = pick(brush_operations, c.text("operation"));
+    stroke.lines.push_back(c.points("points"));
+    stroke.radius_mm = c.number("radius_mm");
+    stroke.hardness = c.number("hardness");
+    stroke.strength = c.number("strength");
+    if (stroke.operation != fabric::BrushOperation::smooth) {
+        if (!c.has("value")) {
+            return c.fail("command.error.missing", "value");
+        }
+        stroke.value = c.number("value");
+    }
+    const auto reflected = [](const std::vector<Vec2>& line, Vec2 a, Vec2 b) {
+        std::vector<Vec2> out;
+        for (const Vec2 v : line) {
+            out.push_back(reflect(v, a, b));
+        }
+        return out;
+    };
+    if (c.has("mirror_line")) {
+        const std::vector<Vec2> axis = c.points("mirror_line");
+        if (axis.size() != 2 || axis[0] == axis[1]) {
+            return c.fail("command.error.bad_value", "mirror_line");
+        }
+        stroke.lines.push_back(reflected(stroke.lines[0], axis[0], axis[1]));
+    }
+    const std::optional<Symmetry> pair =
+        c.has("partner") && c.boolean("partner") ? p->symmetry : std::nullopt;
+    for (const Channel channel : channels_of(c)) {
+        bool ok = fabric::paint_stroke(c.project, p->id, channel, stroke);
+        if (ok && pair) {
+            fabric::Stroke other = stroke;
+            for (std::vector<Vec2>& line : other.lines) {
+                line = reflected(line, pair->axis_start, pair->axis_end);
+            }
+            ok = fabric::paint_stroke(c.project, pair->partner, channel, other);
+        }
+        if (!ok) {
+            return Message{"map.error.too_large", {}};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> fill_map(const Call& c) {
+    const Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const Path* region = nullptr;
+    if (!region_of(c, *p, region)) {
+        return c.fail("command.error.not_found", "region");
+    }
+    for (const Channel channel : channels_of(c)) {
+        if (!fabric::paint_fill(c.project, p->id, channel, c.number("value"), region)) {
+            return Message{"map.error.too_large", {}};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> gradient_map(const Call& c) {
+    const Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const Path* region = nullptr;
+    if (!region_of(c, *p, region)) {
+        return c.fail("command.error.not_found", "region");
+    }
+    if (c.point("from") == c.point("to")) {
+        return c.fail("command.error.bad_value", "to");
+    }
+    for (const Channel channel : channels_of(c)) {
+        if (!fabric::paint_gradient(c.project, p->id, channel, c.point("from"), c.point("to"),
+                                    c.number("from_value"), c.number("to_value"), region)) {
+            return Message{"map.error.too_large", {}};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> clear_map(const Call& c) {
+    const Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const std::vector<Channel> channels = channels_of(c);
+    std::erase_if(c.project.maps, [&](const PropertyMap& map) {
+        return map.piece == p->id &&
+               std::find(channels.begin(), channels.end(), map.channel) != channels.end();
+    });
+    return std::nullopt;
+}
+
+std::optional<Message> add_interfacing(const Call& c) {
+    const Piece* p = piece_of(c);
+    if (p == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    Interfacing f;
+    f.id = c.id("id");
+    f.piece = p->id;
+    const Path* region = nullptr;
+    if (!region_of(c, *p, region)) {
+        return c.fail("command.error.not_found", "region");
+    }
+    if (region != nullptr) {
+        f.region = region->id;
+    }
+    for (const fabric::InterfacingPreset& preset : fabric::interfacing_presets()) {
+        if (c.text("preset") == preset.id) {
+            f.name = preset.name;
+            f.values = preset.values;
+        }
+    }
+    c.project.interfacing.push_back(std::move(f));
+    return std::nullopt;
+}
+
+// Changes the name and values given, keeping the others.
+std::optional<Message> set_interfacing(const Call& c) {
+    const auto it = find_by_id(c.project.interfacing, c.id("interfacing"));
+    if (it == c.project.interfacing.end()) {
+        return c.fail("command.error.not_found", "interfacing");
+    }
+    if (c.has("name")) {
+        it->name = c.text("name");
+    }
+    for (const fabric::InterfacingField& field : fabric::interfacing_fields()) {
+        if (c.has(field.key)) {
+            it->values.*field.value = c.number(field.key);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> delete_interfacing(const Call& c) {
+    const auto it = find_by_id(c.project.interfacing, c.id("interfacing"));
+    if (it == c.project.interfacing.end()) {
+        return c.fail("command.error.not_found", "interfacing");
+    }
+    c.project.interfacing.erase(it);
+    return std::nullopt;
+}
+
+std::vector<Command> painting_commands() {
+    const Arg piece{.name = "piece", .type = Type::uuid};
+    std::vector<const char*> channel_choices;
+    for (const std::string_view name : channel_names) {
+        channel_choices.push_back(name.data()); // string literals, so null-terminated
+    }
+    channel_choices.push_back(all_stiffness);
+    const Arg channel{.name = "channel", .type = Type::choice, .choices = channel_choices};
+    const Arg region{.name = "region", .type = Type::uuid, .required = false};
+    const auto painted = [](const char* name) {
+        return Arg{.name = name,
+                   .type = Type::number,
+                   .minimum = min_multiplier,
+                   .maximum = max_multiplier};
+    };
+    const auto share = [](const char* name) {
+        return Arg{.name = name, .type = Type::number, .minimum = 0.0, .maximum = 1.0};
+    };
+    Arg stroke_value = painted("value");
+    stroke_value.required = false; // `smooth` takes none
+    std::vector<const char*> presets;
+    for (const fabric::InterfacingPreset& preset : fabric::interfacing_presets()) {
+        presets.push_back(preset.id);
+    }
+    const Arg interfacing{.name = "interfacing", .type = Type::uuid};
+    std::vector<Arg> set_args{interfacing, {.name = "name", .type = Type::text, .required = false}};
+    for (const fabric::InterfacingField& field : fabric::interfacing_fields()) {
+        set_args.push_back({.name = field.key,
+                            .type = Type::number,
+                            .required = false,
+                            .minimum = field.minimum,
+                            .maximum = field.maximum});
+    }
+    return {
+        {"interfacing.add",
+         {{.name = "id", .type = Type::new_uuid, .required = false},
+          piece,
+          region,
+          {.name = "preset", .type = Type::choice, .choices = presets}},
+         add_interfacing},
+        {"interfacing.delete", {interfacing}, delete_interfacing},
+        {"interfacing.set", set_args, set_interfacing},
+        {"map.clear", {piece, channel}, clear_map},
+        {"map.fill", {piece, channel, painted("value"), region}, fill_map},
+        {"map.gradient",
+         {piece,
+          channel,
+          {.name = "from", .type = Type::point},
+          {.name = "to", .type = Type::point},
+          painted("from_value"),
+          painted("to_value"),
+          region},
+         gradient_map},
+        {"map.stroke",
+         {piece,
+          channel,
+          {.name = "operation", .type = Type::choice, .choices = names(brush_operations)},
+          {.name = "points", .type = Type::points, .min_items = 1},
+          {.name = "radius_mm", .type = Type::number, .minimum = 0.5, .maximum = 2000.0},
+          share("hardness"),
+          share("strength"),
+          stroke_value,
+          {.name = "mirror_line", .type = Type::points, .required = false, .min_items = 2},
+          {.name = "partner", .type = Type::boolean, .required = false}},
+         stroke_map},
+    };
+}
+
 constexpr Choice<Quality> qualities[] = {
     {Quality::draft, "draft"}, {Quality::normal, "normal"}, {Quality::fine, "fine"}};
 constexpr Choice<SolverChoice> solvers[] = {{SolverChoice::automatic, "auto"},
@@ -2111,6 +2531,12 @@ const std::vector<Command>& registry() {
              assign_fabric},
             {"fabric.clear_bias", {{.name = "fabric", .type = Type::uuid}}, clear_fabric_bias},
             {"fabric.delete", {{.name = "fabric", .type = Type::uuid}}, delete_fabric},
+            {"fabric.measure",
+             {{.name = "fabric", .type = Type::uuid},
+              {.name = "date", .type = Type::text},
+              {.name = "swatch", .type = Type::text},
+              {.name = "readings", .type = Type::numbers, .choices = reading_names()}},
+             measure_fabric},
             {"fabric.rename",
              {{.name = "fabric", .type = Type::uuid}, {.name = "name", .type = Type::text}},
              rename_fabric},
@@ -2119,6 +2545,7 @@ const std::vector<Command>& registry() {
               {.name = "parameter", .type = Type::choice, .choices = fabric_parameter_names()},
               {.name = "value", .type = Type::number}},
              set_fabric_parameter},
+            {"fabric.set_appearance", appearance_args(), set_fabric_appearance},
             {"fabric.unassign", {{.name = "pieces", .type = Type::uuids}}, unassign_fabric},
             {"fold.clear", {piece_arg()}, clear_fold},
             {"fold.set", {piece_arg(), {.name = "edge", .type = Type::uuid}}, set_fold},
@@ -2218,6 +2645,17 @@ const std::vector<Command>& registry() {
             {"piece.set_seam_allowance", {piece_arg(), seam_allowance()}, set_piece_seam_allowance},
             {"piece.unfold", {piece_arg(), new_id()}, unfold_piece},
             {"piece.unlink", {piece_arg()}, unlink_piece},
+            {"print.reset", {piece_arg()}, reset_print},
+            {"print.set",
+             {piece_arg(),
+              {.name = "offset_mm", .type = Type::point, .required = false},
+              {.name = "rotation_degrees", .type = Type::number, .required = false},
+              {.name = "scale",
+               .type = Type::number,
+               .required = false,
+               .minimum = min_print_scale,
+               .maximum = max_print_scale}},
+             set_print},
             {"point.add",
              {piece_arg(),
               new_id(),
@@ -2252,6 +2690,9 @@ const std::vector<Command>& registry() {
             list.push_back(std::move(c));
         }
         for (Command& c : construction_commands()) {
+            list.push_back(std::move(c));
+        }
+        for (Command& c : painting_commands()) {
             list.push_back(std::move(c));
         }
         std::sort(list.begin(), list.end(), [](const Command& a, const Command& b) {
@@ -2512,23 +2953,48 @@ json fabric_schema() {
         required.push_back(p.key);
     }
     parameters[fabric::bias_key] = number(fabric::min_bending_un_m, fabric::max_bending_un_m);
-    const json provenance{{"type", "object"},
-                          {"properties",
-                           {{"status", {{"type", "string"}, {"enum", {"provisional", "measured"}}}},
-                            {"date", {{"type", "string"}, {"format", "date"}}},
-                            {"swatch", {{"type", "string"}, {"minLength", 1}}}}},
-                          {"required", {"status"}},
-                          {"additionalProperties", false}};
+    const json test{{"type", "object"},
+                    {"properties",
+                     {{"date", {{"type", "string"}, {"format", "date"}}},
+                      {"swatch", {{"type", "string"}, {"minLength", 1}}}}},
+                    {"required", {"date", "swatch"}},
+                    {"additionalProperties", false}};
+    json measured = json::object();
+    for (const char* key : fabric_parameter_names()) {
+        measured[key] = test;
+    }
+    json look = json::object();
+    json look_required = json::array();
+    for (const fabric::AppearanceNumber& n : fabric::appearance_numbers()) {
+        look[n.key] = number(n.minimum, n.maximum);
+        look_required.push_back(n.key);
+    }
+    for (const char* colour : {"back", "front", "sheen"}) {
+        look[colour] = {
+            {"type", "array"}, {"items", number(0.0, 1.0)}, {"minItems", 3}, {"maxItems", 3}};
+        look_required.push_back(colour);
+    }
+    for (const char* image : {"normal_map", "texture"}) {
+        look[image] = {{"type", "string"}, {"minLength", 1}};
+    }
     return {{"type", "object"},
             {"properties",
              {{"name", {{"type", "string"}, {"minLength", 1}}},
-              {"provenance", provenance},
+              {"appearance",
+               {{"type", "object"},
+                {"properties", std::move(look)},
+                {"required", std::move(look_required)},
+                {"additionalProperties", false}}},
+              {"measured",
+               {{"type", "object"},
+                {"properties", std::move(measured)},
+                {"additionalProperties", false}}},
               {"parameters",
                {{"type", "object"},
                 {"properties", std::move(parameters)},
                 {"required", std::move(required)},
                 {"additionalProperties", false}}}}},
-            {"required", {"name", "provenance", "parameters"}},
+            {"required", {"name", "measured", "parameters"}},
             {"additionalProperties", false}};
 }
 
@@ -2698,7 +3164,9 @@ std::size_t footprint_rest(const Project& p) {
     bytes += p.pins.size() * sizeof(Pin) + p.tacks.size() * sizeof(Tack) + sizeof(Scene) +
              p.scene.placements.size() * sizeof(Placement) + body.file.size() +
              (body.parameters.size() + body.measurements.size()) * 64 +
-             p.scene.frozen.size() * sizeof(Uuid) + p.elastics.size() * sizeof(Elastic);
+             p.scene.frozen.size() * sizeof(Uuid) + p.elastics.size() * sizeof(Elastic) +
+             p.maps.size() * sizeof(PropertyMap) + p.interfacing.size() * sizeof(Interfacing) +
+             p.prints.size() * sizeof(Print);
     return bytes;
 }
 
@@ -2733,7 +3201,18 @@ Document::Snapshot Document::share(const Project& project, const Snapshot& previ
     out.tacks = project.tacks;
     out.scene = project.scene;
     out.elastics = project.elastics;
+    out.maps = project.maps;
+    out.interfacing = project.interfacing;
+    out.prints = project.prints;
     added += footprint_rest(project);
+    for (const PropertyMap& map : project.maps) {
+        const bool held = std::any_of(
+            previous.maps.begin(), previous.maps.end(),
+            [&map](const PropertyMap& earlier) { return earlier.texels == map.texels; });
+        if (!held) {
+            added += map.texels->values.size() * sizeof(std::uint16_t);
+        }
+    }
     out.pieces.reserve(project.pieces.size());
     for (const Piece& piece : project.pieces) {
         const auto it = before.find(piece.id);
@@ -2761,7 +3240,15 @@ Project Document::restore(const Snapshot& snapshot) {
     p.tacks = snapshot.tacks;
     p.scene = snapshot.scene;
     p.elastics = snapshot.elastics;
+    p.maps = snapshot.maps;
+    p.interfacing = snapshot.interfacing;
+    p.prints = snapshot.prints;
     return p;
+}
+
+void Document::replace_project(Project next) {
+    replaced_.at(next_replaced_) = std::exchange(project_, std::move(next));
+    next_replaced_ = (next_replaced_ + 1) % kept_projects;
 }
 
 Document::Document(Project project, UuidSource ids, std::size_t history_budget)
@@ -2801,7 +3288,7 @@ std::optional<Message> Document::run(std::string_view name, std::string_view arg
     Snapshot after = share(next, position_ == 0 ? base_ : history_.back().after, added);
     history_.push_back({{cmd->name, args.dump()}, std::move(after), added});
     history_bytes_ += added;
-    project_ = std::move(next);
+    replace_project(std::move(next));
     ids_ = ids;
     ++position_;
     // Over budget: forget the oldest steps, keeping the one just run.
@@ -2819,7 +3306,7 @@ bool Document::undo() {
         return false;
     }
     --position_;
-    project_ = restore(position_ == 0 ? base_ : history_[position_ - 1].after);
+    replace_project(restore(position_ == 0 ? base_ : history_[position_ - 1].after));
     return true;
 }
 
@@ -2827,7 +3314,7 @@ bool Document::redo() {
     if (!can_redo()) {
         return false;
     }
-    project_ = restore(history_[position_].after);
+    replace_project(restore(history_[position_].after));
     ++position_;
     return true;
 }

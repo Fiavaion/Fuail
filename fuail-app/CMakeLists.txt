@@ -41,10 +41,22 @@ add_library(fuail-editor STATIC
     src/editor/drape.cpp
     src/editor/editor.cpp
     src/editor/fabrics.cpp
+    src/editor/fit_reader.cpp
     src/editor/overlay.cpp
+    src/editor/paint.cpp
+    src/editor/present.cpp
     src/editor/project_file.cpp
     src/editor/seams.cpp
-    src/editor/view.cpp)
+    src/editor/swatches.cpp
+    src/editor/turntable.cpp
+    src/editor/view.cpp
+    src/screenshot.cpp)
+if(WIN32)
+    target_sources(fuail-editor PRIVATE src/editor/program_windows.cpp)
+    target_compile_definitions(fuail-editor PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+else()
+    target_sources(fuail-editor PRIVATE src/editor/program_posix.cpp)
+endif()
 target_include_directories(fuail-editor PUBLIC src)
 target_link_libraries(fuail-editor PUBLIC fuail::core PRIVATE nlohmann_json::nlohmann_json)
 fuail_first_party_options(fuail-editor)
@@ -53,30 +65,35 @@ add_executable(fuail-app
     src/main.cpp
     src/application.cpp
     src/avatar_panel.cpp
+    src/cloth_look.cpp
     src/fabric_panel.cpp
+    src/fabric_tests_section.cpp
+    src/fit_panel.cpp
     src/garment_panel.cpp
+    src/legend.cpp
     src/pattern_canvas.cpp
+    src/pattern_print.cpp
     src/properties_panel.cpp
+    src/present_panel.cpp
     src/shell.cpp
-    src/screenshot.cpp
     src/solver.cpp
     src/surface.cpp
     ${font_cpp})
 target_include_directories(fuail-app PRIVATE src)
-target_include_directories(fuail-app SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::sim_gpu fuail::render imgui
                                         glfw)
 # Native file dialogs (src/file_dialog.hpp): Windows and macOS only; Linux is built for CI lint
 # alone (D19) and has none.
 if(WIN32)
-    target_sources(fuail-app PRIVATE src/file_dialog_windows.cpp)
+    target_sources(fuail-app PRIVATE src/file_dialog_windows.cpp
+                                              src/image_import_windows.cpp)
     target_compile_definitions(fuail-app PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(fuail-app PRIVATE ole32 shell32 uuid)
+    target_link_libraries(fuail-app PRIVATE ole32 shell32 uuid windowscodecs)
 elseif(APPLE)
     # Objective-C++, which Clang takes from the .mm extension.
-    target_sources(fuail-app PRIVATE src/file_dialog_macos.mm)
+    target_sources(fuail-app PRIVATE src/file_dialog_macos.mm src/image_import_none.cpp)
     target_link_libraries(fuail-app PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers")
 else()
-    target_sources(fuail-app PRIVATE src/file_dialog_none.cpp)
+    target_sources(fuail-app PRIVATE src/file_dialog_none.cpp src/image_import_none.cpp)
 endif()
 fuail_first_party_options(fuail-app)

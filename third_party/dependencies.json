@@ -82,16 +82,6 @@
       "modified": false
     },
     {
-      "name": "stb",
-      "version": "6b5799bae8a1fe3792691ef4b72ae26434c3e799",
-      "source": "https://github.com/nothings/stb",
-      "license": "MIT OR Unlicense",
-      "kind": "library",
-      "use": "runtime",
-      "linkage": "header-only",
-      "modified": false
-    },
-    {
       "name": "CDT",
       "version": "2.1.0",
       "source": "https://github.com/artem-ogre/CDT",

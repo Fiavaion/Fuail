@@ -22,14 +22,19 @@ struct Embedded {
 };
 
 // PRD §4.5.1 order.
-constexpr std::array<Embedded, 7> embedded{{
+constexpr std::array<Embedded, 12> embedded{{
     {"calico", detail::preset_calico},
     {"poplin", detail::preset_poplin},
+    {"linen", detail::preset_linen},
     {"denim", detail::preset_denim},
     {"wool_suiting", detail::preset_wool_suiting},
+    {"wool_coating", detail::preset_wool_coating},
     {"satin", detail::preset_satin},
+    {"chiffon", detail::preset_chiffon},
+    {"organza", detail::preset_organza},
     {"viscose_lining", detail::preset_viscose_lining},
     {"cotton_jersey", detail::preset_cotton_jersey},
+    {"scuba", detail::preset_scuba},
 }};
 static_assert(std::string_view(embedded[0].id) == default_preset_id);
 

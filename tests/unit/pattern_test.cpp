@@ -54,6 +54,14 @@ std::vector<Node> circle(UuidSource& ids, double r) {
     return nodes;
 }
 
+// Fabrics as they were up to schema 4 (ADR 0010): one provenance each, here provisional.
+void older_fabrics(json& file) {
+    for (json& f : file["fabrics"]) {
+        f.erase("measured");
+        f["provenance"] = {{"status", "provisional"}};
+    }
+}
+
 // A bodice-like piece with a dart, a notch, a grainline, a hole, an internal line and a point.
 Project sample_project(std::uint64_t seed = 7) {
     UuidSource ids(seed);
@@ -281,7 +289,7 @@ TEST_CASE("NFR-ENG-03: project.json round-trips to the same bytes") {
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == project);
     CHECK(to_json(*read) == text);
-    CHECK(text.find("\"schema\": 4") != std::string::npos);
+    CHECK(text.find("\"schema\": 5") != std::string::npos);
     CHECK(text.back() == '\n');
 
     // The built-in body's shape, measurements and pose, and an arrangement point (ADR 0007).
@@ -328,9 +336,9 @@ TEST_CASE("FR-APP-01: the project reader rejects bad files with a string-table k
     rejects("", "project.error.not_json");
     rejects("{", "project.error.not_json");
     rejects("[]", "project.error.wrong_type");
-    rejects(replaced("\"schema\": 4", "\"schema\": 5"), "project.error.schema");
-    rejects(replaced("\"schema\": 4", "\"schema\": 5, \"later\": 1"), "project.error.schema");
-    rejects(replaced("\"schema\": 4", "\"schema\": 0"), "project.error.schema");
+    rejects(replaced("\"schema\": 5", "\"schema\": 6"), "project.error.schema");
+    rejects(replaced("\"schema\": 5", "\"schema\": 6, \"later\": 1"), "project.error.schema");
+    rejects(replaced("\"schema\": 5", "\"schema\": 0"), "project.error.schema");
     rejects(replaced("\"units\": \"mm\"", "\"units\": \"in\""), "project.error.bad_value");
     rejects(replaced("\"quantity\": 2", "\"quantity\": 2, \"colour\": 3"),
             "project.error.unknown_field");
@@ -432,8 +440,8 @@ TEST_CASE("ADR 0003: a schema 1 project reads as one with no seams, fabrics or a
     project.fabrics.clear();
     project.assignments.clear();
     json file = json::parse(to_json(project));
-    for (const char* key :
-         {"seams", "fabrics", "assignments", "pins", "tacks", "scene", "elastics"}) {
+    for (const char* key : {"seams", "fabrics", "assignments", "pins", "tacks", "scene", "elastics",
+                            "maps", "interfacing", "prints"}) {
         file.erase(key);
     }
     file["schema"] = 1;
@@ -441,8 +449,8 @@ TEST_CASE("ADR 0003: a schema 1 project reads as one with no seams, fabrics or a
     const std::optional<Project> read = from_json(file.dump(2), error);
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == project);
-    CHECK(to_json(*read).find("\"schema\": 4") != std::string::npos);
-    // Schema 1 never had these keys, and schema 4 needs them all.
+    CHECK(to_json(*read).find("\"schema\": 5") != std::string::npos);
+    // Schema 1 never had these keys, and the present schema needs them all.
     json later = file;
     later["seams"] = json::array();
     CHECK_FALSE(from_json(later.dump(), error).has_value());
@@ -457,13 +465,15 @@ TEST_CASE("ADR 0005: a schema 2 project reads with no pins or tacks, seams not w
           "default scene") {
     const Project project = without_drape(sample_project());
     json file = json::parse(to_json(project));
-    for (const char* key : {"pins", "tacks", "scene", "elastics"}) {
+    for (const char* key :
+         {"pins", "tacks", "scene", "elastics", "maps", "interfacing", "prints"}) {
         file.erase(key);
     }
     for (json& seam : file["seams"]) {
         seam.erase("welded");
         seam.erase("stiffness");
     }
+    older_fabrics(file);
     file["schema"] = 2;
     Message error;
     const std::optional<Project> read = from_json(file.dump(2), error);
@@ -473,9 +483,9 @@ TEST_CASE("ADR 0005: a schema 2 project reads with no pins or tacks, seams not w
     CHECK(read->scene.body.source == BodySource::builtin);
     CHECK(read->scene.simulation.quality == Quality::normal);
     CHECK(read->scene.simulation.solver == SolverChoice::automatic);
-    // It saves as schema 4, which reads back to the same bytes.
+    // It saves as schema 5, which reads back to the same bytes.
     const std::string saved = to_json(*read);
-    CHECK(saved.find("\"schema\": 4") != std::string::npos);
+    CHECK(saved.find("\"schema\": 5") != std::string::npos);
     CHECK(saved.find("\"welded\": false") != std::string::npos);
     const std::optional<Project> again = from_json(saved, error);
     REQUIRE(again.has_value());
@@ -953,7 +963,10 @@ Project schema3_content(Project project) {
 json as_schema3(const Project& project) {
     json file = json::parse(to_json(project));
     file["schema"] = 3;
-    file.erase("elastics");
+    older_fabrics(file);
+    for (const char* key : {"elastics", "maps", "interfacing", "prints"}) {
+        file.erase(key);
+    }
     for (json& seam : file["seams"]) {
         seam.erase("stiffness");
     }
@@ -988,9 +1001,9 @@ TEST_CASE("ADR 0007: a schema 3 project on the built-in body reads with its body
     CHECK_FALSE(read->pins[1].world_mm.has_value());
     CHECK(read->scene.placements[0].position_mm.y == doctest::Approx(1918.36).epsilon(1e-15));
 
-    // Saved, it is schema 4 and reads back to the same bytes, unmoved.
+    // Saved, it is schema 5 and reads back to the same bytes, unmoved.
     const std::string saved = to_json(*read);
-    CHECK(saved.find("\"schema\": 4") != std::string::npos);
+    CHECK(saved.find("\"schema\": 5") != std::string::npos);
     const std::optional<Project> again = from_json(saved, error);
     REQUIRE(again.has_value());
     CHECK(*again == *read);

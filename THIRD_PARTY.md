@@ -21,7 +21,6 @@ two parts:
 | `Dawn` | see manifest | runtime: WebGPU (D3), Google's prebuilt static Release archives; only `dawn::webgpu_dawn` is linked, DXC is not enabled | BSD-3-Clause | https://github.com/google/dawn |
 | `glfw` | see manifest | runtime: window and input (D4) | Zlib | https://github.com/glfw/glfw |
 | `imgui` | see manifest | runtime: UI shell with docking (D4), plus its GLFW and WebGPU backends | MIT | https://github.com/ocornut/imgui |
-| `stb` | see manifest | runtime: `stb_image_write.h` for PNG screenshots | MIT OR Unlicense (we elect MIT) | https://github.com/nothings/stb |
 | `CDT` | see manifest | runtime: constrained Delaunay triangulation in the mesher (FR-SIM-01), header-only, files unmodified. CDT's own code is MPL-2.0 (`LICENSE`); it bundles `predicates.h` (BSD-3-Clause, `LICENSE-predicates.txt`) and `portable_nth_element.hpp` from LLVM (Apache-2.0 WITH LLVM-exception, `LICENSE-LLVM.txt`). Checked from the 2.1.0 archive, 2026-12-07 | MPL-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception | https://github.com/artem-ogre/CDT |
 | `cgltf` | see manifest | runtime: glTF 2.0 reader (`.gltf`, `.glb`) for imported avatars (FR-AVA-07); the single header `cgltf.h` built unmodified as C | MIT (`LICENSE` read at release v1.15, 2026-12-10) | https://github.com/jkuhlmann/cgltf |
 | `ufbx` | see manifest | runtime: FBX reader for imported avatars (FR-AVA-07); `ufbx.c` and `ufbx.h` built unmodified as C | MIT OR Unlicense (we elect MIT; `LICENSE` read at tag v0.24.0, 2026-12-10) | https://github.com/ufbx/ufbx |
@@ -45,7 +44,7 @@ licence detector reports NOASSERTION for several of these, so the text was read 
 | Eigen | Maths, CPU reference solver | MPL-2.0 (some files BSD, Apache-2.0, MINPACK; older releases also LGPL) | `COPYING.README`, github.com/eigen-mirror/eigen (master) | Allowed only built with `EIGEN_MPL2_ONLY` defined (compile error on any non-MPL-2.0 file, which excludes MINPACK and LGPL code), Eigen files unmodified, and the optional FFTW/MPFR C++ (GPL) backends never enabled; re-check at the pinned release |
 | CDT | Constrained Delaunay triangulation | MPL-2.0 | `LICENSE`, github.com/artem-ogre/CDT | Allowed if unmodified |
 | nlohmann/json | JSON | MIT | `LICENSE.MIT`, github.com/nlohmann/json | Allowed (in use) |
-| stb | Image I/O | MIT OR Unlicense | `LICENSE`, github.com/nothings/stb | Allowed; we elect MIT |
+| stb | Image I/O (not used: PNG is read and written in-house) | MIT OR Unlicense | `LICENSE`, github.com/nothings/stb | Allowed; we elect MIT |
 | nanosvg | SVG parsing (optional) | Zlib | `LICENSE.txt`, github.com/memononen/nanosvg | Allowed |
 | PDFium | PDF import (M5) | BSD-3-Clause | `LICENSE`, github.com/chromium/pdfium | Allowed; ship notices for its `third_party` code; elect FreeType's FTL licence, not GPLv2 |
 | OpenCV | Photo digitising (M5) | Apache-2.0 | `LICENSE`, github.com/opencv/opencv | Allowed; build with `WITH_IPP=OFF`, `WITH_FFMPEG=OFF` and a minimal `BUILD_LIST` |
@@ -111,7 +110,7 @@ component enters the build:
 
 ### Attribution obligations when shipping
 
-- BSD-3-Clause (Dawn, PDFium, Alembic, Imath), MIT (Dear ImGui, nlohmann/json, pugixml, stb, ufbx), Zlib
+- BSD-3-Clause (Dawn, PDFium, Alembic, Imath), MIT (Dear ImGui, nlohmann/json, pugixml, ufbx), Zlib
   (GLFW, nanosvg): reproduce the copyright and licence notice in the credits and installer.
 - Apache-2.0 (OpenCV, TinyUSDZ, abseil, SPIRV-Tools and other Apache code inside Dawn): ship the
   licence text and any `NOTICE` file contents.

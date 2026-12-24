@@ -1,5 +1,5 @@
 // NFR-QUAL-02 (M2 criterion C2): the virtual hang-stretch extension is within 5% of the analytic
-// value for the first six presets, warp and weft. FR-SIM-09 (C8): loaded to twice the strain
+// value for every preset, warp and weft. FR-SIM-09 (C8): loaded to twice the strain
 // limit, no triangle stretches past the limit by more than 1 percentage point.
 #include "../scene_support.hpp"
 
@@ -32,15 +32,13 @@ double extension(const scene::Hang& hang) {
 
 } // namespace
 
-TEST_CASE("NFR-QUAL-02: virtual hang-stretch extension, six presets, warp and weft") {
+TEST_CASE("NFR-QUAL-02: virtual hang-stretch extension, every preset, warp and weft") {
     std::vector<std::string> names;
     std::vector<scene::Hang> hangs;
-    for (const char* id : {"calico", "poplin", "denim", "wool_suiting", "satin", "cotton_jersey"}) {
-        const fuail::fabric::Preset* preset = fuail::fabric::find_preset(id);
-        REQUIRE(preset != nullptr);
+    for (const fuail::fabric::Preset& preset : fuail::fabric::presets()) {
         for (const bool weft : {false, true}) {
-            names.push_back(std::string(id) + (weft ? " weft" : " warp"));
-            hangs.push_back(scene::make_hang(preset->fabric.parameters, weft, fine_mm, 0.02));
+            names.push_back(std::string(preset.id) + (weft ? " weft" : " warp"));
+            hangs.push_back(scene::make_hang(preset.fabric.parameters, weft, fine_mm, 0.02));
         }
     }
     const std::vector<double> settled =

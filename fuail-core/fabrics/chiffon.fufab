@@ -1,0 +1,42 @@
+{
+  "appearance": {
+    "back": [
+      0.93,
+      0.76,
+      0.76
+    ],
+    "front": [
+      0.93,
+      0.76,
+      0.76
+    ],
+    "opacity": 0.5,
+    "print_width_mm": 200.0,
+    "roughness": 0.6,
+    "sheen": [
+      0.05,
+      0.05,
+      0.05
+    ],
+    "sheen_roughness": 0.4
+  },
+  "measured": {},
+  "name": "Chiffon",
+  "parameters": {
+    "air_drag": 0.02,
+    "bend_stiffening": 0.0,
+    "bending_warp_un_m": 0.6,
+    "bending_weft_un_m": 0.5,
+    "compression_ratio": 0.01,
+    "damping": 0.1,
+    "density_g_m2": 35.0,
+    "friction_body": 0.3,
+    "friction_cloth": 0.2,
+    "shear_n_m": 20.0,
+    "strain_limit_percent": 15.0,
+    "stretch_warp_n_m": 2000.0,
+    "stretch_weft_n_m": 1500.0,
+    "thickness_mm": 0.08
+  },
+  "schema": 2
+}

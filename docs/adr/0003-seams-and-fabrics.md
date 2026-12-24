@@ -54,7 +54,8 @@ mesher must put matching vertices on the two sides of every seam so that sewing 
 - A fabric is the D6 parameter set in the units of PRD §4.5, with unit-suffixed keys
   (`density_g_m2`, `bending_warp_un_m`, ...) so a file reads unambiguously without the
   documentation, plus a name and a provenance tag: `provisional`, or `measured` with a date and a
-  swatch reference (FR-FAB-03). Ranges are fixed in `docs/formats/fabric.md`.
+  swatch reference (FR-FAB-03; since ADR 0010, one tag per value). Ranges are fixed in
+  `docs/formats/fabric.md`.
 - A fabric file (`.fufab`, schema 1) holds one fabric. A project carries **copies** of its
   fabrics, each with a UUID, so it opens the same on a machine without the shared library.
 - `assignments` maps a piece UUID to a fabric UUID (FR-FAB-02). A piece without an assignment

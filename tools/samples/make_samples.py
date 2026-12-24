@@ -104,9 +104,9 @@ def placement(piece_, position, rotation, wrap=None, layer=None, bend=None):
 
 
 def project(pieces, seams, fabrics, assignments, placements, tacks=()):
-    return {"schema": 4, "units": "mm", "pieces": pieces, "backgrounds": [], "seams": seams,
+    return {"schema": 5, "units": "mm", "pieces": pieces, "backgrounds": [], "seams": seams,
             "fabrics": fabrics, "assignments": assignments, "pins": [], "tacks": list(tacks),
-            "elastics": [],
+            "elastics": [], "maps": [], "interfacing": [], "prints": [],
             "scene": {"placements": placements,
                       "body": {"source": "default", "parameters": {}, "pose": "a"},
                       "simulation": {"quality": "normal", "solver": "auto", "overrides": {}},
@@ -549,7 +549,7 @@ def body_seams(ids, front_left, front_right, back, prefix=""):
 # higher, closer neck and a longer body; the sleeves are short because the built-in body's A pose
 # bends the elbows about 45 degrees forward, and a straight tube started round the arm cannot
 # reach past the elbow without the forearm passing through it. Each cuff is a band sewn into a
-# tube and sewn 1:1 to the sleeve's hem. No interfacing yet (M4 painting): the collar droops.
+# tube and sewn 1:1 to the sleeve's hem. No interfacing yet (TD-004): the collar droops.
 SHIRT = {
     "half_chest": 250.0,
     "half_hem": 260.0,

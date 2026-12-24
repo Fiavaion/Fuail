@@ -92,6 +92,12 @@ TEST_CASE("FR-APP-10: every command is listed with a JSON schema") {
         const json schema = json::parse(commands[i].schema_json);
         CHECK(schema["title"] == commands[i].name);
         CHECK(schema["type"] == "object");
+        if (commands[i].name == std::string_view("fabric.add")) {
+            // A fabric as the project writes it, looks and all.
+            const json& fabric = schema["properties"]["fabric"]["properties"];
+            CHECK(fabric.contains("appearance"));
+            CHECK(fabric["appearance"]["required"].size() == 7);
+        }
         CHECK(schema["additionalProperties"] == false);
         for (const json& required : schema["required"]) {
             CHECK(schema["properties"].contains(required.get<std::string>()));
@@ -363,6 +369,20 @@ TEST_CASE("FR-PAT-11: undo and redo; a new command discards the redo list") {
     CHECK(last_piece(doc).quantity == 2);
 }
 
+TEST_CASE("FR-PAT-11: a piece held across a change stays readable, with its old values") {
+    Document doc = rectangle_document();
+    const Piece& held = last_piece(doc);
+    const std::string id = id_of(held);
+    for (std::size_t i = 0; i + 2 < Document::kept_projects; ++i) {
+        ok(doc, "piece.set_name", {{"piece", id}, {"name", "Name " + std::to_string(i)}});
+    }
+    CHECK(doc.undo());
+    CHECK(doc.redo());
+    CHECK(held.name == "Front");
+    CHECK(held.outline.size() == 4);
+    CHECK(last_piece(doc).name != "Front");
+}
+
 TEST_CASE("FR-PAT-11: the history forgets its oldest steps only past its memory budget") {
     // A two-piece project; moving one piece copies only that piece into the history.
     Document doc(Project{}, UuidSource(3), 200'000);
@@ -535,6 +555,13 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
         if (name == "fabric.clear_bias" && index(2) == 0) {
             return {"fabric.set",
                     {{"fabric", fab}, {"parameter", fabric::bias_key}, {"value", 20}}};
+        }
+        if (name == "fabric.measure") {
+            return {name,
+                    {{"fabric", fab},
+                     {"date", "2026-12-24"},
+                     {"swatch", "Shelf 3"},
+                     {"readings", {{"thickness_mm", uniform(0.1, 2)}}}}};
         }
         if (name == "fabric.rename") {
             return {name, {{"fabric", fab}, {"name", "Fabraic áéíóú"}}};
@@ -715,6 +742,52 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
                  {"start", near(node.position, 20)},
                  {"end", near(node.position, 80)}}};
     }
+    if (name == "map.stroke") {
+        return {name,
+                {{"piece", piece},
+                 {"channel", "stiffness"},
+                 {"operation", "add"},
+                 {"points", json::array({near(node.position, 50), near(node.position, 50)})},
+                 {"radius_mm", uniform(5, 60)},
+                 {"hardness", uniform(0, 1)},
+                 {"strength", uniform(0, 1)},
+                 {"value", uniform(0.05, 20)}}};
+    }
+    if (name == "map.fill") {
+        return {name, {{"piece", piece}, {"channel", "density"}, {"value", uniform(0.05, 20)}}};
+    }
+    if (name == "map.gradient") {
+        return {name,
+                {{"piece", piece},
+                 {"channel", "shrink"},
+                 {"from", near(node.position, 20)},
+                 {"to", near(node.position, 80)},
+                 {"from_value", uniform(0.8, 1)},
+                 {"to_value", uniform(1, 1.2)}}};
+    }
+    if (name == "print.set") {
+        return {name,
+                {{"piece", piece},
+                 {"offset_mm", {uniform(-50, 50), uniform(-50, 50)}},
+                 {"scale", uniform(0.5, 2)}}};
+    }
+    if (name == "print.reset") {
+        return {name, {{"piece", piece}}};
+    }
+    if (name == "map.clear") {
+        return {name, {{"piece", piece}, {"channel", "density"}}};
+    }
+    if ((name == "interfacing.set" || name == "interfacing.delete") &&
+        !project.interfacing.empty()) {
+        json args{{"interfacing", pick(project.interfacing)}};
+        if (name == "interfacing.set") {
+            args["bending_warp"] = uniform(1, 100);
+        }
+        return {name, args};
+    }
+    if (name.starts_with("interfacing.")) {
+        return {"interfacing.add", {{"piece", piece}, {"preset", "medium_fusible"}}};
+    }
     if (name == "piece.set_name") {
         return {name, {{"piece", piece}, {"name", "Piece áéíóú"}}};
     }
@@ -888,12 +961,17 @@ TEST_CASE("FR-PAT-11: 200 commands, 200 undos and 200 redos are byte-identical (
         REQUIRE_FALSE(replay.run(r.name, r.args_json).has_value());
     }
     CHECK(to_json(replay.project()) == states.back());
+    CHECK(replay.project() == doc.project()); // the painted values too
     CHECK(replay.history() == doc.history());
 
-    // And the saved file reads back to the same project.
+    // And the saved file reads back to the same project, whose painted values are in the container.
     Message error;
-    const std::optional<Project> read = from_json(states.back(), error);
+    std::optional<Project> read = from_json(states.back(), error);
     REQUIRE(read.has_value());
+    REQUIRE(read->maps.size() == doc.project().maps.size());
+    for (std::size_t i = 0; i < read->maps.size(); ++i) {
+        read->maps[i].texels = doc.project().maps[i].texels;
+    }
     CHECK(*read == doc.project());
 }
 
@@ -987,15 +1065,47 @@ TEST_CASE("FR-FAB-02, FR-FAB-03: add a preset, assign it, unassign it; each undo
     CHECK(doc.project().fabrics.empty());
 }
 
+TEST_CASE("FR-FAB-04: measuring a fabric sets and marks the values its readings give") {
+    Document doc = rectangle_document();
+    ok(doc, "fabric.add_preset", {{"preset", "poplin"}});
+    const std::string id = fabric_id(doc, 0);
+    const auto args = [&](json readings) {
+        return json{{"fabric", id},
+                    {"date", "2026-12-24"},
+                    {"swatch", "Shelf 3"},
+                    {"readings", std::move(readings)}};
+    };
+    ok(doc, "fabric.measure",
+       args({{"swatch_width_mm", 100}, {"swatch_length_mm", 200}, {"swatch_weight_g", 2.5}}));
+    const auto current = [&doc]() -> const fabric::Fabric& {
+        return doc.project().fabrics[0].fabric;
+    };
+    CHECK(current().parameters.density_g_m2 == doctest::Approx(125.0));
+    CHECK(current().measured.size() == 1);
+    CHECK(current().measured.at("density_g_m2") == fabric::Measurement{"2026-12-24", "Shelf 3"});
+
+    const std::string before = to_json(doc.project());
+    CHECK(key_of(doc, "fabric.measure", args({{"swatch_weight_g", 2.5}}).dump()) ==
+          "fabric.measure.error.incomplete");
+    CHECK(key_of(doc, "fabric.measure", args({{"colour", 1}}).dump()) == "command.error.bad_value");
+    json no_swatch = args({{"thickness_mm", 0.2}});
+    no_swatch["swatch"] = "";
+    CHECK(key_of(doc, "fabric.measure", no_swatch.dump()) == "project.error.bad_value");
+    CHECK(to_json(doc.project()) == before);
+    CHECK(doc.undo());
+    CHECK(current() == fabric::find_preset("poplin")->fabric);
+}
+
 TEST_CASE("FR-FAB-02: add a fabric from its JSON; bad fabrics are refused") {
     Document doc = rectangle_document();
     json f = json::parse(fabric::to_fufab(fabric::default_fabric()));
     f.erase("schema");
     f["name"] = "Lab calico";
-    f["provenance"] = {{"status", "measured"}, {"date", "2026-12-08"}, {"swatch", "Shelf 3"}};
+    f["measured"] = {{"density_g_m2", {{"date", "2026-12-08"}, {"swatch", "Shelf 3"}}},
+                     {"thickness_mm", {{"date", "2026-12-08"}, {"swatch", "Shelf 3"}}}};
     ok(doc, "fabric.add", {{"fabric", f}});
     REQUIRE(doc.project().fabrics.size() == 1);
-    CHECK(doc.project().fabrics[0].fabric.provenance == fabric::Provenance::measured);
+    CHECK(doc.project().fabrics[0].fabric.measured.size() == 2);
 
     json missing = f;
     missing["parameters"].erase("damping");
@@ -1012,12 +1122,13 @@ TEST_CASE("FR-FAB-02: add a fabric from its JSON; bad fabrics are refused") {
     CHECK(doc.project().fabrics.size() == 1);
 }
 
-TEST_CASE("FR-FAB-02: set, clear the bias and rename; a measured fabric edited by hand is "
+TEST_CASE("FR-FAB-02: set, clear the bias and rename; a measured value edited by hand is "
           "provisional again") {
     Document doc = rectangle_document();
     json f = json::parse(fabric::to_fufab(fabric::default_fabric()));
     f.erase("schema");
-    f["provenance"] = {{"status", "measured"}, {"date", "2026-12-08"}, {"swatch", "Shelf 3"}};
+    f["measured"] = {{"density_g_m2", {{"date", "2026-12-08"}, {"swatch", "Shelf 3"}}},
+                     {"thickness_mm", {{"date", "2026-12-08"}, {"swatch", "Shelf 3"}}}};
     f["parameters"]["bending_bias_un_m"] = 14;
     ok(doc, "fabric.add", {{"fabric", f}});
     const std::string id = fabric_id(doc, 0);
@@ -1025,25 +1136,23 @@ TEST_CASE("FR-FAB-02: set, clear the bias and rename; a measured fabric edited b
         return doc.project().fabrics[0].fabric;
     };
 
-    // The same value again is no change, so the fabric stays measured.
+    // The same value again is no change, so it stays measured.
     ok(doc, "fabric.set", {{"fabric", id}, {"parameter", "density_g_m2"}, {"value", 150}});
-    CHECK(current().provenance == fabric::Provenance::measured);
+    CHECK(current().measured.size() == 2);
     ok(doc, "fabric.rename", {{"fabric", id}, {"name", "Calico, lab stock"}});
     CHECK(current().name == "Calico, lab stock");
-    CHECK(current().provenance == fabric::Provenance::measured);
+    CHECK(current().measured.size() == 2);
 
     ok(doc, "fabric.set", {{"fabric", id}, {"parameter", "density_g_m2"}, {"value", 160}});
     CHECK(current().parameters.density_g_m2 == 160);
-    CHECK(current().provenance == fabric::Provenance::provisional);
-    CHECK(current().measured_on.empty());
-    CHECK(current().swatch.empty());
+    CHECK_FALSE(current().measured.contains("density_g_m2"));
+    CHECK(current().measured.contains("thickness_mm")); // untouched, so still measured
     CHECK(doc.undo());
-    CHECK(current().provenance == fabric::Provenance::measured);
-    CHECK(current().swatch == "Shelf 3");
+    CHECK(current().measured.size() == 2);
+    CHECK(current().measured.at("density_g_m2").swatch == "Shelf 3");
 
     ok(doc, "fabric.clear_bias", {{"fabric", id}});
     CHECK_FALSE(current().parameters.bending_bias_un_m.has_value());
-    CHECK(current().provenance == fabric::Provenance::provisional);
     ok(doc, "fabric.set", {{"fabric", id}, {"parameter", "bending_bias_un_m"}, {"value", 9.5}});
     CHECK(current().parameters.bending_bias_un_m == 9.5);
 

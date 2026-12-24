@@ -5,8 +5,11 @@
 
 #include <fuail/core/message.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -15,7 +18,7 @@
 
 namespace fuail::fabric {
 
-inline constexpr int fabric_schema = 1;
+inline constexpr int fabric_schema = 2;
 
 // The D6 material model's base values. Field names carry their units.
 struct Parameters {
@@ -38,16 +41,48 @@ struct Parameters {
     friend bool operator==(const Parameters&, const Parameters&) = default;
 };
 
-// Where a fabric's values came from (FR-FAB-03): every preset starts provisional and becomes
-// measured, with a date and a swatch reference, once a real swatch has been tested.
-enum class Provenance : std::uint8_t { provisional, measured };
+// The test a measured value came from.
+struct Measurement {
+    std::string date;   // ISO 8601 (YYYY-MM-DD)
+    std::string swatch; // the swatch's reference
+
+    friend bool operator==(const Measurement&, const Measurement&) = default;
+};
+
+// A colour as a screen shows it (sRGB), each part 0 to 1.
+using Rgb = std::array<double, 3>;
+
+// How a fabric looks (FR-FAB-07, FR-VIS-02; ADR 0011). The images are files of the project: a
+// .fufab file has none.
+struct Appearance {
+    Rgb front{0.45, 0.58, 0.74};   // the right side, or the tint of its texture
+    Rgb back{0.60, 0.68, 0.78};    // the wrong side
+    Rgb sheen{0.0, 0.0, 0.0};      // the glow of fibres at grazing angles; black is none
+    double sheen_roughness = 0.5;  // 0 to 1
+    double roughness = 0.8;        // 0 (a mirror) to 1
+    double opacity = 1.0;          // 0.05 to 1
+    std::string texture;           // the print: an image, empty for none
+    std::string normal_map;        // likewise; the same size on the cloth as the print
+    double print_width_mm = 200.0; // how wide the image is on the cloth, across the grain
+    friend bool operator==(const Appearance&, const Appearance&) = default;
+};
+
+// One number of an appearance: its key in files and its range (inclusive).
+struct AppearanceNumber {
+    const char* key;
+    double minimum;
+    double maximum;
+    double Appearance::* value;
+};
+[[nodiscard]] std::span<const AppearanceNumber> appearance_numbers();
 
 struct Fabric {
     std::string name;
-    Provenance provenance = Provenance::provisional;
-    std::string measured_on; // ISO 8601 date (YYYY-MM-DD); measured only
-    std::string swatch;      // the swatch's reference; measured only
+    // Where each value came from (FR-FAB-03), by parameter key: a value listed here was measured
+    // on a real swatch; any other is provisional, as all of a preset's are at first.
+    std::map<std::string, Measurement, std::less<>> measured;
     Parameters parameters;
+    Appearance appearance{};
 
     friend bool operator==(const Fabric&, const Fabric&) = default;
 };
@@ -71,7 +106,7 @@ inline constexpr const char* bias_key = "bending_bias_un_m";
 inline constexpr double min_bending_un_m = 0.01;
 inline constexpr double max_bending_un_m = 1e5;
 
-// Checks names (non-empty UTF-8), ranges and provenance. Returns the first problem as a
+// Checks names (non-empty UTF-8), ranges and measurements. Returns the first problem as a
 // "<prefix>.error.*" key with a {path} under `path`.
 [[nodiscard]] std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
                                               const std::string& path);
