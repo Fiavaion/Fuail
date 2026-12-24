@@ -43,6 +43,7 @@ add_library(fuail-editor STATIC
     src/editor/fabrics.cpp
     src/editor/overlay.cpp
     src/editor/paint.cpp
+    src/editor/present.cpp
     src/editor/project_file.cpp
     src/editor/seams.cpp
     src/editor/swatches.cpp
@@ -55,6 +56,7 @@ add_executable(fuail-app
     src/main.cpp
     src/application.cpp
     src/avatar_panel.cpp
+    src/cloth_look.cpp
     src/fabric_panel.cpp
     src/fabric_tests_section.cpp
     src/garment_panel.cpp
@@ -67,7 +69,6 @@ add_executable(fuail-app
     src/surface.cpp
     ${font_cpp})
 target_include_directories(fuail-app PRIVATE src)
-target_include_directories(fuail-app SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::sim_gpu fuail::render imgui
                                         glfw)
 # Native file dialogs (src/file_dialog.hpp): Windows and macOS only; Linux is built for CI lint

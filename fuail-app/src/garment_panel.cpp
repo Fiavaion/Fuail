@@ -24,16 +24,9 @@ using editor::ClothHit;
 using editor::DrapeState;
 using editor::Vec3d;
 
-// Colours are linear and gamma-encoded by the renderer; the background is written as is. The
-// body is a light, warm grey like a dress form; the garment a mid blue on its right side and a
-// paler grey-blue on its wrong side, so both read against the body and the background.
-constexpr render::Colour background{0.32, 0.33, 0.35, 1.0};
-constexpr render::Colour body_colour{0.62, 0.58, 0.52, 1.0};
-constexpr render::Colour cloth_right_side{0.09, 0.22, 0.52, 1.0};
-constexpr render::Colour cloth_wrong_side{0.42, 0.46, 0.52, 1.0};
-constexpr float key_strength = 0.75F;
-constexpr float fill_strength = 0.3F;
-constexpr float ambient = 0.22F;
+// The body is a light, warm grey like a dress form.
+constexpr render::Colour body_colour{0.80, 0.78, 0.74, 1.0};
+constexpr double degree = std::numbers::pi / 180.0;
 
 // Pins and the grab: white discs ringed in black, readable on cloth, body and background alike.
 constexpr ImU32 marker_fill = IM_COL32(255, 255, 255, 255);
@@ -161,7 +154,57 @@ void GarmentPanel::update(const editor::Editor& editor) {
         }
     }
     last_cloth_s_ = cloth_s;
+    look_.update(editor.live(), drape_.model(), editor.files(), drape_.revision());
     sync_fabric_overlay(editor);
+}
+
+render::SceneView GarmentPanel::scene_view(const editor::OrbitCamera& camera, float aspect) const {
+    render::SceneView view;
+    view.view_projection = camera.view_projection(aspect);
+    view.eye = to_render(camera.eye());
+    const Vec3d forward = camera.forward();
+    // The environment is set up for a viewer at +Z of the garment.
+    const double round = view_.light_follows ? std::atan2(-forward.x, -forward.z) : 0.0;
+    view.environment_turn = static_cast<float>(round + view_.light_turn_degrees * degree);
+    view.above = view_.above;
+    view.below = view_.below;
+    return view;
+}
+
+std::optional<Image> GarmentPanel::picture(const render::Gpu& gpu, std::uint32_t width,
+                                           std::uint32_t height, bool transparent,
+                                           double turned_rad) {
+    sync_renderer(gpu);
+    if (!renderer_ready_ || width == 0 || height == 0) {
+        return std::nullopt;
+    }
+    editor::OrbitCamera camera = camera_;
+    camera.orbit(turned_rad, 0.0);
+    render::SceneView view =
+        scene_view(camera, static_cast<float>(width) / static_cast<float>(height));
+    view.transparent = transparent;
+    render::RenderTarget target;
+    target.resize(gpu, width, height);
+    if (!target.valid()) {
+        return std::nullopt;
+    }
+    sync_overlay(gpu);
+    renderer_.draw(gpu, target, view);
+    Image out{width, height, {}};
+    std::string error;
+    if (!render::read_rgba8(gpu, target.texture(), out.rgba, error)) {
+        return std::nullopt;
+    }
+    for (std::size_t i = 0; i < out.rgba.size(); i += 4) {
+        const unsigned alpha = transparent ? out.rgba[i + 3] : 255U;
+        for (std::size_t c = 0; c < 3 && alpha != 0 && alpha != 255; ++c) {
+            // The renderer's colours are multiplied by their alpha; a PNG's are not.
+            out.rgba[i + c] = static_cast<std::uint8_t>(
+                std::min(255U, (out.rgba[i + c] * 255U + alpha / 2U) / alpha));
+        }
+        out.rgba[i + 3] = static_cast<std::uint8_t>(alpha);
+    }
+    return out;
 }
 
 void GarmentPanel::sync_fabric_overlay(const editor::Editor& editor) {
@@ -236,15 +279,26 @@ void GarmentPanel::sync_renderer(const render::Gpu& gpu) {
         if (!renderer_ready_) {
             return;
         }
-        renderer_.set_colours(render::Layer::body, body_colour, body_colour);
-        renderer_.set_colours(render::Layer::garment, cloth_right_side, cloth_wrong_side);
-        garment_revision_ = drape_.revision() - 1;
+        render::Material skin;
+        skin.front = body_colour;
+        skin.back = body_colour;
+        renderer_.set_materials(gpu, render::Layer::body, {{skin}});
+        shown_environment_.reset();
+        garment_revision_ = look_.revision() - 1;
         body_revision_ = drape_.body_revision() - 1;
+    }
+    if (shown_environment_ != view_.environment) {
+        shown_environment_ = view_.environment;
+        renderer_.set_environment(gpu, view_.environment);
     }
     if (body_revision_ != drape_.body_revision()) {
         body_revision_ = drape_.body_revision();
         const sim::BodyMesh& body = drape_.body();
-        renderer_.set_mesh(gpu, render::Layer::body, to_render(body.positions), body.triangles);
+        const std::vector<render::Point3f> points = to_render(body.positions);
+        render::MeshData mesh;
+        mesh.positions = points;
+        mesh.triangles = body.triangles;
+        renderer_.set_mesh(gpu, render::Layer::body, mesh);
         if (!framed_ && !body.positions.empty()) {
             Vec3d lo{1e9, 1e9, 1e9};
             Vec3d hi{-1e9, -1e9, -1e9};
@@ -264,12 +318,22 @@ void GarmentPanel::sync_renderer(const render::Gpu& gpu) {
             to_render(
                 editor::moved_body(drape_.body().positions, body_drag_->start, body_drag_->now)));
     }
-    if (garment_revision_ != drape_.revision()) {
-        garment_revision_ = drape_.revision();
-        renderer_.set_mesh(gpu, render::Layer::garment, to_render(drape_.positions()),
-                           drape_.triangles());
+    const std::vector<render::Point3f> points = to_render(drape_.positions());
+    if (garment_revision_ != look_.revision()) {
+        garment_revision_ = look_.revision();
+        const cloth::Surface& surface = look_.surface();
+        renderer_.set_mesh(gpu, render::Layer::garment,
+                           {.positions = points,
+                            .triangles = drape_.triangles(),
+                            .parts = look_.parts(),
+                            .print = surface.print,
+                            .joined = surface.joined,
+                            .thickness = surface.thickness,
+                            .free_edges = look_.free_edges()});
+        renderer_.set_materials(gpu, render::Layer::garment, look_.materials());
+        overlay_drawn_ = false; // the new mesh has no colours of its own yet
     } else {
-        renderer_.update_positions(gpu, render::Layer::garment, to_render(drape_.positions()));
+        renderer_.update_positions(gpu, render::Layer::garment, points);
     }
 }
 
@@ -375,23 +439,8 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
         target_.resize(gpu, pixels(size.x * scale.x), pixels(size.y * scale.y));
         sync_renderer(gpu);
         if (target_.valid() && renderer_ready_) {
-            render::SceneView view;
-            view.view_projection = camera_.view_projection(aspect);
-            view.eye = to_render(camera_.eye());
-            // Lights move with the camera, so the side in view is always lit: the key from
-            // above left and in front, the fill from the right.
-            const Vec3d back = add({}, camera_.forward(), -1.0);
-            const auto towards = [&](double r, double u, double b) {
-                Vec3d d = add(add(add({}, camera_.right(), r), camera_.up(), u), back, b);
-                const double n = std::sqrt(dot(d, d));
-                return to_render({d.x / n, d.y / n, d.z / n});
-            };
-            view.key = {towards(-0.45, 0.6, 0.65), key_strength};
-            view.fill = {towards(0.7, -0.1, 0.5), fill_strength};
-            view.ambient = ambient;
-            view.background = background;
             sync_overlay(gpu);
-            renderer_.draw(gpu, target_, view);
+            renderer_.draw(gpu, target_, scene_view(camera_, aspect));
             // The WebGPU backend takes a WGPUTextureView as the texture ID.
             const auto texture = reinterpret_cast<std::uintptr_t>(target_.view().Get());
             ImGui::GetWindowDrawList()->AddImage(ImTextureRef(static_cast<ImTextureID>(texture)),
@@ -640,6 +689,9 @@ void GarmentPanel::view_input(editor::Editor& editor, float aspect) {
     body_hover_ = body_drag_ ? std::optional(body_drag_->handle)
                   : hovered_ ? handle_at(io.MousePos.x, io.MousePos.y, aspect)
                              : std::nullopt;
+    if (!orbiting_ && !brushing_ && !body_drag_ && drag_view()) {
+        return;
+    }
     if (picking_ && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
         picked_ = camera_.ray(mouse_x_, mouse_y_, aspect);
         return;
@@ -702,16 +754,61 @@ void GarmentPanel::view_input(editor::Editor& editor, float aspect) {
     if (!orbiting_ && drape_.grabbing() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
         drape_.release_grab();
     }
-    const bool left_orbit = orbiting_ && ImGui::IsMouseDown(ImGuiMouseButton_Left);
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         orbiting_ = false;
     }
-    if (ImGui::IsItemActive() && (left_orbit || ImGui::IsMouseDown(ImGuiMouseButton_Right))) {
+    if (ImGui::IsItemActive() && orbiting_) {
+        move_view(editor::ViewMove::orbit);
+    }
+}
+
+void GarmentPanel::move_view(editor::ViewMove move) {
+    const ImGuiIO& io = ImGui::GetIO();
+    switch (move) {
+    case editor::ViewMove::none:
+        break;
+    case editor::ViewMove::orbit:
         camera_.orbit(-io.MouseDelta.x * orbit_per_pixel, io.MouseDelta.y * orbit_per_pixel);
-    }
-    if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        break;
+    case editor::ViewMove::pan:
         camera_.pan(-io.MouseDelta.x / view_h_, io.MouseDelta.y / view_h_);
+        break;
+    case editor::ViewMove::zoom: {
+        const float line = ImGui::GetFontSize();
+        camera_.zoom(editor::zoom_factor(io.MouseDelta.x / line, -io.MouseDelta.y / line));
+        break;
     }
+    }
+}
+
+// The view's own drags (FR-VIS-06). One that began as a move of the view stays one until the
+// button is let go, whatever keys are held meanwhile.
+bool GarmentPanel::drag_view() {
+    const ImGuiIO& io = ImGui::GetIO();
+    constexpr std::array<std::pair<ImGuiMouseButton, editor::MouseButton>, 3> buttons{
+        {{ImGuiMouseButton_Left, editor::MouseButton::left},
+         {ImGuiMouseButton_Middle, editor::MouseButton::middle},
+         {ImGuiMouseButton_Right, editor::MouseButton::right}}};
+    if (!view_drag_) {
+        for (const auto& [button, name] : buttons) {
+            const editor::ViewMove move =
+                editor::view_move(view_.navigation, name,
+                                  {.shift = io.KeyShift, .ctrl = io.KeyCtrl, .alt = io.KeyAlt});
+            if (move != editor::ViewMove::none && ImGui::IsItemClicked(button)) {
+                view_drag_ = {button, move};
+                break;
+            }
+        }
+    }
+    if (!view_drag_) {
+        return false;
+    }
+    if (!ImGui::IsMouseDown(view_drag_->first)) {
+        view_drag_.reset();
+        return false;
+    }
+    move_view(view_drag_->second);
+    return true;
 }
 
 void GarmentPanel::keys(editor::Editor& editor, const render::Gpu& gpu) {

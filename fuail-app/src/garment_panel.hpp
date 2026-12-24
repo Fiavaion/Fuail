@@ -6,13 +6,16 @@
 // (FR-PNT-04, FR-PNT-06), and handles that move and turn an imported body (FR-AVA-07).
 #pragma once
 
+#include "cloth_look.hpp"
 #include "editor/body.hpp"
 #include "editor/camera.hpp"
 #include "editor/drape.hpp"
 #include "editor/editor.hpp"
 #include "editor/overlay.hpp"
+#include "editor/present.hpp"
 
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/image.hpp>
 #include <fuail/render/gpu.hpp>
 #include <fuail/render/scene.hpp>
 #include <fuail/render/target.hpp>
@@ -26,6 +29,18 @@
 #include <utility>
 
 namespace fuail::app {
+
+// How the garment is shown (FR-VIS-04, FR-VIS-06). Not part of the project.
+struct ViewSettings {
+    render::Environment environment = render::Environment::studio;
+    // The light turns with the view, so the side in view is lit alike from everywhere; otherwise it
+    // stays where it is as the view goes round.
+    bool light_follows = true;
+    double light_turn_degrees = 0.0; // and is turned by this, anticlockwise from above
+    render::Colour above{0.38, 0.39, 0.41, 1.0};
+    render::Colour below{0.27, 0.28, 0.30, 1.0};
+    editor::Navigation navigation = editor::Navigation::blender;
+};
 
 class GarmentPanel {
 public:
@@ -43,6 +58,15 @@ public:
 
     void toggle_play(const editor::Editor& editor, const render::Gpu& gpu);
     void reset() { drape_.reset(); }
+
+    [[nodiscard]] ViewSettings& view_settings() { return view_; }
+    // The garment as the view shows it, without marks or handles, gone round it by `turned_rad`;
+    // as high as the view is, wider or narrower at the sides. nullopt when the GPU cannot.
+    [[nodiscard]] std::optional<Image> picture(const render::Gpu& gpu, std::uint32_t width,
+                                               std::uint32_t height, bool transparent,
+                                               double turned_rad = 0.0);
+    [[nodiscard]] const editor::Drape& drape() const { return drape_; }
+    [[nodiscard]] const ClothLook& look() const { return look_; }
 
     // As of the last frame drawn: the 3D view has the keyboard focus, so letter keys are its own.
     [[nodiscard]] bool focused() const { return focused_; }
@@ -101,6 +125,10 @@ private:
     void drag_body(editor::Editor& editor, float aspect);
     void draw_handles(const i18n::Translator& tr, float aspect) const;
     void view_input(editor::Editor& editor, float aspect);
+    void move_view(editor::ViewMove move); // by the pointer's movement this frame
+    bool drag_view();                      // true while the drag is the view's
+    [[nodiscard]] render::SceneView scene_view(const editor::OrbitCamera& camera,
+                                               float aspect) const;
     void keys(editor::Editor& editor, const render::Gpu& gpu);
     void overlay(const editor::Editor& editor, const i18n::Translator& tr, float aspect) const;
     [[nodiscard]] std::optional<std::array<float, 2>> to_screen(editor::Vec3d p,
@@ -119,11 +147,15 @@ private:
 
     editor::Drape drape_;
     editor::OrbitCamera camera_;
+    ViewSettings view_;
+    std::optional<std::pair<int, editor::ViewMove>> view_drag_{}; // the button, and what it does
+    ClothLook look_;
     render::SceneRenderer renderer_;
+    std::optional<render::Environment> shown_environment_{};
     render::RenderTarget target_;
     bool renderer_ready_ = false;
     bool renderer_failed_ = false;
-    std::uint32_t garment_revision_ = 0;
+    std::uint32_t garment_revision_ = 0; // of the look the renderer has
     std::uint32_t body_revision_ = 0;
     bool framed_ = false;
     std::shared_ptr<sim::GpuShaders> shaders_{}; // compiling from the first frame

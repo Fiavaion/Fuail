@@ -11,6 +11,7 @@
 #include <fuail/render/target.hpp>
 
 #include <GLFW/glfw3.h>
+#include <cstddef>
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -297,7 +298,11 @@ ExitCode Application::save_screenshot(const wgpu::Texture& texture, const std::s
     }
     const std::uint32_t width = texture.GetWidth();
     const std::uint32_t height = texture.GetHeight();
-    if (!write_png(path, width, height, std::move(pixels))) {
+    // The window is opaque; whatever alpha the frame left behind is not shown.
+    for (std::size_t i = 3; i < pixels.size(); i += 4) {
+        pixels[i] = 255;
+    }
+    if (!write_png(path, width, height, pixels)) {
         return fail(ExitCode::failed, "app.error.screenshot_write", {{"path", path}});
     }
     std::cout << tr_.format("app.screenshot.saved", {{"width", std::to_string(width)},

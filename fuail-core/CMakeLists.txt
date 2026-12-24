@@ -69,6 +69,8 @@ target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
     src/avatar/measure.cpp
+    src/cloth/gltf_export.cpp
+    src/cloth/surface.cpp
     src/fit/maps.cpp
     src/fabric/fabric.cpp
     src/fabric/fabric_tests.cpp
@@ -80,6 +82,8 @@ add_library(fuail-core STATIC
     src/i18n/i18n.cpp
     src/io/body_file.cpp
     src/io/container.cpp
+    src/io/image.cpp
+    src/io/png.cpp
     src/io/dxf_import.cpp
     src/io/fbx_import.cpp
     src/io/gltf_import.cpp
