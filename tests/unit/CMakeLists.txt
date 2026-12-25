@@ -1,5 +1,5 @@
 add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp cloth_test.cpp commands_test.cpp
-    construction_test.cpp digitise_test.cpp
+    blocks_test.cpp construction_test.cpp digitise_test.cpp drafting_test.cpp
     body_data_test.cpp body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
     fabric_test.cpp fabric_tests_test.cpp i18n_test.cpp live_test.cpp measure_test.cpp mesh_test.cpp pattern_test.cpp
     image_test.cpp paper_test.cpp print_test.cpp
@@ -8,7 +8,8 @@ add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp cloth_tes
 target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json miniz cgltf)
 # sim_test.cpp checks the solver's element energies, which are internal to fuail-core.
-target_include_directories(fuail-unit-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
+target_include_directories(fuail-unit-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim
+                                                    ${PROJECT_SOURCE_DIR}/fuail-core/src/pattern)
 target_compile_definitions(fuail-unit-tests PRIVATE
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
     FUAIL_AVATAR_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/avatars"

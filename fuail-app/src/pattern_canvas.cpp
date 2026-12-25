@@ -686,7 +686,7 @@ public:
                 dl_->AddCircleFilled(c, 0.6F * r, snap_colour);
             }
         }
-        if (e_.tool() == editor::Tool::dart && e_.pending_edge()) {
+        if (e_.pending_edge() && e_.tool() != editor::Tool::tape) {
             const ImVec2 c = im(view_.to_screen(e_.pending_edge()->position));
             draw_marker(dl_, c, pattern::SnapKind::edge, r, snap_colour, 2.0F * k_);
             if (show_cursor) {

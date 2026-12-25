@@ -340,6 +340,12 @@ public:
                                      {"b", fixed(m->length_b)},
                                      {"mismatch", fixed(m->mismatch)}})
                       << '\n';
+            // Walked: where the notches of the two sides meet (FR-PAT-09).
+            for (const pattern::WalkedNotch& w : pattern::walk_seam(p, seam)) {
+                std::cout << tr_.format("cli.info.notch", {{"a", w.a ? fixed(*w.a) : "-"},
+                                                           {"b", w.b ? fixed(*w.b) : "-"}})
+                          << '\n';
+            }
         }
         return 0;
     }

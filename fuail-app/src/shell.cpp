@@ -293,6 +293,25 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
                 editor_.set_tool(t.tool);
             }
         }
+        ImGui::Separator();
+        if (ImGui::BeginMenu(label(tr_.get("app.menu.blocks"), "###blocks").c_str())) {
+            for (const auto [kind, key] : {std::pair{"bodice", "app.block.bodice"},
+                                           std::pair{"bodice_sleeves", "app.block.bodice_sleeves"},
+                                           std::pair{"skirt", "app.block.skirt"},
+                                           std::pair{"trousers", "app.block.trousers"}}) {
+                if (ImGui::MenuItem(
+                        label(tr_.get(key), (std::string("###") + key).c_str()).c_str())) {
+                    editor_.add_block(kind, {.front = std::string(tr_.get("app.block.front")),
+                                             .back = std::string(tr_.get("app.block.back")),
+                                             .sleeve = std::string(tr_.get("app.block.sleeve"))});
+                }
+            }
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 18.0F * ImGui::GetFontSize());
+            ImGui::TextUnformatted(std::string(tr_.get("app.block.hint")).c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(label(tr_.get("app.menu.view"), "###view").c_str())) {

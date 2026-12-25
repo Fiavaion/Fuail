@@ -653,6 +653,15 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
         }
         return {name, args};
     }
+    if (name == "block.add") {
+        // Of a built-in body only; and the project is kept small enough for the time it takes.
+        if (builtin && project.pieces.size() < 12) {
+            return {
+                name,
+                {{"kind", std::array{"bodice", "bodice_sleeves", "skirt", "trousers"}[index(4)]}}};
+        }
+        name = "piece.move";
+    }
     if (name == "pin.delete" && !project.pins.empty()) {
         return {name, {{"pin", pick(project.pins)}}};
     }
@@ -719,6 +728,34 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
         }
         if (builtin && index(2) == 0) {
             args["arrangement"] = std::string(arrangement_names[index(arrangement_names.size())]);
+        }
+        return {name, args};
+    }
+    if (name == "piece.slash" || name == "piece.add_pleats" || name == "piece.add_fullness") {
+        const std::size_t half = p.outline.size() / 2;
+        const std::size_t from = index(p.outline.size());
+        const std::size_t to = (from + half) % p.outline.size();
+        const auto edge = [&](std::size_t i) { return p.outline[i].id.to_string(); };
+        if (name == "piece.add_fullness") {
+            return {name,
+                    {{"piece", piece},
+                     {"from", edge(from)},
+                     {"to", edge(to)},
+                     {"count", 1 + static_cast<int>(index(3))},
+                     {"open_from_mm", uniform(0, 30)},
+                     {"open_to_mm", uniform(1, 30)}}};
+        }
+        json args{{"piece", piece},
+                  {"from", {{"edge", edge(from)}, {"fraction", uniform(0.3, 0.7)}}},
+                  {"to", {{"edge", edge(to)}, {"fraction", uniform(0.3, 0.7)}}}};
+        if (name == "piece.slash") {
+            args["open_from_mm"] = uniform(1, 30);
+            args["open_to_mm"] = uniform(0, 30);
+        } else {
+            args["kind"] = std::array{"knife", "box", "inverted", "tuck"}[index(4)];
+            args["count"] = 1 + static_cast<int>(index(2));
+            args["depth_mm"] = uniform(1, 10);
+            args["spacing_mm"] = uniform(20, 25);
         }
         return {name, args};
     }

@@ -563,7 +563,7 @@ struct Project {
 // Returns the first problem found.
 [[nodiscard]] std::optional<Message> validate(const Project& project);
 
-// True when 	ext is well-formed UTF-8 (no overlong forms, surrogates or code points past
+// True when `text` is well-formed UTF-8 (no overlong forms, surrogates or code points past
 // U+10FFFF), the encoding project.json requires.
 [[nodiscard]] bool is_utf8(std::string_view text);
 

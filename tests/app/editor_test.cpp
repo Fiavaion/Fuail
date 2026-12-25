@@ -204,6 +204,70 @@ TEST_CASE("FR-PAT-04: a tool refuses an invalid action and changes nothing") {
     CHECK(e.project().pieces.size() == undo_count);
 }
 
+TEST_CASE(
+    "FR-PAT-09, FR-SEW-11: two clicks slash a piece or put pleats in it, and a refusal says why") {
+    Editor e = make_editor();
+    press(e, 'R');
+    e.options().rectangle_width = 200.0;
+    e.options().rectangle_height = 100.0;
+    e.click({0.0, 0.0});
+    const std::string before = pattern::to_json(e.project());
+    const auto wide = [&] {
+        const auto [low, high] = std::ranges::minmax(e.project().pieces[0].outline, {},
+                                                     [](const auto& n) { return n.position.x; });
+        return high.position.x - low.position.x;
+    };
+
+    press(e, 'X');
+    e.options().open_from = 30.0;
+    e.options().open_to = 30.0;
+    e.click({100.0, 0.0});
+    REQUIRE(e.pending_edge().has_value());
+    CHECK(std::string(e.hint()) == "app.hint.slash_end");
+    e.click({100.0, 100.0});
+    CHECK_FALSE(e.pending_edge().has_value());
+    CHECK(wide() == doctest::Approx(230.0));
+    CHECK(e.selection().kind == SelectionKind::piece);
+    REQUIRE(e.undo());
+    CHECK(pattern::to_json(e.project()) == before);
+
+    // More cuts share the opening between the two edges clicked.
+    e.options().cuts = 3;
+    e.click({60.0, 0.0});
+    e.click({60.0, 100.0});
+    CHECK(e.project().pieces[0].outline.size() == 4 + 3 * 4);
+    CHECK(wide() == doctest::Approx(230.0));
+    REQUIRE(e.undo());
+
+    // A click close to a corner means the corner, so no sliver of an edge is left.
+    e.options().cuts = 1;
+    e.options().open_to = 0.0;
+    e.click({2.0, 0.0});
+    e.click({200.0, 98.0});
+    CHECK(e.project().pieces[0].outline.size() == 5);
+    REQUIRE(e.undo());
+
+    press(e, 'E');
+    e.options().pleats = 2;
+    e.options().pleat_depth = 10.0;
+    e.click({60.0, 100.0});
+    e.click({60.0, 0.0});
+    CHECK(wide() == doctest::Approx(240.0));
+    CHECK(e.project().seams.size() == 2);
+    REQUIRE(e.undo());
+    CHECK(pattern::to_json(e.project()) == before);
+
+    // Both clicks on one edge; pleats wider than the piece.
+    e.click({60.0, 0.0});
+    e.click({120.0, 0.0});
+    CHECK(status_key(e) == "app.refusal.cut_end");
+    e.options().pleats = 50;
+    e.click({60.0, 100.0});
+    e.click({60.0, 0.0});
+    CHECK(status_key(e) == "app.refusal.cut_line");
+    CHECK(pattern::to_json(e.project()) == before);
+}
+
 TEST_CASE("FR-PAT-07: the tape measure reads straight and along the outline") {
     Editor e = make_editor();
     press(e, 'R');
@@ -291,5 +355,18 @@ TEST_CASE("NFR-UX-03: Space clicks only once the arrow keys have placed the keyb
     Editor e = make_editor();
     press(e, 'R');
     CHECK_FALSE(e.key_press(Key::space)); // left for panning with the mouse
+    CHECK(e.project().pieces.empty());
+}
+
+TEST_CASE("FR-PAT-10: a starter block is added sewn and placed, as one step") {
+    Editor e = make_editor();
+    REQUIRE(
+        e.add_block("bodice_sleeves", {.front = "Tosach", .back = "Cúl", .sleeve = "Muinchille"}));
+    REQUIRE(e.project().pieces.size() == 4);
+    CHECK(e.project().pieces[2].name == "Muinchille");
+    CHECK(e.project().scene.placements.size() == 4);
+    CHECK_FALSE(e.project().seams.empty());
+    CHECK_FALSE(e.status().has_value());
+    REQUIRE(e.undo());
     CHECK(e.project().pieces.empty());
 }

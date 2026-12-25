@@ -20,6 +20,7 @@ add_executable(fuail-scene-tests
     fabric_photo_test.cpp
     fit_findings_test.cpp
     fit_maps_test.cpp
+    blocks_test.cpp
     fit_report_test.cpp
     hold_test.cpp
     live_test.cpp
@@ -28,6 +29,7 @@ add_executable(fuail-scene-tests
     swatch_test.cpp
     layer_test.cpp
     pleat_test.cpp
+    pleat_tool_test.cpp
     pushed_in_test.cpp
     bench_test.cpp
     oracle/oracle_test.cpp)

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -97,6 +98,10 @@ struct Stroke {
 [[nodiscard]] bool paint_gradient(pattern::Project& project, const Uuid& piece, Channel channel,
                                   Vec2 from, Vec2 to, double from_value, double to_value,
                                   const pattern::Path* region);
+// Paints every map of `piece` again after its cloth moved: each point takes the value of the place
+// `was_at` says it came from.
+[[nodiscard]] bool remap(pattern::Project& project, const Uuid& piece,
+                         const std::function<Vec2(Vec2)>& was_at);
 // After `piece` was unfolded about the line through a and b (FR-PAT-05), gives the side of the line
 // away from `inside` the mirror image of the values on its own side, on every map of the piece.
 [[nodiscard]] bool unfold_maps(pattern::Project& project, const Uuid& piece, Vec2 a, Vec2 b,

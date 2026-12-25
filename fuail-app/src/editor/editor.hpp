@@ -7,6 +7,7 @@
 #include "view.hpp"
 
 #include <fuail/core/assist.hpp>
+#include <fuail/core/blocks.hpp>
 #include <fuail/core/body_file.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
@@ -38,6 +39,8 @@ enum class Tool : std::uint8_t {
     polygon,
     add_point,
     dart,
+    slash,
+    pleat,
     notch,
     grainline,
     internal_line,
@@ -134,6 +137,16 @@ struct ToolOptions {
     double rectangle_height = 500.0;
     double circle_radius = 100.0;
     double dart_width = 20.0; // along the edge
+    // Slash and spread (FR-PAT-09), mm; more than one cut spreads the two edges evenly.
+    double open_from = 40.0;
+    double open_to = 0.0;
+    int cuts = 1;
+    // Pleats and tucks (FR-SEW-11), mm. The kind is a name the command knows.
+    std::string pleat_kind = "knife";
+    int pleats = 3;
+    double pleat_depth = 20.0;
+    double pleat_spacing = 40.0;
+    bool pleats_turned = false;
     pattern::NotchKind notch_kind = pattern::NotchKind::slit;
     pattern::PathKind line_kind = pattern::PathKind::mark;
     pattern::PointKind point_kind = pattern::PointKind::drill;
@@ -277,9 +290,14 @@ public:
     bool clear_grainline();
     bool unlink();
 
-    // Adds an imported pattern's pieces, to the right of those already here, as one step.
+    // Adds an imported pattern's pieces, to the right of those already here, and the seams between
+    // them, as one step.
     bool add_pattern(std::vector<pattern::Piece> pieces,
-                     std::vector<pattern::Background> backgrounds = {});
+                     std::vector<pattern::Background> backgrounds = {},
+                     std::vector<pattern::Seam> seams = {});
+    // Adds a starter block for the body as it is now (FR-PAT-10), to the right of the pieces
+    // already here, sewn up and placed. `kind` is the block.add command's.
+    bool add_block(std::string_view kind, const pattern::BlockNames& names);
     // Adds pieces traced over a picture, and the picture behind them, as one step. The pieces'
     // coordinates are from the picture's lower left corner. `name` is the file it came from.
     bool add_traced(std::vector<pattern::Piece> pieces, const std::string& name,
@@ -430,7 +448,7 @@ public:
     // The pointer (or keyboard cursor) position, snapped.
     [[nodiscard]] Vec2 cursor() const { return cursor_; }
     [[nodiscard]] bool keyboard_cursor() const { return keyboard_cursor_; }
-    // Points placed so far by a multi-click tool, and the edge chosen for a dart.
+    // Points placed so far by a multi-click tool, and the edge chosen for a dart, slash or pleat.
     [[nodiscard]] const std::vector<Vec2>& pending_points() const { return points_; }
     [[nodiscard]] const std::optional<EdgeHit>& pending_edge() const { return pending_edge_; }
     [[nodiscard]] const std::optional<TapeReading>& tape() const { return tape_; }
@@ -474,6 +492,8 @@ private:
     [[nodiscard]] std::optional<EdgeHit> edge_at(Vec2 at, bool outline_only) const;
     [[nodiscard]] const pattern::Piece* piece_at(Vec2 at) const;
     [[nodiscard]] Selection hit_test(Vec2 at, Drag& drag) const;
+    // The Slash and Pleat tools' second click: a cut from `from` to `to`.
+    void draft(const EdgeHit& from, const EdgeHit& to);
     void tool_click(Vec2 raw, Vec2 press, Modifiers mods);
     void finish_path();
     [[nodiscard]] std::optional<std::string> drag_command(std::string& name) const;

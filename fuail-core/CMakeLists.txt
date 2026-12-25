@@ -68,6 +68,7 @@ target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
 
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
+    src/avatar/blocks.cpp
     src/avatar/measure.cpp
     src/cloth/gltf_export.cpp
     src/cloth/surface.cpp
@@ -108,8 +109,10 @@ add_library(fuail-core STATIC
     src/mesh/mesher.cpp
     src/pattern/commands.cpp
     src/pattern/construction.cpp
+    src/pattern/drafting.cpp
     src/pattern/edit.cpp
     src/pattern/geometry.cpp
+    src/pattern/pressed.cpp
     src/pattern/pattern.cpp
     src/pattern/project_json.cpp
     src/pattern/sewing.cpp

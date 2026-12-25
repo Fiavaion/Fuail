@@ -1446,6 +1446,9 @@ struct Stretch {
     Fixed last;
     double spacing = 0.0;
     std::vector<double> breaks; // inner breakpoints, as distances from its start in sewing order
+    // Where an earlier seam sews the same cloth, as distances from its start: that seam's vertices
+    // are among the breakpoints, and serve this one too.
+    std::vector<std::array<double, 2>> held;
 };
 
 struct Side {
@@ -1558,6 +1561,19 @@ std::vector<double> marks_of(const Side& side) {
     return out;
 }
 
+// The held parts of a side, as distances along it.
+std::vector<std::array<double, 2>> held_of(const Side& side) {
+    std::vector<std::array<double, 2>> out;
+    double at = 0.0;
+    for (const Stretch& st : side.stretches) {
+        for (const std::array<double, 2>& r : st.held) {
+            out.push_back({at + r[0], at + r[1]});
+        }
+        at += st.length;
+    }
+    return out;
+}
+
 // The distances along each side of its N + 1 vertices (see mesh_project).
 std::array<std::vector<double>, 2> plan_vertices(const std::array<Side, 2>& sides, double h) {
     struct Cluster {
@@ -1597,9 +1613,29 @@ std::array<std::vector<double>, 2> plan_vertices(const std::array<Side, 2>& side
     }
     clusters.push_back({{la, lb}, 2.0, 2, 1.0});
     const auto rep = [](const Cluster& c) { return c.u_sum / c.members; };
+    // Between breakpoints that an earlier seam holds there is one segment; the rest share N.
+    const std::array<std::vector<std::array<double, 2>>, 2> held{held_of(sides[0]),
+                                                                 held_of(sides[1])};
     std::vector<double> du;
+    std::vector<bool> is_held;
+    double free = 0.0;
+    std::uint32_t held_count = 0;
     for (std::size_t k = 0; k + 1 < clusters.size(); ++k) {
-        du.push_back(rep(clusters[k + 1]) - rep(clusters[k]));
+        const double u = rep(clusters[k + 1]) - rep(clusters[k]);
+        bool h_k = false;
+        for (std::size_t x = 0; x < 2; ++x) {
+            const double middle = (rep(clusters[k]) + 0.5 * u) * sides[x].length;
+            h_k = h_k || std::ranges::any_of(held[x], [middle](const std::array<double, 2>& r) {
+                      return r[0] < middle && middle < r[1];
+                  });
+        }
+        is_held.push_back(h_k);
+        if (h_k) {
+            ++held_count;
+        } else {
+            du.push_back(u);
+            free += u;
+        }
     }
     double spacing_a = h;
     double spacing_b = h;
@@ -1613,9 +1649,16 @@ std::array<std::vector<double>, 2> plan_vertices(const std::array<Side, 2>& side
     const auto thin = [h](double length, double spacing) {
         return spacing < h ? default_segments(length, spacing) : 0U;
     };
-    const std::uint32_t n = std::max({match_counts(la, lb, h), thin(la, spacing_a),
-                                      thin(lb, spacing_b), static_cast<std::uint32_t>(du.size())});
-    const std::vector<std::uint32_t> shares = share_out(du, n);
+    std::uint32_t n = std::max({match_counts(la, lb, h), thin(la, spacing_a), thin(lb, spacing_b)});
+    if (held_count > 0) {
+        n = static_cast<std::uint32_t>(std::lround(n * free));
+    }
+    n = std::max(n, static_cast<std::uint32_t>(du.size()));
+    const std::vector<std::uint32_t> free_shares = share_out(du, n);
+    std::vector<std::uint32_t> shares;
+    for (std::size_t k = 0, next = 0; k < is_held.size(); ++k) {
+        shares.push_back(is_held[k] ? 1U : free_shares[next++]);
+    }
     std::array<std::vector<double>, 2> out;
     for (std::size_t x = 0; x < 2; ++x) {
         // Where a cluster has no breakpoint of this side, the side's vertex goes between its own
@@ -1677,39 +1720,94 @@ void emit(std::uint32_t seam, std::uint32_t side_index, const Side& side,
     }
 }
 
-// How long two stretches of one track overlap, mm.
-double overlap(const Stretch& x, const Stretch& y, const TrackGeometry& g) {
-    double total = 0.0;
-    for (const double shift : {-g.total, 0.0, g.total}) {
-        if (shift != 0.0 && !g.closed) {
+// The stretches of one track that two seams both sew (layers: a pleat and the band over it) must
+// share their vertices. Calls `f` with each part of `x` that lies on `y`: its ends as distances
+// from the start of `x` along the track, and what to add to a distance along `y` to get one.
+template <typename F>
+void for_shared(const Stretch& x, const Stretch& y, const std::vector<PieceMesher>& meshers, F f) {
+    if (x.piece != y.piece || x.track != y.track) {
+        return;
+    }
+    const TrackGeometry& g = meshers[x.piece].track(x.track);
+    for (const double turn : {-g.total, 0.0, g.total}) {
+        if (turn != 0.0 && !g.closed) {
             continue;
         }
-        total += std::max(0.0, std::min(x.arc + x.length, y.arc + shift + y.length) -
-                                   std::max(x.arc, y.arc + shift));
+        const double shift = y.arc + turn - x.arc;
+        const double from = std::max(0.0, shift);
+        const double to = std::min(x.length, shift + y.length);
+        if (to - from > same_place_mm) {
+            f(from, to, shift);
+        }
     }
-    return total;
 }
 
-// The first pair of seams that sew one stretch, as indices; nullopt when none do.
-std::optional<std::array<std::size_t, 3>> layered(const std::vector<std::array<Side, 2>>& sewn,
-                                                  const std::vector<PieceMesher>& meshers) {
-    for (std::size_t q = 0; q < sewn.size(); ++q) {
-        for (std::size_t r = q + 1; r < sewn.size(); ++r) {
-            for (const Side& x : sewn[q]) {
-                for (const Side& y : sewn[r]) {
-                    for (const Stretch& p : x.stretches) {
-                        for (const Stretch& o : y.stretches) {
-                            if (p.piece == o.piece && p.track == o.track &&
-                                overlap(p, o, meshers[p.piece].track(p.track)) > same_place_mm) {
-                                return std::array<std::size_t, 3>{q, r, p.piece};
+// Adds breakpoints to a stretch, given along the track, unless it has one there.
+void add_breaks(Stretch& st, const std::vector<double>& along) {
+    for (const double a : along) {
+        const double d = st.backward ? st.length - a : a;
+        const auto same = [d](double b) { return std::abs(b - d) <= same_place_mm; };
+        if (d > same_place_mm && d < st.length - same_place_mm &&
+            std::ranges::none_of(st.breaks, same)) {
+            st.breaks.push_back(d);
+        }
+    }
+    std::ranges::sort(st.breaks);
+}
+
+// Where the two sides of any two seams overlap, each gets the ends of the other's stretches as
+// breakpoints, so that neither has a vertex there that the other lacks.
+void join_ends(std::vector<std::array<Side, 2>>& sewn, const std::vector<PieceMesher>& meshers) {
+    std::vector<Stretch*> all;
+    for (std::array<Side, 2>& seam : sewn) {
+        for (Side& side : seam) {
+            for (Stretch& st : side.stretches) {
+                all.push_back(&st);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        for (std::size_t j = 0; j < all.size(); ++j) {
+            if (i != j) {
+                for_shared(*all[i], *all[j], meshers, [&](double from, double to, double) {
+                    add_breaks(*all[i], {from, to});
+                });
+            }
+        }
+    }
+}
+
+// Takes over the vertices that the seams before number `q` have where they sew the same cloth.
+// `placed` holds, for each of their sides, the distances along it of its vertices.
+void hold_shared(std::vector<std::array<Side, 2>>& sewn, std::size_t q,
+                 const std::vector<std::array<std::vector<double>, 2>>& placed,
+                 const std::vector<PieceMesher>& meshers) {
+    for (Side& side : sewn[q]) {
+        for (Stretch& st : side.stretches) {
+            for (std::size_t r = 0; r < q; ++r) {
+                for (std::size_t x = 0; x < 2; ++x) {
+                    double start = 0.0;
+                    for (const Stretch& o : sewn[r][x].stretches) {
+                        for_shared(st, o, meshers, [&](double from, double to, double shift) {
+                            std::vector<double> along{from, to};
+                            for (const double at : placed[r][x]) {
+                                const double d = at - start;
+                                const double a = shift + (o.backward ? o.length - d : d);
+                                if (d >= 0.0 && d <= o.length && a > from && a < to) {
+                                    along.push_back(a);
+                                }
                             }
-                        }
+                            add_breaks(st, along);
+                            st.held.push_back(st.backward
+                                                  ? std::array{st.length - to, st.length - from}
+                                                  : std::array{from, to});
+                        });
+                        start += o.length;
                     }
                 }
             }
         }
     }
-    return std::nullopt;
 }
 
 // A dart's legs as two sides: leg_a -> apex, and leg_b -> apex (the second leg sewn backward).
@@ -1798,12 +1896,6 @@ std::optional<ProjectMesh> mesh_project(const pattern::Project& project,
         sewn.push_back({std::move(*a), std::move(*b)});
         ids.push_back(seam.id);
     }
-    if (const auto both = layered(sewn, meshers)) {
-        error = piece_message("mesh.error.layered_seams", project.pieces[(*both)[2]]);
-        error.args.emplace_back("seam", ids[(*both)[0]].to_string());
-        error.args.emplace_back("other", ids[(*both)[1]].to_string());
-        return std::nullopt;
-    }
     const std::size_t seam_count = sewn.size();
     for (std::size_t p = 0; p < project.pieces.size(); ++p) {
         for (const pattern::Dart& dart : project.pieces[p].darts) {
@@ -1811,9 +1903,13 @@ std::optional<ProjectMesh> mesh_project(const pattern::Project& project,
             ids.push_back(dart.id);
         }
     }
+    join_ends(sewn, meshers);
     std::vector<std::size_t> counts;
+    std::vector<std::array<std::vector<double>, 2>> placed;
     for (std::size_t q = 0; q < sewn.size(); ++q) {
-        const std::array<std::vector<double>, 2> at = plan_vertices(sewn[q], h);
+        hold_shared(sewn, q, placed, meshers);
+        const std::array<std::vector<double>, 2>& at =
+            placed.emplace_back(plan_vertices(sewn[q], h));
         counts.push_back(at[0].size());
         for (std::uint32_t x = 0; x < 2; ++x) {
             emit(static_cast<std::uint32_t>(q), x, sewn[q][x], at[x], meshers);

@@ -404,18 +404,14 @@ bool paint_fill(pattern::Project& project, const Uuid& piece, Channel channel, d
     return paint_gradient(project, piece, channel, {}, {}, value, value, region);
 }
 
-bool unfold_maps(pattern::Project& project, const Uuid& piece, Vec2 a, Vec2 b, Vec2 inside) {
-    const Vec2 axis = b - a;
-    const double side = cross(axis, inside - a);
-    for (const Channel channel : [&] {
-             std::vector<Channel> painted;
-             for (const PropertyMap& m : project.maps) {
-                 if (m.piece == piece) {
-                     painted.push_back(m.channel);
-                 }
-             }
-             return painted;
-         }()) {
+bool remap(pattern::Project& project, const Uuid& piece, const std::function<Vec2(Vec2)>& was_at) {
+    std::vector<Channel> painted;
+    for (const PropertyMap& m : project.maps) {
+        if (m.piece == piece) {
+            painted.push_back(m.channel);
+        }
+    }
+    for (const Channel channel : painted) {
         const PropertyMap before = *find_map(project, piece, channel);
         const MapSampler sample(before);
         std::optional<Canvas> c = canvas(project, piece, channel);
@@ -425,15 +421,27 @@ bool unfold_maps(pattern::Project& project, const Uuid& piece, Vec2 a, Vec2 b, V
         for (std::uint32_t j = 0; j < c->texels.height; ++j) {
             for (std::uint32_t i = 0; i < c->texels.width; ++i) {
                 const Vec2 p = c->centre(i, j);
-                if (cross(axis, p - a) * side < 0.0) {
-                    const Vec2 foot = a + (dot(p - a, axis) / dot(axis, axis)) * axis;
-                    c->at(i, j) = texel_of(sample.exponent(2.0 * foot - p));
+                const Vec2 from = was_at(p);
+                if (from != p) { // what did not move keeps its exact values
+                    c->at(i, j) = texel_of(sample.exponent(from));
                 }
             }
         }
         store(project, std::move(*c));
     }
     return true;
+}
+
+bool unfold_maps(pattern::Project& project, const Uuid& piece, Vec2 a, Vec2 b, Vec2 inside) {
+    const Vec2 axis = b - a;
+    const double side = cross(axis, inside - a);
+    return remap(project, piece, [&](Vec2 p) {
+        if (!(cross(axis, p - a) * side < 0.0)) {
+            return p;
+        }
+        const Vec2 foot = a + (dot(p - a, axis) / dot(axis, axis)) * axis;
+        return 2.0 * foot - p;
+    });
 }
 
 std::string map_image_name(const PropertyMap& map) {
