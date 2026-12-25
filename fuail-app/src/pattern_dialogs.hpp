@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstddef>
+#include <future>
 #include <optional>
 #include <string>
 
@@ -30,6 +31,7 @@ private:
     void begin(const char* id);
     // The start of a dialog that reads a file: its path and a button; true when it is to be read.
     bool read_path(const i18n::Translator& tr, const char* path_key, const FileDialog& dialog);
+    void collect();
     void show_error(const i18n::Translator& tr) const;
     void import_dialog(editor::Editor& editor, const i18n::Translator& tr);
     // What to bring in from a PDF: which kinds of line, and how its pages go together.
@@ -45,10 +47,21 @@ private:
     bool focus_path_ = false;
     std::optional<Message> error_;
 
+    // Files are read beside the window's own work: a large one takes seconds.
+    struct Read {
+        std::optional<editor::PatternDraft> draft{};
+        std::optional<Picture> picture{};
+        std::string path;
+        Message error{};
+    };
+    std::future<Read> reading_;
+    bool stale_ = false; // what is being read is not wanted
+
     std::optional<editor::PatternDraft> draft_;
     std::size_t next_end_ = 0; // the end that the next click in the drawing moves
 
     std::optional<Picture> picture_;
+    std::string picture_path_;
     double picture_width_mm_ = 0.0;
 
     editor::PatternFormat format_ = editor::PatternFormat::pdf;

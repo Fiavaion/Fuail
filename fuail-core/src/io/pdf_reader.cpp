@@ -24,7 +24,10 @@ using pattern::Vec2;
 
 // Budgets for one file.
 constexpr std::size_t max_objects = 1'000'000;
-constexpr std::size_t max_decoded = 256 * 1024 * 1024; // bytes out of all compressed streams
+constexpr std::size_t max_decoded =
+    std::size_t{256} * 1024 * 1024;           // bytes into and out of all filters
+constexpr std::size_t max_values = 4'000'000; // in all its objects: small ones fill much memory
+constexpr std::size_t max_operands = 100'000; // of one drawing operator, arrays' included
 constexpr std::size_t max_segments = 400'000;
 constexpr std::size_t max_operators = 20'000'000;
 constexpr std::size_t max_pages = 2000;
@@ -35,9 +38,9 @@ struct Value {
     enum class Type : std::uint8_t { null, boolean, number, string, name, word, array, dict, ref };
     Type type = Type::null;
     double number = 0.0; // of a ref: the object's number; of a boolean: 0 or 1
-    std::string text;    // of a string, name or word (an operator)
-    std::vector<Value> items;
-    std::map<std::string, Value> entries;
+    std::string text{};  // of a string, name or word (an operator)
+    std::vector<Value> items{};
+    std::map<std::string, Value> entries{};
 
     [[nodiscard]] bool is(Type t) const { return type == t; }
     [[nodiscard]] bool named(std::string_view name) const {
@@ -54,8 +57,8 @@ using Type = Value::Type;
 
 struct Object {
     Value value;
-    std::string_view stream; // as stored
-    std::size_t at = 0;      // where in the file it, or the stream it is packed in, stands
+    std::string_view stream{}; // as stored
+    std::size_t at = 0;        // where in the file it, or the stream it is packed in, stands
     bool has_stream = false;
 };
 
@@ -71,14 +74,18 @@ int hex_digit(char c) {
     if (c >= '0' && c <= '9') {
         return c - '0';
     }
-    const char low = static_cast<char>(c | 0x20);
-    return low >= 'a' && low <= 'f' ? low - 'a' + 10 : -1;
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    return c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
 // Values from a file's body or a content stream.
 class Lexer {
 public:
-    explicit Lexer(std::string_view text, std::size_t at = 0) : text_(text), at_(at) {}
+    // Reads no more than `room` values, which it counts down.
+    Lexer(std::string_view text, std::size_t& room, std::size_t at = 0)
+        : text_(text), at_(at), room_(room) {}
 
     [[nodiscard]] std::size_t at() const { return at_; }
     void seek(std::size_t at) { at_ = std::min(at, text_.size()); }
@@ -97,13 +104,14 @@ public:
         }
     }
 
-    // Nullopt at the end of the text or of the array or dictionary around it. `refs`: read
-    // "12 0 R" as one value, which a content stream does not have.
+    // Nullopt at the end of the text, of the array or dictionary around it, or of the room.
+    // `refs`: read "12 0 R" as one value, which a content stream does not have.
     std::optional<Value> next(bool refs, int depth = 0) {
         skip_space();
-        if (at_ >= text_.size()) {
+        if (at_ >= text_.size() || room_ == 0) {
             return std::nullopt;
         }
+        --room_;
         const char c = text_[at_];
         if (c == '/') {
             ++at_;
@@ -225,7 +233,7 @@ private:
                      i < 2 && at_ < text_.size() && text_[at_] >= '0' && text_[at_] <= '7'; ++i) {
                     code = code * 8 + (text_[at_++] - '0');
                 }
-                out += static_cast<char>(code & 0xFF);
+                out += static_cast<char>(code % 256);
             } else if (escaped == '\r' || escaped == '\n') { // the string goes on
                 if (escaped == '\r' && at_ < text_.size() && text_[at_] == '\n') {
                     ++at_;
@@ -286,6 +294,7 @@ private:
 
     std::string_view text_;
     std::size_t at_ = 0;
+    std::size_t& room_;
 };
 
 // ---- Stream filters ---------------------------------------------------------------------------
@@ -299,7 +308,7 @@ std::string inflate(std::string_view in, std::size_t room) {
     }
     stream.next_in = reinterpret_cast<const unsigned char*>(in.data());
     stream.avail_in = static_cast<unsigned int>(std::min<std::size_t>(in.size(), UINT32_MAX));
-    std::vector<unsigned char> chunk(64 * 1024);
+    std::vector<unsigned char> chunk(std::size_t{64} * 1024);
     int status = MZ_OK;
     while (status == MZ_OK && out.size() < room) {
         stream.next_out = chunk.data();
@@ -320,8 +329,8 @@ std::string ascii85(std::string_view in) {
     std::uint32_t group = 0;
     int count = 0;
     const auto flush = [&](int bytes) {
-        for (int i = 0; i < bytes; ++i) {
-            out += static_cast<char>((group >> (24 - 8 * i)) & 0xFF);
+        for (int i = 0; i < bytes; ++i, group <<= 8U) {
+            out += static_cast<char>(group >> 24U);
         }
         group = 0;
         count = 0;
@@ -353,7 +362,8 @@ std::string ascii_hex(std::string_view in) {
     std::string wrapped = "<";
     wrapped += in.substr(0, in.find('>'));
     wrapped += '>';
-    const std::optional<Value> value = Lexer(wrapped).next(false);
+    std::size_t room = 1;
+    const std::optional<Value> value = Lexer(wrapped, room).next(false);
     return value ? value->text : std::string();
 }
 
@@ -404,10 +414,11 @@ public:
     [[nodiscard]] bool locked() const { return locked_; }
     [[nodiscard]] bool too_large() const { return too_large_; }
 
-    // What `v` stands for, through references.
+    // What `v` stands for, through references: `v` itself when it is not one, so it must outlast
+    // the use.
     [[nodiscard]] const Value& get(const Value& v) const {
         const Object* o = object(v);
-        return o != nullptr ? o->value : v;
+        return o != nullptr ? o->value : v; // NOLINT(bugprone-return-const-ref-from-parameter)
     }
 
     // The object that a chain of references leads to; null if `v` is not a reference to one.
@@ -432,6 +443,15 @@ public:
         const Value& dict = o.value;
         std::vector<Value> filters = listed(get(either(dict, "Filter", "F")));
         const std::vector<Value> params = listed(get(either(dict, "DecodeParms", "DP")));
+        // Every stage of every use counts: a stream may be named any number of times.
+        const auto spend = [this](std::size_t size) {
+            spent_ += size;
+            too_large_ = too_large_ || spent_ >= max_decoded;
+        };
+        spend(o.stream.size());
+        if (too_large_) {
+            return std::string();
+        }
         std::string out(o.stream);
         for (std::size_t i = 0; i < filters.size(); ++i) {
             const std::string& filter = get(filters[i]).text;
@@ -452,9 +472,11 @@ public:
             } else {
                 return std::nullopt;
             }
+            spend(out.size());
+            if (too_large_) {
+                return std::string();
+            }
         }
-        spent_ += out.size();
-        too_large_ = too_large_ || spent_ >= max_decoded;
         return out;
     }
 
@@ -509,7 +531,9 @@ private:
                 end = bytes_.find("trailer", at);
             }
             if (end < obj) {
-                Lexer in(bytes_, end + 7);
+                // Its text ends at the next object or trailer, if not before.
+                const std::size_t after = std::min(obj, bytes_.find("trailer", end + 7));
+                Lexer in(bytes_.substr(0, after), room_, end + 7);
                 if (const std::optional<Value> dict = in.next(true)) {
                     trailer(*dict);
                 }
@@ -529,6 +553,10 @@ private:
                 return;
             }
             at = read_object(*number, obj + 3);
+            if (room_ == 0) {
+                too_large_ = true;
+                return;
+            }
         }
     }
 
@@ -560,7 +588,7 @@ private:
 
     // Returns where the search goes on.
     std::size_t read_object(std::int64_t number, std::size_t from) {
-        Lexer in(bytes_, from);
+        Lexer in(bytes_, room_, from);
         std::optional<Value> value = in.next(true);
         if (!value) {
             return from;
@@ -578,9 +606,10 @@ private:
             const std::size_t start = end;
             const double length = this->number(o.value["Length"], -1.0);
             const auto ends_at = [&](std::size_t at) {
-                Lexer after(bytes_, at);
-                after.skip_space();
-                return bytes_.substr(after.at()).starts_with("endstream");
+                const std::string_view after = bytes_.substr(at, 20); // a line end or two, no more
+                const std::size_t word = after.find("endstream");
+                return word != std::string_view::npos &&
+                       std::ranges::all_of(after.substr(0, word), is_space);
             };
             if (length >= 0.0 && length <= static_cast<double>(bytes_.size() - start) &&
                 ends_at(start + static_cast<std::size_t>(length))) {
@@ -614,23 +643,31 @@ private:
                 continue;
             }
             const double first = this->number(it->second.value["First"], 0.0);
-            Lexer index(*body);
+            Lexer index(*body, room_);
+            std::size_t unread = body->size(); // objects do not share their text
             const double count = this->number(it->second.value["N"], 0.0);
-            for (double i = 0.0; i < count; ++i) {
+            for (std::size_t i = 0; static_cast<double>(i) < count; ++i) {
                 const std::optional<Value> id = index.next(false);
                 const std::optional<Value> offset = index.next(false);
                 if (!id || !offset || !id->is(Type::number) || !offset->is(Type::number)) {
                     break;
                 }
                 const double at = first + offset->number;
-                if (inner.size() >= max_objects) {
+                if (inner.size() >= max_objects || room_ == 0) {
                     too_large_ = true;
                     return;
                 }
                 if (at >= 0.0 && at < static_cast<double>(body->size()) && id->number >= 0.0 &&
                     id->number < 1e15) {
-                    if (std::optional<Value> v =
-                            Lexer(*body, static_cast<std::size_t>(at)).next(true)) {
+                    Lexer in(*body, room_, static_cast<std::size_t>(at));
+                    std::optional<Value> v = in.next(true);
+                    const std::size_t read = in.at() - static_cast<std::size_t>(at);
+                    if (read > unread) {
+                        too_large_ = true;
+                        return;
+                    }
+                    unread -= read;
+                    if (v) {
                         inner.insert_or_assign(static_cast<std::int64_t>(id->number),
                                                Object{.value = *std::move(v), .at = it->second.at});
                     }
@@ -650,6 +687,7 @@ private:
     std::vector<std::int64_t> packed_;
     Value root_;
     std::size_t spent_ = 0;
+    std::size_t room_ = max_values;
     bool locked_ = false;
     bool too_large_ = false;
 };
@@ -679,8 +717,9 @@ std::string text_of(const std::string& raw) {
         for (std::size_t i = 2; i + 1 < raw.size(); i += 2) {
             escaped += "\\U+";
             for (const char c : {raw[i], raw[i + 1]}) {
-                escaped += digits[(static_cast<unsigned char>(c) >> 4) & 0xF];
-                escaped += digits[static_cast<unsigned char>(c) & 0xF];
+                const unsigned int byte = static_cast<unsigned char>(c);
+                escaped += digits[byte / 16];
+                escaped += digits[byte % 16];
             }
         }
         return decode_dxf_escapes(escaped);
@@ -729,6 +768,7 @@ private:
             return std::nullopt;
         }
         std::optional<std::string> text = file_.decoded(*o);
+        too_large_ = too_large_ || file_.too_large();
         if (!text && !warned_) {
             warned_ = true;
             out_.warnings.push_back({"pdf_import.warning.packed", {}});
@@ -737,7 +777,8 @@ private:
     }
 
     void run(std::string_view text, const Value& resources, int depth) {
-        Lexer in(text);
+        std::size_t room = max_operands;
+        Lexer in(text, room);
         std::vector<Value> args;
         std::vector<State> saved;
         std::vector<std::pair<std::string, bool>> marked; // the layers around BDC ... EMC
@@ -750,15 +791,18 @@ private:
                     return;
                 }
                 in.seek(in.at() + 1); // a stray bracket
+                room = max_operands;
                 continue;
             }
             if (!v->is(Type::word)) {
                 args.push_back(*std::move(v));
-                if (args.size() > 1000) {
+                if (args.size() > 1000 || room == 0) {
                     args.clear();
+                    room = max_operands;
                 }
                 continue;
             }
+            room = max_operands;
             if (++operators_ > max_operators) {
                 too_large_ = true;
                 return;
@@ -776,6 +820,10 @@ private:
             } else if (op == "BI") {
                 skip_picture(in, text);
             } else if (op == "BDC" || op == "BMC") {
+                if (marked.size() >= 1000) {
+                    too_large_ = true;
+                    return;
+                }
                 marked.emplace_back(state_.layer, state_.shown);
                 if (op == "BDC" && args.size() == 2 && args[0].named("OC") &&
                     args[1].is(Type::name)) {
@@ -1047,8 +1095,12 @@ private:
 
 // ---- Pages ------------------------------------------------------------------------------------
 
+// What a page has of its own or from the nodes above it; null when nothing says.
 struct PageNode {
-    Value resources, media, crop, rotate;
+    const Value* resources = nullptr;
+    const Value* media = nullptr;
+    const Value* crop = nullptr;
+    const Value* rotate = nullptr;
 };
 
 void collect_pages(const File& file, const Value& ref, PageNode inherited,
@@ -1059,9 +1111,9 @@ void collect_pages(const File& file, const Value& ref, PageNode inherited,
         return;
     }
     const Value& node = file.get(ref);
-    const auto take = [&](const char* name, Value& to) {
+    const auto take = [&](const char* name, const Value*& to) {
         if (!node[name].is(Type::null)) {
-            to = node[name];
+            to = &node[name];
         }
     };
     take("Resources", inherited.resources);
@@ -1074,7 +1126,7 @@ void collect_pages(const File& file, const Value& ref, PageNode inherited,
             collect_pages(file, kid, inherited, seen, out, depth + 1);
         }
     } else if (node.is(Type::dict)) {
-        out.emplace_back(&node, std::move(inherited));
+        out.emplace_back(&node, inherited);
     }
 }
 
@@ -1134,11 +1186,13 @@ std::optional<Drawing> read(std::string_view bytes, Message& error) {
 
     Drawing out;
     Interpreter interpreter(file, out, std::move(hidden));
+    const Value unsaid;
+    const auto said = [&unsaid](const Value* v) -> const Value& { return v ? *v : unsaid; };
     for (const auto& [page, given] : pages) {
         // What a viewer shows: the crop box, turned.
         Rectangle box =
-            rectangle(file, given.media).value_or(Rectangle{{0.0, 0.0}, {612.0, 792.0}});
-        if (const std::optional<Rectangle> crop = rectangle(file, given.crop)) {
+            rectangle(file, said(given.media)).value_or(Rectangle{{0.0, 0.0}, {612.0, 792.0}});
+        if (const std::optional<Rectangle> crop = rectangle(file, said(given.crop))) {
             const Rectangle both{
                 {std::max(box.low.x, crop->low.x), std::max(box.low.y, crop->low.y)},
                 {std::min(box.high.x, crop->high.x), std::min(box.high.y, crop->high.y)}};
@@ -1150,7 +1204,7 @@ std::optional<Drawing> read(std::string_view bytes, Message& error) {
             25.4 / 72.0 * std::clamp(file.number((*page)["UserUnit"], 1.0), 1e-3, 1e4);
         const Vec2 size = unit * (box.high - box.low);
         const Matrix to_mm{unit, 0.0, 0.0, unit, -unit * box.low.x, -unit * box.low.y};
-        const double turned = file.number(given.rotate, 0.0);
+        const double turned = file.number(said(given.rotate), 0.0);
         const auto quarter = static_cast<int>(std::lround(std::fmod(turned, 360.0) / 90.0) + 4) % 4;
         const std::array<Matrix, 4> turns{{{1.0, 0.0, 0.0, 1.0, 0.0, 0.0},
                                            {0.0, -1.0, 1.0, 0.0, 0.0, size.x},
@@ -1159,7 +1213,7 @@ std::optional<Drawing> read(std::string_view bytes, Message& error) {
         const bool sideways = quarter % 2 == 1;
         out.pages.push_back(
             {.width = sideways ? size.y : size.x, .height = sideways ? size.x : size.y});
-        interpreter.page(file.get(given.resources), (*page)["Contents"],
+        interpreter.page(file.get(said(given.resources)), (*page)["Contents"],
                          turns.at(static_cast<std::size_t>(quarter)) * to_mm);
     }
     if (file.too_large() || interpreter.too_large()) {

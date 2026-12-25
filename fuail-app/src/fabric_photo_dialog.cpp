@@ -36,7 +36,7 @@ std::string one_decimal(double v) {
     return editor::format_value(std::round(v * 10.0) / 10.0);
 }
 
-bool number_input(const std::string& name, const char* id, const char* unit, double& value,
+bool number_input(const std::string& name, const char* id, const std::string& unit, double& value,
                   const char* format = "%.1f") {
     wrapped(name + " (" + unit + ")");
     ImGui::SetNextItemWidth(-FLT_MIN);
@@ -90,9 +90,6 @@ FabricPhotoDialog::~FabricPhotoDialog() {
 }
 
 void FabricPhotoDialog::open(const pattern::ProjectFabric& fabric) {
-    if (working()) {
-        return; // the last photo is still being put away
-    }
     if (fabric_ != fabric.id) {
         weight_g_ = 0.0;
         swatch_ = {};
@@ -107,12 +104,23 @@ void FabricPhotoDialog::open(const pattern::ProjectFabric& fabric) {
     template_saved_.reset();
     template_error_.reset();
     error_.reset();
-    forget_result();
+    forget_picture();
     open_ = focus_ = true;
 }
 
 void FabricPhotoDialog::forget_result() {
     found_.reset();
+    if (working()) {
+        stale_ = true;
+        stop_ = true;
+    }
+}
+
+void FabricPhotoDialog::forget_picture() {
+    forget_result();
+    flat_.reset();
+    placed_ = {};
+    texture_ = nullptr;
 }
 
 void FabricPhotoDialog::collect(const render::Gpu& gpu) {
@@ -122,7 +130,7 @@ void FabricPhotoDialog::collect(const render::Gpu& gpu) {
     const bool shown = ImGui::IsPopupOpen(dialog_id);
     if (ready(reading_)) {
         Read read = reading_.get();
-        if (shown) {
+        if (shown && !std::exchange(stale_, false)) {
             if (read.flat) {
                 flat_ = std::move(read.flat);
                 texture_ = render::image_view(gpu, flat_->image, false);
@@ -136,7 +144,7 @@ void FabricPhotoDialog::collect(const render::Gpu& gpu) {
     }
     if (ready(finding_)) {
         Found found = finding_.get();
-        if (shown) {
+        if (shown && !std::exchange(stale_, false)) {
             if (found.bending) {
                 found_ = std::move(found);
             } else {
@@ -144,11 +152,8 @@ void FabricPhotoDialog::collect(const render::Gpu& gpu) {
             }
         }
     }
-    if (!shown && !open_) {
-        stop_ = true;
-        flat_.reset();
-        found_.reset();
-        texture_ = nullptr;
+    if (!shown) {
+        forget_picture();
     }
 }
 
@@ -214,10 +219,10 @@ void FabricPhotoDialog::prepare(const editor::Editor& editor, const i18n::Transl
         ImGui::SetKeyboardFocusHere();
         focus_ = false;
     }
-    bool changed =
-        number_input(text(tr, "app.fabric.photo.weight"), "###weight", "g", weight_g_, "%.2f");
-    changed |= number_input(text(tr, "app.fabric.photo.thickness"), "###thickness", "mm",
-                            thickness_mm_, "%.2f");
+    bool changed = number_input(text(tr, "app.fabric.photo.weight"), "###weight",
+                                text(tr, "app.unit.g"), weight_g_, "%.2f");
+    changed |= number_input(text(tr, "app.fabric.photo.thickness"), "###thickness",
+                            text(tr, "app.unit.mm"), thickness_mm_, "%.2f");
     changed |= length_input(tr, "###diameter", "app.fabric.photo.diameter", editor.unit,
                             support_.diameter_mm);
     changed |=
@@ -231,6 +236,7 @@ void FabricPhotoDialog::photo(const editor::Editor& editor, const i18n::Translat
     double mm = line_mm_;
     if (length_input(tr, "###line", "app.photo.line", editor.unit, mm) && mm > 0.0) {
         line_mm_ = mm;
+        forget_picture(); // it was flattened by the old length
     }
     item_tooltip(text(tr, "app.photo.line_help"));
     const std::vector<std::string> extensions = picture_extensions();
@@ -247,8 +253,8 @@ void FabricPhotoDialog::photo(const editor::Editor& editor, const i18n::Translat
     ImGui::EndDisabled();
     if ((entered || pressed) && !working() && path_.front() != '\0') {
         error_.reset();
-        forget_result();
-        flat_.reset();
+        forget_picture();
+        stale_ = false;
         read_path_ = path_.data();
         reading_ = std::async(std::launch::async, [path = read_path_, line = line_mm_] {
             Read out;
@@ -258,7 +264,9 @@ void FabricPhotoDialog::photo(const editor::Editor& editor, const i18n::Translat
             return out;
         });
     }
-    if (reading_.valid()) {
+    if (working() && stale_) {
+        wrapped(text(tr, "app.fabric.photo.stopping"));
+    } else if (reading_.valid()) {
         wrapped(text(tr, "app.fabric.photo.reading"));
     }
 }
@@ -311,7 +319,7 @@ void FabricPhotoDialog::mark(const i18n::Translator& tr) {
             const std::string name =
                 tr.format("app.fabric.photo.end",
                           {{"number", std::to_string(i + 1)}, {"axis", tr.get(axis)}});
-            if (number_input(name, id, "mm", *value)) {
+            if (number_input(name, id, text(tr, "app.unit.mm"), *value)) {
                 placed_[i] = true;
                 forget_result();
             }
@@ -321,7 +329,7 @@ void FabricPhotoDialog::mark(const i18n::Translator& tr) {
 }
 
 void FabricPhotoDialog::estimate(const i18n::Translator& tr) {
-    if (finding_.valid()) {
+    if (finding_.valid() && !stale_) {
         wrapped(tr.format("app.fabric.photo.working", {{"percent", std::to_string(percent_)}}));
         if (ImGui::Button(label(tr, "app.fabric.photo.stop", "###find").c_str())) {
             stop_ = true;
@@ -334,7 +342,7 @@ void FabricPhotoDialog::estimate(const i18n::Translator& tr) {
     if (ImGui::Button(label(tr, "app.fabric.photo.estimate", "###find").c_str())) {
         error_.reset();
         forget_result();
-        stop_ = false;
+        stop_ = stale_ = false;
         percent_ = 0;
         fabric::Parameters cloth = cloth_;
         cloth.density_g_m2 = assist::density_of_swatch(weight_g_);

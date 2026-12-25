@@ -22,7 +22,8 @@ kinds and takes them as `--kinds`; the app lists them with a sample of each.
 
 Neighbouring pages of a tiled pattern print the same strip. Fuáil finds the shapes and marks two pages
 share and lays the pages so that they coincide, the best-supported pairs first; a pair that disagrees with
-the pages already laid is dropped. A frame, ruler or logo in the same place on most pages is ignored, and
+the pages already laid is dropped. A frame, ruler or logo in the same place on most pages, and on three
+at least, is ignored, and
 so are pages that join no other, such as instructions (the import names them).
 
 Where the pages show nothing in common, they are put side by side, or the user sets them out: first page to
@@ -52,5 +53,6 @@ On a plotter roll the 100 mm test square is a closed shape like any other and co
 ## Damaged and very large files
 
 Objects are found by searching the file, so a missing or wrong index does no harm. A file with more than
-2,000 pages, 400,000 line segments, 20,000,000 drawing operations, 1,000,000 objects or 256 MB of unpacked
-drawing is refused.
+2,000 pages, 400,000 line segments, 20,000,000 drawing operations, 1,000,000 objects, 4,000,000 values in its
+objects, or 256 MB of packed and unpacked drawing is refused. Every use of a stream counts, and every step of
+unpacking it.

@@ -68,7 +68,7 @@ Shade shade_of(const cv::Mat& lab, const cv::Mat& where) {
         for (int x = 0; x < lab.cols; x += 2) {
             if (where.at<std::uint8_t>(y, x) != 0) {
                 const auto p = place(x, y, lab.size());
-                const cv::Vec3f c = lab.at<cv::Vec3f>(y, x);
+                const cv::Vec3f& c = lab.at<cv::Vec3f>(y, x);
                 a += p.t() * p;
                 b += p.t() * cv::Matx13d(c[0], c[1], c[2]);
                 count += 1.0;
@@ -84,7 +84,7 @@ Shade shade_of(const cv::Mat& lab, const cv::Mat& where) {
         for (int x = 0; x < lab.cols; x += 2) {
             if (where.at<std::uint8_t>(y, x) != 0) {
                 const cv::Matx13d fitted = place(x, y, lab.size()) * out.terms;
-                const cv::Vec3f c = lab.at<cv::Vec3f>(y, x);
+                const cv::Vec3f& c = lab.at<cv::Vec3f>(y, x);
                 for (int k = 0; k < 3; ++k) {
                     // Marks on the paper are no part of its colour.
                     sum[k] += std::min(std::pow(static_cast<double>(c[k]) - fitted(k), 2), 400.0);
@@ -158,7 +158,7 @@ cv::Mat two_kinds(const cv::Mat& lab, const cv::Mat& valid) {
         for (int y = 0; y < lab.rows; ++y) {
             for (int x = 0; x < lab.cols; ++x) {
                 const auto at = place(x, y, lab.size());
-                const cv::Vec3f c = lab.at<cv::Vec3f>(y, x);
+                const cv::Vec3f& c = lab.at<cv::Vec3f>(y, x);
                 kind.at<std::uint8_t>(y, x) = unlike(one, c, at) < unlike(other, c, at) ? 255 : 0;
             }
         }
@@ -392,7 +392,10 @@ std::vector<TracedPaper> trace(const FlatPicture& picture, UuidSource& ids) {
         patches |= sheets; // so that a printed sheet stays one patch with its white border
         cv::morphologyEx(patches, patches, cv::MORPH_OPEN, cv::Mat::ones(3, 3, CV_8U));
         cv::Mat labels;
-        const int count = cv::connectedComponents(patches, labels, 4, CV_32S);
+        cv::Mat stats;
+        cv::Mat middles;
+        const int count =
+            cv::connectedComponentsWithStats(patches, labels, stats, middles, 4, CV_32S);
         std::vector<bool> whole(static_cast<std::size_t>(count), true);
         cv::Mat beyond;
         cv::dilate(~inside_photo, beyond, cv::Mat::ones(5, 5, CV_8U));
@@ -406,17 +409,22 @@ std::vector<TracedPaper> trace(const FlatPicture& picture, UuidSource& ids) {
             }
         }
         for (int label = 1; label < count; ++label) {
-            if (!whole[static_cast<std::size_t>(label)]) {
+            const cv::Rect box(
+                stats.at<int>(label, cv::CC_STAT_LEFT), stats.at<int>(label, cv::CC_STAT_TOP),
+                stats.at<int>(label, cv::CC_STAT_WIDTH), stats.at<int>(label, cv::CC_STAT_HEIGHT));
+            if (!whole[static_cast<std::size_t>(label)] ||
+                box.area() * coarse * coarse < least_area_mm2) {
                 continue;
             }
             std::vector<std::vector<cv::Point>> contours;
-            cv::findContours(labels == label, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
+            cv::findContours(labels(box) == label, contours, cv::RETR_EXTERNAL,
+                             cv::CHAIN_APPROX_NONE, box.tl());
             for (const std::vector<cv::Point>& contour : contours) {
                 Outline outline;
                 for (const cv::Point& p : contour) {
                     outline.push_back({(p.x + 0.5) * coarse, (small.height - p.y - 0.5) * coarse});
                 }
-                double area = area_of(outline);
+                const double area = area_of(outline);
                 if (std::abs(area) < least_area_mm2) {
                     continue;
                 }

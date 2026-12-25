@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <imgui.h>
 #include <iterator>
@@ -80,6 +81,7 @@ void PatternDialogs::begin(const char* id) {
     saved_.reset();
     draft_.reset();
     picture_.reset();
+    stale_ = reading_.valid();
     focus_path_ = true;
     open_ = id;
 }
@@ -102,9 +104,33 @@ void PatternDialogs::draw(editor::Editor& editor, const i18n::Translator& tr) {
         ImGui::OpenPopup(open_);
         open_ = nullptr;
     }
+    collect();
     import_dialog(editor, tr);
     picture_dialog(editor, tr);
     export_dialog(editor, tr);
+}
+
+void PatternDialogs::collect() {
+    if (!reading_.valid() ||
+        reading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return;
+    }
+    Read read = reading_.get();
+    if (std::exchange(stale_, false)) {
+        return;
+    }
+    if (read.draft) {
+        draft_ = std::move(read.draft);
+        next_end_ = 0;
+    } else if (read.picture) {
+        picture_ = std::move(read.picture);
+        picture_path_ = read.path;
+        picture_width_mm_ = picture_->dots_per_inch
+                                ? mm_per_inch * picture_->width_in_file / *picture_->dots_per_inch
+                                : usual_width_mm;
+    } else {
+        error_ = read.error;
+    }
 }
 
 void PatternDialogs::show_error(const i18n::Translator& tr) const {
@@ -122,8 +148,13 @@ bool PatternDialogs::read_path(const i18n::Translator& tr, const char* path_key,
     }
     const bool entered = path_input("###path", path_, text(tr, "app.file.browse"), dialog,
                                     ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::BeginDisabled(reading_.valid());
     const bool pressed = ImGui::Button(label(tr, "app.import.read", "###read").c_str());
-    if ((!entered && !pressed) || path_.front() == '\0') {
+    ImGui::EndDisabled();
+    if (reading_.valid()) {
+        wrapped(text(tr, "app.import.reading"));
+    }
+    if ((!entered && !pressed) || reading_.valid() || path_.front() == '\0') {
         return false;
     }
     error_.reset();
@@ -143,12 +174,13 @@ void PatternDialogs::import_dialog(editor::Editor& editor, const i18n::Translato
                    .type_name = text(tr, "app.import.type"),
                    .extension = extensions.front(),
                    .more_extensions = {extensions.begin() + 1, extensions.end()}})) {
-        Message error;
-        draft_ = editor::PatternDraft::read(path_.data(), tr.language(), error);
-        next_end_ = 0;
-        if (!draft_) {
-            error_ = error;
-        }
+        draft_.reset();
+        reading_ = std::async(std::launch::async,
+                              [path = std::string(path_.data()), language = tr.language()] {
+                                  Read out;
+                                  out.draft = editor::PatternDraft::read(path, language, out.error);
+                                  return out;
+                              });
     }
     if (draft_ && draft_->pdf() != nullptr) {
         pdf_step(editor, tr);
@@ -182,9 +214,12 @@ void PatternDialogs::pdf_step(const editor::Editor& editor, const i18n::Translat
         wrapped(text(tr, "app.import.pdf.kinds"));
         ImGui::SetNextWindowSizeConstraints({0.0F, 0.0F},
                                             {FLT_MAX, 5.5F * ImGui::GetFrameHeightWithSpacing()});
-        if (ImGui::BeginChild("###kinds", {0.0F, 0.0F},
-                              ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders |
-                                  ImGuiChildFlags_NavFlattened)) {
+        // ImGui's flag type is a plain int, so the bitwise OR is on signed values by design.
+        // NOLINTBEGIN(bugprone-signed-bitwise)
+        const int flags =
+            ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened;
+        // NOLINTEND(bugprone-signed-bitwise)
+        if (ImGui::BeginChild("###kinds", {0.0F, 0.0F}, flags)) {
             for (std::size_t i = 0; i < drawing.kinds.size(); ++i) {
                 ImGui::PushID(static_cast<int>(i));
                 bool used = choice.kinds[i];
@@ -383,15 +418,12 @@ void PatternDialogs::picture_dialog(editor::Editor& editor, const i18n::Translat
                    .type_name = text(tr, "app.fabric.look.picture_type"),
                    .extension = extensions.front(),
                    .more_extensions = {extensions.begin() + 1, extensions.end()}})) {
-        Message error;
-        picture_ = read_picture(path_.data(), error);
-        if (!picture_) {
-            error_ = error;
-        } else {
-            picture_width_mm_ = picture_->dots_per_inch ? mm_per_inch * picture_->width_in_file /
-                                                              *picture_->dots_per_inch
-                                                        : usual_width_mm;
-        }
+        picture_.reset();
+        reading_ = std::async(std::launch::async, [path = std::string(path_.data())] {
+            Read out{.path = path};
+            out.picture = read_picture(path, out.error);
+            return out;
+        });
     }
     bool done = false;
     if (picture_) {
@@ -413,7 +445,7 @@ void PatternDialogs::picture_dialog(editor::Editor& editor, const i18n::Translat
     show_error(tr);
     if (picture_) {
         if (ImGui::Button(label(tr, "app.picture.action", "###lay").c_str())) {
-            done = editor.add_background(path_.data(), picture_->image, picture_width_mm_);
+            done = editor.add_background(picture_path_, picture_->image, picture_width_mm_);
             if (!done) {
                 error_ = editor.status();
             }

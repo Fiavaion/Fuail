@@ -111,6 +111,34 @@ void rename_edge(Project& project, Piece& piece, const Uuid& was, const Uuid& is
     }
 }
 
+// A run that ends at `node` ends with the edge before it and one that starts there starts with the
+// edge after, however the seam says it: once an opening parts the two, only so does the run not
+// take it in.
+void settle_at(Project& project, const Piece& piece, const Uuid& node) {
+    constexpr double at_node = 1e-9; // of an edge
+    const std::vector<Node>& nodes = piece.outline;
+    const auto at = std::ranges::find(nodes, node, &Node::id);
+    const Uuid& before = at == nodes.begin() ? nodes.back().id : std::prev(at)->id;
+    const auto settle = [&](SeamRun& run) {
+        if (run.piece != piece.id) {
+            return;
+        }
+        if (run.to.edge == node && run.to.fraction <= at_node) {
+            run.to = {before, 1.0};
+        }
+        if (run.from.edge == before && run.from.fraction >= 1.0 - at_node) {
+            run.from = {node, 0.0};
+        }
+    };
+    for (Seam& seam : project.seams) {
+        std::ranges::for_each(seam.a, settle);
+        std::ranges::for_each(seam.b, settle);
+    }
+    for (Elastic& e : project.elastics) {
+        settle(e.run);
+    }
+}
+
 // Moves the pins and tacks of `piece` that `f` moves.
 template <typename F>
 void carry_points(Project& project, const Uuid& piece, F f) {
@@ -161,6 +189,8 @@ DraftFault slash(Project& before, Project& project, const Uuid& id, const Slash&
     // Seams settle on the split edges first, while nothing has moved.
     sync_symmetry(before, project);
     reanchor_seams(before, project);
+    settle_at(project, *piece, a_id);
+    settle_at(project, *piece, b_id);
 
     const Vec2 u = (1.0 / length) * (b - a);
     const Vec2 right{u.y, -u.x};

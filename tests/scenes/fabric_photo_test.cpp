@@ -260,6 +260,12 @@ TEST_CASE(
         limp.support.diameter_mm = assist::wide_support_mm;
         limp.outline.fill(119.0);
         CHECK(refused(limp) == "assist.retake.too_limp");
+        // No cloth falls in so many deep folds.
+        assist::DrapedSwatch odd = *swatch;
+        for (std::size_t d = 0; d < odd.outline.size(); ++d) {
+            odd.outline[d] += 12.0 * std::cos(20.0 * static_cast<double>(d) * degree);
+        }
+        CHECK(refused(odd) == "assist.retake.no_match");
         assist::DrapedSwatch stiff = *swatch;
         stiff.outline.fill(149.9);
         CHECK(refused(stiff) == "assist.retake.stiff");
