@@ -10,11 +10,13 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <miniz.h>
 #include <optional>
 #include <string>
@@ -310,6 +312,86 @@ TEST_CASE("NFR-QUAL-05: a PDF that cannot be used is refused with its reason") {
     const Drawing line = must_read(pdf({"10 10 m 50 50 l S"}));
     CHECK_FALSE(io::pdf::to_pieces(line, io::pdf::usual_choice(line), ids, error).has_value());
     CHECK(error.key == "pdf_import.error.no_pieces");
+}
+
+TEST_CASE("FR-IMP-04: an outline drawn twice, or alike on two pages, is no frame") {
+    const std::string outline = "100 100 200 300 re S ";
+    const auto pieces = [](const Drawing& drawing) {
+        UuidSource ids(1);
+        Message error;
+        const auto read = io::pdf::to_pieces(drawing, io::pdf::usual_choice(drawing), ids, error);
+        REQUIRE_MESSAGE(read, error.key);
+        return read->pieces.size();
+    };
+    CHECK(pieces(must_read(pdf({outline + outline}))) == 1);
+    CHECK(pieces(must_read(pdf({outline + outline + "350 100 100 100 re S"}))) == 2);
+    CHECK(pieces(must_read(pdf({outline, outline + "350 100 100 100 re S"}))) == 3);
+    // On three pages it is one.
+    CHECK(pieces(must_read(pdf({outline, outline, outline + "350 100 100 100 re S"}))) == 1);
+}
+
+TEST_CASE("NFR-QUAL-05: small PDFs made to take long or fill the memory are read or refused soon") {
+    const auto packed = [](const std::string& text) {
+        mz_ulong size = mz_compressBound(static_cast<mz_ulong>(text.size()));
+        std::string out(size, '\0');
+        REQUIRE(mz_compress(reinterpret_cast<unsigned char*>(out.data()), &size,
+                            reinterpret_cast<const unsigned char*>(text.data()),
+                            static_cast<mz_ulong>(text.size())) == MZ_OK);
+        out.resize(size);
+        return out;
+    };
+    const auto repeated = [](const std::string& text, int times) {
+        std::string out;
+        for (int i = 0; i < times; ++i) {
+            out += text;
+        }
+        return out;
+    };
+    std::string index;
+    for (int i = 0; i < 200; ++i) {
+        index += std::to_string(1000 + i) + " 0 ";
+    }
+    std::string fan;
+    for (int i = 0; i < 40'000; ++i) {
+        fan +=
+            "300 400 m " + std::to_string(i % 600) + " " + std::to_string(401 + i / 600) + " l S ";
+    }
+    std::vector<std::string> pages;
+    for (int i = 0; i < 1500; ++i) {
+        pages.emplace_back(i % 2 == 0 ? "480 100 100 100 re S" : "5 100 100 100 re S");
+    }
+    const std::string zeros = packed(packed(std::string(50'000'000, '\0')));
+    const std::map<std::string, std::string> files{
+        {"objects that share their text",
+         pdf({"0 0 100 100 re S"}, "",
+             "5 0 obj" +
+                 stream(packed(index + "[" + repeated("0 ", 100'000) + "]"),
+                        "/Type/ObjStm/Filter/FlateDecode/N 200/First " +
+                            std::to_string(index.size())) +
+                 "endobj\n")},
+        {"an array of ten million numbers",
+         pdf({"0 0 100 100 re S"}, "/Contents 100 0 R",
+             "100 0 obj" +
+                 stream(packed("[" + repeated("0 ", 10'000'000) + "] pop 0 0 100 100 re S"),
+                        "/Filter/FlateDecode") +
+                 "endobj\n")},
+        {"nothing but trailers", "%PDF-1.7\n" + repeated("trailer[", 20'000)},
+        {"many lines from one point", pdf({fan})},
+        {"many pages", pdf(pages)},
+        {"one stream many times over",
+         pdf({"0 0 100 100 re S"}, "/Contents[" + repeated("100 0 R ", 50) + "]",
+             "100 0 obj" + stream(zeros, "/Filter[/FlateDecode/FlateDecode]") + "endobj\n")},
+    };
+    for (const auto& [name, bytes] : files) {
+        CAPTURE(name);
+        const auto start = std::chrono::steady_clock::now();
+        UuidSource ids(1);
+        Message error;
+        const bool read = io::import_pattern("x.pdf", bytes, ids, error).has_value();
+        CHECK(read == error.key.empty());
+        // Seconds at the most; a slow build machine gets more.
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(20));
+    }
 }
 
 TEST_CASE("NFR-QUAL-05: 10,000 mutated PDFs never crash the importer") {

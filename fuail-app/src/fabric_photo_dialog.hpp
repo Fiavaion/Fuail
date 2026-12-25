@@ -53,7 +53,10 @@ private:
     void estimate(const i18n::Translator& tr);
     bool results(editor::Editor& editor, const i18n::Translator& tr);
     void compare() const;
+    // The answer, or the picture too, no longer fits what is entered; nor will that of a running
+    // job.
     void forget_result();
+    void forget_picture();
     [[nodiscard]] bool working() const { return reading_.valid() || finding_.valid(); }
 
     static constexpr std::size_t path_capacity = 1024;
@@ -79,10 +82,12 @@ private:
     std::array<bool, 2> placed_{};
     std::size_t next_end_ = 0; // the one the next click places
 
-    std::future<Read> reading_;
-    std::future<Found> finding_;
+    // The jobs use these, so they come first and go last.
     std::atomic<bool> stop_{false};
     std::atomic<int> percent_{0};
+    std::future<Read> reading_;
+    std::future<Found> finding_;
+    bool stale_ = false; // what the running job brings is not wanted
     std::optional<Found> found_;
     std::optional<Message> error_;
     std::array<char, 256> swatch_{};

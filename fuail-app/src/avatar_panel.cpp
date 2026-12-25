@@ -93,7 +93,7 @@ void copy_to(std::span<char> buffer, std::string_view value) {
 
 // A path field under its label, full width, with a Browse button.
 void path_field(const i18n::Translator& tr, const char* label_key, const char* id,
-                std::span<char> buffer, FileDialog dialog) {
+                std::span<char> buffer, const FileDialog& dialog) {
     wrapped(text(tr, label_key));
     path_input(id, buffer, text(tr, "app.file.browse"), dialog);
 }

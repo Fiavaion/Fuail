@@ -179,6 +179,31 @@ TEST_CASE("FR-PAT-09: a slash opened at one end only turns about the other") {
     CHECK(doc.project().pieces[0].outline.size() == 5);
 }
 
+TEST_CASE(
+    "FR-PAT-09: a seam that ends a hair past the slashed corner does not take the opening in") {
+    Document doc = rectangle();
+    const std::string id = doc.project().pieces[0].id.to_string();
+    ok(doc, "piece.create_rectangle",
+       {{"name", "Side"}, {"origin", {600.0, 0.0}}, {"width", 100.0}, {"height", 300.0}});
+    const Piece was = doc.project().pieces[0];
+    const Piece other = doc.project().pieces[1];
+    ok(doc, "seam.create",
+       {{"a", {{{"piece", id}, {"from", at(was, 0, 0.25)}, {"to", at(was, 1, 1e-12)}}}},
+        {"b",
+         {{{"piece", other.id.to_string()},
+           {"from", at(other, 0, 0.0)},
+           {"to", at(other, 0, 1.0)}}}}});
+    ok(doc, "piece.slash",
+       {{"piece", id},
+        {"from", at(was, 1, 0.0)},
+        {"to", at(was, 3, 0.5)},
+        {"open_from_mm", 40.0},
+        {"open_to_mm", 0.0}});
+    const auto m = measure_seam(doc.project(), doc.project().seams[0]);
+    REQUIRE(m.has_value());
+    CHECK(m->length_a == doctest::Approx(150.0));
+}
+
 TEST_CASE("FR-PAT-09: what cannot be slashed is refused, with the reason") {
     Document doc = rectangle();
     const Piece p = doc.project().pieces[0];

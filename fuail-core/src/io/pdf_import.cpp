@@ -78,45 +78,60 @@ public:
         const Box box = box_of(path);
         const auto x = std::lround(box.low.x);
         const auto y = std::lround(box.low.y);
+        std::size_t looks = 1000; // more than that in one place is no pattern: taken as new
         for (long i = x - 1; i <= x + 1; ++i) {
             for (long j = y - 1; j <= y + 1; ++j) {
                 const auto [first, last] = filed_.equal_range({i, j});
                 for (const auto& [at, other] : std::ranges::subrange(first, last)) {
+                    if (looks-- == 0) {
+                        return file(path, x, y);
+                    }
                     if (same_shape(*other.first, path, {})) {
                         return other.second;
                     }
                 }
             }
         }
-        const std::size_t number = filed_.size();
-        filed_.emplace(std::pair{x, y}, std::pair{&path, number});
-        return number;
+        return file(path, x, y);
     }
     [[nodiscard]] std::size_t size() const { return filed_.size(); }
 
 private:
+    std::size_t file(const Path& path, long x, long y) {
+        const std::size_t number = filed_.size();
+        filed_.emplace(std::pair{x, y}, std::pair{&path, number});
+        return number;
+    }
+
     std::multimap<std::pair<long, long>, std::pair<const Path*, std::size_t>> filed_;
 };
 
-// For each path of each page, whether it stands in the same place on most of them: a frame, a
-// ruler, a logo.
+// For each path of each page, whether it stands in the same place on most of them, and on three at
+// least: a frame, a ruler, a logo. Two alike may well be two pieces.
 std::vector<std::vector<bool>> on_most(std::span<const Page* const> pages) {
     Places places;
     std::vector<std::vector<std::size_t>> numbers;
-    std::vector<std::size_t> times;
+    struct Seen {
+        std::size_t pages = 0;
+        const Page* last = nullptr;
+    };
+    std::vector<Seen> seen;
     for (const Page* page : pages) {
         std::vector<std::size_t>& own = numbers.emplace_back();
         for (const Path& path : page->paths) {
             own.push_back(places.add(path));
-            times.resize(places.size());
-            ++times[own.back()];
+            seen.resize(places.size());
+            Seen& s = seen[own.back()];
+            if (std::exchange(s.last, page) != page) {
+                ++s.pages;
+            }
         }
     }
     std::vector<std::vector<bool>> out;
     for (const std::vector<std::size_t>& own : numbers) {
         std::vector<bool>& most = out.emplace_back();
         for (const std::size_t n : own) {
-            most.push_back(times[n] > 1 && 2 * times[n] > pages.size());
+            most.push_back(seen[n].pages > 2 && 2 * seen[n].pages > pages.size());
         }
     }
     return out;
@@ -159,6 +174,10 @@ Step beside(const Page& a, const std::multimap<ShapeKey, Shape>& on_a,
     };
     std::vector<Vote> votes;
     for (const Shape& b : on_b) {
+        if (work == 0) {
+            return {};
+        }
+        --work;
         const auto [first, last] = on_a.equal_range(key_of(b));
         for (const auto& [key, s] : std::ranges::subrange(first, last)) {
             if (work == 0) {
@@ -191,6 +210,22 @@ Step beside(const Page& a, const std::multimap<ShapeKey, Shape>& on_a,
 
 // The step from page to page along one axis that the most line agrees on.
 double usual_step(const std::vector<Step>& steps, double Vec2::* axis, double Vec2::* other) {
+    // Every step's size along the axis, and the weight up to each.
+    std::vector<std::pair<double, double>> sizes;
+    sizes.reserve(steps.size());
+    for (const Step& s : steps) {
+        sizes.emplace_back(std::abs(s.by.*axis), s.weight);
+    }
+    std::ranges::sort(sizes);
+    std::vector<double> up_to{0.0};
+    up_to.reserve(steps.size() + 1);
+    for (const auto& [by, weight] : sizes) {
+        up_to.push_back(up_to.back() + weight);
+    }
+    const auto weight_below = [&](double by) {
+        const auto at = std::ranges::lower_bound(sizes, by, {}, &std::pair<double, double>::first);
+        return up_to[static_cast<std::size_t>(at - sizes.begin())];
+    };
     double best = 0.0;
     double most = 0.0;
     for (const Step& s : steps) {
@@ -198,13 +233,8 @@ double usual_step(const std::vector<Step>& steps, double Vec2::* axis, double Ve
         if (by < std::abs(s.by.*other)) {
             continue;
         }
-        double weight = 0.0;
-        for (const Step& t : steps) {
-            if (std::abs(std::abs(t.by.*axis) - by) < 0.5) {
-                weight += t.weight;
-            }
-        }
-        if (weight > most) {
+        const double weight = weight_below(by + 0.5) - weight_below(by - 0.5);
+        if (weight > most * (1.0 + 1e-9)) { // the sums' rounding does not count
             most = weight;
             best = by;
         }
@@ -246,7 +276,7 @@ private:
         return std::llround(std::floor(x / meet)) * 40'000'003 + std::llround(std::floor(y / meet));
     }
 
-    void file(Vec2 end, std::size_t line) { ends_.emplace(cell(end.x, end.y), line); }
+    void file(Vec2 end, std::size_t line) { ends_[cell(end.x, end.y)].lines.push_back(line); }
 
     static void turn(Subpath& line) {
         std::ranges::reverse(line.segments);
@@ -288,19 +318,26 @@ private:
         std::size_t best = lines_.size();
         for (const double dx : {-meet, 0.0, meet}) {
             for (const double dy : {-meet, 0.0, meet}) {
-                const auto [first, last] = ends_.equal_range(cell(p.x + dx, p.y + dy));
-                for (auto it = first; it != last;) {
-                    const std::size_t line = it->second;
-                    if (used_[line]) {
-                        it = ends_.erase(it);
-                        continue;
+                const auto found = ends_.find(cell(p.x + dx, p.y + dy));
+                if (found == ends_.end()) {
+                    continue;
+                }
+                auto& [lines, first] = found->second;
+                while (first < lines.size() && used_[lines[first]]) {
+                    ++first;
+                }
+                // In drawing order, so the first that fits will do. A pattern has few lines at a
+                // point; no more are looked at than that.
+                for (std::size_t i = first; i < std::min(lines.size(), first + 1000); ++i) {
+                    const std::size_t line = lines[i];
+                    if (line >= best) {
+                        break;
                     }
                     const Subpath& s = lines_[line];
-                    if (line < best && (distance(s.segments.front().p0, p) <= meet ||
-                                        distance(s.segments.back().p3, p) <= meet)) {
+                    if (!used_[line] && (distance(s.segments.front().p0, p) <= meet ||
+                                         distance(s.segments.back().p3, p) <= meet)) {
                         best = line;
                     }
-                    ++it;
                 }
             }
         }
@@ -309,7 +346,11 @@ private:
 
     std::vector<Subpath> lines_;
     std::vector<bool> used_;
-    std::unordered_multimap<std::int64_t, std::size_t> ends_;
+    struct Ends {
+        std::vector<std::size_t> lines;
+        std::size_t first = 0; // of those not used yet
+    };
+    std::unordered_map<std::int64_t, Ends> ends_;
 };
 
 // ---- To pieces --------------------------------------------------------------------------------
@@ -425,6 +466,7 @@ std::optional<Layout> join_on_marks(const Drawing& drawing) {
         return std::nullopt;
     }
     std::vector<const Page*> pages;
+    pages.reserve(count);
     for (const Page& page : drawing.pages) {
         pages.push_back(&page);
     }
@@ -486,18 +528,20 @@ std::optional<Layout> join_on_marks(const Drawing& drawing) {
         groups.push_back({{i, Vec2{}}});
         group_of[i] = i;
     }
-    const auto place = [&](std::size_t page) {
-        return std::ranges::find(groups[group_of[page]], page,
-                                 [](const auto& g) { return g.first; })
-            ->second;
-    };
+    std::vector<Vec2> place(count);
+    std::size_t checks = 20'000'000;
     for (const Step& s : steps) {
         const std::size_t into = group_of[s.from];
         const std::size_t from = group_of[s.to];
         if (into == from) {
             continue;
         }
-        const Vec2 by = place(s.from) + s.by - place(s.to);
+        const Vec2 by = place[s.from] + s.by - place[s.to];
+        const std::size_t pairs = groups[from].size() * groups[into].size();
+        if (checks < pairs) {
+            break;
+        }
+        checks -= pairs;
         // The marks on the joins all look alike: no two pages can have the same place.
         const bool clash = std::ranges::any_of(groups[from], [&](const auto& moved) {
             return std::ranges::any_of(groups[into], [&](const auto& there) {
@@ -513,6 +557,7 @@ std::optional<Layout> join_on_marks(const Drawing& drawing) {
         for (const auto& [page, at] : groups[from]) {
             groups[into].emplace_back(page, at + by);
             group_of[page] = into;
+            place[page] = at + by;
         }
         groups[from].clear();
     }

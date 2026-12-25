@@ -68,7 +68,7 @@ bool save_project_file(const std::string& path, const pattern::ProjectFile& file
 }
 
 std::optional<std::string> read_file(const std::string& path) {
-    std::ifstream in(to_path(path), std::ios::binary);
+    const std::ifstream in(to_path(path), std::ios::binary);
     if (!in) {
         return std::nullopt;
     }

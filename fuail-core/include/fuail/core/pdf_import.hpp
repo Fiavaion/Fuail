@@ -25,7 +25,7 @@ struct LineKind {
     std::string layer;              // empty: on no layer
     std::array<double, 3> colour{}; // red, green and blue, 0 to 1
     double width = 0.0;             // mm
-    std::vector<double> dash;       // mm on, off, on, ...; empty: solid
+    std::vector<double> dash{};     // mm on, off, on, ...; empty: solid
     bool filled = false;            // a filled shape without a line round it, such as lettering
     bool shown = true;              // false: on a layer that the file switches off
     std::size_t count = 0;          // paths of this kind
@@ -47,7 +47,7 @@ struct Path {
 struct Page {
     double width = 0.0; // mm, as the page is seen
     double height = 0.0;
-    std::vector<Path> paths;
+    std::vector<Path> paths{};
 };
 
 // Where each page's lower left corner goes on the sheet, mm; nullopt: the page is left out.
@@ -77,7 +77,7 @@ struct Grid {
     std::size_t columns = 1;
     bool down_first = false; // the second page is below the first, not to its right
     // How much of each page is under or over its neighbour, margins included, mm.
-    pattern::Vec2 overlap;
+    pattern::Vec2 overlap{};
 };
 
 enum class Pages : std::uint8_t {

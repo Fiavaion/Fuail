@@ -402,7 +402,7 @@ FlatPicture flatten(const Image& photo, double measured_line_mm, Message& error)
     }
     // Again, with the weight of the usual camera set by the error the corners really have.
     const auto noise_of = [&](const Unknowns& u) {
-        std::vector<double> off = misfits(u, seen, width, height, 0.0);
+        const std::vector<double> off = misfits(u, seen, width, height, 0.0);
         const double free =
             std::max(1.0, static_cast<double>(off.size() - 3) - static_cast<double>(u.size()));
         return std::max(least_noise, std::sqrt(squares(off) / free));

@@ -263,7 +263,7 @@ std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
         return bad(path + ".name");
     }
     for (const auto& [k, test] : fabric.measured) {
-        const std::string at = path + ".measured." + k;
+        const std::string at = std::string(path).append(".measured.").append(k);
         std::optional<double> value;
         if (k == bias_key) {
             value = fabric.parameters.bending_bias_un_m;

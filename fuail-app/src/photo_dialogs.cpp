@@ -62,7 +62,7 @@ void PhotoDialogs::draw(const render::Gpu& gpu, editor::Editor& editor,
     }
     if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         Traced traced = job_.get();
-        if (ImGui::IsPopupOpen(trace_id)) {
+        if (ImGui::IsPopupOpen(trace_id) && !stale_) {
             if (!traced.error.key.empty()) {
                 error_ = traced.error;
             }
@@ -82,6 +82,7 @@ void PhotoDialogs::draw(const render::Gpu& gpu, editor::Editor& editor,
 void PhotoDialogs::start(const editor::Editor& editor, const i18n::Translator& tr) {
     error_.reset();
     traced_.reset();
+    stale_ = false;
     traced_path_ = path_.data();
     job_ = std::async(std::launch::async, [path = traced_path_, scan = scan_, line = line_mm_,
                                            typed = dots_per_inch_, names = tr.language(),
@@ -128,19 +129,24 @@ void PhotoDialogs::trace_dialog(editor::Editor& editor, const i18n::Translator& 
                                      .extension = extensions.front(),
                                      .more_extensions = {extensions.begin() + 1, extensions.end()}},
                                     ImGuiInputTextFlags_EnterReturnsTrue);
-    radio(tr, "app.photo.kind.photo", false, scan_);
-    radio(tr, "app.photo.kind.scan", true, scan_);
+    bool changed = radio(tr, "app.photo.kind.photo", false, scan_);
+    changed = radio(tr, "app.photo.kind.scan", true, scan_) || changed;
     if (scan_) {
         wrapped(text(tr, "app.photo.dpi"));
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputDouble("###dpi", &dots_per_inch_, 0.0, 0.0, "%.0f");
+        changed = ImGui::InputDouble("###dpi", &dots_per_inch_, 0.0, 0.0, "%.0f") || changed;
         dots_per_inch_ = std::max(dots_per_inch_, 0.0);
     } else {
         double mm = line_mm_;
         if (length_input(tr, "###line", "app.photo.line", editor.unit, mm) && mm > 0.0) {
             line_mm_ = mm;
+            changed = true;
         }
         item_tooltip(text(tr, "app.photo.line_help"));
+    }
+    if (changed) { // what was found is at the old scale
+        traced_.reset();
+        stale_ = true;
     }
     ImGui::BeginDisabled(job_.valid());
     const bool pressed = ImGui::Button(label(tr, "app.photo.read", "###read").c_str());

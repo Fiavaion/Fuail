@@ -385,11 +385,15 @@ std::optional<GarmentCodeImport> import_garmentcode(std::string_view text, UuidS
         out.pieces.push_back(std::move(read.at(name).piece));
     }
     // A seam the pattern cannot hold (one that would run over a dart, say) is left out.
-    Project all;
-    all.pieces = out.pieces;
     std::erase_if(out.seams, [&](const Seam& seam) {
-        all.seams = {seam};
-        const bool bad = validate(all).has_value();
+        Project alone;
+        for (const Piece& piece : out.pieces) {
+            if (piece.id == seam.a[0].piece || piece.id == seam.b[0].piece) {
+                alone.pieces.push_back(piece);
+            }
+        }
+        alone.seams = {seam};
+        const bool bad = validate(alone).has_value();
         skipped += bad ? 1 : 0;
         return bad;
     });

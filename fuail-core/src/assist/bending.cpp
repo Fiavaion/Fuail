@@ -114,7 +114,8 @@ public:
         int calm_frames = 0;
         const std::vector<std::uint32_t> edge = edge_of(model->mesh);
         sim::ConstraintSet constraints = model->constraints;
-        for (double t = 0.0; t < longest_s && calm_frames < calm && !stopped(); t += frame_s) {
+        const auto frames = static_cast<int>(std::ceil(longest_s / frame_s - 1e-6));
+        for (int frame = 0; frame < frames && calm_frames < calm && !stopped(); ++frame) {
             if (leading) {
                 hold(edge, slight_hold, 1.0, out.positions, constraints);
                 solver->updateConstraints(constraints);
@@ -250,6 +251,7 @@ Fitted fit(const std::vector<Drape>& drapes, const DrapedSwatch& swatch, double 
     const int n = static_cast<int>(drapes.size());
     constexpr int directions = 360;
     std::vector<double> squares;
+    squares.reserve(drapes.size());
     for (const Drape& d : drapes) {
         squares.push_back(d.misfit_mm * d.misfit_mm);
     }
@@ -258,6 +260,7 @@ Fitted fit(const std::vector<Drape>& drapes, const DrapedSwatch& swatch, double 
     const double usual = sorted[static_cast<std::size_t>(n / 2)];
     // Drapes in other folds than the photo's say less.
     std::vector<double> weight;
+    weight.reserve(squares.size());
     for (const double s : squares) {
         weight.push_back(1.0 / (s + 0.3 * usual + 1e-9));
     }
@@ -276,7 +279,7 @@ Fitted fit(const std::vector<Drape>& drapes, const DrapedSwatch& swatch, double 
     }
     effective = 1.0 / effective;
 
-    cv::Mat apart(n, directions, CV_64F);
+    const cv::Mat apart(n, directions, CV_64F);
     for (int i = 0; i < n; ++i) {
         const auto k = static_cast<std::size_t>(i);
         apart.row(i) = std::sqrt(weight[k]) *
@@ -293,8 +296,8 @@ Fitted fit(const std::vector<Drape>& drapes, const DrapedSwatch& swatch, double 
         along;
 
     // The surface, by weighted least squares.
-    cv::Mat f(n, surface_terms, CV_64F);
-    cv::Mat z = apart * along;
+    const cv::Mat f(n, surface_terms, CV_64F);
+    const cv::Mat z = apart * along;
     for (int i = 0; i < n; ++i) {
         const auto k = static_cast<std::size_t>(i);
         cv::Mat(std::sqrt(weight[k]) * terms(drapes[k].stiffness.warp - middle.warp,
@@ -334,10 +337,10 @@ Fitted fit(const std::vector<Drape>& drapes, const DrapedSwatch& swatch, double 
     double sum = 0.0;
     Stiffness first;
     Stiffness second;
+    auto at = unlikely.begin();
     for (int i = 0; i <= cells; ++i) {
         for (int j = 0; j <= cells; ++j) {
-            const double p =
-                std::exp(least - unlikely[static_cast<std::size_t>(i * (cells + 1) + j)]);
+            const double p = std::exp(least - *at++);
             sum += p;
             first.warp += p * grid(i);
             first.weft += p * grid(j);
@@ -443,6 +446,7 @@ private:
         };
         {
             std::vector<std::jthread> threads;
+            threads.reserve(threads_);
             for (unsigned i = 0; i < threads_; ++i) {
                 threads.emplace_back(work);
             }

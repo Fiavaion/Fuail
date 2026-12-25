@@ -52,6 +52,7 @@ private:
     double line_mm_ = digitise::check_line_mm;
     double dots_per_inch_ = 0.0;
     std::future<Traced> job_;
+    bool stale_ = false;      // what the running job brings is not wanted
     std::string traced_path_; // the file the pieces were found in
     std::optional<Traced> traced_;
     std::vector<char> wanted_; // whether each piece is to be added

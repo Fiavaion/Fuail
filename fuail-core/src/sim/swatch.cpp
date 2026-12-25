@@ -63,8 +63,8 @@ std::vector<pattern::Node> circle(UuidSource& ids, double r, bool clockwise, Vec
 // Freezes the first piece, welds `free` to `held`, and cuts both pieces from the fabric with the
 // grain along `warp`.
 void finish(UuidSource& ids, pattern::Project& project, const fabric::Parameters& fabric,
-            pattern::SeamRun held, pattern::SeamRun free, Vec2 warp) {
-    project.seams.push_back(pattern::Seam{ids.next(), {std::move(held)}, {std::move(free)}});
+            const pattern::SeamRun& held, const pattern::SeamRun& free, Vec2 warp) {
+    project.seams.push_back(pattern::Seam{ids.next(), {held}, {free}});
     project.seams.back().welded = true;
     pattern::ProjectFabric f;
     f.id = ids.next();

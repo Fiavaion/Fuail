@@ -16,11 +16,11 @@
 namespace fuail::io {
 
 struct PatternImport {
-    std::vector<pattern::Piece> pieces; // millimetres, y up; each passes pattern::validate
-    std::vector<pattern::Seam> seams;   // sewing between them, if the format has it
-    std::vector<Message> warnings;      // what was skipped or guessed, for the user to check
-    double mm_per_unit = 1.0;           // the scale used
-    bool scale_from_file = false;       // false: the file did not say, so it was assumed
+    std::vector<pattern::Piece> pieces{}; // millimetres, y up; each passes pattern::validate
+    std::vector<pattern::Seam> seams{};   // sewing between them, if the format has it
+    std::vector<Message> warnings{};      // what was skipped or guessed, for the user to check
+    double mm_per_unit = 1.0;             // the scale used
+    bool scale_from_file = false;         // false: the file did not say, so it was assumed
 };
 
 // The endings import_pattern() reads, without the dot.

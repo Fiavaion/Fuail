@@ -239,7 +239,9 @@ std::string PdfDocument::bytes() const {
         const auto end = std::to_chars(factor.data(), factor.data() + factor.size(), scale,
                                        std::chars_format::fixed, 10);
         const std::string s(factor.data(), end.ptr);
-        const std::string data = deflated(s + " 0 0 " + s + " 0 0 cm 1 J 1 j\n" + page.content_);
+        std::string content = s;
+        content.append(" 0 0 ").append(s).append(" 0 0 cm 1 J 1 j\n").append(page.content_);
+        const std::string data = deflated(content);
         object("<< /Length " + std::to_string(data.size()) + " /Filter /FlateDecode >>\nstream\n" +
                data + "\nendstream");
     }

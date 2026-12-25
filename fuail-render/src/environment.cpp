@@ -34,8 +34,8 @@ Point3f unit(Point3f a) {
 // A round soft light: full within `cosine` of its direction, gone `soft` further out.
 struct Lamp {
     Point3f direction;
-    float cosine;
-    float soft;
+    float cosine = 1.0F;
+    float soft = 0.0F;
     Point3f colour;
 };
 

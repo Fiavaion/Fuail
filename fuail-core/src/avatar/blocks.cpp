@@ -265,6 +265,7 @@ double curve_length(Vec2 a, Vec2 h1, Vec2 h2, Vec2 b) {
 // drawn upwards from the centre of the hem. Labels get "r/" and "l/"; each dart turns round.
 std::vector<Mark> both_halves(const std::vector<Mark>& right) {
     std::vector<Mark> out;
+    out.reserve(2 * right.size());
     for (const Mark& m : right) {
         out.push_back({"r/" + m.label, m.at, m.curve});
     }
@@ -506,7 +507,7 @@ struct Waist {
 
 Waist shape_waist(double hip, double waist, double most_side) {
     const double spare = std::max(0.0, hip - waist);
-    double left = spare - std::min(0.5 * spare, most_side);
+    const double left = spare - std::min(0.5 * spare, most_side);
     Waist out;
     if (left >= 8.0) {
         out.darts = left > 32.0 ? 2 : 1;
