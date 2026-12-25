@@ -136,6 +136,38 @@ private:
     std::vector<Pixel> pixels_; // the lowest row first
 };
 
+// The sheet of four, cut apart, a board near each corner of the table.
+inline void lay_corners(Table& table) {
+    const digitise::PrintedSheet page = digitise::printed_sheet(digitise::Sheet::corners);
+    double top = 0.0; // of the boards
+    for (const auto& black : page.black) {
+        top = std::max(top, black[1].y);
+    }
+    constexpr double step = 96.0; // from one board to the next
+    constexpr pattern::Vec2 cut{94.0, 94.0};
+    const pattern::Vec2 far = table.size - cut - pattern::Vec2{4.0, 4.0};
+    const std::array<pattern::Vec2, 4> places{pattern::Vec2{4.0, 4.0}, pattern::Vec2{far.x, 4.0},
+                                              pattern::Vec2{4.0, far.y}, far};
+    for (std::size_t q = 0; q < places.size(); ++q) {
+        const pattern::Vec2 low{10.0 + (q % 2 == 0 ? 0.0 : step),
+                                top + 5.0 - cut.y - (q < 2 ? 0.0 : step)};
+        const auto put = [&](pattern::Vec2 from, pattern::Vec2 to, Colour colour) {
+            from = places[q] + (from - low);
+            to = places[q] + (to - low);
+            table.fill(
+                std::array{from, pattern::Vec2{to.x, from.y}, to, pattern::Vec2{from.x, to.y}},
+                colour);
+        };
+        put(low, low + cut, {244, 244, 242});
+        for (const auto& [from, to] : page.black) {
+            if (from.x >= low.x && from.y >= low.y && to.x <= low.x + cut.x &&
+                to.y <= low.y + cut.y) {
+                put(from, to, {28, 28, 30});
+            }
+        }
+    }
+}
+
 struct Shot {
     double tilt = 0.0;    // from straight down, radians
     double towards = 0.0; // the side the camera leans to, radians

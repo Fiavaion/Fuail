@@ -55,10 +55,9 @@ bool Editor::add_background(const std::string& name, const Image& image, double 
 bool Editor::add_traced(std::vector<pattern::Piece> pieces, const std::string& name,
                         const Image& picture, double mm_per_pixel) {
     // The picture only shows where to draw, so it is kept no finer than the eye needs.
-    constexpr std::uint32_t most_side = 2048;
     Image kept = picture;
     Background b;
-    while (std::max(kept.width, kept.height) > most_side) {
+    while (std::max(kept.width, kept.height) > most_kept_side) {
         // An odd last row, the lowest, is left out.
         b.origin.y += kept.height % 2 * mm_per_pixel;
         kept = halved(kept, true);

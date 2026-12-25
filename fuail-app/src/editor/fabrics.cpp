@@ -94,6 +94,11 @@ std::string format_value(double value) {
     return text == "-0" ? "0" : text;
 }
 
+std::string three_figures(double value) {
+    const double unit = value > 0.0 ? std::pow(10.0, std::floor(std::log10(value)) - 2.0) : 1.0;
+    return format_value(std::round(value / unit) * unit);
+}
+
 std::optional<Message> check_value(const FabricField& field, double value) {
     if (value >= field.minimum && value <= field.maximum) { // NaN fails
         return std::nullopt;
@@ -200,6 +205,39 @@ bool Editor::measure_fabric(const Uuid& fabric, const std::string& date, const s
                                       {"swatch", swatch},
                                       {"readings", std::move(given)}}
                                      .dump());
+}
+
+bool Editor::measure_by_photo(const Uuid& fabric, const std::string& date,
+                              const std::string& swatch, const std::string& name,
+                              const Image& photo, const assist::BendingEstimate& bending,
+                              double weight_g, double thickness_mm) {
+    // Kept as evidence, no finer than the eye needs.
+    Image kept = photo;
+    while (std::max(kept.width, kept.height) > most_kept_side) {
+        kept = halved(kept, true);
+    }
+    const auto [entry, added] = keep_image(name, kept);
+    if (!run("fabric.measure_by_photo", json{{"fabric", fabric.to_string()},
+                                             {"date", date},
+                                             {"swatch", swatch},
+                                             {"image", entry},
+                                             {"estimate",
+                                              {{"warp", bending.warp.value},
+                                               {"warp_low", bending.warp.low},
+                                               {"warp_high", bending.warp.high},
+                                               {"weft", bending.weft.value},
+                                               {"weft_low", bending.weft.low},
+                                               {"weft_high", bending.weft.high},
+                                               {"misfit_mm", bending.misfit_mm},
+                                               {"swatch_weight_g", weight_g},
+                                               {"thickness_mm", thickness_mm}}}}
+                                            .dump())) {
+        if (added) {
+            files_.erase(entry);
+        }
+        return false;
+    }
+    return true;
 }
 
 bool Editor::rename_fabric(const Uuid& fabric, const std::string& name) {

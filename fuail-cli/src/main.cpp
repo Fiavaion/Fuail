@@ -4,6 +4,7 @@
 // on the GPU solver or the CPU one (FR-SIM-02, FR-SIM-08, FR-SIM-11). Every message comes from the
 // string tables (D17);
 // --lang switches them (FR-APP-03).
+#include <fuail/core/assist.hpp>
 #include <fuail/core/cloth.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
@@ -124,6 +125,10 @@ void print_help(const Translator& tr, std::string_view program) {
         "cli.command.trace");
     row("photo-sheet a4|a3|corners --out " + std::string(tr.get("cli.arg.pdf")),
         "cli.command.photo_sheet");
+    row("swatch-template --out " + std::string(tr.get("cli.arg.pdf")),
+        "cli.command.swatch_template");
+    row("drape-photo " + std::string(tr.get("cli.arg.setup")) + " --out " + fabric,
+        "cli.command.drape_photo");
     row("export-svg " + project + " --out " + svg, "cli.command.export_svg");
     row("export-dxf " + project + " --out " + std::string(tr.get("cli.arg.dxf")),
         "cli.command.export_dxf");
@@ -553,6 +558,136 @@ public:
         for (const Message& w : paper.warnings) {
             std::cout << tr_.format("cli.import.warning", {{"warning", tr_.format(w)}}) << '\n';
         }
+        return 0;
+    }
+
+    // Finds the bending stiffness of a swatch from a photo of its drape (FR-AI-01) and writes the
+    // fabric. `path` is a JSON file that says what was measured by hand (docs/formats/fabric.md).
+    int drape_photo(const std::string& path, const std::string& out, bool force) const {
+        namespace assist = fuail::assist;
+        using nlohmann::json;
+        if (!may_write(out, std::nullopt, force)) {
+            return 1;
+        }
+        const std::optional<std::vector<std::uint8_t>> bytes = read_file(path);
+        if (!bytes) {
+            return fail("cli.error.read", {{"path", path}});
+        }
+        std::string photo;
+        std::string preset;
+        std::string date;
+        std::string swatch;
+        double line_mm = fuail::digitise::check_line_mm;
+        double weight_g = 0.0;
+        double thickness_mm = 0.0;
+        assist::Support support;
+        std::array<fuail::pattern::Vec2, 2> mark;
+        try {
+            const json setup = json_depth(*bytes) > max_script_depth
+                                   ? json()
+                                   : json::parse(bytes->begin(), bytes->end());
+            photo = setup.at("photo").get<std::string>();
+            preset = setup.at("preset").get<std::string>();
+            date = setup.at("date").get<std::string>();
+            swatch = setup.at("swatch").get<std::string>();
+            line_mm = setup.value("line_mm", line_mm);
+            weight_g = setup.at("swatch_weight_g").get<double>();
+            thickness_mm = setup.at("thickness_mm").get<double>();
+            support.diameter_mm = setup.at("support_diameter_mm").get<double>();
+            support.height_mm = setup.at("support_height_mm").get<double>();
+            for (std::size_t i = 0; i < 2; ++i) {
+                mark[i] = {setup.at("grain_mark").at(i).at(0).get<double>(),
+                           setup.at("grain_mark").at(i).at(1).get<double>()};
+            }
+        } catch (const json::exception&) {
+            return fail("cli.error.drape_setup", {{"path", path}});
+        }
+        const fuail::fabric::Preset* const base = fuail::fabric::find_preset(preset);
+        if (base == nullptr) {
+            return fail("cli.error.preset", {{"value", preset}});
+        }
+        // Beside the file that names it.
+        const std::string photo_path = path_text(to_path(path).parent_path() / to_path(photo));
+        const std::optional<std::vector<std::uint8_t>> png = read_file(photo_path);
+        if (!png) {
+            return fail("cli.error.read", {{"path", photo_path}});
+        }
+        const std::optional<fuail::Image> image = fuail::io::decode_png(*png);
+        if (!image) {
+            return fail("cli.error.picture", {{"path", photo_path}});
+        }
+        fuail::fabric::Fabric fabric = base->fabric;
+        fabric.name = swatch;
+        fabric.parameters.density_g_m2 = assist::density_of_swatch(weight_g);
+        fabric.parameters.thickness_mm = thickness_mm;
+        Message error;
+        const auto refuse = [&] {
+            return fail("cli.error.file", {{"path", photo_path}, {"reason", tr_.format(error)}});
+        };
+        const std::optional<fuail::digitise::FlatPicture> flat =
+            fuail::digitise::flatten_photo(*image, line_mm, error);
+        if (!flat) {
+            return refuse();
+        }
+        for (fuail::pattern::Vec2& p : mark) { // from the photo's pixels to the table
+            p = flat->camera->table_point(p).value_or(fuail::pattern::Vec2{});
+        }
+        const std::optional<assist::DrapedSwatch> draped =
+            assist::find_swatch(*flat, mark, support, error);
+        const std::optional<assist::BendingEstimate> bending =
+            draped ? assist::estimate_bending(*draped, fabric.parameters, error) : std::nullopt;
+        if (!bending) {
+            return refuse();
+        }
+        fabric.parameters.bending_bias_un_m.reset();
+        fabric.measured["density_g_m2"] = {date, swatch, std::nullopt};
+        fabric.measured["thickness_mm"] = {date, swatch, std::nullopt};
+        for (const auto& [key, field, band] :
+             {std::tuple{"bending_warp_un_m", &fuail::fabric::Parameters::bending_warp_un_m,
+                         &bending->warp},
+              std::tuple{"bending_weft_un_m", &fuail::fabric::Parameters::bending_weft_un_m,
+                         &bending->weft}}) {
+            fabric.parameters.*field = band->value;
+            fabric.measured[key] = {date, swatch,
+                                    fuail::fabric::PhotoEvidence{.image = {},
+                                                                 .misfit_mm = bending->misfit_mm,
+                                                                 .low = band->low,
+                                                                 .high = band->high}};
+        }
+        if (const std::optional<Message> problem =
+                fuail::fabric::validate(fabric, "fabric", "fabric")) {
+            error = *problem;
+            return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+        }
+        const std::string text = fuail::fabric::to_fufab(fabric);
+        if (!write_file(out, {text.begin(), text.end()})) {
+            return fail("cli.error.write", {{"path", out}});
+        }
+        for (const auto& [key, band] : {std::pair{"app.fabric.photo.warp", &bending->warp},
+                                        std::pair{"app.fabric.photo.weft", &bending->weft}}) {
+            std::cout << tr_.format(key, {{"value", fixed(band->value)},
+                                          {"low", fixed(band->low)},
+                                          {"high", fixed(band->high)}})
+                      << '\n';
+        }
+        std::cout << tr_.format("cli.wrote", {{"path", out}}) << '\n';
+        return 0;
+    }
+
+    // The template to cut that swatch by.
+    int swatch_template(const std::string& out, bool force) const {
+        if (!may_write(out, std::nullopt, force)) {
+            return 1;
+        }
+        const std::string name(tr_.get("assist.template.name"));
+        Message error;
+        const std::optional<fuail::io::PatternPdf> pdf =
+            fuail::io::export_pattern_pdf(fuail::assist::swatch_template(name),
+                                          {.title = name, .language = tr_.language()}, error);
+        if (!pdf || !write_file(out, {pdf->bytes.begin(), pdf->bytes.end()})) {
+            return fail("cli.error.write", {{"path", out}});
+        }
+        std::cout << tr_.format("cli.wrote", {{"path", out}}) << '\n';
         return 0;
     }
 
@@ -1077,7 +1212,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     const std::size_t positional = options.words.empty() ? 0 : options.words.size() - 1;
     const bool writes = command == "run" || command == "import" || command == "export-svg" ||
                         command == "export-dxf" || command == "export-pdf" ||
-                        command == "export-obj" || command == "trace" || command == "photo-sheet";
+                        command == "export-obj" || command == "trace" || command == "photo-sheet" ||
+                        command == "drape-photo" || command == "swatch-template";
     const bool listing = command == "commands" || command == "fabrics";
     const bool simulate = command == "simulate";
     const bool known = writes || listing || simulate || command == "new" || command == "info" ||
@@ -1088,7 +1224,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.help = true;
         } else if (!known) {
             fail({"cli.error.unknown_command", "command", command});
-        } else if (positional != (listing ? 0U : 1U) || writes != options.out.has_value() ||
+        } else if (positional != (listing || command == "swatch-template" ? 0U : 1U) ||
+                   writes != options.out.has_value() ||
                    (command != "run" && command != "import" && command != "trace" &&
                     options.in.has_value()) ||
                    (command != "trace" && (options.line || options.dpi)) ||
@@ -1126,7 +1263,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     if (command == "fabrics") {
         return cli.list_fabrics();
     }
-    const std::string target(options.words[1]);
+    // Only swatch-template has no other argument.
+    const std::string target(options.words.size() > 1 ? options.words[1] : std::string_view());
     if (command == "new") {
         return cli.create(target, options.force);
     }
@@ -1198,6 +1336,12 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     }
     if (command == "photo-sheet") {
         return cli.photo_sheet(target, out, options.force);
+    }
+    if (command == "drape-photo") {
+        return cli.drape_photo(target, out, options.force);
+    }
+    if (command == "swatch-template") {
+        return cli.swatch_template(out, options.force);
     }
     if (command == "export-obj") {
         return cli.export_mesh(target, out, *distance, obj, options.force);

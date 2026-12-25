@@ -71,6 +71,8 @@ add_library(fuail-core STATIC
     src/avatar/measure.cpp
     src/cloth/gltf_export.cpp
     src/cloth/surface.cpp
+    src/assist/bending.cpp
+    src/assist/swatch_photo.cpp
     src/digitise/boards.cpp
     src/digitise/curve_fit.cpp
     src/digitise/flatten.cpp
@@ -106,6 +108,7 @@ add_library(fuail-core STATIC
     src/mesh/mesher.cpp
     src/pattern/commands.cpp
     src/pattern/construction.cpp
+    src/pattern/edit.cpp
     src/pattern/geometry.cpp
     src/pattern/pattern.cpp
     src/pattern/project_json.cpp

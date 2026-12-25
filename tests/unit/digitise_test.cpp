@@ -243,34 +243,6 @@ struct Result {
     std::size_t pieces = 0;
 };
 
-// The sheet of four, cut apart, a board near each corner of the table.
-void lay_corners(test::Table& table) {
-    const digitise::PrintedSheet page = digitise::printed_sheet(Sheet::corners);
-    double top = 0.0; // of the boards
-    for (const auto& black : page.black) {
-        top = std::max(top, black[1].y);
-    }
-    constexpr double step = 96.0; // from one board to the next
-    constexpr Vec2 cut{94.0, 94.0};
-    const Vec2 far = table_size - cut - Vec2{4.0, 4.0};
-    const std::array<Vec2, 4> places{Vec2{4.0, 4.0}, Vec2{far.x, 4.0}, Vec2{4.0, far.y}, far};
-    for (std::size_t q = 0; q < places.size(); ++q) {
-        const Vec2 low{10.0 + (q % 2 == 0 ? 0.0 : step), top + 5.0 - cut.y - (q < 2 ? 0.0 : step)};
-        const auto put = [&](Vec2 from, Vec2 to, test::Colour colour) {
-            from = places[q] + (from - low);
-            to = places[q] + (to - low);
-            table.fill(std::array{from, Vec2{to.x, from.y}, to, Vec2{from.x, to.y}}, colour);
-        };
-        put(low, low + cut, {244, 244, 242});
-        for (const auto& [from, to] : page.black) {
-            if (from.x >= low.x && from.y >= low.y && to.x <= low.x + cut.x &&
-                to.y <= low.y + cut.y) {
-                put(from, to, {28, 28, 30});
-            }
-        }
-    }
-}
-
 struct Scene {
     Image photo;
     digitise::Camera camera;
@@ -303,7 +275,7 @@ Scene scene_of(const Case& c) {
         table.lay_sheet(Sheet::a4, {715.0, 220.0}, 2.0 * degree);
         break;
     case 2:
-        lay_corners(table);
+        test::lay_corners(table);
         break;
     default:
         if (c.paper == 0 || c.paper == 5) {

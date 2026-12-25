@@ -572,6 +572,24 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
                      {"swatch", "Shelf 3"},
                      {"readings", {{"thickness_mm", uniform(0.1, 2)}}}}};
         }
+        if (name == "fabric.measure_by_photo") {
+            const double warp = uniform(1, 50);
+            const double weft = uniform(1, 50);
+            return {name,
+                    {{"fabric", fab},
+                     {"date", "2026-12-24"},
+                     {"swatch", "Shelf 3"},
+                     {"estimate",
+                      {{"warp", warp},
+                       {"warp_low", 0.8 * warp},
+                       {"warp_high", 1.2 * warp},
+                       {"weft", weft},
+                       {"weft_low", 0.8 * weft},
+                       {"weft_high", 1.2 * weft},
+                       {"misfit_mm", 1.5},
+                       {"swatch_weight_g", uniform(5, 40)},
+                       {"thickness_mm", uniform(0.1, 2)}}}}};
+        }
         if (name == "fabric.rename") {
             return {name, {{"fabric", fab}, {"name", "Fabraic áéíóú"}}};
         }
@@ -1072,6 +1090,62 @@ TEST_CASE("FR-FAB-02, FR-FAB-03: add a preset, assign it, unassign it; each undo
     CHECK(doc.project().fabrics.size() == 1);
     CHECK(doc.undo());
     CHECK(doc.project().fabrics.empty());
+}
+
+TEST_CASE(
+    "FR-AI-01: an estimate from a photo sets the bending values with their evidence, and undo "
+    "takes it back in one step") {
+    Document doc = rectangle_document();
+    ok(doc, "fabric.add_preset", {{"preset", "poplin"}});
+    const std::string id = fabric_id(doc, 0);
+    ok(doc, "fabric.set", {{"fabric", id}, {"parameter", fabric::bias_key}, {"value", 9}});
+    const fabric::Fabric before = doc.project().fabrics[0].fabric;
+    json args{{"fabric", id},
+              {"date", "2026-12-24"},
+              {"swatch", "Shelf 3"},
+              {"image", "images/drape.png"},
+              {"estimate",
+               {{"warp", 8.0},
+                {"warp_low", 7.0},
+                {"warp_high", 9.5},
+                {"weft", 5.0},
+                {"weft_low", 4.0},
+                {"weft_high", 6.0},
+                {"misfit_mm", 1.25},
+                {"swatch_weight_g", 9.0},
+                {"thickness_mm", 0.25}}}};
+    ok(doc, "fabric.measure_by_photo", args);
+    const fabric::Fabric& f = doc.project().fabrics[0].fabric;
+    CHECK(f.parameters.density_g_m2 == doctest::Approx(9.0 / 0.0706858).epsilon(1e-4));
+    CHECK(f.parameters.thickness_mm == 0.25);
+    CHECK(f.parameters.bending_warp_un_m == 8.0);
+    CHECK(f.parameters.bending_weft_un_m == 5.0);
+    CHECK_FALSE(f.parameters.bending_bias_un_m.has_value());
+    CHECK(f.parameters.stretch_warp_n_m == before.parameters.stretch_warp_n_m);
+    CHECK(f.measured.at("bending_weft_un_m") ==
+          fabric::Measurement{"2026-12-24", "Shelf 3",
+                              fabric::PhotoEvidence{"images/drape.png", 1.25, 4.0, 6.0}});
+    CHECK_FALSE(f.measured.at("density_g_m2").photo.has_value());
+    CHECK(fabric::images_of(f) == std::vector<std::string>{"images/drape.png"});
+
+    // The project keeps the evidence; a fabric file, which holds no pictures, drops the photo.
+    Message error;
+    const auto again = from_json(pattern::to_json(doc.project()), error);
+    REQUIRE_MESSAGE(again.has_value(), error.key);
+    CHECK(again->fabrics[0].fabric == f);
+    const auto alone = fabric::from_fufab(fabric::to_fufab(f), error);
+    REQUIRE_MESSAGE(alone.has_value(), error.key);
+    CHECK(alone->measured.at("bending_weft_un_m").photo ==
+          fabric::PhotoEvidence{"", 1.25, 4.0, 6.0});
+
+    CHECK(doc.undo());
+    CHECK(doc.project().fabrics[0].fabric == before);
+
+    args["estimate"].erase("weft_low");
+    CHECK(key_of(doc, "fabric.measure_by_photo", args.dump()) == "command.error.missing");
+    args["estimate"]["weft_low"] = 7.0; // above weft_high
+    CHECK(key_of(doc, "fabric.measure_by_photo", args.dump()) != "");
+    CHECK(doc.project().fabrics[0].fabric == before);
 }
 
 TEST_CASE("FR-FAB-04: measuring a fabric sets and marks the values its readings give") {

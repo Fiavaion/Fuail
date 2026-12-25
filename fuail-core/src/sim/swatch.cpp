@@ -40,8 +40,8 @@ pattern::Piece rectangle(UuidSource& ids, std::string name, double x0, double y0
     return polygon(ids, std::move(name), {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}});
 }
 
-// Four cubic quarter arcs about the origin; the handle length keeps the radius within 0.03%.
-std::vector<pattern::Node> circle(UuidSource& ids, double r, bool clockwise) {
+// Four cubic quarter arcs about `centre`; the handle length keeps the radius within 0.03%.
+std::vector<pattern::Node> circle(UuidSource& ids, double r, bool clockwise, Vec2 centre = {}) {
     const double turn = clockwise ? -1.0 : 1.0;
     const double k = 4.0 / 3.0 * std::tan(std::numbers::pi / 8.0) * r;
     std::vector<pattern::Node> out;
@@ -51,10 +51,10 @@ std::vector<pattern::Node> circle(UuidSource& ids, double r, bool clockwise) {
         pattern::Node n;
         n.id = ids.next();
         n.segment = pattern::SegmentKind::cubic;
-        n.position = {r * std::cos(a), r * std::sin(a)};
+        n.position = centre + Vec2{r * std::cos(a), r * std::sin(a)};
         n.handle_out = n.position + turn * k * Vec2{-std::sin(a), std::cos(a)};
-        n.handle_in =
-            Vec2{r * std::cos(b), r * std::sin(b)} - turn * k * Vec2{-std::sin(b), std::cos(b)};
+        n.handle_in = centre + Vec2{r * std::cos(b), r * std::sin(b)} -
+                      turn * k * Vec2{-std::sin(b), std::cos(b)};
         out.push_back(n);
     }
     return out;
@@ -136,18 +136,19 @@ pattern::Project hang_project(const fabric::Parameters& fabric, Direction direct
     return project;
 }
 
-pattern::Project drape_project(const fabric::Parameters& fabric) {
+pattern::Project drape_project(const fabric::Parameters& fabric, double support_mm,
+                               Vec2 off_centre) {
     UuidSource ids(13);
     pattern::Project project;
     pattern::Piece disc;
     disc.id = ids.next();
     disc.name = "Support";
-    disc.outline = circle(ids, drape_support_mm / 2.0, false);
+    disc.outline = circle(ids, support_mm / 2.0, false);
     pattern::Piece ring;
     ring.id = ids.next();
     ring.name = "Swatch";
-    ring.outline = circle(ids, drape_swatch_mm / 2.0, false);
-    ring.holes.push_back({ids.next(), circle(ids, drape_support_mm / 2.0, true)});
+    ring.outline = circle(ids, drape_swatch_mm / 2.0, false, off_centre);
+    ring.holes.push_back({ids.next(), circle(ids, support_mm / 2.0, true)});
     project.pieces = {disc, ring};
     // Round the disc, and round the hole, which is stored the other way.
     const std::vector<pattern::Node>& hole = project.pieces[1].holes[0].nodes;
@@ -155,7 +156,10 @@ pattern::Project drape_project(const fabric::Parameters& fabric) {
            {disc.id, {disc.outline[0].id, 0.0}, {disc.outline[3].id, 1.0}, false},
            {ring.id, {hole[0].id, 0.0}, {hole[3].id, 1.0}, true}, {1.0, 0.0});
     for (const pattern::Piece& p : project.pieces) {
-        project.scene.placements.push_back({p.id, {}, {-90.0, 0.0, 0.0}, std::nullopt});
+        // Each about its own centre.
+        const Vec2 centre = p.id == disc.id ? Vec2{} : off_centre;
+        project.scene.placements.push_back(
+            {p.id, {centre.x, 0.0, -centre.y}, {-90.0, 0.0, 0.0}, std::nullopt});
     }
     return project;
 }
@@ -205,7 +209,7 @@ std::vector<ElementParamPatch> hang_load(const Model& strip, double load_n) {
     return out;
 }
 
-double drape_coefficient(const SimMesh& mesh, std::span<const Vec3f> positions) {
+double drape_coefficient(const SimMesh& mesh, std::span<const Vec3f> positions, double support_mm) {
     // The shadow from above, on a grid of 0.5 mm; the disc's own shadow is always there.
     constexpr double cell = 0.5; // mm
     constexpr double half = drape_swatch_mm / 2.0 + 10.0;
@@ -235,7 +239,7 @@ double drape_coefficient(const SimMesh& mesh, std::span<const Vec3f> positions) 
         }
     }
     const auto covered = static_cast<double>(std::count(shadow.begin(), shadow.end(), 1));
-    const double support = std::numbers::pi * drape_support_mm * drape_support_mm / 4.0;
+    const double support = std::numbers::pi * support_mm * support_mm / 4.0;
     const double swatch = std::numbers::pi * drape_swatch_mm * drape_swatch_mm / 4.0;
     return 100.0 * (covered * cell * cell - support) / (swatch - support);
 }

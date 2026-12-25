@@ -366,3 +366,33 @@ if(NOT out MATCHES "No printed sheet was found")
 endif()
 cli(1 trace "${CORPUS}/photos/scan_50dpi.png" --dpi 0 --out "${WORK}/none.fuail")
 cli(2 trace "${CORPUS}/photos/scan_50dpi.png" --dpi 50 --line 150 --out "${WORK}/none.fuail")
+
+# Fabric from a photo (FR-AI-01): the swatch to cut out, and what is refused before any simulation.
+cli(0 swatch-template --out "${WORK}/swatch.pdf")
+file(READ "${WORK}/swatch.pdf" head LIMIT 5 HEX)
+if(NOT head STREQUAL "255044462d") # %PDF-
+    message(FATAL_ERROR "swatch-template must write a PDF, not ${head}")
+endif()
+file(COPY "${CORPUS}/photos/scan_50dpi.png" DESTINATION "${WORK}")
+set(setup [=[
+{"photo": "scan_50dpi.png", "preset": "calico", "date": "2026-12-24", "swatch": "Shelf 3",
+ "swatch_weight_g": 10.6, "thickness_mm": 0.35, "support_diameter_mm": 180,
+ "support_height_mm": 120, "grain_mark": [[100, 100], [200, 100]]}
+]=])
+file(WRITE "${WORK}/drape.json" "${setup}")
+cli(1 drape-photo "${WORK}/drape.json" --out "${WORK}/none.fufab")
+if(NOT out MATCHES "No printed sheet was found" OR EXISTS "${WORK}/none.fufab")
+    message(FATAL_ERROR "a photo without a sheet must say so:\n${out}")
+endif()
+string(REPLACE "\"calico\"" "\"tweed\"" bad "${setup}")
+file(WRITE "${WORK}/drape.json" "${bad}")
+cli(1 drape-photo "${WORK}/drape.json" --out "${WORK}/none.fufab")
+if(NOT out MATCHES "tweed")
+    message(FATAL_ERROR "an unknown preset must be named:\n${out}")
+endif()
+string(REPLACE "[200, 100]" "[200]" bad "${setup}")
+file(WRITE "${WORK}/drape.json" "${bad}")
+cli(1 drape-photo "${WORK}/drape.json" --out "${WORK}/none.fufab")
+if(NOT out MATCHES "drape.json")
+    message(FATAL_ERROR "a setup file with a missing number must be named:\n${out}")
+endif()

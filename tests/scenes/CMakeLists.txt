@@ -17,6 +17,7 @@ add_executable(fuail-scene-tests
     collision_test.cpp
     construction_test.cpp
     dress_test.cpp
+    fabric_photo_test.cpp
     fit_findings_test.cpp
     fit_maps_test.cpp
     fit_report_test.cpp
@@ -32,12 +33,14 @@ add_executable(fuail-scene-tests
     oracle/oracle_test.cpp)
 target_link_libraries(fuail-scene-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json)
-target_include_directories(fuail-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
+target_include_directories(fuail-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim
+    ${PROJECT_SOURCE_DIR}/tests/unit) # synthetic_camera.hpp
 target_compile_definitions(fuail-scene-tests PRIVATE
     FUAIL_ORACLE_DIR="${PROJECT_SOURCE_DIR}/tests/golden/oracle"
     FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples"
     FUAIL_GARMENT_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/golden/garments"
     FUAIL_FIT_DIR="${PROJECT_SOURCE_DIR}/tests/golden/fit"
+    FUAIL_DRAPE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/golden/drapes"
     FUAIL_NECK_TO_HEM_GOLDEN="${PROJECT_SOURCE_DIR}/tests/golden/scenes/neck_to_hem.json")
 fuail_first_party_options(fuail-scene-tests)
 # doctest always includes <ciso646> under Clang, and libstdc++ 15 / libc++ flag that header with a

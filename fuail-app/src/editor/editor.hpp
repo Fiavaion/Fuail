@@ -6,6 +6,7 @@
 
 #include "view.hpp"
 
+#include <fuail/core/assist.hpp>
 #include <fuail/core/body_file.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
@@ -357,6 +358,12 @@ public:
     // Sets the values a student's readings give, marked as measured on that date and swatch.
     bool measure_fabric(const Uuid& fabric, const std::string& date, const std::string& swatch,
                         const fabric::Readings& readings);
+    // Sets the bending stiffness found in a photo of the draped swatch (FR-AI-01), with the weight
+    // and thickness it rests on, and keeps the photo; `name` is the file it came from.
+    bool measure_by_photo(const Uuid& fabric, const std::string& date, const std::string& swatch,
+                          const std::string& name, const Image& photo,
+                          const assist::BendingEstimate& bending, double weight_g,
+                          double thickness_mm);
     bool rename_fabric(const Uuid& fabric, const std::string& name);
     bool delete_fabric(const Uuid& fabric);
     // Cuts the selected piece from the fabric, or returns it to the default fabric.
@@ -449,6 +456,8 @@ private:
     };
 
     bool run(std::string_view name, const std::string& args_json);
+    // Pictures kept only to look at are made no larger than this a side.
+    static constexpr std::uint32_t most_kept_side = 2048;
     // Puts a picture in the container as "images/<name>.png", numbered when another picture has
     // the name: its entry, and whether it is new.
     std::pair<std::string, bool> keep_image(const std::string& name, const Image& image);

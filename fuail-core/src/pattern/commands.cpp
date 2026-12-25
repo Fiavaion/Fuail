@@ -1,6 +1,8 @@
 #include "../fabric/fabric_json.hpp"
 #include "../sim/body.hpp"
+#include "edit.hpp"
 
+#include <fuail/core/assist.hpp>
 #include <fuail/core/body_file.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
@@ -203,75 +205,9 @@ auto find_by_id(std::vector<T>& list, const Uuid& id) {
     return std::find_if(list.begin(), list.end(), [&id](const T& item) { return item.id == id; });
 }
 
-// A node inside an outline, hole or internal path.
-struct NodeRef {
-    std::vector<Node>* nodes;
-    std::size_t index;
-    bool closed;
-    bool outline;
-
-    [[nodiscard]] Node& node() const { return (*nodes)[index]; }
-    // Whether a segment starts at this node (the last node of an open path has none).
-    [[nodiscard]] bool has_segment() const { return closed || index + 1 < nodes->size(); }
-    [[nodiscard]] std::size_t next() const { return (index + 1) % nodes->size(); }
-    [[nodiscard]] std::optional<std::size_t> previous() const {
-        if (index > 0) {
-            return index - 1;
-        }
-        return closed ? std::optional<std::size_t>(nodes->size() - 1) : std::nullopt;
-    }
-};
-
-std::optional<NodeRef> find_node(Piece& piece, const Uuid& id) {
-    const auto in = [&id](std::vector<Node>& nodes, bool closed,
-                          bool outline) -> std::optional<NodeRef> {
-        const auto it = find_by_id(nodes, id);
-        if (it == nodes.end()) {
-            return std::nullopt;
-        }
-        return NodeRef{&nodes, static_cast<std::size_t>(it - nodes.begin()), closed, outline};
-    };
-    if (auto ref = in(piece.outline, true, true)) {
-        return ref;
-    }
-    for (Hole& h : piece.holes) {
-        if (auto ref = in(h.nodes, true, false)) {
-            return ref;
-        }
-    }
-    for (Path& p : piece.internals) {
-        if (auto ref = in(p.nodes, p.closed, false)) {
-            return ref;
-        }
-    }
-    return std::nullopt;
-}
-
 Node* find_edge(Piece& piece, const Uuid& id) {
     const auto it = find_by_id(piece.outline, id);
     return it == piece.outline.end() ? nullptr : &*it;
-}
-
-bool in_dart(const Piece& piece, const Uuid& node) {
-    return std::any_of(piece.darts.begin(), piece.darts.end(), [&node](const Dart& d) {
-        return d.leg_a == node || d.apex == node || d.leg_b == node;
-    });
-}
-
-// The edge starting at `node` is a dart leg.
-bool dart_edge(const Piece& piece, const Uuid& node) {
-    return std::any_of(piece.darts.begin(), piece.darts.end(),
-                       [&node](const Dart& d) { return d.leg_a == node || d.apex == node; });
-}
-
-bool is_fold(const Piece& piece, const Uuid& edge) {
-    return piece.fold_edge && *piece.fold_edge == edge;
-}
-
-void set_line(Node& n) {
-    n.segment = SegmentKind::line;
-    n.handle_out = {};
-    n.handle_in = {};
 }
 
 template <typename F>
@@ -350,17 +286,6 @@ double polygon_area(const std::vector<Vec2>& points) {
         area += cross(points[i], points[(i + 1) % points.size()]);
     }
     return 0.5 * area;
-}
-
-std::vector<Node> line_nodes(const std::vector<Vec2>& points, const std::vector<Uuid>& ids) {
-    std::vector<Node> nodes;
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        Node n;
-        n.id = ids[i];
-        n.position = points[i];
-        nodes.push_back(n);
-    }
-    return nodes;
 }
 
 // Points in the winding asked for: anticlockwise when `anticlockwise`, else clockwise.
@@ -527,41 +452,6 @@ std::variant<Located, Message> locate(const Call& c, const char* field) {
         return c.fail("command.error.not_found", field);
     }
     return Located{p, *ref};
-}
-
-// Splits the segment that starts at `ref` at an arc-length fraction f in (0, 1), inserting a node
-// with id `added_id` after it. The two halves retrace the segment exactly; on an outline, notches
-// keep their place on the curve, their fractions rescaled onto the halves.
-void split_segment(Piece& piece, const NodeRef& ref, double f, const Uuid& added_id) {
-    Node& from = ref.node();
-    const Uuid edge = from.id;
-    const Cubic curve = segment_curve(from, (*ref.nodes)[ref.next()]);
-    const double t = parameter_at_fraction(curve, f);
-    Node added;
-    added.id = added_id;
-    added.seam_allowance = from.seam_allowance;
-    if (from.segment == SegmentKind::line) {
-        added.position = point_at(curve, t);
-    } else {
-        const auto [first, second] = split(curve, t);
-        from.handle_out = first.p1;
-        from.handle_in = first.p2;
-        added.position = second.p0;
-        added.segment = SegmentKind::cubic;
-        added.handle_out = second.p1;
-        added.handle_in = second.p2;
-    }
-    if (ref.outline) {
-        for (Notch& n : piece.notches) {
-            if (n.edge == edge && n.fraction > f) {
-                n.edge = added.id;
-                n.fraction = (n.fraction - f) / (1.0 - f);
-            } else if (n.edge == edge) {
-                n.fraction /= f;
-            }
-        }
-    }
-    ref.nodes->insert(ref.nodes->begin() + static_cast<std::ptrdiff_t>(ref.index + 1), added);
 }
 
 // Removes the node at `ref`, merging the segments either side into one from the previous node to
@@ -1234,36 +1124,6 @@ std::optional<Message> unfold_piece(const Call& c) {
     return std::nullopt;
 }
 
-// Keeps linked symmetric pairs in step after a command (FR-PAT-05): when one piece of a pair has
-// changed, its partner is rebuilt as its mirror image, keeping the partner's own name and
-// quantity. A pair whose partner was deleted is unlinked.
-void sync_symmetry(const Project& before, Project& next) {
-    std::vector<Uuid> synced;
-    for (std::size_t i = 0; i < next.pieces.size(); ++i) {
-        Piece& p = next.pieces[i];
-        if (!p.symmetry || std::find(synced.begin(), synced.end(), p.id) != synced.end()) {
-            continue;
-        }
-        Piece* q = find_piece(next, p.symmetry->partner);
-        if (q == nullptr) {
-            p.symmetry.reset();
-            continue;
-        }
-        const Piece* was = find_piece(before, p.id);
-        if (was != nullptr && *was == p) {
-            continue; // unchanged; if the partner changed, its own turn rebuilds this one
-        }
-        const Symmetry axis = *p.symmetry;
-        Piece rebuilt = mirrored(p, axis.axis_start, axis.axis_end, xor_uuid(p.id, q->id));
-        rebuilt.name = q->name;
-        rebuilt.quantity = q->quantity;
-        rebuilt.symmetry = Symmetry{p.id, axis.axis_start, axis.axis_end};
-        synced.push_back(p.id);
-        synced.push_back(q->id);
-        *q = std::move(rebuilt);
-    }
-}
-
 // Drops what belonged to deleted pieces: assignments, pins, tacks, placements and frozen entries
 // (ADR 0005), maps, and interfacing, also of deleted regions (ADR 0009); and keeps seams and
 // elastics on their stretch (ADRs 0003, 0007).
@@ -1524,8 +1384,51 @@ std::optional<Message> measure_fabric(const Call& c) {
     }
     it->fabric.parameters = measured->parameters;
     for (std::string& key : measured->keys) {
-        it->fabric.measured[std::move(key)] = {c.text("date"), c.text("swatch")};
+        it->fabric.measured[std::move(key)] = {c.text("date"), c.text("swatch"), std::nullopt};
     }
+    return std::nullopt;
+}
+
+// What an estimate from a photo gives (FR-AI-01): the values, µN·m, with the range of each, and
+// what was typed in for it.
+constexpr std::array<const char*, 9> photo_values{"warp",      "warp_low",        "warp_high",
+                                                  "weft",      "weft_low",        "weft_high",
+                                                  "misfit_mm", "swatch_weight_g", "thickness_mm"};
+
+std::optional<Message> measure_fabric_by_photo(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    const std::map<std::string, double> given = c.numbers("estimate");
+    for (const char* key : photo_values) {
+        if (!given.contains(key)) {
+            return c.fail("command.error.missing", "estimate");
+        }
+    }
+    fabric::Fabric& f = it->fabric;
+    const auto set = [&](const char* key, double value,
+                         std::optional<fabric::PhotoEvidence> photo) {
+        for (const fabric::ParameterInfo& p : fabric::parameter_table()) {
+            if (std::string_view(p.key) == key) {
+                f.parameters.*p.value = value;
+            }
+        }
+        f.measured[key] = {c.text("date"), c.text("swatch"), std::move(photo)};
+    };
+    set("density_g_m2", assist::density_of_swatch(given.at("swatch_weight_g")), std::nullopt);
+    set("thickness_mm", given.at("thickness_mm"), std::nullopt);
+    for (const auto& [key, name] : {std::pair{"bending_warp_un_m", std::string("warp")},
+                                    std::pair{"bending_weft_un_m", std::string("weft")}}) {
+        set(key, given.at(name),
+            fabric::PhotoEvidence{.image = c.has("image") ? c.text("image") : "",
+                                  .misfit_mm = given.at("misfit_mm"),
+                                  .low = given.at(name + "_low"),
+                                  .high = given.at(name + "_high")});
+    }
+    // The bias lies between the two again: a photo does not show it on its own.
+    f.parameters.bending_bias_un_m.reset();
+    f.measured.erase(fabric::bias_key);
     return std::nullopt;
 }
 
@@ -2561,6 +2464,16 @@ const std::vector<Command>& registry() {
               {.name = "swatch", .type = Type::text},
               {.name = "readings", .type = Type::numbers, .choices = reading_names()}},
              measure_fabric},
+            {"fabric.measure_by_photo",
+             {{.name = "fabric", .type = Type::uuid},
+              {.name = "date", .type = Type::text},
+              {.name = "swatch", .type = Type::text},
+              {.name = "image", .type = Type::text, .required = false},
+              {.name = "estimate",
+               .type = Type::numbers,
+               .choices = {photo_values.begin(), photo_values.end()},
+               .minimum = 0.0}},
+             measure_fabric_by_photo},
             {"fabric.rename",
              {{.name = "fabric", .type = Type::uuid}, {.name = "name", .type = Type::text}},
              rename_fabric},

@@ -6,6 +6,7 @@
 #include "background_pictures.hpp"
 #include "editor/editor.hpp"
 #include "fabric_panel.hpp"
+#include "fabric_photo_dialog.hpp"
 #include "fit_panel.hpp"
 #include "garment_panel.hpp"
 #include "pattern_canvas.hpp"
@@ -85,6 +86,7 @@ private:
     BackgroundPictures pictures_;
     PatternDialogs pattern_dialogs_;
     PhotoDialogs photo_dialogs_;
+    FabricPhotoDialog fabric_photo_;
     PropertiesPanel properties_;
     FabricPanel fabric_;
     GarmentPanel garment_;

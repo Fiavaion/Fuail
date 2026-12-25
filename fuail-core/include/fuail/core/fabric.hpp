@@ -41,10 +41,21 @@ struct Parameters {
     friend bool operator==(const Parameters&, const Parameters&) = default;
 };
 
+// How a value was found from a photo of the draped swatch (FR-AI-01, ADR 0013).
+struct PhotoEvidence {
+    std::string image;      // a file of the project; empty in a .fufab file
+    double misfit_mm = 0.0; // how far the simulated drape's outline lies from the photo's
+    double low = 0.0;       // the range that holds the true value 95% of the time, in the
+    double high = 0.0;      // parameter's unit
+
+    friend bool operator==(const PhotoEvidence&, const PhotoEvidence&) = default;
+};
+
 // The test a measured value came from.
 struct Measurement {
-    std::string date;   // ISO 8601 (YYYY-MM-DD)
-    std::string swatch; // the swatch's reference
+    std::string date;                   // ISO 8601 (YYYY-MM-DD)
+    std::string swatch;                 // the swatch's reference
+    std::optional<PhotoEvidence> photo; // for a value estimated from a photo
 
     friend bool operator==(const Measurement&, const Measurement&) = default;
 };
@@ -105,6 +116,10 @@ struct ParameterInfo {
 inline constexpr const char* bias_key = "bending_bias_un_m";
 inline constexpr double min_bending_un_m = 0.01;
 inline constexpr double max_bending_un_m = 1e5;
+
+// The files of the project a fabric refers to: its print, its normal map, and the photos it was
+// measured in.
+[[nodiscard]] std::vector<std::string> images_of(const Fabric& fabric);
 
 // Checks names (non-empty UTF-8), ranges and measurements. Returns the first problem as a
 // "<prefix>.error.*" key with a {path} under `path`.

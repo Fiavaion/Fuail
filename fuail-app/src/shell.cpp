@@ -453,6 +453,13 @@ void Shell::draw_properties_panel() {
 void Shell::draw_fabric_panel() {
     if (ImGui::Begin(label(tr_.get("app.panel.fabric"), fabric_id).c_str())) {
         fabric_.draw(editor_, tr_);
+        if (const std::optional<Uuid>& wanted = fabric_.photo_of()) {
+            if (const auto it = std::ranges::find(editor_.project().fabrics, *wanted,
+                                                  &pattern::ProjectFabric::id);
+                it != editor_.project().fabrics.end()) {
+                fabric_photo_.open(*it);
+            }
+        }
     }
     ImGui::End();
 }
@@ -511,6 +518,7 @@ void Shell::draw_dialogs(const render::Gpu& gpu) {
     }
     pattern_dialogs_.draw(editor_, tr_);
     photo_dialogs_.draw(gpu, editor_, tr_);
+    fabric_photo_.draw(gpu, editor_, tr_);
     path_dialog(open_dialog_id, "app.file.open_title", "app.file.open_action", false);
     path_dialog(save_dialog_id, "app.file.save_title", "app.file.save_action", true);
 

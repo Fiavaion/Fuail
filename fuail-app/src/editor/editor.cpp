@@ -324,8 +324,9 @@ std::optional<Message> Editor::save(const std::string& path) {
     std::map<std::string, std::vector<std::uint8_t>> written = files_;
     std::set<std::string> used = body_entries(doc_.project().scene.body, files_);
     for (const pattern::ProjectFabric& f : doc_.project().fabrics) {
-        used.insert(f.fabric.appearance.texture);
-        used.insert(f.fabric.appearance.normal_map);
+        for (std::string& image : fabric::images_of(f.fabric)) {
+            used.insert(std::move(image));
+        }
     }
     for (const pattern::Background& b : doc_.project().backgrounds) {
         used.insert(b.image);

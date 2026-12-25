@@ -108,6 +108,7 @@ void FabricPanel::show_problem(const i18n::Translator& tr, const char* where) co
 }
 
 void FabricPanel::draw(editor::Editor& editor, const i18n::Translator& tr) {
+    photo_of_.reset();
     // A fabric removed by delete or undo is no longer selected; with none selected, the first
     // fabric is, so its values are in view.
     if (selected_ && editor::find_fabric(editor.project(), *selected_) == nullptr) {
@@ -305,6 +306,9 @@ void FabricPanel::fabric_editor(editor::Editor& editor, const i18n::Translator& 
         ImGui::PopID();
     }
     tests_.draw(editor, tr, *pf);
+    if (tests_.wants_photo()) {
+        photo_of_ = pf->id;
+    }
 
     ImGui::Spacing();
     path_field(tr, "app.fabric.export_path", "###export_path", export_path_, Browse::save_file,
@@ -534,8 +538,16 @@ void FabricPanel::parameter(editor::Editor& editor, const i18n::Translator& tr,
         item_tooltip(tip);
     }
     if (const auto test = f.measured.find(field.key); test != f.measured.end()) {
-        wrapped(tr.format("fabric.provenance.measured",
-                          {{"date", test->second.date}, {"swatch", test->second.swatch}}));
+        const fabric::Measurement& m = test->second;
+        wrapped(m.photo ? tr.format("fabric.provenance.photo",
+                                    {{"date", m.date},
+                                     {"swatch", m.swatch},
+                                     {"low", editor::three_figures(m.photo->low)},
+                                     {"high", editor::three_figures(m.photo->high)},
+                                     {"unit", field.unit},
+                                     {"misfit", editor::three_figures(m.photo->misfit_mm)}})
+                        : tr.format("fabric.provenance.measured",
+                                    {{"date", m.date}, {"swatch", m.swatch}}));
     } else if (now_provisional_ == field.key) {
         problem(text(tr, "app.fabric.now_provisional"));
     }

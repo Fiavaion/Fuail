@@ -70,6 +70,7 @@ add_executable(fuail-app
     src/background_pictures.cpp
     src/cloth_look.cpp
     src/fabric_panel.cpp
+    src/fabric_photo_dialog.cpp
     src/fabric_tests_section.cpp
     src/fit_panel.cpp
     src/garment_panel.cpp
