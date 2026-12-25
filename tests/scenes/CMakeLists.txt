@@ -31,6 +31,7 @@ add_executable(fuail-scene-tests
     pleat_test.cpp
     pleat_tool_test.cpp
     pushed_in_test.cpp
+    runway_scene.cpp
     runway_test.cpp
     bench_test.cpp
     oracle/oracle_test.cpp)
@@ -56,7 +57,12 @@ doctest_discover_tests(fuail-scene-tests PROPERTIES LABELS scene)
 # NFR-QUAL-04 (C5): the GPU solver against the CPU reference on the same scenes. A separate
 # executable, since only it links Dawn. "SKIP:" means no WebGPU adapter, or a software one for the
 # heavy scenes, reported as skipped (test_properties.cmake).
-add_executable(fuail-gpu-scene-tests scene_support.cpp gpu_parity_test.cpp)
+add_executable(fuail-gpu-scene-tests
+    scene_support.cpp
+    gpu_support.cpp
+    gpu_parity_test.cpp
+    runway_scene.cpp
+    gpu_runway_test.cpp)
 target_link_libraries(fuail-gpu-scene-tests PRIVATE fuail::core fuail::sim_gpu fuail::render
     doctest::doctest_with_main)
 target_include_directories(fuail-gpu-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)

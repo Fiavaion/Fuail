@@ -3,13 +3,13 @@
 // largest vertex distance, each against the scene's stated tolerance (docs/formats/simulation.md).
 // Without a WebGPU adapter every case prints "SKIP:", which CTest reports as skipped; on a
 // software adapter so do the drape and poncho, naming it.
+#include "gpu_support.hpp"
 #include "scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 #include <fuail/core/uuid.hpp>
-#include <fuail/render/gpu.hpp>
 #include <fuail/sim/gpu_solver.hpp>
 
 #include <doctest/doctest.h>
@@ -33,55 +33,9 @@
 namespace {
 
 using namespace fuail;
-
-// The first adapter Dawn offers; a software adapter (WARP, SwiftShader) is accepted, so CI runners
-// without a GPU still run the small scenes. Every test prints the adapter, its backend and whether
-// it is software, so a CI log shows what ran. No device when there is none.
-struct Adapter {
-    const wgpu::Device* device = nullptr;
-    bool software = false;
-    std::string name{};
-};
-
-const Adapter& adapter() {
-    static render::Gpu gpu;
-    static const Adapter found = [] {
-        Adapter out;
-        std::string error;
-        render::GpuOptions options;
-        options.allow_fallback_adapter = true;
-        options.shader_cache = render::user_shader_cache();
-        if (gpu.init(options, error) != render::GpuStatus::ok) {
-            std::printf("SKIP: no WebGPU adapter: %s\n", error.c_str());
-            return out;
-        }
-        wgpu::AdapterInfo info;
-        out.software = gpu.adapter().GetInfo(&info) == wgpu::Status::Success &&
-                       info.adapterType == wgpu::AdapterType::CPU;
-        out.device = &gpu.device();
-        out.name = gpu.adapter_name();
-        std::printf("GPU solver on %s, a %s adapter\n", out.name.c_str(),
-                    out.software ? "software" : "hardware");
-        return out;
-    }();
-    return found;
-}
-
-const wgpu::Device* device() {
-    return adapter().device;
-}
-
-// The drape and poncho scenes run hundreds of frames to rest, too slow on a software adapter:
-// there they are skipped, naming it.
-bool software_skip() {
-    if (!adapter().software) {
-        return false;
-    }
-    std::printf("SKIP: %s is a software adapter; this parity scene needs a hardware GPU to finish "
-                "in reasonable time\n",
-                adapter().name.c_str());
-    return true;
-}
+using scene::adapter;
+using scene::device;
+using scene::software_skip;
 
 // Settled: no vertex faster than rest_speed for 10 frames running (M2 criterion C10). The time
 // taken, or -1 when it did not settle; overflow is the most contact pairs lost in any step.
