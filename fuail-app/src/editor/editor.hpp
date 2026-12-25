@@ -160,6 +160,8 @@ struct SnapOptions {
     bool grid = false;
     bool angle = false; // from the previous point, in 15 degree steps
     double grid_mm = 10.0;
+
+    friend bool operator==(const SnapOptions&, const SnapOptions&) = default;
 };
 
 // A tape-measure reading (FR-PAT-07).
@@ -237,6 +239,12 @@ public:
     void new_project();
     std::optional<Message> open(const std::string& path);
     std::optional<Message> save(const std::string& path);
+    // What save() writes.
+    [[nodiscard]] pattern::ProjectFile contents() const;
+    // Opens work that was never saved (FR-PAT-11), which `project` was opened from, if anything:
+    // unsaved still, and Save puts it there.
+    std::optional<Message> recover(const std::string& file,
+                                   const std::optional<std::string>& project);
     // "Piece {number}" in the current language, for new pieces.
     void set_piece_name_format(std::string format) { piece_name_format_ = std::move(format); }
 
@@ -255,6 +263,8 @@ public:
     [[nodiscard]] double hit_radius_mm() const { return hit_radius_px_ / view_.scale(); }
     // Shows every piece; applied on the next call to fit_if_pending() if the canvas is unknown.
     void fit_all();
+    // Fits again too when the canvas has another width and the view is still as the last fit left
+    // it, so that no piece is cut off by a narrower panel.
     void fit_if_pending();
 
     // --- input ----------------------------------------------------------------------------
@@ -533,6 +543,12 @@ private:
     View view_;
     double hit_radius_px_ = 12.0;
     bool fit_pending_ = false;
+    struct Fitted {
+        double width;
+        double scale;
+        Vec2 centre;
+    };
+    std::optional<Fitted> fitted_;
 
     Selection selection_;
     Drag drag_;

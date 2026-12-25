@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -28,5 +29,9 @@ struct ProgramResult {
 [[nodiscard]] ProgramResult run_program(const std::string& program,
                                         const std::vector<std::string>& arguments,
                                         const std::atomic<bool>& stop);
+
+// This process, and whether a process with that number is still running this same program.
+[[nodiscard]] std::uint64_t this_process();
+[[nodiscard]] bool is_running(std::uint64_t process);
 
 } // namespace fuail::app::editor

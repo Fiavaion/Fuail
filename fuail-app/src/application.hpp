@@ -10,14 +10,19 @@
 namespace fuail::app {
 
 struct Options {
-    // Interface scale on top of the monitor's content scale (NFR-UX-03).
-    static constexpr double min_ui_scale = 1.0;
-    static constexpr double max_ui_scale = 2.0;
     static constexpr int min_frames = 1;
     static constexpr int max_frames = 600;
     static constexpr int default_frames = 5;
 
-    double ui_scale = 1.0;
+    // For this run only, in place of the user's own (NFR-UX-03). The language is the translator's.
+    std::optional<double> ui_scale;
+    bool language_given = false;
+    // The user's folder for settings and unsaved work, in place of their profile. Pictures and the
+    // smoke test use no folder unless one is given, so they always show the same.
+    std::optional<std::string> profile;
+    // The machine's configuration, in place of the one beside the program or in the machine's own
+    // folder (FR-APP-04).
+    std::optional<std::string> machine_config;
     // Draw a few frames, switch language once, exit.
     bool smoke_test = false;
     // Draw `frames` frames, save the last as a PNG here, exit.

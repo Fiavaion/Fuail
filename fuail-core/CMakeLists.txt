@@ -78,6 +78,51 @@ foreach(motion_file IN LISTS motion_files motion_dir)
 endforeach()
 configure_file(src/motion/embedded_motion.hpp.in ${generated_dir}/embedded_motion.hpp @ONLY)
 
+# The credits (FR-APP-07): the licence of Fuáil and of every runtime entry of the manifest, whose
+# text must be in fuail-core/licences.
+set(manifest_file ${PROJECT_SOURCE_DIR}/third_party/dependencies.json)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${manifest_file})
+file(READ ${manifest_file} manifest)
+set(credit_sources "")
+set(credit_declared "")
+set(credit_listed "")
+set(credit_count 0)
+function(add_credit name version licence source file)
+    if(NOT EXISTS ${file})
+        message(FATAL_ERROR "The licence text of ${name} is missing: ${file}")
+    endif()
+    string(MAKE_C_IDENTIFIER "licence_${name}" id)
+    set(cpp ${generated_dir}/${id}.cpp)
+    add_custom_command(
+        OUTPUT ${cpp}
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${file} -DOUTPUT=${cpp}
+                -DHEADER=embedded_licences.hpp -DNAMESPACE=fuail::detail
+                -DFUNCTION=${id} -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        DEPENDS ${file} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        COMMENT "Embedding the licence of ${name}"
+        VERBATIM)
+    set(credit_sources ${credit_sources} ${cpp} PARENT_SCOPE)
+    set(credit_declared "${credit_declared}std::string_view ${id}();\n" PARENT_SCOPE)
+    set(credit_listed "${credit_listed}        {\"${name}\", \"${version}\", \"${licence}\", \"${source}\", ${id}()},\n" PARENT_SCOPE)
+    math(EXPR count "${credit_count} + 1")
+    set(credit_count ${count} PARENT_SCOPE)
+endfunction()
+add_credit(fuail ${PROJECT_VERSION} MIT https://github.com/Fiavaion/Fuail
+    ${PROJECT_SOURCE_DIR}/LICENSE)
+string(JSON manifest_length LENGTH "${manifest}" dependencies)
+math(EXPR manifest_last "${manifest_length} - 1")
+foreach(i RANGE ${manifest_last})
+    string(JSON use GET "${manifest}" dependencies ${i} use)
+    if(use STREQUAL "runtime")
+        foreach(field name version license source)
+            string(JSON ${field} GET "${manifest}" dependencies ${i} ${field})
+        endforeach()
+        add_credit("${name}" "${version}" "${license}" "${source}"
+            ${CMAKE_CURRENT_SOURCE_DIR}/licences/${name}.txt)
+    endif()
+endforeach()
+configure_file(src/credits/embedded_licences.hpp.in ${generated_dir}/embedded_licences.hpp @ONLY)
+
 # miniz, built from its unmodified amalgamated source. Memory only: no stdio, and no clock, so
 # zip entries carry a zero timestamp and saving the same project gives the same bytes.
 add_library(miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
@@ -123,6 +168,7 @@ add_library(fuail-core STATIC
     src/io/container.cpp
     src/io/garmentcode.cpp
     src/io/image.cpp
+    src/io/machine_config.cpp
     src/io/png.cpp
     src/io/dxf_export.cpp
     src/io/dxf_import.cpp
@@ -172,6 +218,8 @@ add_library(fuail-core STATIC
     ${table_sources}
     ${preset_sources}
     ${motion_sources}
+    ${credit_sources}
+    src/credits/credits.cpp
     ${avatar_cpp})
 add_library(fuail::core ALIAS fuail-core)
 

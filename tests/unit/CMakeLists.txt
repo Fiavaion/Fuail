@@ -1,7 +1,7 @@
 add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp cloth_test.cpp commands_test.cpp
     blocks_test.cpp construction_test.cpp digitise_test.cpp drafting_test.cpp
-    body_data_test.cpp body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
-    fabric_test.cpp fabric_tests_test.cpp garmentcode_test.cpp i18n_test.cpp live_test.cpp measure_test.cpp mesh_test.cpp motion_test.cpp pattern_test.cpp pdf_import_test.cpp
+    body_data_test.cpp body_test.cpp container_test.cpp credits_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
+    fabric_test.cpp fabric_tests_test.cpp garmentcode_test.cpp i18n_test.cpp live_test.cpp machine_config_test.cpp measure_test.cpp mesh_test.cpp motion_test.cpp pattern_test.cpp pdf_import_test.cpp
     image_test.cpp paper_test.cpp print_test.cpp
     property_maps_test.cpp
     runway_test.cpp
@@ -12,6 +12,8 @@ target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with
 target_include_directories(fuail-unit-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim
                                                     ${PROJECT_SOURCE_DIR}/fuail-core/src/pattern)
 target_compile_definitions(fuail-unit-tests PRIVATE
+    FUAIL_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+    FUAIL_MANIFEST_FILE="${PROJECT_SOURCE_DIR}/third_party/dependencies.json"
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
     FUAIL_AVATAR_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/avatars"
     FUAIL_FABRIC_DIR="${PROJECT_SOURCE_DIR}/fuail-core/fabrics"

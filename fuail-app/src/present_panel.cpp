@@ -90,6 +90,10 @@ void PresentPanel::show_result(const i18n::Translator& tr, const char* where) co
     }
 }
 
+void PresentPanel::set_ffmpeg(const std::string& path) {
+    path.copy(ffmpeg_path_.data(), ffmpeg_path_.size() - 1);
+}
+
 void PresentPanel::update(const editor::Editor& editor, const render::Gpu& gpu,
                           GarmentPanel& garment) {
     if (const std::optional<editor::UsdJob::Result> saved = usd_job_.finished()) {

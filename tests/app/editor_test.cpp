@@ -370,3 +370,26 @@ TEST_CASE("FR-PAT-10: a starter block is added sewn and placed, as one step") {
     REQUIRE(e.undo());
     CHECK(e.project().pieces.empty());
 }
+
+TEST_CASE("FR-APP-02: a narrower panel still shows every piece, unless the view was moved") {
+    Editor e = make_editor();
+    press(e, 'P');
+    for (const Vec2 p : {Vec2{0, 0}, Vec2{500, 0}, Vec2{500, 400}, Vec2{0, 400}}) {
+        e.click(p);
+    }
+    REQUIRE(e.key_press(Key::enter));
+    REQUIRE(e.key_press(Key::fit_all));
+    const double wide = e.view().scale();
+
+    e.view().set_canvas({0.0, 0.0}, {300.0, 600.0});
+    e.fit_if_pending();
+    CHECK(e.view().scale() < wide);
+    CHECK(e.view().to_screen({0.0, 0.0}).x > 0.0);
+    CHECK(e.view().to_screen({500.0, 0.0}).x < 300.0);
+
+    e.view().zoom_at({150.0, 300.0}, 2.0);
+    const double zoomed = e.view().scale();
+    e.view().set_canvas({0.0, 0.0}, {800.0, 600.0});
+    e.fit_if_pending();
+    CHECK(e.view().scale() == zoomed);
+}

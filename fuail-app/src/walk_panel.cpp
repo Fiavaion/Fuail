@@ -446,7 +446,8 @@ void WalkPanel::bones(editor::Editor& editor, const i18n::Translator& tr,
                {.kind = Browse::save_file,
                 .title = text(tr, "app.walk.bones_title"),
                 .type_name = text(tr, "app.walk.bones_type"),
-                .extension = "fubones"});
+                .extension = "fubones",
+                .folder = shared_});
     const bool named = bones_path_.front() != '\0';
     ImGui::BeginDisabled(!named);
     if (button(tr, "app.walk.bones_load") && named) {
@@ -476,7 +477,8 @@ void WalkPanel::recordings(editor::Editor& editor, const i18n::Translator& tr) {
                 .title = text(tr, "app.walk.import_title"),
                 .type_name = text(tr, "app.walk.import_type"),
                 .extension = "bvh",
-                .more_extensions = {"fbx"}});
+                .more_extensions = {"fbx"},
+                .folder = shared_});
     if (button(tr, "app.walk.import") && import_path_.front() != '\0') {
         const bool done = editor.import_recording(import_path_.data());
         result(editor, done, at_recordings);

@@ -323,7 +323,22 @@ std::optional<Message> Editor::open(const std::string& path) {
     return std::nullopt;
 }
 
-std::optional<Message> Editor::save(const std::string& path) {
+std::optional<Message> Editor::recover(const std::string& file,
+                                       const std::optional<std::string>& project) {
+    if (std::optional<Message> error = open(file)) {
+        return error;
+    }
+    // Compared with what is on the disk, as after an open or a save.
+    std::optional<pattern::ProjectFile> on_disk;
+    if (Message unreadable; project) {
+        on_disk = load_project_file(*project, unreadable);
+    }
+    saved_ = on_disk ? on_disk->project : pattern::Project();
+    path_ = project;
+    return std::nullopt;
+}
+
+pattern::ProjectFile Editor::contents() const {
     // An avatar mesh the body no longer uses, a picture no fabric or background shows, or a
     // recording no longer in the project stays in memory, for undo, but is not written.
     std::map<std::string, std::vector<std::uint8_t>> written = files_;
@@ -344,9 +359,12 @@ std::optional<Message> Editor::save(const std::string& path) {
                 entry.first.starts_with("motion/")) &&
                !used.contains(entry.first);
     });
+    return {doc_.project(), std::move(written)};
+}
+
+std::optional<Message> Editor::save(const std::string& path) {
     Message error;
-    const pattern::ProjectFile file{doc_.project(), std::move(written)};
-    if (!save_project_file(path, file, error)) {
+    if (!save_project_file(path, contents(), error)) {
         return error;
     }
     saved_ = doc_.project();
@@ -441,7 +459,10 @@ void Editor::fit_all() {
 }
 
 void Editor::fit_if_pending() {
-    if (!fit_pending_) {
+    const double width = view_.canvas_size().x;
+    const bool resized = fitted_ && fitted_->width != width && fitted_->scale == view_.scale() &&
+                         fitted_->centre == view_.centre();
+    if (!fit_pending_ && !resized) {
         return;
     }
     fit_pending_ = false;
@@ -468,6 +489,7 @@ void Editor::fit_if_pending() {
     }
     if (any) {
         view_.fit(lo, hi, fit_margin_radii * hit_radius_px_);
+        fitted_ = Fitted{.width = width, .scale = view_.scale(), .centre = view_.centre()};
     }
 }
 

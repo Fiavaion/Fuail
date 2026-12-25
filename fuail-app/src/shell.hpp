@@ -5,6 +5,8 @@
 #include "avatar_panel.hpp"
 #include "background_pictures.hpp"
 #include "editor/editor.hpp"
+#include "editor/recovery.hpp"
+#include "editor/settings.hpp"
 #include "fabric_panel.hpp"
 #include "fabric_photo_dialog.hpp"
 #include "fit_panel.hpp"
@@ -15,14 +17,17 @@
 #include "photo_dialogs.hpp"
 #include "present_panel.hpp"
 #include "properties_panel.hpp"
+#include "settings_dialog.hpp"
 #include "walk_panel.hpp"
 
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/machine_config.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/render/gpu.hpp>
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <imgui.h>
 #include <optional>
 #include <string>
@@ -33,6 +38,21 @@ namespace fuail::app {
 class Shell {
 public:
     explicit Shell(i18n::Translator& translator);
+
+    // What the machine and the user have set (FR-APP-04), before the first frame.
+    struct SetUp {
+        MachineConfig machine{};
+        std::optional<std::string> machine_file{};
+        Message machine_problem{};
+        std::filesystem::path folder{}; // the user's own; empty: nothing is read or kept
+        bool keep_language = false;     // the one the translator has was asked for
+    };
+    void set_up(SetUp set_up);
+    [[nodiscard]] const editor::Settings& settings() const { return settings_; }
+    // Before ImGui::NewFrame(): puts the panels where the chosen layout has them.
+    void before_frame();
+    // The program ends as it should: keeps the settings, and gives up what was kept in case.
+    void leave();
 
     // Builds this frame's UI between ImGui::NewFrame() and ImGui::Render(), and renders the
     // garment viewport's target.
@@ -80,8 +100,27 @@ private:
     void carry_out(Pending action);
     void save();
     void begin_path_dialog(const char* id);
+    void choose_layout(editor::Layout layout);
+    void build_layout(ImGuiID dockspace); // the chosen one, as it ships
+    void keep_arrangement();              // where the panels are now, as the chosen layout's
+    void layout_menu();
+    void follow_settings(); // what the rest of the program takes from them
+    void save_settings();
+    void recovery_dialog();
+    [[nodiscard]] std::string key_name(const char* action) const;
 
     i18n::Translator& tr_;
+    MachineConfig machine_;
+    std::optional<std::string> machine_file_;
+    std::filesystem::path folder_;
+    editor::Settings settings_; // before the panels that read its shortcuts
+    editor::Settings kept_;     // as in the user's folder
+    std::optional<editor::Recovery> recovery_;
+    std::vector<editor::Unsaved> left_behind_;
+    std::string recovery_problem_;
+    std::optional<Message> notice_; // about the machine's file, the settings or unsaved work
+    SettingsDialog settings_dialog_;
+    CreditsDialog credits_;
     editor::Editor editor_;
     CanvasState canvas_;
     PatternPrint print_;
@@ -91,12 +130,14 @@ private:
     FabricPhotoDialog fabric_photo_;
     PropertiesPanel properties_;
     FabricPanel fabric_;
-    GarmentPanel garment_;
+    GarmentPanel garment_{settings_.keys};
     AvatarPanel avatar_;
     FitPanel fit_;
     WalkPanel walk_;
     PresentPanel present_;
-    bool layout_built_ = false;
+    bool layout_changed_ = true;  // the panels are not yet where the chosen layout has them
+    bool layout_missing_ = false; // and there is no arrangement of the user's for it
+    bool started_ = false;
     bool play_on_start_ = false;
 
     static constexpr std::size_t path_capacity = 1024;

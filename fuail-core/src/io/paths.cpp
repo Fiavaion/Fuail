@@ -1,9 +1,15 @@
 #include <fuail/core/paths.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <system_error>
 #include <vector>
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -76,6 +82,12 @@ std::vector<std::string> utf8_arguments(const wchar_t* command_line) {
 std::vector<std::string> utf8_arguments(int /*argc*/, const char* const* /*argv*/) {
     return utf8_arguments(GetCommandLineW());
 }
+
+std::filesystem::path program_folder() {
+    std::wstring path(32768, L'\0');
+    path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    return std::filesystem::path(path).parent_path();
+}
 #else
 // Elsewhere paths are bytes, shown as they are.
 std::string path_text(const std::filesystem::path& path) {
@@ -88,6 +100,19 @@ std::vector<std::string> utf8_arguments(int argc, const char* const* argv) {
         out.emplace_back(argv[i]);
     }
     return out;
+}
+
+std::filesystem::path program_folder() {
+#ifdef __APPLE__
+    std::array<char, 4096> buffer{};
+    auto size = static_cast<std::uint32_t>(buffer.size());
+    return _NSGetExecutablePath(buffer.data(), &size) == 0
+               ? std::filesystem::path(buffer.data()).parent_path()
+               : std::filesystem::path();
+#else
+    std::error_code error;
+    return std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
+#endif
 }
 #endif
 

@@ -573,7 +573,8 @@ void AvatarPanel::presets(editor::Editor& editor, const i18n::Translator& tr) {
                {.kind = Browse::open_file,
                 .title = text(tr, "app.body.preset_open_title"),
                 .type_name = text(tr, "app.body.file_type"),
-                .extension = "fubody"});
+                .extension = "fubody",
+                .folder = shared_});
     if (button(tr, "app.body.preset_open", "###open") && preset_open_path_.front() != '\0') {
         Message error;
         if (const std::optional<pattern::BodyPreset> preset =
@@ -604,7 +605,8 @@ void AvatarPanel::size_chart(const editor::Editor& editor, const i18n::Translato
                {.kind = Browse::open_file,
                 .title = text(tr, "app.body.size_chart_title"),
                 .type_name = text(tr, "app.body.size_chart_type"),
-                .extension = "csv"});
+                .extension = "csv",
+                .folder = shared_});
     if (button(tr, "app.body.size_chart_read", "###read") && chart_path_.front() != '\0') {
         Message error;
         chart_ = editor::read_size_chart_file(chart_path_.data(), error);

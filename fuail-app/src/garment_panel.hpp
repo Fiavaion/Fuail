@@ -11,6 +11,7 @@
 #include "editor/camera.hpp"
 #include "editor/drape.hpp"
 #include "editor/editor.hpp"
+#include "editor/keys.hpp"
 #include "editor/overlay.hpp"
 #include "editor/present.hpp"
 #include "editor/walk.hpp"
@@ -48,13 +49,16 @@ public:
     // What a left click or drag on the cloth does.
     enum class MouseTool : std::uint8_t { grab, pin, freeze, paint };
 
+    // `keys` must outlive the panel; changes to them count at once.
+    explicit GarmentPanel(const editor::Keys& keys) : keys_(&keys) {}
+
     // Once a frame, before any panel draws: follows the project and runs a frame of the drape.
     void update(const editor::Editor& editor);
     // Draws the panel's contents into the current window and renders the 3D view.
     void draw(editor::Editor& editor, const i18n::Translator& tr, const render::Gpu& gpu);
     // The Drape menu's items, inside an open menu.
     void menu_items(editor::Editor& editor, const i18n::Translator& tr, const render::Gpu& gpu);
-    // F5, Shift+F5 and F6, wherever the focus is.
+    // Play, reset and play the walk, wherever the focus is.
     void global_shortcuts(const editor::Editor& editor, const render::Gpu& gpu);
 
     void toggle_play(const editor::Editor& editor, const render::Gpu& gpu);
@@ -120,6 +124,11 @@ public:
     }
 
 private:
+    // The shortcut of an action, as text and as a key press.
+    [[nodiscard]] std::string key_name(const i18n::Translator& tr, const char* action) const;
+    [[nodiscard]] bool key(const char* action) const;
+
+    const editor::Keys* keys_;
     // The mouse tool in hand: painting while the editor's Paint tool is.
     [[nodiscard]] MouseTool mouse_tool(const editor::Editor& editor) const;
     void choose_tool(editor::Editor& editor, MouseTool tool);

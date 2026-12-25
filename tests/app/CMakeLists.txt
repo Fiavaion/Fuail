@@ -4,6 +4,7 @@ add_executable(fuail-editor-tests body_test.cpp drape_test.cpp editor_test.cpp f
     fit_reader_test.cpp overlay_test.cpp paint_test.cpp
     pattern_files_test.cpp
     present_test.cpp
+    settings_test.cpp
     sew_test.cpp
     pictures_job_test.cpp
     walk_test.cpp)

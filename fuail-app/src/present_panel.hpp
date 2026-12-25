@@ -23,6 +23,8 @@ namespace fuail::app {
 
 class PresentPanel {
 public:
+    // The machine's own FFmpeg (FR-APP-04), until another path is typed.
+    void set_ffmpeg(const std::string& path);
     // Once a frame, whether or not the panel is in front: carries on with pictures being saved.
     void update(const editor::Editor& editor, const render::Gpu& gpu, GarmentPanel& garment);
     // Draws the panel's contents into the current window.
@@ -57,7 +59,7 @@ private:
     editor::Turntable turn_{};
     TextBuffer folder_path_{};
     TextBuffer video_path_{};
-    TextBuffer ffmpeg_path_{};
+    TextBuffer ffmpeg_path_{}; // the machine's own, until another is typed
     // FFmpeg on PATH, looked for once.
     std::optional<std::optional<std::string>> ffmpeg_found_{};
     bool of_walk_ = false; // what is chosen: the walk, or a turn

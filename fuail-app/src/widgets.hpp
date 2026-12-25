@@ -148,7 +148,8 @@ inline bool path_input(const char* id, std::span<char> buffer, const std::string
             ImGui::SameLine();
         }
         if (ImGui::Button((browse_label + id + "_browse").c_str())) {
-            if (const std::optional<std::string> chosen = browse(dialog, buffer.data());
+            if (const std::optional<std::string> chosen = browse(
+                    dialog, buffer.front() != '\0' ? std::string(buffer.data()) : dialog.folder);
                 chosen && chosen->size() < buffer.size()) {
                 std::memcpy(buffer.data(), chosen->data(), chosen->size());
                 buffer[chosen->size()] = '\0';

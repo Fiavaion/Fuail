@@ -15,16 +15,20 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace fuail::app {
 
 class WalkPanel {
 public:
+    // Where the Browse buttons begin: the lab's shared folder of these files (FR-APP-04).
+    void set_shared(std::string folder) { shared_ = std::move(folder); }
     // Draws the panel's contents into the current window.
     void draw(editor::Editor& editor, const i18n::Translator& tr, const render::Gpu& gpu,
               GarmentPanel& garment);
 
 private:
+    std::string shared_{};
     static constexpr std::size_t text_capacity = 1024;
     using TextBuffer = std::array<char, text_capacity>;
 

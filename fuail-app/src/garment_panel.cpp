@@ -1,5 +1,6 @@
 #include "garment_panel.hpp"
 
+#include "key_input.hpp"
 #include "legend.hpp"
 #include "solver.hpp"
 #include "widgets.hpp"
@@ -315,15 +316,23 @@ void GarmentPanel::toggle_play(const editor::Editor& editor, const render::Gpu& 
     drape_.play(solver_factory(gpu));
 }
 
+std::string GarmentPanel::key_name(const i18n::Translator& tr, const char* action) const {
+    const std::string name = chord_name(tr, keys_->chord(action));
+    return name.empty() ? text(tr, "app.settings.key_none") : name;
+}
+
+bool GarmentPanel::key(const char* action) const {
+    return pressed(keys_->chord(action));
+}
+
 void GarmentPanel::global_shortcuts(const editor::Editor& editor, const render::Gpu& gpu) {
-    if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
-        if (ImGui::GetIO().KeyShift) {
-            reset();
-        } else {
-            toggle_play(editor, gpu);
-        }
+    if (key("reset")) {
+        reset();
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) {
+    if (key("play")) {
+        toggle_play(editor, gpu);
+    }
+    if (key("play_walk")) {
         toggle_walk();
     }
 }
@@ -460,7 +469,7 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
     if (wrapping_button(play)) {
         toggle_play(editor, gpu);
     }
-    item_tooltip(text(tr, "app.drape.play_tip"));
+    item_tooltip(tr.format("app.drape.play_tip", {{"key", key_name(tr, "play")}}));
     const std::string reset_label = text(tr, "app.drape.reset") + "###reset";
     flow(button_width(reset_label));
     ImGui::BeginDisabled(drape_.state() == DrapeState::stopped);
@@ -468,7 +477,8 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
         reset();
     }
     ImGui::EndDisabled();
-    item_tooltip(text(tr, "app.drape.reset_tip"));
+    item_tooltip(tr.format("app.drape.reset_tip", {{"view_key", key_name(tr, "view_reset")},
+                                                   {"key", key_name(tr, "reset")}}));
 
     const pattern::Simulation& sim = editor.project().scene.simulation;
     const std::string quality_label = text(tr, "app.drape.quality");
@@ -511,10 +521,11 @@ void GarmentPanel::draw(editor::Editor& editor, const i18n::Translator& tr,
     legend(tr);
 
     // The view fills the rest of the panel above one line of keyboard help.
-    const std::string hint = text(tr, picking_            ? "app.body.own_tape_hint"
-                                      : walk_.viewing()   ? "app.walk.hint"
-                                      : drape_.grabbing() ? "app.drape.hint_grab"
-                                                          : "app.drape.hint");
+    const std::string hint = tr.format(picking_            ? "app.body.own_tape_hint"
+                                       : walk_.viewing()   ? "app.walk.hint"
+                                       : drape_.grabbing() ? "app.drape.hint_grab"
+                                                           : "app.drape.hint",
+                                       {{"key", key_name(tr, "view_grab")}});
     const float wrap = ImGui::GetContentRegionAvail().x;
     const float reserve = ImGui::CalcTextSize(hint.c_str(), nullptr, false, wrap).y +
                           2.0F * ImGui::GetStyle().ItemSpacing.y;
@@ -689,11 +700,12 @@ void GarmentPanel::menu_items(editor::Editor& editor, const i18n::Translator& tr
                               const render::Gpu& gpu) {
     const bool playing = drape_.state() == DrapeState::playing;
     if (ImGui::MenuItem(
-            (text(tr, playing ? "app.drape.pause" : "app.drape.play") + "###play").c_str(), "F5")) {
+            (text(tr, playing ? "app.drape.pause" : "app.drape.play") + "###play").c_str(),
+            key_name(tr, "play").c_str())) {
         toggle_play(editor, gpu);
     }
     if (ImGui::MenuItem((text(tr, "app.drape.reset") + "###reset").c_str(),
-                        tr.format("app.key.shift", {{"key", "F5"}}).c_str(), false,
+                        key_name(tr, "reset").c_str(), false,
                         drape_.state() != DrapeState::stopped)) {
         reset();
     }
@@ -706,8 +718,8 @@ void GarmentPanel::menu_items(editor::Editor& editor, const i18n::Translator& tr
                                nullptr, false, drape_.stats().has_value())) {
         simulate_walk(editor, gpu, false);
     }
-    if (ImGui::MenuItem((text(tr, "app.walk.play_menu") + "###play_walk").c_str(), "F6", false,
-                        walk_.available())) {
+    if (ImGui::MenuItem((text(tr, "app.walk.play_menu") + "###play_walk").c_str(),
+                        key_name(tr, "play_walk").c_str(), false, walk_.available())) {
         toggle_walk();
     }
     if (ImGui::MenuItem((text(tr, "app.walk.leave") + "###leave_walk").c_str(), nullptr, false,
@@ -755,13 +767,13 @@ void GarmentPanel::menu_items(editor::Editor& editor, const i18n::Translator& tr
             drape_.grab(*middle);
         }
     }
-    if (ImGui::MenuItem((text(tr, "app.drape.pin_middle") + "###pin").c_str(), "P", false,
-                        middle.has_value()) &&
+    if (ImGui::MenuItem((text(tr, "app.drape.pin_middle") + "###pin").c_str(),
+                        key_name(tr, "view_pin").c_str(), false, middle.has_value()) &&
         middle) {
         pin(editor, *middle);
     }
-    if (ImGui::MenuItem((text(tr, "app.drape.freeze_middle") + "###freeze").c_str(), "F", false,
-                        middle.has_value()) &&
+    if (ImGui::MenuItem((text(tr, "app.drape.freeze_middle") + "###freeze").c_str(),
+                        key_name(tr, "view_freeze").c_str(), false, middle.has_value()) &&
         middle) {
         toggle_freeze(editor, *middle);
     }
@@ -773,7 +785,13 @@ void GarmentPanel::menu_items(editor::Editor& editor, const i18n::Translator& tr
     if (ImGui::BeginMenu((text(tr, "app.drape.keys") + "###keys").c_str())) {
         constexpr float width_in_lines = 24.0F;
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * width_in_lines);
-        ImGui::TextUnformatted(text(tr, "app.drape.keys_list").c_str());
+        ImGui::TextUnformatted(
+            tr.format("app.drape.keys_list", {{"reset", key_name(tr, "view_reset")},
+                                              {"grab", key_name(tr, "view_grab")},
+                                              {"pin", key_name(tr, "view_pin")},
+                                              {"freeze", key_name(tr, "view_freeze")},
+                                              {"paint", key_name(tr, "view_paint")}})
+                .c_str());
         ImGui::PopTextWrapPos();
         ImGui::EndMenu();
     }
@@ -974,10 +992,10 @@ void GarmentPanel::keys(editor::Editor& editor, const render::Gpu& gpu) {
             walk_.seek(walk_.frame() + 1);
         }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
+    if (key("view_reset")) {
         reset();
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_G, false)) {
+    if (key("view_grab")) {
         if (drape_.grabbing()) {
             drape_.release_grab();
         } else if (const std::optional<ClothHit> hit = aimed()) {
@@ -996,17 +1014,17 @@ void GarmentPanel::keys(editor::Editor& editor, const render::Gpu& gpu) {
         picked_ =
             camera_.ray(hovered_ ? mouse_x_ : 0.0, hovered_ ? mouse_y_ : 0.0, view_w_ / view_h_);
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+    if (key("view_pin")) {
         if (const std::optional<ClothHit> hit = aimed()) {
             pin(editor, *hit);
         }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+    if (key("view_freeze")) {
         if (const std::optional<ClothHit> hit = aimed()) {
             toggle_freeze(editor, *hit);
         }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_B, false)) {
+    if (key("view_paint")) {
         // Takes up the Paint tool; then paints one spot.
         if (editor.tool() != editor::Tool::paint) {
             choose_tool(editor, MouseTool::paint);
@@ -1020,8 +1038,8 @@ void GarmentPanel::keys(editor::Editor& editor, const render::Gpu& gpu) {
          {ImGuiKey_RightArrow, {1.0, 0.0}},
          {ImGuiKey_UpArrow, {0.0, 1.0}},
          {ImGuiKey_DownArrow, {0.0, -1.0}}}};
-    for (const auto& [key, d] : arrows) {
-        if (!ImGui::IsKeyPressed(key, true)) {
+    for (const auto& [arrow, d] : arrows) {
+        if (!ImGui::IsKeyPressed(arrow, true)) {
             continue;
         }
         if (drape_.grabbing()) {
@@ -1040,14 +1058,14 @@ void GarmentPanel::keys(editor::Editor& editor, const render::Gpu& gpu) {
             nudge_grab(0.0, 0.0, 1.0);
         }
     }
-    for (const ImGuiKey key : {ImGuiKey_Equal, ImGuiKey_KeypadAdd}) {
-        if (ImGui::IsKeyPressed(key, true)) {
+    for (const ImGuiKey zoom : {ImGuiKey_Equal, ImGuiKey_KeypadAdd}) {
+        if (ImGui::IsKeyPressed(zoom, true)) {
             moved_by_hand();
             camera_.zoom(1.0 / zoom_step);
         }
     }
-    for (const ImGuiKey key : {ImGuiKey_Minus, ImGuiKey_KeypadSubtract}) {
-        if (ImGui::IsKeyPressed(key, true)) {
+    for (const ImGuiKey zoom : {ImGuiKey_Minus, ImGuiKey_KeypadSubtract}) {
+        if (ImGui::IsKeyPressed(zoom, true)) {
             moved_by_hand();
             camera_.zoom(zoom_step);
         }

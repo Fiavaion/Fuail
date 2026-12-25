@@ -158,4 +158,23 @@ ProgramResult run_program(const std::string& program, const std::vector<std::str
     return result;
 }
 
+std::uint64_t this_process() {
+    return GetCurrentProcessId();
+}
+
+bool is_running(std::uint64_t process) {
+    // Windows gives a number again once its process has ended, so the program must match too.
+    const auto program = [](HANDLE handle) {
+        std::wstring path(32768, L'\0');
+        auto length = static_cast<DWORD>(path.size());
+        path.resize(QueryFullProcessImageNameW(handle, 0, path.data(), &length) != 0 ? length : 0);
+        return std::filesystem::path(path).filename();
+    };
+    const Handle handle(
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(process)));
+    DWORD code = 0;
+    return handle != nullptr && GetExitCodeProcess(handle.get(), &code) != 0 &&
+           code == STILL_ACTIVE && program(handle.get()) == program(GetCurrentProcess());
+}
+
 } // namespace fuail::app::editor
