@@ -250,7 +250,8 @@ void Walk::carry_on() {
     Take& take = *take_;
     if (take.worker.valid()) {
         if (ready(take.worker)) {
-            finish(take.worker.get());
+            const std::optional<Message> error = take.worker.get();
+            finish(error);
         }
         return;
     }

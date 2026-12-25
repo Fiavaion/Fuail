@@ -1404,7 +1404,7 @@ int contact_substeps(int asked, int iterations, std::span<const Vd> now, std::sp
     const auto key = [](Vd p, int dx, int dy, int dz) {
         const auto at = [](double v, int d) {
             return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(v / cell)) + d +
-                                              (std::int64_t{1} << 20U)) &
+                                              std::int64_t{1048576}) & // 2^20
                    0x1FFFFFU;
         };
         return at(p.x, dx) << 42U | at(p.y, dy) << 21U | at(p.z, dz);

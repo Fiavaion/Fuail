@@ -453,7 +453,13 @@ void GarmentPanel::sync_floor(const render::Gpu& gpu) {
         triangles.insert(triangles.end(), {{p, p + 2, p + 1}, {p, p + 3, p + 2}});
     }
     renderer_.set_mesh(gpu, render::Layer::floor,
-                       {.positions = points, .triangles = triangles, .parts = parts});
+                       {.positions = points,
+                        .triangles = triangles,
+                        .parts = parts,
+                        .print = {},
+                        .joined = {},
+                        .thickness = {},
+                        .free_edges = {}});
 }
 
 // --- the panel ---------------------------------------------------------------------------------
