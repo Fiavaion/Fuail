@@ -1,11 +1,26 @@
 # Current Status
 
-**Last updated:** 2026-12-24
-**Phase / focus:** M4 fabric, painting and presentation (`docs/milestones/m4-fabric-painting.md`),
-built and reviewed on `m4/property-maps`. M5 is next. PRs #15 (M2 to `main`) and #16 (M3) wait for
-the owner. The owner asked on 2026-12-08 for M2 to M6 in one run without stopping at each gate. D5:
-VBD with quality presets (ADR 0004). **Windows first** (owner, 2026-12-09): macOS is parked
-(TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
+**Last updated:** 2026-12-25
+**Phase / focus:** M5 paper to digital, and back (`docs/milestones/m5-paper-digital.md`), built and
+reviewed on `m5/paper-digital`. M6 (`docs/milestones/m6-motion-release.md`) is under way on
+`m6/motion`. PRs #15 (M2 to `main`), #16 (M3) and #17 (M4) wait for the owner. The owner asked on
+2026-12-08 for M2 to M6 in one run without stopping at each gate. D5: VBD with quality presets (ADR
+0004). **Windows first** (owner, 2026-12-09): macOS is parked (TECHNICAL_DEBT TD-002); CI's macOS
+job is expected red.
+
+## M5 in one paragraph
+Printed calibration sheets, photos and scans made flat at 1:1 and traced (ADR 0012), PDF patterns
+and GarmentCode files in, tiled and single-sheet PDF and DXF-AAMA out, pleats, tucks, slash and
+spread and walked seams, starter blocks drafted from the body, and bending stiffness from a photo of
+a draped circle of cloth. Import, tracing pictures and export are in the app at last (missing since
+M1). One review pass (2026-12-25), 24 findings. Fixed but two: C15's 15% is missed by some fabrics
+(TD-008, owner), and the 60 s limit of FR-AI-01d is only recorded here, 50 to 90 s on this laptop
+(owner, T1). Trouser and sleeved-bodice blocks drape with slight faults (TD-009). The real photos,
+printers and swatches of C5, C10 and C19 are the owner's.
+
+**Gate, Windows, 2026-12-25:** `ctest --preset windows` in three parts at d79b11f: quick tests 421
+of 421, GPU and windows 20 of 20 (one was run after its program was built), scenes and garments 104
+of 104.
 
 ## M4 in one paragraph
 Painted property maps and interfacing (ADR 0009), brushes in both windows with overlays in real
@@ -97,8 +112,8 @@ sewn garment.
 - Smaller items are in `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. M5: paper to digital and back (`docs/milestones/roadmap.md`).
-2. M6, starting with the contact motion bounds (`notes/TODOs.md`) and long sleeves (TD-004, TD-005).
+1. M6: a garment on a walking body (C7, C9), then the runway in the app.
+2. M6: USD, the sample projects' debts (TD-003, TD-004, TD-005), layouts, installer, fit tutor.
 3. macOS (TD-002), when the owner takes it off hold.
 
 ## Blockers
@@ -108,6 +123,8 @@ sewn garment.
 - **M3 readings to confirm:** C7, C9, C11 and C12, as written in the milestone file.
 - **M4 readings to confirm:** C1, C2, C14 (computed lights in place of CC0 images) and C18, as
   written in the milestone file. The fit report's thresholds need a fashion tutor's view.
+- **M5 readings to confirm:** C15 (TD-008), C13 (TD-009) and C17, and real photos, printers and
+  swatches for C5, C10 and C19.
 - **NFR-PERF-01 (M3 criterion):** 345 to 370 ms against 33 ms on the laptop GPU. No execution
   change measured so far closes a 10x gap. Closing it needs an algorithm change (detecting less
   often than every substep, or fewer rigid steps), which moves CPU results and goldens too, or a
