@@ -96,20 +96,21 @@ bool Editor::scale_background_by_tape(const Background& b, double real_mm) {
     if (!tape_) {
         return false;
     }
-    const std::optional<double> factor = io::scale_factor(tape_->start, tape_->end, real_mm);
+    const TapeReading tape = *tape_;
+    const std::optional<double> factor = io::scale_factor(tape.start, tape.end, real_mm);
     if (!factor) {
         status_ = Message{"app.background.error.distance", {}};
         return false;
     }
     // About the tape's start, so that the place measured from stays where it is.
-    const auto scaled = [&](Vec2 p) { return tape_->start + *factor * (p - tape_->start); };
+    const auto scaled = [&](Vec2 p) { return tape.start + *factor * (p - tape.start); };
     Background next = b;
     next.mm_per_pixel *= *factor;
     next.origin = scaled(b.origin);
     if (!set_background(next)) {
         return false;
     }
-    tape_ = TapeReading{tape_->start, scaled(tape_->end), real_mm, std::nullopt};
+    tape_ = TapeReading{tape.start, scaled(tape.end), real_mm, std::nullopt};
     return true;
 }
 

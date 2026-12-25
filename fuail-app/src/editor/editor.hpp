@@ -479,7 +479,7 @@ private:
     // Puts a picture in the container as "images/<name>.png", numbered when another picture has
     // the name: its entry, and whether it is new.
     std::pair<std::string, bool> keep_image(const std::string& name, const Image& image);
-    [[nodiscard]] std::string stroke_args() const;
+    [[nodiscard]] std::string stroke_args(const Paint& paint) const;
     bool paint_gradient(const Uuid& piece, Vec2 from, Vec2 to);
     void sew_click(Vec2 press, Vec2 release, bool dragged);
     bool sew_enter();

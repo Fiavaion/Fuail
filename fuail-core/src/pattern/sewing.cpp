@@ -328,11 +328,15 @@ std::vector<double> notches_along(const Project& project, const std::vector<Seam
     double start = 0.0;
     for (const SeamRun& run : runs) {
         const Piece& piece = *find_piece(project, run.piece);
-        const Track track = find_segment(piece, run.from.edge)->track;
-        const std::vector<SegmentSpan> spans = *covered_spans(piece, run);
-        const double whole = spans_length(track, spans);
+        const auto segment_at = find_segment(piece, run.from.edge);
+        const std::optional<std::vector<SegmentSpan>> spans = covered_spans(piece, run);
+        if (!segment_at || !spans) {
+            continue;
+        }
+        const Track& track = segment_at->track;
+        const double whole = spans_length(track, *spans);
         double along = 0.0;
-        for (const SegmentSpan& s : spans) {
+        for (const SegmentSpan& s : *spans) {
             const double segment = length(loop_segment(track.nodes, s.segment));
             for (const Notch& n : piece.notches) {
                 if (n.edge == track.nodes[s.segment].id && n.fraction >= s.from &&

@@ -66,6 +66,9 @@ std::optional<PatternDraft> PatternDraft::read(const std::string& path, i18n::La
 }
 
 bool PatternDraft::choose(io::pdf::Choice choice, i18n::Language language, Message& error) {
+    if (!pdf_) {
+        return false;
+    }
     choice_ = std::move(choice);
     UuidSource ids;
     std::optional<io::PatternImport> read = io::import_pdf(*pdf_, choice_, ids, error, language);

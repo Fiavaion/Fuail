@@ -364,7 +364,9 @@ bool paint_stroke(pattern::Project& project, const Uuid& piece, Channel channel,
                 texel = texel_of(e + weight * (value - e));
                 break;
             case BrushOperation::smooth:
-                texel = texel_of(e + weight * (mean->exponent(i, j) - e));
+                if (mean) {
+                    texel = texel_of(e + weight * (mean->exponent(i, j) - e));
+                }
                 break;
             }
         }

@@ -29,6 +29,8 @@
 
 namespace fuail::app {
 
+// One of a kind, so its members stay in the order they are read, not the tightest one.
+// NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
 class Shell {
 public:
     explicit Shell(i18n::Translator& translator);

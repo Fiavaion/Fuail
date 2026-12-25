@@ -272,6 +272,9 @@ void FabricPhotoDialog::photo(const editor::Editor& editor, const i18n::Translat
 }
 
 void FabricPhotoDialog::mark(const i18n::Translator& tr) {
+    if (!flat_) {
+        return;
+    }
     ImGui::Separator();
     wrapped(text(tr, "app.fabric.photo.mark"));
     const Vec2 whole = picture_size(*flat_);
@@ -339,7 +342,7 @@ void FabricPhotoDialog::estimate(const i18n::Translator& tr) {
     wrapped(text(tr, "app.fabric.photo.needs"));
     const bool can = placed_[0] && placed_[1] && weight_g_ > 0.0 && !working();
     ImGui::BeginDisabled(!can);
-    if (ImGui::Button(label(tr, "app.fabric.photo.estimate", "###find").c_str())) {
+    if (ImGui::Button(label(tr, "app.fabric.photo.estimate", "###find").c_str()) && flat_) {
         error_.reset();
         forget_result();
         stop_ = stale_ = false;
@@ -363,6 +366,9 @@ void FabricPhotoDialog::estimate(const i18n::Translator& tr) {
 }
 
 void FabricPhotoDialog::compare() const {
+    if (!flat_ || !found_ || !found_->swatch || !found_->bending) {
+        return;
+    }
     const assist::DrapedSwatch& swatch = *found_->swatch;
     const assist::BendingEstimate& bending = *found_->bending;
     const float em = ImGui::GetFontSize();
@@ -412,6 +418,9 @@ void FabricPhotoDialog::compare() const {
 }
 
 bool FabricPhotoDialog::results(editor::Editor& editor, const i18n::Translator& tr) {
+    if (!found_ || !found_->bending) {
+        return false;
+    }
     const assist::BendingEstimate& bending = *found_->bending;
     ImGui::Separator();
     for (const auto& [key, band] : {std::pair{"app.fabric.photo.warp", &bending.warp},
@@ -436,7 +445,7 @@ bool FabricPhotoDialog::results(editor::Editor& editor, const i18n::Translator& 
     const bool pressed = ImGui::Button(label(tr, "app.fabric.photo.apply", "###apply").c_str());
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (!pressed) {
+    if (!pressed || !fabric_ || !flat_) {
         return false;
     }
     const bool done = editor.measure_by_photo(*fabric_, date_.data(), swatch_.data(), read_path_,

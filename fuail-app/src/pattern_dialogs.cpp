@@ -183,15 +183,15 @@ void PatternDialogs::import_dialog(editor::Editor& editor, const i18n::Translato
                               });
     }
     if (draft_ && draft_->pdf() != nullptr) {
-        pdf_step(editor, tr);
+        pdf_step(*draft_, editor, tr);
     }
     const bool ready = draft_ && !draft_->pieces().empty();
-    if (ready) {
-        scale_step(editor, tr);
+    if (draft_ && ready) {
+        scale_step(*draft_, editor, tr);
     }
     show_error(tr);
     bool done = false;
-    if (ready) {
+    if (draft_ && ready) {
         if (ImGui::Button(label(tr, "app.import.action", "###add").c_str())) {
             done = editor.add_pattern(draft_->pieces(), {}, draft_->seams());
             if (!done) {
@@ -203,11 +203,12 @@ void PatternDialogs::import_dialog(editor::Editor& editor, const i18n::Translato
     end_dialog(tr, done);
 }
 
-void PatternDialogs::pdf_step(const editor::Editor& editor, const i18n::Translator& tr) {
+void PatternDialogs::pdf_step(editor::PatternDraft& draft, const editor::Editor& editor,
+                              const i18n::Translator& tr) {
     using io::pdf::Pages;
     ImGui::Separator();
-    const io::pdf::Drawing& drawing = *draft_->pdf();
-    io::pdf::Choice choice = draft_->choice();
+    const io::pdf::Drawing& drawing = *draft.pdf();
+    io::pdf::Choice choice = draft.choice();
     bool changed = false;
     const float em = ImGui::GetFontSize();
     if (drawing.kinds.size() > 1) {
@@ -289,25 +290,25 @@ void PatternDialogs::pdf_step(const editor::Editor& editor, const i18n::Translat
         Message error;
         error_.reset();
         next_end_ = 0;
-        if (!draft_->choose(std::move(choice), tr.language(), error)) {
+        if (!draft.choose(std::move(choice), tr.language(), error)) {
             error_ = error;
         }
-    } else if (draft_->pieces().empty() && !error_) {
+    } else if (draft.pieces().empty() && !error_) {
         error_ = Message{"pdf_import.error.no_pieces", {}};
     }
 }
 
-void PatternDialogs::scale_step(editor::Editor& editor, const i18n::Translator& tr) {
+void PatternDialogs::scale_step(editor::PatternDraft& draft, const editor::Editor& editor,
+                                const i18n::Translator& tr) {
     ImGui::Separator();
     const Unit unit = editor.unit;
-    const Vec2 size = draft_->high() - draft_->low();
-    wrapped(tr.format("app.import.size", {{"pieces", std::to_string(draft_->pieces().size())},
+    const Vec2 size = draft.high() - draft.low();
+    wrapped(tr.format("app.import.size", {{"pieces", std::to_string(draft.pieces().size())},
                                           {"width", editor::format_length(size.x, unit)},
                                           {"height", editor::format_length(size.y, unit)},
                                           {"unit", tr.get(editor::unit_symbol_key(unit))}}));
-    wrapped(
-        text(tr, draft_->scale_from_file() ? "app.import.scale_file" : "app.import.scale_guess"));
-    preview();
+    wrapped(text(tr, draft.scale_from_file() ? "app.import.scale_file" : "app.import.scale_guess"));
+    preview(draft);
     wrapped(text(tr, "app.import.pick"));
     for (std::size_t end = 0; end < 2; ++end) {
         ImGui::PushID(static_cast<int>(end));
@@ -316,22 +317,22 @@ void PatternDialogs::scale_step(editor::Editor& editor, const i18n::Translator& 
             tr.format("app.import.point", {{"number", std::to_string(end + 1)}}).c_str());
         ImGui::SameLine();
         if (ImGui::Button(label(tr, "app.import.previous", "###previous").c_str())) {
-            draft_->step(end, true);
+            draft.step(end, true);
         }
         ImGui::SameLine();
         if (ImGui::Button(label(tr, "app.import.next", "###next").c_str())) {
-            draft_->step(end, false);
+            draft.step(end, false);
         }
         ImGui::PopID();
     }
-    double mm = draft_->distance_mm();
+    double mm = draft.distance_mm();
     if (length_input(tr, "###distance", "app.import.distance", unit, mm)) {
         error_.reset();
-        if (!draft_->set_distance(mm)) {
+        if (!draft.set_distance(mm)) {
             error_ = Message{"app.import.distance_error", {}};
         }
     }
-    const std::vector<Message>& warnings = draft_->warnings();
+    const std::vector<Message>& warnings = draft.warnings();
     if (!warnings.empty() &&
         ImGui::CollapsingHeader(
             (tr.format("app.import.warnings", {{"count", std::to_string(warnings.size())}}) +
@@ -351,19 +352,19 @@ void PatternDialogs::scale_step(editor::Editor& editor, const i18n::Translator& 
     }
 }
 
-void PatternDialogs::preview() {
+void PatternDialogs::preview(editor::PatternDraft& draft) {
     const float em = ImGui::GetFontSize();
     const ImVec2 size(ImGui::GetContentRegionAvail().x,
                       std::min(14.0F * em, 0.35F * ImGui::GetMainViewport()->WorkSize.y));
     const ImVec2 at = ImGui::GetCursorScreenPos();
     editor::View view;
     view.set_canvas({at.x, at.y}, {size.x, size.y});
-    view.fit(draft_->low(), draft_->high(), 1.5 * em);
+    view.fit(draft.low(), draft.high(), 1.5 * em);
     // The buttons below the drawing do the same from the keyboard.
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     if (ImGui::InvisibleButton("###drawing", size)) {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
-        draft_->pick(next_end_, view.to_pattern({mouse.x, mouse.y}));
+        draft.pick(next_end_, view.to_pattern({mouse.x, mouse.y}));
         next_end_ = 1 - next_end_;
     }
     ImGui::PopItemFlag();
@@ -384,7 +385,7 @@ void PatternDialogs::preview() {
         list->AddPolyline(out.data(), static_cast<int>(out.size()), ink_colour, width,
                           closed ? ImDrawFlags_Closed : ImDrawFlags_None);
     };
-    for (const pattern::Piece& piece : draft_->pieces()) {
+    for (const pattern::Piece& piece : draft.pieces()) {
         line(pattern::flatten_loop(piece.outline, tolerance), true);
         for (const pattern::Hole& hole : piece.holes) {
             line(pattern::flatten_loop(hole.nodes, tolerance), true);
@@ -393,9 +394,9 @@ void PatternDialogs::preview() {
             line(pattern::flatten_path(path.nodes, tolerance), path.closed);
         }
     }
-    list->AddLine(on_screen(draft_->end(0)), on_screen(draft_->end(1)), point_colour, width);
+    list->AddLine(on_screen(draft.end(0)), on_screen(draft.end(1)), point_colour, width);
     for (std::size_t end = 0; end < 2; ++end) {
-        const ImVec2 centre = on_screen(draft_->end(end));
+        const ImVec2 centre = on_screen(draft.end(end));
         const std::string number = std::to_string(end + 1);
         const ImVec2 half = ImGui::CalcTextSize(number.c_str());
         list->AddCircleFilled(centre, 0.7F * em, point_colour);

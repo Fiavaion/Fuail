@@ -216,7 +216,7 @@ void GarmentPanel::sync_fabric_overlay(const editor::Editor& editor) {
     const pattern::Channel channel = painting ? editor.painted_channel() : chosen_channel_;
     const pattern::Project& project = editor.live();
     if (fabric_overlay_ && fabric_overlay_->map.channel == channel &&
-        fabric_overlay_revision_ == drape_.revision() && *fabric_overlay_of_ == project) {
+        fabric_overlay_revision_ == drape_.revision() && fabric_overlay_of_ == project) {
         return;
     }
     fabric_overlay_ =
@@ -1144,12 +1144,13 @@ void GarmentPanel::drag_body(editor::Editor& editor, float aspect) {
         body_drag_.reset();
         body_revision_ = drape_.body_revision() - 1; // the body as built, again
     };
-    if (!at || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    if (!at || !body_drag_ || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         finish();
         return;
     }
+    BodyDrag& drag = *body_drag_;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        const BodyDrag done = *body_drag_;
+        const BodyDrag done = drag;
         finish();
         if (!(done.now == done.start)) {
             editor.set_body_transform(done.now);
@@ -1157,14 +1158,14 @@ void GarmentPanel::drag_body(editor::Editor& editor, float aspect) {
         return;
     }
     const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const double mx = mouse.x - body_drag_->mouse_x;
-    const double my = mouse.y - body_drag_->mouse_y;
+    const double mx = mouse.x - drag.mouse_x;
+    const double my = mouse.y - drag.mouse_y;
     double amount = 0.0;
-    if (body_drag_->handle == editor::BodyHandle::turn) {
+    if (drag.handle == editor::BodyHandle::turn) {
         amount = mx * turn_per_line / ImGui::GetFontSize();
     } else {
         // Along the arrow as it appears on screen.
-        const std::vector<Vec3d> arrow = handle_points(body_drag_->handle, at->first, at->second);
+        const std::vector<Vec3d> arrow = handle_points(drag.handle, at->first, at->second);
         const std::optional<std::array<float, 2>> s0 = to_screen(arrow[0], aspect);
         const std::optional<std::array<float, 2>> s1 = to_screen(arrow[1], aspect);
         if (s0 && s1) {
@@ -1177,8 +1178,8 @@ void GarmentPanel::drag_body(editor::Editor& editor, float aspect) {
             }
         }
     }
-    body_drag_->amount = amount;
-    body_drag_->now = editor::dragged_transform(body_drag_->start, body_drag_->handle, amount);
+    drag.amount = amount;
+    drag.now = editor::dragged_transform(drag.start, drag.handle, amount);
 }
 
 void GarmentPanel::draw_handles(const i18n::Translator& tr, float aspect) const {

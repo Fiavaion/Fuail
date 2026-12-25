@@ -95,8 +95,11 @@ std::optional<sim::Model> Drape::build(const pattern::Project& project, Message&
         }
         fresh = {project.pieces, project.seams, distance, std::move(mesh)};
     }
-    std::optional<sim::Model> model =
-        sim::build_simulation(project, fresh.mesh ? *fresh.mesh : *meshed_.mesh, error);
+    const std::optional<mesh::ProjectMesh>& meshed = fresh.mesh ? fresh.mesh : meshed_.mesh;
+    if (!meshed) {
+        return std::nullopt;
+    }
+    std::optional<sim::Model> model = sim::build_simulation(project, *meshed, error);
     if (model && fresh.mesh) {
         meshed_ = std::move(fresh); // only with its model: the views read the two together
     }
@@ -156,9 +159,9 @@ bool Drape::play(const SolverFactory& make) {
     use_solver(make_(built_, model_));
     // A fresh start (FR-SIM-05, ADR 0008): the garment is first pulled out of the body, in
     // order, layer over layer. Not on a live update, which keeps the garment's state.
-    const sim::BodyDistance distance(*colliders_->body);
-    if (sim::pull_out_of_body(distance, model_, preset_.step.min_contact_distance, positions_) >
-        0) {
+    if (colliders_ && colliders_->body &&
+        sim::pull_out_of_body(sim::BodyDistance(*colliders_->body), model_,
+                              preset_.step.min_contact_distance, positions_) > 0) {
         solver_->writePositions(positions_);
     }
     apply_holds();
@@ -172,7 +175,9 @@ void Drape::use_solver(ActiveSolver active) {
     on_worker_ = !active.gpu;
     solver_name_key_ = active.name_key;
     solver_note_ = std::move(active.note);
-    solver_->setColliders(*colliders_);
+    if (colliders_) {
+        solver_->setColliders(*colliders_);
+    }
     given_ = model_.params;
     shapes_.clear();
     take_stats();
@@ -292,7 +297,7 @@ void Drape::apply_edits() {
         }
         error_ = body_error_;
     }
-    if (project_dirty_) {
+    if (project_dirty_ && seen_) {
         project_dirty_ = false;
         apply_project(*seen_);
     }

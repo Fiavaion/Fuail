@@ -688,7 +688,8 @@ public:
             return refuse();
         }
         for (fuail::pattern::Vec2& p : mark) { // from the photo's pixels to the table
-            p = flat->camera->table_point(p).value_or(fuail::pattern::Vec2{});
+            p = flat->camera ? flat->camera->table_point(p).value_or(fuail::pattern::Vec2{})
+                             : fuail::pattern::Vec2{};
         }
         const std::optional<assist::DrapedSwatch> draped =
             assist::find_swatch(*flat, mark, support, error);

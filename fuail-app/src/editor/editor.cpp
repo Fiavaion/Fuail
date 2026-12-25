@@ -805,7 +805,7 @@ std::optional<std::string> Editor::drag_command(std::string& name) const {
 void Editor::update_preview() {
     std::string name = "map.stroke";
     const std::optional<std::string> args =
-        paint_ ? std::optional(stroke_args()) : drag_command(name);
+        paint_ ? std::optional(stroke_args(*paint_)) : drag_command(name);
     if (!args) {
         preview_.reset();
         return;
