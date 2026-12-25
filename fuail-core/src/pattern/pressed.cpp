@@ -29,17 +29,17 @@ bool on_outline(const Piece& piece, Vec2 p) {
 
 PressedFolds::PressedFolds(const Piece& piece, double gap_mm, double least_deg) {
     for (const Path& path : piece.internals) {
+        const double angle = path.fold_angle_deg.value_or(0.0);
         if (path.kind != PathKind::fold || path.closed || path.nodes.size() != 2 ||
-            path.nodes[0].segment != SegmentKind::line ||
-            !(std::abs(path.fold_angle_deg.value_or(0.0)) >= least_deg)) {
+            path.nodes[0].segment != SegmentKind::line || !(std::abs(angle) >= least_deg)) {
             continue;
         }
         const Vec2 a = path.nodes[0].position;
         const Vec2 b = path.nodes[1].position;
         const double length = std::sqrt(dot(b - a, b - a));
         if (length > on_line_mm && on_outline(piece, a) && on_outline(piece, b)) {
-            folds_.push_back({a, (1.0 / length) * (b - a), length,
-                              *path.fold_angle_deg > 0.0 ? -gap_mm : gap_mm, 0});
+            folds_.push_back(
+                {a, (1.0 / length) * (b - a), length, angle > 0.0 ? -gap_mm : gap_mm, 0});
         }
     }
     if (folds_.empty()) {

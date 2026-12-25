@@ -277,8 +277,8 @@ std::vector<Mark> both_halves(const std::vector<Mark>& right) {
         } else if (m.label.ends_with("/b")) {
             m.label.back() = 'a';
         }
-        if (i > 0 && right[i - 1].curve) {
-            m.curve = {flip((*right[i - 1].curve)[1]), flip((*right[i - 1].curve)[0])};
+        if (const auto before = i > 0 ? right[i - 1].curve : std::nullopt) {
+            m.curve = {flip((*before)[1]), flip((*before)[0])};
         }
         out.push_back(m);
     }

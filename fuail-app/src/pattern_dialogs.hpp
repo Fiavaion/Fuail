@@ -35,9 +35,11 @@ private:
     void show_error(const i18n::Translator& tr) const;
     void import_dialog(editor::Editor& editor, const i18n::Translator& tr);
     // What to bring in from a PDF: which kinds of line, and how its pages go together.
-    void pdf_step(const editor::Editor& editor, const i18n::Translator& tr);
-    void scale_step(editor::Editor& editor, const i18n::Translator& tr);
-    void preview();
+    void pdf_step(editor::PatternDraft& draft, const editor::Editor& editor,
+                  const i18n::Translator& tr);
+    void scale_step(editor::PatternDraft& draft, const editor::Editor& editor,
+                    const i18n::Translator& tr);
+    void preview(editor::PatternDraft& draft);
     void picture_dialog(editor::Editor& editor, const i18n::Translator& tr);
     void export_dialog(const editor::Editor& editor, const i18n::Translator& tr);
 

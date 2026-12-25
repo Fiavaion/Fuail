@@ -162,11 +162,11 @@ void PhotoDialogs::trace_dialog(editor::Editor& editor, const i18n::Translator& 
     }
     bool done = false;
     if (traced_) {
-        found(editor, tr);
+        found(*traced_, editor, tr);
         const bool any = std::ranges::find(wanted_, 1) != wanted_.end();
         ImGui::BeginDisabled(!any && !keep_picture_);
         if (ImGui::Button(label(tr, "app.photo.action", "###add").c_str())) {
-            done = add(editor);
+            done = add(*traced_, editor);
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -177,15 +177,16 @@ void PhotoDialogs::trace_dialog(editor::Editor& editor, const i18n::Translator& 
     }
 }
 
-void PhotoDialogs::found(const editor::Editor& editor, const i18n::Translator& tr) {
+void PhotoDialogs::found(const Traced& traced, const editor::Editor& editor,
+                         const i18n::Translator& tr) {
     ImGui::Separator();
-    const digitise::PaperPieces& paper = traced_->paper;
+    const digitise::PaperPieces& paper = traced.paper;
     if (paper.pieces.empty()) {
         wrapped(text(tr, "app.photo.none"));
     } else {
         wrapped(tr.format("app.photo.found", {{"count", std::to_string(paper.pieces.size())}}));
     }
-    preview();
+    preview(traced);
     for (std::size_t i = 0; i < paper.pieces.size(); ++i) {
         const pattern::Piece& piece = paper.pieces[i];
         const std::vector<Vec2> loop = pattern::flatten_loop(piece.outline, 0.1);
@@ -209,8 +210,11 @@ void PhotoDialogs::found(const editor::Editor& editor, const i18n::Translator& t
     check(text(tr, "app.photo.keep"), "###keep", keep_picture_);
 }
 
-void PhotoDialogs::preview() {
-    const digitise::FlatPicture& flat = *traced_->flat;
+void PhotoDialogs::preview(const Traced& traced) {
+    if (!traced.flat) {
+        return;
+    }
+    const digitise::FlatPicture& flat = *traced.flat;
     const float em = ImGui::GetFontSize();
     const ImVec2 size(ImGui::GetContentRegionAvail().x,
                       std::min(18.0F * em, 0.4F * ImGui::GetMainViewport()->WorkSize.y));
@@ -223,8 +227,8 @@ void PhotoDialogs::preview() {
     if (ImGui::InvisibleButton("###picture", size)) {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         const Vec2 p = view.to_pattern({mouse.x, mouse.y});
-        for (std::size_t i = 0; i < traced_->paper.pieces.size(); ++i) {
-            if (pattern::piece_contains(traced_->paper.pieces[i], p, 0.5)) {
+        for (std::size_t i = 0; i < traced.paper.pieces.size(); ++i) {
+            if (pattern::piece_contains(traced.paper.pieces[i], p, 0.5)) {
                 wanted_[i] = wanted_[i] != 0 ? 0 : 1;
             }
         }
@@ -243,12 +247,12 @@ void PhotoDialogs::preview() {
     list->AddImage(ImTextureRef(static_cast<ImTextureID>(texture)), on_screen({0.0, whole.y}),
                    on_screen({whole.x, 0.0}));
     const float width = em / 6.0F;
-    for (std::size_t i = 0; i < traced_->paper.pieces.size(); ++i) {
+    for (std::size_t i = 0; i < traced.paper.pieces.size(); ++i) {
         if (wanted_[i] == 0) {
             continue;
         }
         const std::vector<Vec2> loop =
-            pattern::flatten_loop(traced_->paper.pieces[i].outline, 0.5 / view.scale());
+            pattern::flatten_loop(traced.paper.pieces[i].outline, 0.5 / view.scale());
         std::vector<ImVec2> points;
         std::ranges::transform(loop, std::back_inserter(points), on_screen);
         // A light ring round a dark line reads on any table.
@@ -270,14 +274,17 @@ void PhotoDialogs::preview() {
     list->PopClipRect();
 }
 
-bool PhotoDialogs::add(editor::Editor& editor) {
+bool PhotoDialogs::add(const Traced& traced, editor::Editor& editor) {
+    if (!traced.flat) {
+        return false;
+    }
     std::vector<pattern::Piece> pieces;
     for (std::size_t i = 0; i < wanted_.size(); ++i) {
         if (wanted_[i] != 0) {
-            pieces.push_back(traced_->paper.pieces[i]);
+            pieces.push_back(traced.paper.pieces[i]);
         }
     }
-    const digitise::FlatPicture& flat = *traced_->flat;
+    const digitise::FlatPicture& flat = *traced.flat;
     const bool done =
         pieces.empty() ? editor.add_background(traced_path_, flat.image, picture_size(flat).x)
         : keep_picture_

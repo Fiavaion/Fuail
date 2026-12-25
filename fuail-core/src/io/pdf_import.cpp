@@ -594,9 +594,9 @@ std::optional<Pieces> to_pieces(const Drawing& drawing, const Choice& choice, Uu
     std::vector<Vec2> corners;
     std::string left_out;
     for (std::size_t i = 0; i < drawing.pages.size(); ++i) {
-        if (layout[i]) {
+        if (const std::optional<Vec2>& corner = layout[i]) {
             pages.push_back(&drawing.pages[i]);
-            corners.push_back(*layout[i]);
+            corners.push_back(*corner);
         } else {
             left_out += (left_out.empty() ? "" : ", ") + std::to_string(i + 1);
         }

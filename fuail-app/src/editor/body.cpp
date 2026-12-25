@@ -253,6 +253,9 @@ BodyTape BodyMeasures::on_body(const std::vector<avatar::Vec3>& points, bool clo
     const avatar::BodyModel& model = *builtin_model();
     BodyTape tape;
     tape.closed = closed;
+    if (!shape_) {
+        return tape;
+    }
     for (const avatar::Vec3& rest : points) {
         const Vec3d p = to_d(rest);
         const std::size_t v = nearest_vertex(shape_->vertices, p);
@@ -316,7 +319,7 @@ const std::optional<OwnTape>& BodyMeasures::own_tape(const BodyPoint& from, cons
 std::vector<Message> unmet_messages(const std::vector<MeasurementRow>& rows) {
     std::vector<Message> out;
     for (const MeasurementRow& row : rows) {
-        if (!row.met()) {
+        if (row.target_mm && !row.met()) {
             out.push_back(Message{"body.fit.unmet." + std::string(row.name),
                                   {{"target", one_decimal(*row.target_mm)},
                                    {"achieved", one_decimal(row.achieved_mm)}}});

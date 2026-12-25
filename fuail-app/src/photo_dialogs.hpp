@@ -19,6 +19,8 @@
 
 namespace fuail::app {
 
+// One of a kind, so its members stay in the order they are read, not the tightest one.
+// NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
 class PhotoDialogs {
 public:
     // The items of the File menu that open the dialogs.
@@ -37,9 +39,9 @@ private:
     void begin(const char* id);
     void trace_dialog(editor::Editor& editor, const i18n::Translator& tr);
     void start(const editor::Editor& editor, const i18n::Translator& tr);
-    void found(const editor::Editor& editor, const i18n::Translator& tr);
-    void preview();
-    bool add(editor::Editor& editor);
+    void found(const Traced& traced, const editor::Editor& editor, const i18n::Translator& tr);
+    void preview(const Traced& traced);
+    bool add(const Traced& traced, editor::Editor& editor);
     void sheet_dialog(const i18n::Translator& tr);
 
     static constexpr std::size_t path_capacity = 1024;

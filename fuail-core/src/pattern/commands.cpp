@@ -1697,7 +1697,7 @@ std::optional<Message> place_piece(const Call& c) {
     if (it == list.end()) {
         list.push_back(placement);
     } else {
-        *it = placement;
+        *it = std::move(placement);
     }
     return std::nullopt;
 }

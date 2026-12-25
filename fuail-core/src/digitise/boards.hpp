@@ -10,7 +10,7 @@
 namespace fuail::digitise {
 
 struct Board {
-    Sheet sheet;
+    Sheet sheet{};
     pattern::Vec2 at; // its upper left corner on the page, y up
     cv::aruco::CharucoBoard board;
 

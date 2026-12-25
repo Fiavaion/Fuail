@@ -510,7 +510,7 @@ void PropertiesPanel::seam(Editor& editor, const i18n::Translator& tr, const pat
                     tr.format("app.seam.notch_alone",
                               {{"number", name},
                                {"side", tr.get(w.a ? "app.seam.letter_a" : "app.seam.letter_b")},
-                               {"length", length(w.a ? *w.a : *w.b)},
+                               {"length", length(w.a.value_or(w.b.value_or(0.0)))},
                                {"unit", unit}}));
             } else {
                 wrapped(tr.format(!editor::shows_mismatch(*w.a - *w.b) ? "app.seam.notch_equal"
