@@ -709,6 +709,48 @@ TEST_CASE("NFR-QUAL-04, FR-MOT-06: on the GPU too, tacks to the body go where th
     CHECK(gap < 1e-3);
 }
 
+TEST_CASE("FR-MOT-06: a leap of the body that takes more substeps than fit one buffer is walked on "
+          "the GPU whole") {
+    if (device() == nullptr || software_skip()) {
+        return;
+    }
+    // A strip of calico tacked to the built-in body's chest, which goes 400 mm in one frame.
+    UuidSource ids(53);
+    pattern::Project project;
+    project.pieces.push_back(scene::rectangle(ids, "Strip", 0.0, 0.0, 100.0, 150.0));
+    scene::place(project, project.pieces[0].id, {0.0, 1300.0, 200.0});
+    for (const double x : {10.0, 90.0}) {
+        project.tacks.push_back({ids.next(),
+                                 {project.pieces[0].id, {x, 145.0}},
+                                 pattern::BodyPoint{{x - 50.0, 1370.0, 200.0}}});
+    }
+    scene::Scene s = scene::make_scene(project, draft_h());
+    const sim::ColliderSet& body = scene::default_body();
+    sim::hold_to_body(s.sim.constraints, *body.body);
+    sim::BodyMesh leapt = *body.body;
+    for (sim::Vec3f& p : leapt.positions) {
+        p.x += 0.4F;
+    }
+    sim::ColliderSet there;
+    there.body = std::make_shared<const sim::BodyMesh>(std::move(leapt));
+
+    const std::unique_ptr<sim::ISolver> gpu = sim::make_gpu_solver(*device());
+    gpu->build(s.sim.mesh, s.sim.params, s.sim.constraints);
+    gpu->setColliders(body);
+    gpu->setColliders(there);
+    gpu->step(1.0F / 30.0F, sim::quality_preset(pattern::Quality::draft).step);
+    std::vector<sim::Vec3f> x(s.sim.mesh.positions.size());
+    gpu->readPositions(x);
+    double least = 1.0;
+    for (std::size_t v = 0; v < x.size(); ++v) {
+        least = std::min(least, double{x[v].x} - s.sim.mesh.positions[v].x);
+    }
+    std::printf("leap, GPU: %d substeps, every vertex at least %.0f mm on\n", gpu->stats().substeps,
+                least * 1e3);
+    CHECK(gpu->stats().substeps > 150);
+    CHECK(least > 0.2);
+}
+
 TEST_CASE("FR-MOT-06: on the GPU too, a run goes on from a saved state") {
     if (device() == nullptr) {
         return;

@@ -843,14 +843,18 @@ public:
         queue_.WriteBuffer(flags_, std::uint64_t{f_overflow} * 4, &zero, 4); // overflow this step
         queue_.WriteBuffer(flags_, std::uint64_t{f_detections} * 4, &zero,
                            4); // detections this step
-        if (moving) {
-            upload_moving_body(substeps);
-        } else if (body_region_moving_) {
+        if (!moving && body_region_moving_) {
             upload_colliders(); // the body has stopped: its region at rest
+        }
+        device_.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
+        device_.PushErrorScope(wgpu::ErrorFilter::Validation);
+        int batch_end = moving ? std::min(substeps, staged_substeps()) : substeps;
+        if (moving) {
+            upload_moving_body(0, batch_end, substeps);
         }
 
         const std::uint32_t vgroups = groups(n_);
-        const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
+        wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
         if (times_ != nullptr) {
             timing_encoder_ = encoder;
             timed_.clear();
@@ -865,11 +869,21 @@ public:
             if (moving) {
                 // The body at this substep's start and end.
                 pass.End();
-                encoder.CopyBufferToBuffer(body_stage_,
-                                           static_cast<std::uint64_t>(sub) * body_region_bytes_,
-                                           colliders_buffer_, body_offset, body_region_bytes_);
+                if (sub == batch_end) {
+                    const wgpu::CommandBuffer so_far = encoder.Finish();
+                    queue_.Submit(1, &so_far);
+                    batch_end = std::min(substeps, sub + staged_substeps());
+                    upload_moving_body(sub, batch_end, substeps);
+                    encoder = device_.CreateCommandEncoder();
+                    if (times_ != nullptr) {
+                        timing_encoder_ = encoder;
+                    }
+                }
+                const auto staged = static_cast<std::uint64_t>(sub % staged_substeps());
+                encoder.CopyBufferToBuffer(body_stage_, staged * body_region_bytes(),
+                                           colliders_buffer_, body_offset, body_region_bytes());
                 if (carries_pins()) {
-                    encoder.CopyBufferToBuffer(pin_stage_, sub * pin_bytes(), topo_,
+                    encoder.CopyBufferToBuffer(pin_stage_, staged * pin_bytes(), topo_,
                                                std::uint64_t{packed_.tb1[0]} * 4, pin_bytes());
                 }
                 pass = encoder.BeginComputePass();
@@ -928,6 +942,15 @@ public:
         }
         const wgpu::CommandBuffer commands = encoder.Finish();
         queue_.Submit(1, &commands);
+        // Refused work leaves the cloth where it was without a word: it must not pass for a step.
+        std::string refused = scope_error();
+        const std::string no_memory = scope_error();
+        if (refused.empty()) {
+            refused = no_memory;
+        }
+        if (!refused.empty()) {
+            throw std::runtime_error("sim: the GPU refused the step: " + refused);
+        }
         map_read(counters_readback_, counter_bytes, counters_.data());
         if (times_ != nullptr) {
             add_times();
@@ -1100,6 +1123,21 @@ private:
         }
     }
 
+    // Ends the innermost error scope: the first error in it, or empty.
+    [[nodiscard]] std::string scope_error() const {
+        std::string error;
+        wait(device_.PopErrorScope(wgpu::CallbackMode::WaitAnyOnly,
+                                   [&error](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type,
+                                            wgpu::StringView message) {
+                                       if (status != wgpu::PopErrorScopeStatus::Success) {
+                                           error = "the device was lost";
+                                       } else if (type != wgpu::ErrorType::NoError) {
+                                           error = to_string(message);
+                                       }
+                                   }));
+        return error;
+    }
+
     // Maps `buffer` (submitted copies done) and copies its first `bytes` to `out`.
     void map_read(const wgpu::Buffer& buffer, std::size_t bytes, void* out) const {
         wgpu::MapAsyncStatus status = wgpu::MapAsyncStatus::Error;
@@ -1255,11 +1293,25 @@ private:
         return std::uint64_t{constraints_.pins.size()} * spring_words * 4;
     }
 
-    // Each substep's body region, staged for step() to copy in before the substep.
-    void upload_moving_body(int substeps) {
+    // The body region put_body writes.
+    [[nodiscard]] std::uint64_t body_region_bytes() const {
+        return std::uint64_t{4} * (body_.target.size() + body_.obstacle.triangles.size()) *
+               sizeof(Vec4);
+    }
+    // How many substeps' body regions are staged at once. A fast move takes hundreds, and those of
+    // them all would pass the largest buffer a device allows.
+    [[nodiscard]] int staged_substeps() const {
+        constexpr std::uint64_t most = 16;
+        return static_cast<int>(
+            std::clamp<std::uint64_t>(limits_.maxBufferSize / body_region_bytes(), 1, most));
+    }
+
+    // The body regions of substeps first to end - 1 of a step of `substeps`, staged for step() to
+    // copy each in before its substep.
+    void upload_moving_body(int first_substep, int end_substep, int substeps) {
         std::vector<Vec4> regions;
         std::vector<std::uint32_t> pins;
-        for (int sub = 0; sub < substeps; ++sub) {
+        for (int sub = first_substep; sub < end_substep; ++sub) {
             place_body(static_cast<double>(sub) / substeps,
                        static_cast<double>(sub + 1) / substeps);
             put_body(regions, body_.obstacle);
@@ -1277,7 +1329,6 @@ private:
             }
             queue_.WriteBuffer(pin_stage_, 0, pins.data(), pins.size() * 4);
         }
-        body_region_bytes_ = regions.size() / static_cast<std::size_t>(substeps) * sizeof(Vec4);
         if (!body_stage_ || body_stage_.GetSize() < regions.size() * sizeof(Vec4)) {
             body_stage_ = make_buffer(regions.size() * sizeof(Vec4), wgpu::BufferUsage::CopySrc,
                                       "fuail body stage");
@@ -1596,7 +1647,6 @@ private:
     bool sides_known_ = false; // F holds the starting sides of these positions
     bool any_astray_ = false;  // some vertex starts on the wrong side of another layer
     BodyState body_;
-    std::size_t body_region_bytes_ = 0;
     bool body_region_moving_ = false; // the colliders hold a moving step's last substep
     detail::Topology topo_cpu_;
     Packed packed_;

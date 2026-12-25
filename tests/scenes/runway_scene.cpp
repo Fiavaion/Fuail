@@ -94,7 +94,8 @@ void walk_in(const std::string& character, std::unique_ptr<sim::ISolver> solver,
         calm = s.solver->stats().max_speed_m_s < still_m_s ? calm + 1 : 0;
     }
     CHECK(calm == 10);
-    CHECK(scene::max_pair_gap(s) < 1e-3);
+    // The samples close to 1 mm; the longer dress hangs twice their weight on its shoulder seams.
+    CHECK(scene::max_pair_gap(s) < 2e-3);
 
     const std::filesystem::path file =
         std::filesystem::temp_directory_path() / ("fuail-runway-" + character + ".fucache");
