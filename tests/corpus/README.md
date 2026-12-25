@@ -105,10 +105,27 @@ LF line endings, so the DXF files' CRLF line ends become LF. Nothing else is cha
 
 ## Licence
 
-The files in `tests/corpus/` written for this project (the drafting sources, the exported
+`garmentcode/` keeps its own licence (above). The files in `tests/corpus/` written for this project (the drafting sources, the exported
 files, the sidecars and `sources/make_corpus.py`) are dedicated to the public domain under
 CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Inkscape, Seamly2D and
 Valentina were used as tools only; none of their code or data is in this repository.
+
+## garmentcode/
+
+Four pattern files from GarmentCode (<https://github.com/maria-korosteleva/GarmentCode>), copied
+unchanged under its MIT licence, `garmentcode/LICENSE`: a pencil dress, a hooded top, a jumpsuit
+and a shirt (FR-IMP-06). `sources/measure_garmentcode.py` works out each `<name>.expect.json` from the
+file without Fuáil: the measurements of the pieces as above, the number of darts, and for each
+seam which ends of its two edges are sewn together, told from where the file places the panels
+round the body. `clear` is false for the 17 seams of 94 whose placement does not say.
+
+## pdf/
+
+Nine PDFs (FR-IMP-04). Each `inkscape_<name>.pdf` is `sources/<name>.svg` exported by Inkscape 1.4.4, and its
+sidecar is that SVG's. The `valentina_*.pdf` are drafts from `sources/` exported by Valentina 0.7.53, two as a
+single sheet and two as 25 tiled A4 pages. Valentina draws them up to 0.13% small, or 0.07% large, so their
+sidecars were measured in the PDFs with PyMuPDF rather than taken from the drafts: they test the reader,
+not Valentina.
 
 ## photos/
 

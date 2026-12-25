@@ -41,22 +41,48 @@ std::optional<PatternDraft> PatternDraft::read(const std::string& path, i18n::La
         error = {"app.file.error.read", {{"path", path}}};
         return std::nullopt;
     }
+    PatternDraft draft;
+    if (io::is_pdf(path)) {
+        draft.pdf_ = io::pdf::read(*bytes, error);
+        if (!draft.pdf_) {
+            return std::nullopt;
+        }
+        // Kinds of line that give no piece are not the end: the student can choose others.
+        Message none;
+        draft.choose(io::pdf::usual_choice(*draft.pdf_), language, none);
+        return draft;
+    }
     UuidSource ids;
     std::optional<io::PatternImport> read = io::import_pattern(path, *bytes, ids, error, language);
     if (!read) {
         return std::nullopt;
     }
-    PatternDraft draft;
-    draft.import_ = std::move(*read);
-    draft.corners_ = corners_of(draft.import_.pieces);
-    if (draft.corners_.empty()) {
+    if (read->pieces.empty()) {
         error = {"app.import.error.empty", {{"path", path}}};
         return std::nullopt;
     }
-    const auto [left, right] = std::ranges::minmax_element(draft.corners_, {}, &Vec2::x);
-    draft.ends_ = {static_cast<std::size_t>(left - draft.corners_.begin()),
-                   static_cast<std::size_t>(right - draft.corners_.begin())};
+    draft.take(std::move(*read));
     return draft;
+}
+
+bool PatternDraft::choose(io::pdf::Choice choice, i18n::Language language, Message& error) {
+    choice_ = std::move(choice);
+    UuidSource ids;
+    std::optional<io::PatternImport> read = io::import_pdf(*pdf_, choice_, ids, error, language);
+    const bool good = read && !read->pieces.empty();
+    take(good ? std::move(*read) : io::PatternImport{.scale_from_file = true});
+    return good;
+}
+
+void PatternDraft::take(io::PatternImport import) {
+    import_ = std::move(import);
+    corners_ = corners_of(import_.pieces);
+    ends_ = {};
+    if (!corners_.empty()) {
+        const auto [left, right] = std::ranges::minmax_element(corners_, {}, &Vec2::x);
+        ends_ = {static_cast<std::size_t>(left - corners_.begin()),
+                 static_cast<std::size_t>(right - corners_.begin())};
+    }
 }
 
 Vec2 PatternDraft::low() const {

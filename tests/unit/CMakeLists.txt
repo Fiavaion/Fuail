@@ -1,7 +1,7 @@
 add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp cloth_test.cpp commands_test.cpp
     blocks_test.cpp construction_test.cpp digitise_test.cpp drafting_test.cpp
     body_data_test.cpp body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
-    fabric_test.cpp fabric_tests_test.cpp i18n_test.cpp live_test.cpp measure_test.cpp mesh_test.cpp pattern_test.cpp
+    fabric_test.cpp fabric_tests_test.cpp garmentcode_test.cpp i18n_test.cpp live_test.cpp measure_test.cpp mesh_test.cpp pattern_test.cpp pdf_import_test.cpp
     image_test.cpp paper_test.cpp print_test.cpp
     property_maps_test.cpp
     sewing_test.cpp sim_test.cpp svg_test.cpp)
@@ -15,6 +15,8 @@ target_compile_definitions(fuail-unit-tests PRIVATE
     FUAIL_AVATAR_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/avatars"
     FUAIL_FABRIC_DIR="${PROJECT_SOURCE_DIR}/fuail-core/fabrics"
     FUAIL_DXF_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/dxf"
+    FUAIL_GARMENTCODE_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/garmentcode"
+    FUAIL_PDF_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/pdf"
     FUAIL_SAMPLE_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples"
     FUAIL_SVG_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/svg")
 fuail_first_party_options(fuail-unit-tests)

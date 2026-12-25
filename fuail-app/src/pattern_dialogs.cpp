@@ -13,6 +13,7 @@
 #include <imgui.h>
 #include <iterator>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -31,6 +32,45 @@ constexpr const char* export_id = "###export_pattern";
 constexpr double mm_per_inch = 25.4;
 // The width suggested for a picture that does not say its size.
 constexpr double usual_width_mm = 500.0;
+
+// A short stretch of a kind of line, on paper: its colour and dashes, or a filled patch.
+void kind_sample(const io::pdf::LineKind& kind, float width) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float height = ImGui::GetFrameHeight();
+    ImGui::Dummy({width, height});
+    ImDrawList* const list = ImGui::GetWindowDrawList();
+    list->AddRectFilled(at, {at.x + width, at.y + height}, paper_colour);
+    const auto channel = [&kind](std::size_t i) { return static_cast<float>(kind.colour.at(i)); };
+    const ImU32 ink = ImGui::ColorConvertFloat4ToU32({channel(0), channel(1), channel(2), 1.0F});
+    const float middle = at.y + 0.5F * height;
+    const float pad = 0.15F * height;
+    if (kind.filled) {
+        list->AddRectFilled({at.x + pad, at.y + pad}, {at.x + width - pad, at.y + height - pad},
+                            ink);
+        return;
+    }
+    const float thick = height / 10.0F;
+    double period = 0.0;
+    for (const double d : kind.dash) {
+        period += d;
+    }
+    if (period <= 0.0) {
+        list->AddLine({at.x + pad, middle}, {at.x + width - pad, middle}, ink, thick);
+        return;
+    }
+    // Two and a half rounds of the dashes fill the sample, whatever their length.
+    const double scale = (width - 2.0F * pad) / (2.5 * period);
+    double x = 0.0;
+    for (std::size_t i = 0; x < 2.5 * period && i < 100; ++i) {
+        const double next = std::min(x + kind.dash[i % kind.dash.size()], 2.5 * period);
+        if (i % 2 == 0) {
+            const float from = at.x + pad + static_cast<float>(x * scale);
+            const float to = at.x + pad + static_cast<float>(next * scale);
+            list->AddLine({from, middle}, {std::max(to, from + thick), middle}, ink, thick);
+        }
+        x = next;
+    }
+}
 
 } // namespace
 
@@ -110,14 +150,18 @@ void PatternDialogs::import_dialog(editor::Editor& editor, const i18n::Translato
             error_ = error;
         }
     }
-    if (draft_) {
+    if (draft_ && draft_->pdf() != nullptr) {
+        pdf_step(editor, tr);
+    }
+    const bool ready = draft_ && !draft_->pieces().empty();
+    if (ready) {
         scale_step(editor, tr);
     }
     show_error(tr);
     bool done = false;
-    if (draft_) {
+    if (ready) {
         if (ImGui::Button(label(tr, "app.import.action", "###add").c_str())) {
-            done = editor.add_pattern(draft_->pieces());
+            done = editor.add_pattern(draft_->pieces(), {}, draft_->seams());
             if (!done) {
                 error_ = editor.status();
             }
@@ -125,6 +169,97 @@ void PatternDialogs::import_dialog(editor::Editor& editor, const i18n::Translato
         ImGui::SameLine();
     }
     end_dialog(tr, done);
+}
+
+void PatternDialogs::pdf_step(const editor::Editor& editor, const i18n::Translator& tr) {
+    using io::pdf::Pages;
+    ImGui::Separator();
+    const io::pdf::Drawing& drawing = *draft_->pdf();
+    io::pdf::Choice choice = draft_->choice();
+    bool changed = false;
+    const float em = ImGui::GetFontSize();
+    if (drawing.kinds.size() > 1) {
+        wrapped(text(tr, "app.import.pdf.kinds"));
+        ImGui::SetNextWindowSizeConstraints({0.0F, 0.0F},
+                                            {FLT_MAX, 5.5F * ImGui::GetFrameHeightWithSpacing()});
+        if (ImGui::BeginChild("###kinds", {0.0F, 0.0F},
+                              ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders |
+                                  ImGuiChildFlags_NavFlattened)) {
+            for (std::size_t i = 0; i < drawing.kinds.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                bool used = choice.kinds[i];
+                if (ImGui::Checkbox("###use", &used)) {
+                    choice.kinds[i] = used;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(label(tr, "app.import.pdf.only", "###only").c_str())) {
+                    choice.kinds.assign(choice.kinds.size(), false);
+                    choice.kinds[i] = true;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                kind_sample(drawing.kinds[i], 3.0F * em);
+                ImGui::SameLine();
+                ImGui::AlignTextToFramePadding();
+                wrapped(io::pdf::describe(drawing.kinds[i], tr));
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+    }
+    if (drawing.pages.size() > 1) {
+        wrapped(
+            tr.format("app.import.pdf.pages", {{"count", std::to_string(drawing.pages.size())}}));
+        if (drawing.joined) {
+            changed = radio(tr, "app.import.pdf.joined", Pages::joined, choice.pages) || changed;
+        }
+        changed = radio(tr, "app.import.pdf.apart", Pages::apart, choice.pages) || changed;
+        changed = radio(tr, "app.import.pdf.by_hand", Pages::by_hand, choice.pages) || changed;
+    }
+    if (choice.pages == Pages::by_hand) {
+        ImGui::Indent();
+        const auto count = [&](const char* id, const char* key, std::size_t& value) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text(tr, key).c_str());
+            ImGui::SameLine();
+            int typed = static_cast<int>(value);
+            ImGui::SetNextItemWidth(8.0F * em);
+            if (ImGui::InputInt(id, &typed)) {
+                value = static_cast<std::size_t>(
+                    std::clamp(typed, 1, static_cast<int>(drawing.pages.size())));
+                changed = true;
+            }
+        };
+        std::size_t first = choice.grid.first_page + 1;
+        count("###first", "app.import.pdf.first", first);
+        choice.grid.first_page = first - 1;
+        count("###columns", "app.import.pdf.columns", choice.grid.columns);
+        changed = radio(tr, "app.import.pdf.across", false, choice.grid.down_first) || changed;
+        changed = radio(tr, "app.import.pdf.down", true, choice.grid.down_first) || changed;
+        const Vec2 page{drawing.pages.front().width, drawing.pages.front().height};
+        for (const auto& [id, key, value, most] :
+             {std::tuple{"###over_x", "app.import.pdf.overlap_across", &choice.grid.overlap.x,
+                         page.x},
+              std::tuple{"###over_y", "app.import.pdf.overlap_up", &choice.grid.overlap.y,
+                         page.y}}) {
+            if (length_input(tr, id, key, editor.unit, *value)) {
+                *value = std::clamp(*value, 0.0, 0.5 * most);
+                changed = true;
+            }
+        }
+        ImGui::Unindent();
+    }
+    if (changed) {
+        Message error;
+        error_.reset();
+        next_end_ = 0;
+        if (!draft_->choose(std::move(choice), tr.language(), error)) {
+            error_ = error;
+        }
+    } else if (draft_->pieces().empty() && !error_) {
+        error_ = Message{"pdf_import.error.no_pieces", {}};
+    }
 }
 
 void PatternDialogs::scale_step(editor::Editor& editor, const i18n::Translator& tr) {

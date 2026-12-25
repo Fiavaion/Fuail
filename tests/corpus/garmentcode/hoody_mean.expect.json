@@ -1,0 +1,303 @@
+{
+ "source": "GarmentCode (github.com/maria-korosteleva/GarmentCode), hoody_mean_specification.json; MIT, see LICENSE",
+ "synthetic": false,
+ "pieces": [
+  {
+   "name": "left btorso",
+   "width": 250.299525,
+   "height": 499.184585,
+   "perimeter": 1402.192091,
+   "area": 105336.7251
+  },
+  {
+   "name": "left ftorso",
+   "width": 273.86415,
+   "height": 499.630625,
+   "perimeter": 1434.685355,
+   "area": 103049.2278
+  },
+  {
+   "name": "left hood",
+   "width": 261.326006,
+   "height": 481.955538,
+   "perimeter": 1401.970798,
+   "area": 88416.2779
+  },
+  {
+   "name": "right hood",
+   "width": 261.326006,
+   "height": 481.955538,
+   "perimeter": 1401.970798,
+   "area": 88416.2779
+  },
+  {
+   "name": "right ftorso",
+   "width": 273.86415,
+   "height": 499.630625,
+   "perimeter": 1434.685355,
+   "area": 103049.2278
+  },
+  {
+   "name": "right btorso",
+   "width": 250.299525,
+   "height": 499.184585,
+   "perimeter": 1402.192091,
+   "area": 105336.7251
+  }
+ ],
+ "darts": 0,
+ "seams": [
+  {
+   "a": "left ftorso",
+   "b": "left hood",
+   "a_from": [
+    108.188,
+    499.630625
+   ],
+   "a_to": [
+    0.0,
+    343.145027
+   ],
+   "b_from": [
+    128.576446,
+    165.251768
+   ],
+   "b_to": [
+    16.115725,
+    0.0
+   ],
+   "clear": true
+  },
+  {
+   "a": "left btorso",
+   "b": "left hood",
+   "a_from": [
+    250.299525,
+    442.695601
+   ],
+   "a_to": [
+    142.111525,
+    499.184585
+   ],
+   "b_from": [
+    238.0136,
+    108.110554
+   ],
+   "b_to": [
+    128.576446,
+    165.251768
+   ],
+   "clear": false
+  },
+  {
+   "a": "left ftorso",
+   "b": "left btorso",
+   "a_from": [
+    172.284,
+    474.152626
+   ],
+   "a_to": [
+    108.188,
+    499.630625
+   ],
+   "b_from": [
+    78.015525,
+    473.706577
+   ],
+   "b_to": [
+    142.111525,
+    499.184585
+   ],
+   "clear": false
+  },
+  {
+   "a": "left ftorso",
+   "b": "left btorso",
+   "a_from": [
+    273.86415,
+    0.0
+   ],
+   "a_to": [
+    273.86415,
+    289.737826
+   ],
+   "b_from": [
+    0.0,
+    0.0
+   ],
+   "b_to": [
+    0.0,
+    289.291777
+   ],
+   "clear": true
+  },
+  {
+   "a": "right ftorso",
+   "b": "right hood",
+   "a_from": [
+    273.86415,
+    343.145027
+   ],
+   "a_to": [
+    165.67615,
+    499.630625
+   ],
+   "b_from": [
+    245.210281,
+    0.0
+   ],
+   "b_to": [
+    132.74956,
+    165.251768
+   ],
+   "clear": true
+  },
+  {
+   "a": "right btorso",
+   "b": "right hood",
+   "a_from": [
+    108.188,
+    499.184585
+   ],
+   "a_to": [
+    0.0,
+    442.695601
+   ],
+   "b_from": [
+    132.74956,
+    165.251768
+   ],
+   "b_to": [
+    23.312406,
+    108.110554
+   ],
+   "clear": false
+  },
+  {
+   "a": "right ftorso",
+   "b": "right btorso",
+   "a_from": [
+    165.67615,
+    499.630625
+   ],
+   "a_to": [
+    101.58015,
+    474.152626
+   ],
+   "b_from": [
+    108.188,
+    499.184585
+   ],
+   "b_to": [
+    172.284,
+    473.706577
+   ],
+   "clear": false
+  },
+  {
+   "a": "right ftorso",
+   "b": "right btorso",
+   "a_from": [
+    0.0,
+    289.737826
+   ],
+   "a_to": [
+    0.0,
+    0.0
+   ],
+   "b_from": [
+    250.299525,
+    289.291777
+   ],
+   "b_to": [
+    250.299525,
+    0.0
+   ],
+   "clear": true
+  },
+  {
+   "a": "right ftorso",
+   "b": "left ftorso",
+   "a_from": [
+    273.86415,
+    0.0
+   ],
+   "a_to": [
+    273.86415,
+    343.145027
+   ],
+   "b_from": [
+    0.0,
+    0.0
+   ],
+   "b_to": [
+    0.0,
+    343.145027
+   ],
+   "clear": true
+  },
+  {
+   "a": "right btorso",
+   "b": "left btorso",
+   "a_from": [
+    0.0,
+    442.695601
+   ],
+   "a_to": [
+    0.0,
+    0.0
+   ],
+   "b_from": [
+    250.299525,
+    442.695601
+   ],
+   "b_to": [
+    250.299525,
+    0.0
+   ],
+   "clear": true
+  },
+  {
+   "a": "right hood",
+   "b": "left hood",
+   "a_from": [
+    261.326006,
+    481.955538
+   ],
+   "a_to": [
+    153.138006,
+    481.955538
+   ],
+   "b_from": [
+    0.0,
+    481.955538
+   ],
+   "b_to": [
+    108.188,
+    481.955538
+   ],
+   "clear": false
+  },
+  {
+   "a": "right hood",
+   "b": "left hood",
+   "a_from": [
+    153.138006,
+    481.955538
+   ],
+   "a_to": [
+    23.312406,
+    108.110554
+   ],
+   "b_from": [
+    108.188,
+    481.955538
+   ],
+   "b_to": [
+    238.0136,
+    108.110554
+   ],
+   "clear": true
+  }
+ ]
+}

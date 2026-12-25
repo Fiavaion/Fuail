@@ -47,7 +47,7 @@ licence detector reports NOASSERTION for several of these, so the text was read 
 | nlohmann/json | JSON | MIT | `LICENSE.MIT`, github.com/nlohmann/json | Allowed (in use) |
 | stb | Image I/O (not used: PNG is read and written in-house) | MIT OR Unlicense | `LICENSE`, github.com/nothings/stb | Allowed; we elect MIT |
 | nanosvg | SVG parsing (optional) | Zlib | `LICENSE.txt`, github.com/memononen/nanosvg | Allowed |
-| PDFium | PDF import (M5) | BSD-3-Clause | `LICENSE`, github.com/chromium/pdfium | Allowed; ship notices for its `third_party` code; elect FreeType's FTL licence, not GPLv2 |
+| PDFium | PDF import (not used: the lines are read in-house, `docs/formats/pdf-import.md`) | BSD-3-Clause | `LICENSE`, github.com/chromium/pdfium | Allowed; ship notices for its `third_party` code; elect FreeType's FTL licence, not GPLv2 |
 | OpenCV | Photo digitising (M5) | Apache-2.0 | `LICENSE`, github.com/opencv/opencv | Allowed (in use) |
 | ufbx | FBX import | MIT OR Unlicense | `LICENSE`, github.com/ufbx/ufbx | Allowed; we elect MIT |
 | TinyUSDZ | USD import | Apache-2.0 | `LICENSE`, github.com/lighttransport/LightUSD (repo renamed from syoyo/tinyusdz) | Allowed; elect BSD for bundled zstd; disable unused modules (OpenSubdiv uses a modified Apache licence) |
@@ -102,8 +102,6 @@ Checked 2026-12-06 from the files at pinned commits. Full table and evidence:
 These were outside the spike's scope or could not be confirmed. Each must be closed before the
 component enters the build:
 
-- **PDFium `third_party`**: agg23, lcms, openjpeg, libtiff, libjpeg-turbo, libpng, zlib and ICU
-  are permissive. NotoSansCJK fonts (OFL) were not read and only matter if bundled.
 - **OpenCV `3rdparty`** (closed 2026-12-24 for the modules in use): ippicv, FFmpeg, fastcv,
   orbbecsdk and tim-vx are off in `cmake/opencv.cmake` and must stay off.
 - **TinyUSDZ**: quickjs, wamr, mimalloc and civetweb were not checked; disable them.
@@ -111,7 +109,7 @@ component enters the build:
 
 ### Attribution obligations when shipping
 
-- BSD-3-Clause (Dawn, PDFium, Alembic, Imath), MIT (Dear ImGui, nlohmann/json, pugixml, ufbx), Zlib
+- BSD-3-Clause (Dawn, Alembic, Imath), MIT (Dear ImGui, nlohmann/json, pugixml, ufbx), Zlib
   (GLFW, nanosvg): reproduce the copyright and licence notice in the credits and installer.
 - Apache-2.0 (OpenCV, TinyUSDZ, abseil, SPIRV-Tools and other Apache code inside Dawn): ship the
   licence text and any `NOTICE` file contents.

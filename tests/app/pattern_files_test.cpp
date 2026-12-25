@@ -67,6 +67,57 @@ Box box_of(const pattern::Piece& piece) {
 
 } // namespace
 
+TEST_CASE("FR-IMP-06 M5-C8: a GarmentCode file brings its pieces and its sewing in one step") {
+    Message error;
+    const std::optional<PatternDraft> draft = PatternDraft::read(
+        FUAIL_GARMENTCODE_CORPUS_DIR "/shirt_mean_specification.json", i18n::Language::en, error);
+    REQUIRE(draft);
+    CHECK(draft->scale_from_file());
+    Editor e = make_editor();
+    REQUIRE(e.add_pattern(draft->pieces(), {}, draft->seams()));
+    CHECK(e.project().pieces.size() == 8);
+    CHECK(e.project().seams.size() == 18);
+    REQUIRE(e.undo());
+    CHECK(e.project().pieces.empty());
+    CHECK(e.project().seams.empty());
+}
+
+TEST_CASE("FR-IMP-04 M5-C7: one kind of line and another page layout are chosen from a PDF") {
+    Message error;
+    const i18n::Language en = i18n::Language::en;
+    std::optional<PatternDraft> draft =
+        PatternDraft::read(FUAIL_PDF_CORPUS_DIR "/valentina_multi_inch_tiled_a4.pdf", en, error);
+    REQUIRE(draft);
+    REQUIRE(draft->pdf() != nullptr);
+    CHECK(draft->scale_from_file());
+    CHECK(draft->pieces().size() == 3);
+    CHECK(draft->choice().pages == io::pdf::Pages::joined);
+    const io::pdf::Choice usual = draft->choice();
+
+    // With no kind of line chosen there is nothing to bring in, and the dialog can go on.
+    io::pdf::Choice choice = usual;
+    choice.kinds.assign(choice.kinds.size(), false);
+    CHECK_FALSE(draft->choose(choice, en, error));
+    CHECK(error.key == "pdf_import.error.no_pieces");
+    CHECK(draft->pieces().empty());
+
+    // A size typed for one choice does not carry over to the next.
+    REQUIRE(draft->choose(usual, en, error));
+    REQUIRE(draft->pieces().size() == 3);
+    const double own_size = draft->high().x - draft->low().x;
+    REQUIRE(draft->set_distance(2.0 * draft->distance_mm()));
+    choice = usual;
+    choice.pages = io::pdf::Pages::by_hand;
+    choice.grid = {0, 5, false, {}};
+    (void)draft->choose(choice, en, error);
+    CHECK(draft->choice().grid.columns == 5);
+    REQUIRE(draft->choose(usual, en, error));
+    CHECK(draft->high().x - draft->low().x == doctest::Approx(own_size));
+    Editor e = make_editor();
+    REQUIRE(e.add_pattern(draft->pieces()));
+    CHECK(e.project().pieces.size() == 3);
+}
+
 TEST_CASE("FR-IMP-01 M5-C22: an SVG of unknown size is resized by a distance the student knows, "
           "then added as one undoable step") {
     Message error;

@@ -10,6 +10,8 @@ target_link_libraries(fuail-editor-tests PRIVATE fuail-editor doctest::doctest_w
 target_compile_definitions(fuail-editor-tests PRIVATE
     FUAIL_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
     FUAIL_FIT_DIR="${PROJECT_SOURCE_DIR}/tests/golden/fit"
+    FUAIL_GARMENTCODE_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/garmentcode"
+    FUAIL_PDF_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/pdf"
     FUAIL_AVATAR_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/avatars")
 fuail_first_party_options(fuail-editor-tests)
 target_compile_options(fuail-editor-tests PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")

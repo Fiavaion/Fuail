@@ -90,6 +90,7 @@ add_library(fuail-core STATIC
     src/i18n/i18n.cpp
     src/io/body_file.cpp
     src/io/container.cpp
+    src/io/garmentcode.cpp
     src/io/image.cpp
     src/io/png.cpp
     src/io/dxf_export.cpp
@@ -102,6 +103,8 @@ add_library(fuail-core STATIC
     src/io/paths.cpp
     src/io/pattern_import.cpp
     src/io/pattern_pdf.cpp
+    src/io/pdf_import.cpp
+    src/io/pdf_reader.cpp
     src/io/pdf_writer.cpp
     src/io/svg_export.cpp
     src/io/svg_import.cpp

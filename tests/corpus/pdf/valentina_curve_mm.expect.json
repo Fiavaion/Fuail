@@ -1,0 +1,13 @@
+{
+  "source": "Valentina 0.7.53, PDF; drafted in sources/valentina_curve_mm.val; measured in the file with PyMuPDF",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 199.7362,
+      "height": 173.1024,
+      "perimeter": 726.452,
+      "area": 29960.42,
+      "holes": 0
+    }
+  ]
+}

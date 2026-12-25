@@ -1,4 +1,4 @@
-// Bringing patterns in and taking them out (FR-IMP-01, FR-IMP-02, FR-EXP-05, FR-EXP-06): the scale
+// Bringing patterns in and taking them out (FR-IMP-01, 02, 04 and 06, FR-EXP-05 and 06): the scale
 // step of an import, and writing the pattern in each format. No ImGui here.
 #pragma once
 
@@ -27,10 +27,18 @@ public:
 
     // The pieces at the size now chosen.
     [[nodiscard]] const std::vector<pattern::Piece>& pieces() const { return import_.pieces; }
+    [[nodiscard]] const std::vector<pattern::Seam>& seams() const { return import_.seams; }
     [[nodiscard]] const std::vector<Message>& warnings() const { return import_.warnings; }
     // Whether the file said how large it is; otherwise the size is a guess.
     [[nodiscard]] bool scale_from_file() const { return import_.scale_from_file; }
-    // The corners of the box round the pieces, mm.
+    // A PDF's lines and pages, and which of them are brought in (FR-IMP-04); null for other files.
+    [[nodiscard]] const io::pdf::Drawing* pdf() const { return pdf_ ? &*pdf_ : nullptr; }
+    [[nodiscard]] const io::pdf::Choice& choice() const { return choice_; }
+    // Takes the pieces from another choice, at the PDF's own size. False, with `error` set and no
+    // pieces, when it gives none.
+    bool choose(io::pdf::Choice choice, i18n::Language language, Message& error);
+
+    // The corners of the box round the pieces, mm; there must be some.
     [[nodiscard]] pattern::Vec2 low() const;
     [[nodiscard]] pattern::Vec2 high() const;
 
@@ -44,6 +52,10 @@ public:
     bool set_distance(double mm);
 
 private:
+    void take(io::PatternImport import);
+
+    std::optional<io::pdf::Drawing> pdf_;
+    io::pdf::Choice choice_;
     io::PatternImport import_;
     std::vector<pattern::Vec2> corners_;
     std::array<std::size_t, 2> ends_{};

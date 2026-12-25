@@ -248,12 +248,53 @@ cli(0 info "${WORK}/round_dxf.fuail")
 if(NOT out MATCHES "area 5000.0 mm" OR NOT out MATCHES "area 20000.0 mm")
     message(FATAL_ERROR "DXF export then import changed the pieces:\n${out}")
 endif()
+# GarmentCode (FR-IMP-06): two panels sewn along one edge.
+file(WRITE "${WORK}/pair.json" [=[{"properties": {"units_in_meter": 100}, "pattern": {"panels": {
+"front": {"vertices": [[0,0],[10,0],[10,20],[0,20]], "edges": [{"endpoints": [0,1]},
+{"endpoints": [1,2]}, {"endpoints": [2,3]}, {"endpoints": [3,0]}]},
+"back": {"vertices": [[0,0],[10,0],[10,20],[0,20]], "edges": [{"endpoints": [0,1]},
+{"endpoints": [1,2]}, {"endpoints": [2,3]}, {"endpoints": [3,0]}]}},
+"stitches": [[{"panel": "front", "edge": 1}, {"panel": "back", "edge": 3}]]}}
+]=])
+cli(0 import "${WORK}/pair.json" --out "${WORK}/pair.fuail")
+cli(0 mesh "${WORK}/pair.fuail")
+cli(0 info "${WORK}/pair.fuail")
+if(NOT out MATCHES "front: cut 1, 4 points, area 20000.0 mm" OR NOT out MATCHES "side B 200.0 mm, mismatch 0.0 mm")
+    message(FATAL_ERROR "unexpected info after a GarmentCode import:\n${out}")
+endif()
 cli(0 export-pdf "${WORK}/imported.fuail" --out "${WORK}/exported.pdf" --paper a3)
 if(NOT out MATCHES "2 pieces on 2 pages")
     message(FATAL_ERROR "unexpected paper pattern:\n${out}")
 endif()
 cli(1 export-pdf "${WORK}/imported.fuail" --out "${WORK}/narrow.pdf" --paper 20)
 cli(2 export-svg "${WORK}/imported.fuail" --out "${WORK}/paper.svg" --paper a4)
+
+# PDF (FR-IMP-04): two sizes on one page, told apart by their dashes, and the pages laid by hand.
+set(two_sizes "100 100 200 300 re S [6 3] 0 d 90 90 220 330 re S")
+string(LENGTH "${two_sizes}" length)
+file(WRITE "${WORK}/sizes.pdf" "%PDF-1.7
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]/MediaBox[0 0 600 800]>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/Contents 4 0 R>>endobj
+4 0 obj<</Length ${length}>>stream
+${two_sizes}
+endstream endobj
+trailer<</Root 1 0 R>>
+%%EOF")
+cli(0 import "${WORK}/sizes.pdf" --out "${WORK}/size.fuail" --kinds 1 --pages 1,1,10,10)
+if(NOT out MATCHES "line kind 1, imported: Black, solid" OR NOT out MATCHES "line kind 2: Black, dashed" OR
+   NOT out MATCHES "Imported 1 piece")
+    message(FATAL_ERROR "unexpected import of one size from a PDF:\n${out}")
+endif()
+cli(0 info "${WORK}/size.fuail")
+if(NOT out MATCHES "4 points, area 7467.1 mm")
+    message(FATAL_ERROR "unexpected size chosen from a PDF:\n${out}")
+endif()
+cli(1 import "${WORK}/sizes.pdf" --out "${WORK}/wrong.fuail" --kinds 3)
+cli(1 import "${WORK}/sizes.pdf" --out "${WORK}/wrong.fuail" --pages sideways)
+cli(1 import "${WORK}/front.svg" --out "${WORK}/wrong.fuail" --kinds 1)
+cli(2 info "${WORK}/two.fuail" --kinds 1)
+
 cli(1 import "${WORK}/sleeve.json" --out "${WORK}/wrong.fuail")
 cli(1 import "${WORK}/front.svg" --out "${WORK}/scaled.fuail" --scale -1)
 cli(2 info "${WORK}/two.fuail" --scale 2)

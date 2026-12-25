@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -82,6 +83,8 @@ struct Options {
     std::optional<std::string_view> out;
     std::optional<std::string_view> distance;
     std::optional<std::string_view> scale;
+    std::optional<std::string_view> kinds;
+    std::optional<std::string_view> pages;
     std::optional<std::string_view> units;
     std::optional<std::string_view> frames;
     std::optional<std::string_view> quality;
@@ -91,6 +94,13 @@ struct Options {
     std::optional<std::string_view> paper;
     std::optional<std::string_view> line;
     std::optional<std::string_view> dpi;
+};
+
+// What --kinds and --pages choose from a PDF; kinds count from 1.
+struct PdfOptions {
+    std::vector<std::size_t> kinds; // empty: the usual ones
+    std::optional<fuail::io::pdf::Pages> pages;
+    fuail::io::pdf::Grid grid;
 };
 
 // simulate: frames of 1/30 s, 90 (3 s) unless --frames says otherwise.
@@ -118,7 +128,8 @@ void print_help(const Translator& tr, std::string_view program) {
     row("info " + project, "cli.command.info");
     row("mesh " + project + " [--distance <mm>]", "cli.command.mesh");
     row("run " + script + " --out " + project + " [--in " + project + "]", "cli.command.run");
-    row("import " + source + " --out " + project + " [--in " + project + "] [--scale <factor>]",
+    row("import " + source + " --out " + project + " [--in " + project + "] [--scale <factor>]" +
+            " [--kinds <N,...>] [--pages joined|apart|[down:]<columns>[,<first>[,<mm>[,<mm>]]]]",
         "cli.command.import");
     row("trace " + std::string(tr.get("cli.arg.photo")) + " --out " + project + " [--in " +
             project + "] [--line <mm> | --dpi <N>]",
@@ -158,6 +169,8 @@ void print_help(const Translator& tr, std::string_view program) {
     row("--line <mm>", "cli.option.line");
     row("--dpi <N>", "cli.option.dpi");
     row("--scale <factor>", "cli.option.scale");
+    row("--kinds <N,...>", "cli.option.kinds");
+    row("--pages <layout>", "cli.option.pages");
     row("--units mm|cm|m", "cli.option.units");
     row("--weld", "cli.option.weld");
     row("--thick", "cli.option.thick");
@@ -455,11 +468,45 @@ public:
         return saved(out, save(out, file), script.size());
     }
 
-    // Imports an SVG or DXF-AAMA file's pieces into a new or existing project (FR-IMP-01,
-    // FR-IMP-02). The scale used is reported; --scale multiplies it, which is the command-line
-    // form of the scale confirmation step.
+    // Reads a PDF pattern (FR-IMP-04) with the choices of --kinds and --pages, and lists the kinds
+    // of line in it, so that one size can be chosen.
+    std::optional<fuail::io::PatternImport> read_pdf(std::string_view bytes, const PdfOptions& pdf,
+                                                     fuail::UuidSource& ids, Message& error) const {
+        namespace io = fuail::io;
+        const std::optional<io::pdf::Drawing> drawing = io::pdf::read(bytes, error);
+        if (!drawing) {
+            return std::nullopt;
+        }
+        io::pdf::Choice choice = io::pdf::usual_choice(*drawing);
+        if (pdf.pages) {
+            choice.pages = *pdf.pages;
+            choice.grid = pdf.grid;
+        }
+        if (!pdf.kinds.empty()) {
+            choice.kinds.assign(drawing->kinds.size(), false);
+            for (const std::size_t kind : pdf.kinds) {
+                if (kind > drawing->kinds.size()) {
+                    error = {"cli.error.kinds", {{"value", std::to_string(kind)}}};
+                    return std::nullopt;
+                }
+                choice.kinds[kind - 1] = true;
+            }
+        }
+        for (std::size_t i = 0; i < drawing->kinds.size(); ++i) {
+            std::cout << tr_.format(choice.kinds[i] ? "cli.import.kind_used" : "cli.import.kind",
+                                    {{"number", std::to_string(i + 1)},
+                                     {"kind", io::pdf::describe(drawing->kinds[i], tr_)}})
+                      << '\n';
+        }
+        return io::import_pdf(*drawing, choice, ids, error, tr_.language());
+    }
+
+    // Imports a pattern file's pieces into a new or existing project (FR-IMP-01, 02, 04 and 06).
+    // The scale used is reported; --scale multiplies it, which is the command-line form of the
+    // scale confirmation step.
     int import_pattern(const std::string& source, const std::optional<std::string>& in,
-                       const std::string& out, std::optional<double> scale, bool force) const {
+                       const std::string& out, std::optional<double> scale, const PdfOptions& pdf,
+                       bool force) const {
         if (!may_write(out, in, force)) {
             return 1;
         }
@@ -478,9 +525,11 @@ public:
         }
         fuail::UuidSource ids;
         Message error;
-        std::optional<fuail::io::PatternImport> read = fuail::io::import_pattern(
-            source, {reinterpret_cast<const char*>(bytes->data()), bytes->size()}, ids, error,
-            tr_.language());
+        const std::string_view text{reinterpret_cast<const char*>(bytes->data()), bytes->size()};
+        std::optional<fuail::io::PatternImport> read =
+            fuail::io::is_pdf(source)
+                ? read_pdf(text, pdf, ids, error)
+                : fuail::io::import_pattern(source, text, ids, error, tr_.language());
         if (!read) {
             return fail("cli.error.file", {{"path", source}, {"reason", tr_.format(error)}});
         }
@@ -493,6 +542,9 @@ public:
         file.project.pieces.insert(file.project.pieces.end(),
                                    std::make_move_iterator(pieces.begin()),
                                    std::make_move_iterator(pieces.end()));
+        file.project.seams.insert(file.project.seams.end(),
+                                  std::make_move_iterator(read->seams.begin()),
+                                  std::make_move_iterator(read->seams.end()));
         if (const int status = save(out, file); status != 0) {
             return status;
         }
@@ -1144,6 +1196,50 @@ std::optional<double> parse_positive(std::string_view text) {
     return value;
 }
 
+// Whole numbers from 1, between commas; nullopt otherwise.
+std::optional<std::vector<std::size_t>> parse_numbers(std::string_view text) {
+    std::vector<std::size_t> out;
+    while (true) {
+        const std::string_view part = text.substr(0, text.find(','));
+        std::size_t value = 0;
+        const auto [end, code] = std::from_chars(part.data(), part.data() + part.size(), value);
+        if (code != std::errc{} || end != part.data() + part.size() || value == 0) {
+            return std::nullopt;
+        }
+        out.push_back(value);
+        if (part.size() == text.size()) {
+            return out;
+        }
+        text.remove_prefix(part.size() + 1);
+    }
+}
+
+// The --pages value: joined, apart, or pages set out by hand as
+// [down:]<columns>[,<first page>[,<overlap across>[,<overlap up>]]].
+bool parse_pages(std::string_view text, PdfOptions& pdf) {
+    using fuail::io::pdf::Pages;
+    if (text == "joined" || text == "apart") {
+        pdf.pages = text == "joined" ? Pages::joined : Pages::apart;
+        return true;
+    }
+    constexpr std::string_view down = "down:";
+    pdf.pages = Pages::by_hand;
+    pdf.grid.down_first = text.starts_with(down);
+    if (pdf.grid.down_first) {
+        text.remove_prefix(down.size());
+    }
+    const std::optional<std::vector<std::size_t>> n = parse_numbers(text);
+    if (!n || n->size() > 4) {
+        return false;
+    }
+    pdf.grid.columns = (*n)[0];
+    pdf.grid.first_page = n->size() > 1 ? (*n)[1] - 1 : 0;
+    if (n->size() > 2) {
+        pdf.grid.overlap = {static_cast<double>((*n)[2]), static_cast<double>(n->back())};
+    }
+    return true;
+}
+
 int run(Translator& tr, const std::vector<std::string>& argv) {
     const std::vector<std::string_view> args(argv.begin(), argv.end());
     const std::string program = std::string(fuail::product::identifier) + "-cli";
@@ -1160,7 +1256,8 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
                                  arg == "--distance" || arg == "--scale" || arg == "--units" ||
                                  arg == "--frames" || arg == "--quality" || arg == "--solver" ||
                                  arg == "--export-obj" || arg == "--export-glb" ||
-                                 arg == "--paper" || arg == "--line" || arg == "--dpi";
+                                 arg == "--kinds" || arg == "--pages" || arg == "--paper" ||
+                                 arg == "--line" || arg == "--dpi";
         if (takes_value && i + 1 == args.size()) {
             fail({"cli.error.missing_value", "option", arg});
         } else if (arg == "--help") {
@@ -1188,6 +1285,10 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.distance = args[++i];
         } else if (arg == "--scale") {
             options.scale = args[++i];
+        } else if (arg == "--kinds") {
+            options.kinds = args[++i];
+        } else if (arg == "--pages") {
+            options.pages = args[++i];
         } else if (arg == "--units") {
             options.units = args[++i];
         } else if (arg == "--frames") {
@@ -1238,7 +1339,7 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
                    (options.line && options.dpi) ||
                    (!writes && command != "new" && !simulate && options.force) ||
                    (command != "mesh" && command != "export-obj" && options.distance.has_value()) ||
-                   (command != "import" && options.scale.has_value()) ||
+                   (command != "import" && (options.scale || options.kinds || options.pages)) ||
                    (command != "export-pdf" && options.paper.has_value()) ||
                    (!simulate && (options.frames || options.quality || options.solver ||
                                   options.export_obj || options.export_glb)) ||
@@ -1364,7 +1465,21 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
                 return cli.fail("cli.error.scale", {{"value", *options.scale}});
             }
         }
-        return cli.import_pattern(target, in, out, scale, options.force);
+        if ((options.kinds || options.pages) && !fuail::io::is_pdf(target)) {
+            return cli.fail("cli.error.not_pdf", {{"path", target}});
+        }
+        PdfOptions pdf;
+        if (options.kinds) {
+            const std::optional<std::vector<std::size_t>> kinds = parse_numbers(*options.kinds);
+            if (!kinds) {
+                return cli.fail("cli.error.kinds", {{"value", *options.kinds}});
+            }
+            pdf.kinds = *kinds;
+        }
+        if (options.pages && !parse_pages(*options.pages, pdf)) {
+            return cli.fail("cli.error.pages", {{"value", *options.pages}});
+        }
+        return cli.import_pattern(target, in, out, scale, pdf, options.force);
     }
     if (command == "trace") {
         std::optional<double> line_mm = fuail::digitise::check_line_mm;
