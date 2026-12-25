@@ -12,6 +12,7 @@
 #include <fuail/core/fabric_tests.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/motion.hpp>
 #include <fuail/core/project_json.hpp>
 #include <fuail/core/property_maps.hpp>
 #include <fuail/core/sewing.hpp>
@@ -63,6 +64,7 @@ enum class Type : std::uint8_t {
     edge_point,  // {edge, fraction}: a place on an outline, the fraction below 1
     objects,     // [{...}, ...], at least `min_items`; read by the command
     numbers,     // {name: number, ...}: names from `choices`; minimum and maximum apply to each
+    texts,       // {name: text, ...}: names from `choices`
 };
 
 using Count = std::size_t (*)(const json& args);
@@ -152,6 +154,13 @@ struct Call {
         std::map<std::string, double> out;
         for (const auto& [name, value] : args.at(f).items()) {
             out[name] = value.get<double>();
+        }
+        return out;
+    }
+    [[nodiscard]] std::map<std::string, std::string> texts(const char* f) const {
+        std::map<std::string, std::string> out;
+        for (const auto& [name, value] : args.at(f).items()) {
+            out[name] = value.get<std::string>();
         }
         return out;
     }
@@ -1910,6 +1919,244 @@ std::vector<Command> body_commands() {
     };
 }
 
+// --- movement (FR-MOT-01 to 04, 07; docs/formats/motion.md) ---------------------------------
+
+constexpr double walk_out_s = 4.0;
+constexpr double hold_pose_s = 2.0;
+
+const motion::LibraryClip* library_entry(const std::string& id) {
+    const auto it = std::ranges::find(motion::library(), id, &motion::LibraryClip::id);
+    return it == motion::library().end() ? nullptr : &*it;
+}
+
+// How long a clip of the library plays unless asked: a turn to its end.
+double usual_seconds(const motion::LibraryClip& clip) {
+    switch (clip.kind) {
+    case motion::ClipKind::walk:
+        return walk_out_s;
+    case motion::ClipKind::stand:
+        return hold_pose_s;
+    case motion::ClipKind::turn:
+        break;
+    }
+    const std::optional<motion::Clip> read = motion::library_clip(clip.id);
+    return read ? read->length() : walk_out_s;
+}
+
+// Walk out, half a turn, a pose, and the walk back, in place of the steps there are (FR-MOT-04).
+std::optional<Message> set_runway(const Call& c) {
+    const std::string character = c.text("character");
+    const std::string walk = "walk_" + character;
+    const std::array clips{walk, "turn_" + character,
+                           c.has("pose") ? c.text("pose") : std::string("stand_hands_on_hips"),
+                           walk};
+    const std::vector<Uuid> ids = c.ids("step_ids");
+    std::vector<MotionStep> steps;
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+        const motion::LibraryClip* clip = library_entry(clips.at(i));
+        if (clip == nullptr) {
+            return c.fail("command.error.not_found", "character");
+        }
+        steps.push_back({.id = ids.at(i), .clip = clip->id, .seconds = usual_seconds(*clip)});
+    }
+    c.project.motion.steps = std::move(steps);
+    return std::nullopt;
+}
+
+std::optional<Message> add_step(const Call& c) {
+    if (c.has("clip") == c.has("recording")) {
+        return c.fail(c.has("clip") ? "command.error.bad_value" : "command.error.missing", "clip");
+    }
+    MotionStep step{.id = c.id("id"), .clip = {}};
+    if (c.has("clip")) {
+        const motion::LibraryClip* clip = library_entry(c.text("clip"));
+        if (clip == nullptr) {
+            return c.fail("command.error.not_found", "clip");
+        }
+        step.clip = clip->id;
+        step.seconds = c.has("seconds") ? c.number("seconds") : usual_seconds(*clip);
+    } else {
+        // How long it is stands in its file, which commands do not read.
+        if (!c.has("seconds")) {
+            return c.fail("command.error.missing", "seconds");
+        }
+        step.recording = c.id("recording");
+        step.seconds = c.number("seconds");
+    }
+    std::vector<MotionStep>& steps = c.project.motion.steps;
+    const std::size_t at =
+        c.has("position") ? static_cast<std::size_t>(c.integer("position")) : steps.size();
+    if (at > steps.size()) {
+        return c.fail("command.error.bad_value", "position");
+    }
+    steps.insert(steps.begin() + static_cast<std::ptrdiff_t>(at), std::move(step));
+    return std::nullopt;
+}
+
+std::optional<Message> set_step(const Call& c) {
+    std::vector<MotionStep>& steps = c.project.motion.steps;
+    const auto it = find_by_id(steps, c.id("step"));
+    if (it == steps.end()) {
+        return c.fail("command.error.not_found", "step");
+    }
+    for (const char* own : {"from_s", "repeats"}) { // a clip of the library knows its own
+        if (c.has(own) && !it->recording) {
+            return c.fail("command.error.bad_value", own);
+        }
+    }
+    it->seconds = c.optional_number("seconds").value_or(it->seconds);
+    it->from_s = c.optional_number("from_s").value_or(it->from_s);
+    if (c.has("repeats")) {
+        it->repeats = c.boolean("repeats");
+    }
+    if (c.has("position")) {
+        const auto to = static_cast<std::size_t>(c.integer("position"));
+        if (to >= steps.size()) {
+            return c.fail("command.error.bad_value", "position");
+        }
+        MotionStep moved = std::move(*it);
+        steps.erase(it);
+        steps.insert(steps.begin() + static_cast<std::ptrdiff_t>(to), std::move(moved));
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> delete_step(const Call& c) {
+    std::vector<MotionStep>& steps = c.project.motion.steps;
+    const auto it = find_by_id(steps, c.id("step"));
+    if (it == steps.end()) {
+        return c.fail("command.error.not_found", "step");
+    }
+    steps.erase(it);
+    return std::nullopt;
+}
+
+std::optional<Message> set_motion(const Call& c) {
+    Movement& motion = c.project.motion;
+    motion.fade_s = c.optional_number("fade_s").value_or(motion.fade_s);
+    if (c.has("fps")) {
+        motion.fps = c.integer("fps");
+    }
+    return std::nullopt;
+}
+
+// The recording's bytes are added to the container by the caller, as an imported body's are.
+std::optional<Message> import_recording(const Call& c) {
+    c.project.motion.recordings.push_back(
+        {c.id("id"), c.text("name"), c.text("file"),
+         c.has("bones") ? c.texts("bones") : std::map<std::string, std::string>{}});
+    return std::nullopt;
+}
+
+std::optional<Message> set_recording(const Call& c) {
+    std::vector<Recording>& recordings = c.project.motion.recordings;
+    const auto it = find_by_id(recordings, c.id("recording"));
+    if (it == recordings.end()) {
+        return c.fail("command.error.not_found", "recording");
+    }
+    if (c.has("name")) {
+        it->name = c.text("name");
+    }
+    if (c.has("bones")) {
+        it->bones = c.texts("bones");
+    }
+    return std::nullopt;
+}
+
+// With the steps that play it.
+std::optional<Message> delete_recording(const Call& c) {
+    Movement& motion = c.project.motion;
+    const auto it = find_by_id(motion.recordings, c.id("recording"));
+    if (it == motion.recordings.end()) {
+        return c.fail("command.error.not_found", "recording");
+    }
+    std::erase_if(motion.steps, [&](const MotionStep& s) { return s.recording == it->id; });
+    motion.recordings.erase(it);
+    return std::nullopt;
+}
+
+std::vector<Command> motion_commands() {
+    // The names live as long as the program: the library's, and string literals.
+    std::vector<const char*> clips;
+    std::vector<const char*> characters;
+    std::vector<const char*> poses_held;
+    for (const motion::LibraryClip& clip : motion::library()) {
+        clips.push_back(clip.id.c_str());
+        if (clip.kind == motion::ClipKind::walk) {
+            characters.push_back(clip.character.c_str());
+        } else if (clip.kind == motion::ClipKind::stand) {
+            poses_held.push_back(clip.id.c_str());
+        }
+    }
+    std::vector<const char*> parts;
+    for (std::size_t k = 0; k < motion::part_count; ++k) {
+        parts.push_back(motion::part_name(static_cast<motion::Part>(k)).data());
+    }
+    const Arg seconds{.name = "seconds",
+                      .type = Type::number,
+                      .required = false,
+                      .minimum = min_step_s,
+                      .maximum = max_step_s};
+    const Arg position{.name = "position",
+                       .type = Type::integer,
+                       .required = false,
+                       .minimum = 0.0,
+                       .maximum = static_cast<double>(max_motion_steps)};
+    const Arg bones{.name = "bones", .type = Type::texts, .required = false, .choices = parts};
+    return {
+        {"motion.add_step",
+         {{.name = "id", .type = Type::new_uuid},
+          {.name = "clip", .type = Type::choice, .required = false, .choices = clips},
+          {.name = "recording", .type = Type::uuid, .required = false},
+          seconds,
+          position},
+         add_step},
+        {"motion.delete_recording", {{.name = "recording", .type = Type::uuid}}, delete_recording},
+        {"motion.delete_step", {{.name = "step", .type = Type::uuid}}, delete_step},
+        {"motion.import",
+         {{.name = "id", .type = Type::new_uuid},
+          {.name = "name", .type = Type::text},
+          {.name = "file", .type = Type::text},
+          bones},
+         import_recording},
+        {"motion.set",
+         {{.name = "fade_s",
+           .type = Type::number,
+           .required = false,
+           .minimum = 0.0,
+           .maximum = max_fade_s},
+          {.name = "fps",
+           .type = Type::integer,
+           .required = false,
+           .minimum = frame_rates.front(),
+           .maximum = frame_rates.back()}},
+         set_motion},
+        {"motion.set_recording",
+         {{.name = "recording", .type = Type::uuid},
+          {.name = "name", .type = Type::text, .required = false},
+          bones},
+         set_recording},
+        {"motion.set_runway",
+         {{.name = "character", .type = Type::choice, .choices = characters},
+          {.name = "pose", .type = Type::choice, .required = false, .choices = poses_held},
+          {.name = "step_ids",
+           .type = Type::new_uuids,
+           .count = [](const json&) -> std::size_t { return 4; }}},
+         set_runway},
+        {"motion.set_step",
+         {{.name = "step", .type = Type::uuid},
+          seconds,
+          {.name = "from_s",
+           .type = Type::number,
+           .required = false,
+           .minimum = 0.0,
+           .maximum = max_from_s},
+          {.name = "repeats", .type = Type::boolean, .required = false},
+          position},
+         set_step},
+    };
+}
+
 // --- construction (FR-SEW-07, 08; ADR 0007) -------------------------------------------------
 
 // A fold line's rest angle and strength, replaced as a whole (FR-SEW-07).
@@ -2812,6 +3059,9 @@ const std::vector<Command>& registry() {
         for (Command& c : body_commands()) {
             list.push_back(std::move(c));
         }
+        for (Command& c : motion_commands()) {
+            list.push_back(std::move(c));
+        }
         for (Command& c : construction_commands()) {
             list.push_back(std::move(c));
         }
@@ -3022,6 +3272,19 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
             if (!std::isfinite(value.get<double>()) || !in_range(a, value.get<double>()) ||
                 std::none_of(a.choices.begin(), a.choices.end(),
                              [&name](const char* c) { return name == c; })) {
+                return "command.error.bad_value";
+            }
+        }
+        return "";
+    case Type::texts:
+        if (!v.is_object()) {
+            return "command.error.wrong_type";
+        }
+        for (const auto& [name, value] : v.items()) {
+            if (!value.is_string()) {
+                return "command.error.wrong_type";
+            }
+            if (std::ranges::none_of(a.choices, [&name](const char* c) { return name == c; })) {
                 return "command.error.bad_value";
             }
         }
@@ -3262,6 +3525,11 @@ json arg_schema(const Arg& a) {
              {"additionalProperties", std::move(value)}};
         break;
     }
+    case Type::texts:
+        s = {{"type", "object"},
+             {"propertyNames", {{"enum", a.choices}}},
+             {"additionalProperties", {{"type", "string"}, {"minLength", 1}}}};
+        break;
     case Type::tack_end:
         s = {{"oneOf",
               {cloth_point_schema(),
@@ -3314,7 +3582,10 @@ std::size_t footprint_rest(const Project& p) {
              (body.parameters.size() + body.measurements.size()) * 64 +
              p.scene.frozen.size() * sizeof(Uuid) + p.elastics.size() * sizeof(Elastic) +
              p.maps.size() * sizeof(PropertyMap) + p.interfacing.size() * sizeof(Interfacing) +
-             p.prints.size() * sizeof(Print);
+             p.prints.size() * sizeof(Print) + p.motion.steps.size() * sizeof(MotionStep);
+    for (const Recording& r : p.motion.recordings) {
+        bytes += sizeof(Recording) + r.bones.size() * 128;
+    }
     return bytes;
 }
 
@@ -3352,6 +3623,7 @@ Document::Snapshot Document::share(const Project& project, const Snapshot& previ
     out.maps = project.maps;
     out.interfacing = project.interfacing;
     out.prints = project.prints;
+    out.motion = project.motion;
     added += footprint_rest(project);
     for (const PropertyMap& map : project.maps) {
         const bool held = std::any_of(
@@ -3391,6 +3663,7 @@ Project Document::restore(const Snapshot& snapshot) {
     p.maps = snapshot.maps;
     p.interfacing = snapshot.interfacing;
     p.prints = snapshot.prints;
+    p.motion = snapshot.motion;
     return p;
 }
 

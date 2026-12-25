@@ -4,6 +4,7 @@ add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp cloth_tes
     fabric_test.cpp fabric_tests_test.cpp garmentcode_test.cpp i18n_test.cpp live_test.cpp measure_test.cpp mesh_test.cpp motion_test.cpp pattern_test.cpp pdf_import_test.cpp
     image_test.cpp paper_test.cpp print_test.cpp
     property_maps_test.cpp
+    runway_test.cpp
     sewing_test.cpp sim_test.cpp svg_test.cpp)
 target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json miniz cgltf)

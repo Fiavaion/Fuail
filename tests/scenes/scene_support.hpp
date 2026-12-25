@@ -189,6 +189,15 @@ struct PartedSeam {
 };
 PartedSeam part_seam(const Scene& s, fuail::sim::ISolver& solver);
 
+// How far a strip's cloth comes from where its tacks to the body should be, m, at worst over a
+// second in which the body, a board, slides 1 m and turns by a quarter (FR-SEW-09, FR-MOT-06).
+double carried_strip_gap(fuail::sim::ISolver& solver);
+
+// A run gone on with from a saved state (FR-MOT-06): two layers of cloth on a ball that rolls and
+// stops, with a state saved on the way. The largest distance, m, between a vertex of the first run
+// and of a second solver that restores the state, and of the first solver put back to it.
+double resumed_run_gap(fuail::sim::ISolver& first, fuail::sim::ISolver& second);
+
 // The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
 double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 

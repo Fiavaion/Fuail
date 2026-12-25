@@ -142,10 +142,13 @@ add_library(fuail-core STATIC
     src/io/text_encoding.cpp
     src/mesh/mesher.cpp
     src/motion/clip.cpp
+    src/motion/frame_cache.cpp
     src/motion/library.cpp
     src/motion/mapping.cpp
     src/motion/read.cpp
     src/motion/retarget.cpp
+    src/motion/runway.cpp
+    src/motion/stage.cpp
     src/pattern/commands.cpp
     src/pattern/construction.cpp
     src/pattern/drafting.cpp

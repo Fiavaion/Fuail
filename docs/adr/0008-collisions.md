@@ -208,6 +208,28 @@ keep the quadratic: they are signed, have no bound, and must push from the insid
   colour: they are solved at once, each as if the others stood still, and would otherwise
   together overshoot the gap.
 
+**A body that walks (FR-MOT-06, added in M6).** A leg or a hand passes the cloth at up to 7 m/s, 80 mm in one
+of Draft's three substeps, while VB reaches 20 mm into the body. Whatever the body overtook by more was let go inside it
+and stayed there: on the walking circle skirt 140 vertices of 2584, up to 92 mm deep. Four changes, none of
+them to the contact itself:
+- A step takes more substeps than asked for when the body is fast: as many as keep every part of it that
+  is near the cloth, before or after the step, from moving more than 10 mm in one, half VB's reach. Near is in the same or
+  the next cell of a 100 mm grid. `SolverStats::substeps` reports it. A step in which the body is still, or
+  fast only far from the cloth, is as before.
+- Nor may it move more than 0.15 mm in one iteration of a substep, 1.2 mm in Draft's eight. A leg that swings into
+  folds has to move all of them, and the motion bounds let each give way in an iteration only by a part of the
+  gap to the next. The body outran them, and once 20 mm of it were through, contact no longer saw them: a dress to
+  the knee was up to 90 mm deep in the thighs for seconds on every walk, while without self-collision it never was. At
+  0.3 mm it was still up to 31 mm deep for a few frames, at 0.2 mm 4 mm for one, at 0.15 mm nowhere. More
+  iterations do as well as more substeps, stiffer contact and a faster solver do not. A frame of the walk takes
+  about half as long again.
+- Tacks to the body are carried by it: `hold_to_body` fixes each to the nearest point of the body the garment
+  was made for, and both solvers move it with the body in every substep. Held at a point in the room, the skirt's
+  waist was left behind and pulled 65 mm into the back.
+- The body must leave room for cloth where its parts meet, which is for whoever moves it: retargeting swings
+  the arms clear of the trunk (docs/formats/motion.md). Where a body overlaps itself no place is outside
+  it, and cloth caught there stayed 10 to 50 mm deep whatever the substeps.
+
 **Determinism (NFR-QUAL-03).**
 - Contact couples vertices that the mesh colouring treats as independent.
 - Within a colour, every vertex reads the positions committed before the colour started, and

@@ -276,6 +276,44 @@ struct Obstacle {
     [[nodiscard]] bool empty() const { return triangles.empty(); }
 };
 
+// Where a triangle's first edge, the square to it in the plane, and the normal point: unit vectors.
+struct SurfaceFrame {
+    Vd along{};
+    Vd across{};
+    Vd normal{};
+};
+[[nodiscard]] inline SurfaceFrame surface_frame(Vd a, Vd b, Vd c) {
+    const auto unit = [](Vd v) {
+        const double len = length(v);
+        return len > 0.0 ? (1.0 / len) * v : Vd{};
+    };
+    const Vd along = unit(b - a);
+    const Vd normal = unit(cross(b - a, c - a));
+    return {along, cross(normal, along), normal};
+}
+
+// Where the obstacle carries a point (hold_to_body) at the end of the substep.
+[[nodiscard]] inline Vd carried_to(const BodyHold& p, const Obstacle& o) {
+    const auto& t = o.triangles[p.triangle];
+    const Vd a = o.end[t[0]];
+    const Vd b = o.end[t[1]];
+    const Vd c = o.end[t[2]];
+    const SurfaceFrame f = surface_frame(a, b, c);
+    return p.weights[0] * a + p.weights[1] * b + p.weights[2] * c + p.offset.x * f.along +
+           p.offset.y * f.across + p.offset.z * f.normal;
+}
+
+// How many substeps a step needs for contact to keep hold of a body that moves (ADR 0008): as many
+// as asked for, or more, until no part of the body that is near the cloth moves further in one than
+// `move_per_substep`, or than `move_per_iteration` for each iteration. A body that moves further
+// than contact reaches into it passes the cloth by; one that outruns the iterations goes through
+// folds, where the motion bounds let the cloth give way only by a part of the gap ahead of it in
+// each.
+inline constexpr double move_per_substep = 0.01;     // m, half ProximitySettings::depth_obstacle
+inline constexpr double move_per_iteration = 1.5e-4; // m
+[[nodiscard]] int contact_substeps(int asked, int iterations, std::span<const Vd> now,
+                                   std::span<const Vd> to, std::span<const Vd> cloth);
+
 // A pair's geometry at the current positions.
 struct PairGeometry {
     bool active = false;
@@ -521,6 +559,7 @@ public:
         any_astray_ =
             std::any_of(astray_.begin(), astray_.end(), [](std::uint8_t a) { return a != 0; });
     }
+    [[nodiscard]] const std::vector<std::uint8_t>& astray() const { return astray_; }
 
 private:
     struct Record {

@@ -20,11 +20,17 @@ constexpr double standing_speed = 0.45; // m/s, along the floor and if it moves 
 constexpr double sole_height = 0.008;   // m: the skin this low at rest is the sole
 constexpr double shortest_lead = 1.0;   // s, from the drape pose to the first frame
 constexpr double lead_speed = 0.8;  // m/s, on average, of what moves most: at its fastest 1.5 times
+constexpr double set_off = 1.0;     // s that a body at rest takes to reach the first clip's pace
 constexpr double step_speed = 0.6;  // m/s: no foot is carried sideways to its place faster
 constexpr double step_lift = 0.15;  // of how far it is carried
 constexpr double knee_ahead = 0.02; // m: how far out a knee has to be to choose its own way
 constexpr double straight_within = 0.2; // radians: a course this near square to the first is square
-constexpr double reach = 0.998;         // of a straight leg: the knee never locks
+constexpr double arm_clearance = 0.015; // m between an arm and the trunk or a leg: room for cloth,
+constexpr double arm_opening = 0.15;    // but near the armpit only this much of the way below it
+constexpr double armpit = 0.06;         // m below the shoulder: above it, arm and trunk are one
+constexpr double shortest_lever = 0.05; // m below the joint an arm swings about
+constexpr double widest_arm = 0.45; // radians from hanging down: nothing is in an arm's way there
+constexpr double reach = 0.998;     // of a straight leg: the knee never locks
 
 constexpr std::array<std::string_view, part_count> joint_names{
     "root",         "spine01",      "neck01",       "head",         "clavicle.L",
@@ -148,6 +154,14 @@ public:
             }
             spine.push_back(*j);
         }
+        for (std::uint32_t v = 0; v < shape.vertices.size(); ++v) {
+            const std::size_t side = belongs_to(v, joint(Part::upper_arm_left)) ? 0 : 1;
+            if (belongs_to(v, joint(Part::upper_arm_left, side))) {
+                arms[side][belongs_to(v, joint(Part::forearm_left, side)) ? 1 : 0].push_back(v);
+            } else if (!belongs_to(v, joint(Part::neck))) {
+                trunk.push_back(v);
+            }
+        }
         for (std::size_t side = 0; side < 2; ++side) {
             const std::size_t foot = joint(Part::foot_left, side);
             for (std::uint32_t v = 0; v < shape.vertices.size(); ++v) {
@@ -203,21 +217,27 @@ public:
         return at;
     }
 
+    // Where a vertex of the skin is, `at` being the pose's heads().
+    [[nodiscard]] V3 skin(const Pose& pose, std::uint32_t v, const std::vector<V3>& at) const {
+        const std::size_t k = model.influences();
+        const V3 rests = wide(shape.vertices[v]);
+        V3 p;
+        for (std::size_t i = v * k; i < (v + 1) * k; ++i) {
+            const std::size_t j = model.skin_joints()[i];
+            p = p + static_cast<double>(model.skin_weights()[i]) *
+                        (at[j] + pose.turns[j] * (rests - head(j)));
+        }
+        return p;
+    }
+
     [[nodiscard]] Sole sole(const Pose& pose, std::size_t side, const std::vector<V3>& at) const {
         const std::size_t foot = joint(Part::foot_left, side);
         const auto carried = [&](V3 point) {
             return at[foot] + pose.turns[foot] * (point - head(foot));
         };
         Sole out{{0, 1e9, 0}, carried(heel[side]), carried(ball[side])};
-        const std::size_t k = model.influences();
         for (const std::uint32_t v : soles[side]) {
-            const V3 skin = wide(shape.vertices[v]);
-            V3 p;
-            for (std::size_t i = v * k; i < (v + 1) * k; ++i) {
-                const std::size_t j = model.skin_joints()[i];
-                p = p + static_cast<double>(model.skin_weights()[i]) *
-                            (at[j] + pose.turns[j] * (skin - head(j)));
-            }
+            const V3 p = skin(pose, v, at);
             if (p.y < out.lowest.y) {
                 out.lowest = p;
             }
@@ -231,7 +251,10 @@ public:
     std::vector<std::size_t> spine;             // from the lowest up, below the chest's own
     std::vector<Quat> rest;                     // each joint's own axes at rest
     std::array<std::vector<std::uint32_t>, 2> soles;
-    std::array<V3, 2> heel; // of the soles, at rest
+    // The skin of each upper arm, and of each forearm with its hand.
+    std::array<std::array<std::vector<std::uint32_t>, 2>, 2> arms;
+    std::vector<std::uint32_t> trunk; // the skin of all else below the neck
+    std::array<V3, 2> heel;           // of the soles, at rest
     std::array<V3, 2> ball;
     std::array<std::array<double, 2>, 2> leg{}; // thigh and shin of each leg, m
 };
@@ -468,6 +491,7 @@ public:
             soles_at_.push_back({rig_.sole(pose, 0, at), rig_.sole(pose, 1, at)});
         }
         plant_feet();
+        clear_arms();
     }
 
     // From the pose the garment was draped in to the first frame, as quickly as `fastest` allows.
@@ -584,7 +608,7 @@ private:
                 drop[f] = std::max(drop[f], hip.y - ankle.y - most);
             }
         }
-        smooth(drop);
+        smooth(drop, 0.1);
         for (std::size_t f = 0; f < frames; ++f) {
             const std::vector<V3> was = rig_.heads(poses_[f]);
             poses_[f].hips.y -= drop[f];
@@ -655,10 +679,134 @@ private:
         shift[f][side] = by;
     }
 
-    // Never less than it was, and with no jerk: the most over a tenth of a second either side, then
-    // the mean over as much.
-    void smooth(std::vector<double>& values) const {
-        const auto span = std::max<std::ptrdiff_t>(1, std::lround(0.1 / frame_time_));
+    // A recording's arms may pass through this body's trunk and thighs, or leave no room for cloth
+    // between. The upper arm is then swung out from the shoulder until it clears them, the forearm
+    // still hanging as it was; then the forearm from the elbow, if it has to be; and at last the
+    // whole arm, where neither was enough.
+    void clear_arms() {
+        for (std::size_t side = 0; side < 2; ++side) {
+            const std::size_t arm = rig_.joint(Part::upper_arm_left, side);
+            const std::size_t forearm = rig_.joint(Part::forearm_left, side);
+            const std::size_t hand = rig_.joint(Part::hand_left, side);
+            const std::array<std::vector<std::uint32_t>, 2>& skin = rig_.arms[side];
+            swing_out(side, arm, forearm, true, skin[0]);
+            swing_out(side, forearm, hand, false, skin[1]);
+            std::vector<std::uint32_t> whole = skin[0];
+            whole.insert(whole.end(), skin[1].begin(), skin[1].end());
+            swing_out(side, arm, forearm, false, whole);
+        }
+    }
+
+    // Swings `joint` and what hangs from it outwards until `skin` clears the body, or until the
+    // limb, which reaches from there to `end`, is out far enough anyway. What hangs from `end` may
+    // keep its own directions.
+    void swing_out(std::size_t side, std::size_t joint, std::size_t end, bool keep,
+                   const std::vector<std::uint32_t>& skin) {
+        std::vector<double> out(poses_.size());
+        for (std::size_t f = 0; f < poses_.size(); ++f) {
+            out[f] = swing_to_clear(poses_[f], side, joint, end, skin);
+        }
+        smooth(out, 0.25);
+        std::vector<bool> in(rig_.model.joints().size(), false);
+        for (std::size_t j = joint; j < in.size(); ++j) {
+            const std::int32_t parent = rig_.model.joints()[j].parent;
+            in[j] = j == joint ||
+                    (!(keep && j == end) && parent >= 0 && in[static_cast<std::size_t>(parent)]);
+        }
+        for (std::size_t f = 0; f < poses_.size(); ++f) {
+            const Quat swing = about(ahead(poses_[f]), side == 0 ? out[f] : -out[f]);
+            for (std::size_t j = joint; j < in.size(); ++j) {
+                if (in[j]) {
+                    poses_[f].turns[j] = normalised(swing * poses_[f].turns[j]);
+                }
+            }
+        }
+    }
+
+    // The way the chest faces, along the floor.
+    [[nodiscard]] V3 ahead(const Pose& pose) const {
+        const V3 way = pose.turns[rig_.joint(Part::chest)] * V3{0, 0, 1};
+        return unit({way.x, 0.0, way.z});
+    }
+
+    // The angle, radians, by which an arm has to swing out about a joint for `on_arm`, some of its
+    // skin, to pass the body's outline seen from that side: how far out the trunk and the legs
+    // come, by height and depth.
+    [[nodiscard]] double swing_to_clear(const Pose& pose, std::size_t side, std::size_t joint,
+                                        std::size_t end,
+                                        const std::vector<std::uint32_t>& on_arm) const {
+        constexpr double cell = 0.01;   // m
+        constexpr int around = 1;       // cells a vertex stands for, either way
+        constexpr std::size_t up = 160; // cells, from below the knees to above the shoulders
+        constexpr std::size_t deep = 140;
+        const std::vector<V3> at = rig_.heads(pose);
+        const V3 front = ahead(pose);
+        const V3 outward = side == 0 ? V3{front.z, 0.0, -front.x} : V3{-front.z, 0.0, front.x};
+        const V3 corner = pose.hips - V3{0.0, 0.8, 0.0} - 0.5 * cell * deep * front;
+        const auto place = [&](V3 p) {
+            const V3 d = p - corner;
+            return std::pair{static_cast<std::ptrdiff_t>(std::floor(d.y / cell)),
+                             static_cast<std::ptrdiff_t>(std::floor(dot(d, front) / cell))};
+        };
+        const auto inside = [&](std::ptrdiff_t y, std::ptrdiff_t z) {
+            return y >= 0 && z >= 0 && y < std::ptrdiff_t{up} && z < std::ptrdiff_t{deep};
+        };
+        std::vector<double> outline(up * deep, -1.0);
+        for (const std::uint32_t v : rig_.trunk) {
+            const V3 p = rig_.skin(pose, v, at);
+            const double far = dot(p - pose.hips, outward);
+            const auto [y, z] = place(p);
+            for (std::ptrdiff_t j = y - around; j <= y + around; ++j) {
+                for (std::ptrdiff_t k = z - around; k <= z + around; ++k) {
+                    if (inside(j, k)) {
+                        double& most = outline[static_cast<std::size_t>(j) * deep +
+                                               static_cast<std::size_t>(k)];
+                        most = std::max(most, far);
+                    }
+                }
+            }
+        }
+        const V3 pivot = at[joint];
+        const V3 limb = at[end] - pivot;
+        const double most_swing = widest_arm - std::atan2(dot(limb, outward), -limb.y);
+        const double pit = at[rig_.joint(Part::upper_arm_left, side)].y - armpit;
+        std::vector<V3> skin;
+        skin.reserve(on_arm.size());
+        for (const std::uint32_t v : on_arm) {
+            skin.push_back(rig_.skin(pose, v, at) - pivot);
+        }
+        double angle = 0.0;
+        for (int round = 0; round < 8; ++round) {
+            const Quat swing = about(front, side == 0 ? angle : -angle);
+            double more = 0.0;
+            for (const V3& s : skin) {
+                const V3 p = swing * s;
+                if (pivot.y + p.y > pit || -p.y < shortest_lever) {
+                    continue;
+                }
+                const auto [y, z] = place(pivot + p);
+                if (inside(y, z)) {
+                    const double most =
+                        outline[static_cast<std::size_t>(y) * deep + static_cast<std::size_t>(z)];
+                    const double far = dot(pivot + p - pose.hips, outward);
+                    more = std::max(
+                        more, (most + std::min(arm_clearance, arm_opening * (pit - pivot.y - p.y)) -
+                               far) /
+                                  -p.y);
+                }
+            }
+            angle += more;
+            if (more < 1e-3 || angle > most_swing) {
+                break;
+            }
+        }
+        return std::clamp(most_swing, 0.0, angle);
+    }
+
+    // Never less than it was, and with no jerk: the most over a time either side, then the mean
+    // over as much.
+    void smooth(std::vector<double>& values, double seconds) const {
+        const auto span = std::max<std::ptrdiff_t>(1, std::lround(seconds / frame_time_));
         const auto count = std::ssize(values);
         const auto window = [&](const std::vector<double>& from, auto combine) {
             std::vector<double> out(from.size());
@@ -746,7 +894,8 @@ public:
     Sequence(const Rig& rig, const Timeline& timeline, const std::vector<Track>& tracks)
         : rig_(rig), timeline_(timeline), tracks_(tracks) {}
 
-    [[nodiscard]] std::vector<Pose> play() {
+    // `from_rest`: the first clip starts still and gathers pace, as a walk does.
+    [[nodiscard]] std::vector<Pose> play(bool from_rest) {
         laid_.resize(timeline_.steps.size());
         for (std::size_t i = 0; i < laid_.size(); ++i) {
             const Step& step = timeline_.steps[i];
@@ -759,14 +908,19 @@ public:
             }
             laid.end = laid.start + played(step);
         }
-        const auto count =
-            static_cast<std::size_t>(std::floor(laid_.back().end / timeline_.frame_time + 1e-6)) +
-            1;
+        const double late = from_rest ? 0.5 * set_off : 0.0;
+        const auto count = static_cast<std::size_t>(std::floor(
+                               (laid_.back().end + late) / timeline_.frame_time + 1e-6)) +
+                           1;
         std::vector<Pose> out;
         out.reserve(count);
         std::size_t i = 0;
         for (std::size_t f = 0; f < count; ++f) {
-            const double t = static_cast<double>(f) * timeline_.frame_time;
+            double t = static_cast<double>(f) * timeline_.frame_time;
+            if (from_rest) { // the pace is ease() of the time, and this what it adds up to
+                const double u = std::min(1.0, t / set_off);
+                t = std::max(t - late, set_off * u * u * u * (1.0 - 0.5 * u));
+            }
             while (i + 1 < laid_.size() && t >= laid_[i].end) {
                 ++i;
             }
@@ -913,7 +1067,8 @@ std::optional<BodyMotion> perform(const Timeline& timeline, const avatar::BodyMo
             return std::nullopt;
         }
     }
-    Performance performance(rig, Sequence(rig, timeline, tracks).play(), timeline.frame_time);
+    Performance performance(rig, Sequence(rig, timeline, tracks).play(!drape_pose.empty()),
+                            timeline.frame_time);
     if (!drape_pose.empty()) {
         performance.lead_in(drape_pose);
     }

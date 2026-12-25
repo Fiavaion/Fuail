@@ -3,6 +3,7 @@
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/motion.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/property_maps.hpp>
 #include <fuail/core/sewing.hpp>
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -451,15 +453,63 @@ void check_interfacing(Checker& check, const Project& project) {
     }
 }
 
-bool has_mesh_extension(std::string_view file) {
-    return std::any_of(
-        body_mesh_extensions.begin(), body_mesh_extensions.end(), [file](std::string_view ext) {
-            return file.size() > ext.size() &&
-                   std::equal(ext.begin(), ext.end(), file.substr(file.size() - ext.size()).begin(),
-                              [](char a, char b) {
-                                  return a == std::tolower(static_cast<unsigned char>(b));
-                              });
-        });
+// A member of the .fuail container, not project.json itself, whose name ends with one of these.
+bool names_member(std::string_view file, std::span<const std::string_view> extensions) {
+    return is_utf8(file) && valid_entry_name(file) && file != "project.json" &&
+           std::ranges::any_of(extensions, [file](std::string_view ext) {
+               return file.size() > ext.size() &&
+                      std::equal(ext.begin(), ext.end(),
+                                 file.substr(file.size() - ext.size()).begin(), [](char a, char b) {
+                                     return a == std::tolower(static_cast<unsigned char>(b));
+                                 });
+           });
+}
+
+void check_motion(Checker& check, const Movement& motion) {
+    if (!in_range(motion.fade_s, 0.0, max_fade_s)) {
+        check.fail(problem("project.error.bad_value", "motion.fade_s"));
+    }
+    if (std::ranges::find(frame_rates, motion.fps) == frame_rates.end()) {
+        check.fail(problem("project.error.bad_value", "motion.fps"));
+    }
+    for (std::size_t i = 0; i < motion.recordings.size(); ++i) {
+        const Recording& r = motion.recordings[i];
+        const std::string at = "motion.recordings[" + std::to_string(i) + "]";
+        check.id(r.id, at);
+        if (r.name.empty() || !is_utf8(r.name)) {
+            check.fail(problem("project.error.bad_value", at + ".name"));
+        }
+        if (!names_member(r.file, recording_extensions)) {
+            check.fail(problem("project.error.bad_value", at + ".file"));
+        }
+        for (const auto& [part, bone] : r.bones) {
+            if (!motion::find_part(part) || bone.empty() || !is_utf8(bone)) {
+                check.fail(problem("project.error.bad_value", at + ".bones"));
+            }
+        }
+    }
+    if (motion.steps.size() > max_motion_steps) {
+        check.fail(problem("project.error.bad_value", "motion.steps"));
+    }
+    for (std::size_t i = 0; i < motion.steps.size(); ++i) {
+        const MotionStep& s = motion.steps[i];
+        const std::string at = "motion.steps[" + std::to_string(i) + "]";
+        check.id(s.id, at);
+        if (!in_range(s.seconds, min_step_s, max_step_s)) {
+            check.fail(problem("project.error.bad_value", at + ".seconds"));
+        }
+        if (!in_range(s.from_s, 0.0, max_from_s)) {
+            check.fail(problem("project.error.bad_value", at + ".from_s"));
+        }
+        if (s.recording
+                ? std::ranges::none_of(motion.recordings,
+                                       [&s](const Recording& r) { return r.id == *s.recording; })
+                : std::ranges::none_of(motion::library(),
+                                       [&s](const auto& clip) { return clip.id == s.clip; })) {
+            check.fail(problem("project.error.bad_reference",
+                               at + (s.recording ? ".recording" : ".clip")));
+        }
+    }
 }
 
 bool in_rotation_range(Point3 r) {
@@ -482,9 +532,7 @@ void check_body(Checker& check, const Body& body) {
     if (!body.parameters.empty() || !body.measurements.empty() || body.pose != builtin.pose) {
         check.fail(problem("project.error.bad_value", "scene.body"));
     }
-    // A member of the .fuail container, not project.json itself, in a format read as a body.
-    if (!is_utf8(body.file) || !valid_entry_name(body.file) || body.file == "project.json" ||
-        !has_mesh_extension(body.file)) {
+    if (!names_member(body.file, body_mesh_extensions)) {
         check.fail(problem("project.error.bad_value", "scene.body.file"));
     }
     if (!(body.scale > 0.0) || !(body.scale <= max_body_scale)) {
@@ -745,6 +793,7 @@ std::optional<Message> validate(const Project& project) {
         check_maps(check, project);
         check_interfacing(check, project);
         check_prints(check, project);
+        check_motion(check, project.motion);
     }
     return check.found;
 }

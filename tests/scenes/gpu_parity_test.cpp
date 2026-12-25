@@ -744,3 +744,24 @@ TEST_CASE(
     CHECK(r.overflow == 0U);
     CHECK(r.mean_m < 0.04);
 }
+
+TEST_CASE("NFR-QUAL-04, FR-MOT-06: on the GPU too, tacks to the body go where the body goes") {
+    if (device() == nullptr) {
+        return;
+    }
+    const std::unique_ptr<sim::ISolver> gpu = sim::make_gpu_solver(*device());
+    const double gap = scene::carried_strip_gap(*gpu);
+    std::printf("strip on a moving board, GPU: tacks at most %.3f mm out\n", gap * 1e3);
+    CHECK(gap < 1e-3);
+}
+
+TEST_CASE("FR-MOT-06: on the GPU too, a run goes on from a saved state") {
+    if (device() == nullptr) {
+        return;
+    }
+    const std::unique_ptr<sim::ISolver> first = sim::make_gpu_solver(*device());
+    const std::unique_ptr<sim::ISolver> second = sim::make_gpu_solver(*device());
+    const double gap = scene::resumed_run_gap(*first, *second);
+    std::printf("resumed run, GPU: at most %.4f mm from the first\n", gap * 1e3);
+    CHECK(gap < 1e-3);
+}

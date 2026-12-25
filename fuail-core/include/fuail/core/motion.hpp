@@ -195,7 +195,7 @@ struct Timeline {
 // Plays the steps on a body as retarget() does one clip. Each starts where the last has got to, on
 // its course; a step that repeats goes on for up to one round more, until the next one fits. With a
 // drape pose, a rotation for each joint, the body first goes from that, standing at the origin, to
-// the first frame.
+// the first frame, and sets off from rest: the first step gathers pace over a second.
 [[nodiscard]] std::optional<BodyMotion> perform(const Timeline& timeline,
                                                 const avatar::BodyModel& model,
                                                 const avatar::Shape& shape,

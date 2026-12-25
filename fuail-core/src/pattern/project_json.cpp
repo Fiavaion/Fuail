@@ -335,6 +335,36 @@ json scene_json(const Scene& scene) {
             {"frozen", std::move(frozen)}};
 }
 
+json motion_json(const Movement& motion) {
+    json recordings = json::array();
+    for (const Recording& r : motion.recordings) {
+        json bones = json::object();
+        for (const auto& [part, bone] : r.bones) {
+            bones[part] = bone;
+        }
+        recordings.push_back({{"id", r.id.to_string()},
+                              {"name", r.name},
+                              {"file", r.file},
+                              {"bones", std::move(bones)}});
+    }
+    json steps = json::array();
+    for (const MotionStep& s : motion.steps) {
+        json j{{"id", s.id.to_string()}, {"seconds", s.seconds}};
+        if (s.recording) {
+            j["recording"] = s.recording->to_string();
+            j["from_s"] = s.from_s;
+            j["repeats"] = s.repeats;
+        } else {
+            j["clip"] = s.clip;
+        }
+        steps.push_back(std::move(j));
+    }
+    return {{"recordings", std::move(recordings)},
+            {"steps", std::move(steps)},
+            {"fade_s", motion.fade_s},
+            {"fps", motion.fps}};
+}
+
 // --- reading --------------------------------------------------------------------------------
 
 // Reads fields with type checks. The first problem is kept in `error` and later reads return
@@ -611,6 +641,50 @@ public:
         each(j["frozen"], path + ".frozen",
              [&](const json& id, const std::string& at) { s.frozen.push_back(uuid(id, at)); });
         return s;
+    }
+
+    Movement motion(const json& j, const std::string& path) {
+        Movement m;
+        if (!keys(j, path, {"recordings", "steps", "fade_s", "fps"})) {
+            return m;
+        }
+        each(j["recordings"], path + ".recordings", [&](const json& r, const std::string& at) {
+            if (!keys(r, at, {"id", "name", "file", "bones"})) {
+                return;
+            }
+            Recording recording{uuid(r["id"], at + ".id"),
+                                text(r["name"], at + ".name"),
+                                text(r["file"], at + ".file"),
+                                {}};
+            if (!r["bones"].is_object()) {
+                fail("project.error.wrong_type", at + ".bones");
+                return;
+            }
+            for (const auto& [part, bone] : r["bones"].items()) {
+                recording.bones[part] = text(bone, std::string(at).append(".bones.").append(part));
+            }
+            m.recordings.push_back(std::move(recording));
+        });
+        each(j["steps"], path + ".steps", [&](const json& s, const std::string& at) {
+            MotionStep step;
+            if (s.is_object() && s.contains("recording")) {
+                if (keys(s, at, {"id", "recording", "from_s", "repeats", "seconds"})) {
+                    step.recording = uuid(s["recording"], at + ".recording");
+                    step.from_s = number(s["from_s"], at + ".from_s");
+                    step.repeats = boolean(s["repeats"], at + ".repeats");
+                }
+            } else if (keys(s, at, {"id", "clip", "seconds"})) {
+                step.clip = text(s["clip"], at + ".clip");
+            }
+            if (ok()) {
+                step.id = uuid(s["id"], at + ".id");
+                step.seconds = number(s["seconds"], at + ".seconds");
+            }
+            m.steps.push_back(std::move(step));
+        });
+        m.fade_s = number(j["fade_s"], path + ".fade_s");
+        m.fps = integer(j["fps"], path + ".fps");
+        return m;
     }
 
     Node node(const json& j, const std::string& path, bool outline) {
@@ -978,6 +1052,7 @@ std::string to_json(const Project& project) {
                     {"maps", std::move(maps)},
                     {"interfacing", std::move(interfacing)},
                     {"prints", std::move(prints)},
+                    {"motion", motion_json(project.motion)},
                     {"scene", scene_json(project.scene)}};
     return root.dump(2) + "\n";
 }
@@ -1001,9 +1076,9 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
         version = schema.get<int>();
     }
     // Schema 1 (M1) had no seams, fabrics or assignments, schema 2 (ADR 0003) no pins, tacks,
-    // scene or seam welding, schema 3 (ADR 0005) no elastics, and schema 4 (ADR 0007) no maps or
-    // interfacing: they read as a project with
-    // none, and the default scene.
+    // scene or seam welding, schema 3 (ADR 0005) no elastics, schema 4 (ADR 0007) no maps or
+    // interfacing, and schema 5 (ADR 0009) no motion: they read as a project with none, and the
+    // default scene.
     const std::initializer_list<const char*> v1{"schema", "units", "pieces", "backgrounds"};
     const std::initializer_list<const char*> v2{"schema", "units",   "pieces",     "backgrounds",
                                                 "seams",  "fabrics", "assignments"};
@@ -1016,7 +1091,11 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
     const std::initializer_list<const char*> v5{
         "schema", "units", "pieces", "backgrounds", "seams", "fabrics",     "assignments",
         "pins",   "tacks", "scene",  "elastics",    "maps",  "interfacing", "prints"};
-    const std::array versions{v1, v2, v3, v4, v5};
+    const std::initializer_list<const char*> v6{
+        "schema",   "units",       "pieces",      "backgrounds", "seams",
+        "fabrics",  "assignments", "pins",        "tacks",       "scene",
+        "elastics", "maps",        "interfacing", "prints",      "motion"};
+    const std::array versions{v1, v2, v3, v4, v5, v6};
     read.version = version;
     if (read.keys(root, "project", versions.at(static_cast<std::size_t>(version - 1)))) {
         read.integer(root["schema"], "schema");
@@ -1063,6 +1142,9 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
             read.each(root["prints"], "prints", [&](const json& j, const std::string& at) {
                 project.prints.push_back(read.print(j, at));
             });
+        }
+        if (version >= 6) {
+            project.motion = read.motion(root["motion"], "motion");
         }
     }
     if (!read.ok()) {

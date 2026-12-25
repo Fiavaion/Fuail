@@ -1,6 +1,6 @@
 # Movement: files, bone mappings, and how a body follows them
 
-Covers FR-MOT-01 and FR-MOT-02. Code: `fuail-core/src/motion/`, `fuail-core/src/io/bvh.cpp`,
+Covers FR-MOT-01 to FR-MOT-07. Code: `fuail-core/src/motion/`, `fuail-core/src/io/bvh.cpp`,
 `fuail-core/src/io/fbx_motion.cpp`.
 
 ## What is read
@@ -85,4 +85,62 @@ has ended, and they fade into each other over 0.4 s or half the shorter step.
 - Then the feet are put right as above, over the whole sequence. A foot that has to be put down elsewhere is
   given time to get there, at 0.6 m/s, and is lifted on the way.
 - From the pose the garment was draped in, the body goes to the first frame in at least 1 s, and slowly enough
-  that no joint moves faster than 1.2 m/s against the origin.
+  that no joint moves faster than 1.2 m/s against the origin. Then it sets off: the first step is played from a
+  standstill up to its own pace over 1 s. Started at full pace, the body was at 1.1 m/s within two frames.
+
+## Room for cloth
+
+The recorded actor's arms hang where their own body let them. On this body they would pass through the trunk and the
+thighs, and cloth between two parts of a body that overlap has nowhere to be. After the feet, the arms are
+therefore swung outwards, over the whole sequence:
+
+- First the upper arm from the shoulder, the forearm still pointing where it did; then the forearm from the
+  elbow; then the whole arm, for what is left. In the walks the upper arm goes out by about 12° on average.
+- How far is read from the body's outline seen from that side: at the height and depth of each point of the
+  arm's skin, how far out the trunk or a leg comes. The arm keeps 15 mm from it, less near the armpit, and
+  nothing within 60 mm below the shoulder counts, where arm and trunk are one.
+- No limb is swung out beyond 0.45 radians from hanging down: nothing is in its way there.
+- The angle is the most needed within 0.25 s either side, then the mean over as long, so the arm does not
+  jerk.
+
+## The body as the simulation takes it
+
+`motion::Stage` gives the solver the body frame by frame, in axes that slide over the floor with it along its
+path, smoothed over 0.25 s. Air and damping then hold the cloth to the body and not to the room, and the
+cloth's coordinates stay small however far it walks. What the cloth would feel of the axes' own gaining or
+losing speed is added to gravity (`Stage::pull`), so the result is the same as in the room.
+
+## A run
+
+`motion::Run` takes a garment that is draped on the standing body through a stage, a frame at a time.
+
+- The body's first frame is the pose and the place the garment was draped in.
+- Tacks to the body go with the body. Pins to the room and frozen pieces are let go: on a body that walks away they
+  would tear the garment off.
+- The substeps of the project's quality are for 1/30 s. At another frame rate their number changes with the
+  frame's length, rounded up. Where the body moves fast near the cloth the solver takes more (ADR 0008).
+- An imported body has no joints the program knows, so it cannot walk.
+
+### Kept frames (`.fucache`)
+
+The frames of a run are kept beside the project, in a file with its name and the ending `.fucache` (D13). It can be
+deleted at any time; the walk is then simulated again. It is read only by the same build of the program on the same
+kind of machine: numbers lie in it as they do in memory, little-endian.
+
+| Bytes | What |
+|---|---|
+| 8 | `FUCACHE1` |
+| 8 | the garment: a hash of the mesh's triangles and pattern points |
+| 8 | the movement: a hash of the `motion` and `body` parts of the project and the recordings |
+| 8 | made from: a hash of everything in the project that changes the run, so not colours or backgrounds |
+| 6 × 4 | vertices, frames of the whole run, lead-in frames, frames a second, bytes of a solver state, frames kept so far |
+
+Then groups of the same size: a solver's state, and the 15 frames that begin with the one it belongs to. A frame is
+each vertex's x, y and z as 32-bit floats, in m, in the travelling axes.
+
+- A file whose garment or movement is another's is not shown. One that only differs in what it was made from is
+  shown as out of date.
+- To simulate again from a frame, the run goes on from the last state kept at or before it and gives up what came
+  after. With nothing changed it gives the same frames again, bit for bit on the CPU solver.
+- A state belongs to the solver that made it. Going on with the other solver is refused.
+- A run that was cut off is read up to its last whole frame.

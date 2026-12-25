@@ -77,8 +77,8 @@ private:
     bool ok_;
 };
 
-// The first file the project refers to (a background image, a fabric's, the body mesh) that is not
-// among `files`, if any.
+// The first file the project refers to (a background image, a fabric's, the body mesh, a recording)
+// that is not among `files`, if any.
 std::optional<std::string> missing_file(const ProjectFile& file) {
     for (const Background& b : file.project.backgrounds) {
         if (!file.files.contains(b.image)) {
@@ -95,6 +95,11 @@ std::optional<std::string> missing_file(const ProjectFile& file) {
     const Body& body = file.project.scene.body;
     if (body.source == BodySource::mesh && !file.files.contains(body.file)) {
         return body.file;
+    }
+    for (const Recording& r : file.project.motion.recordings) {
+        if (!file.files.contains(r.file)) {
+            return r.file;
+        }
     }
     return std::nullopt;
 }

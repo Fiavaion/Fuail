@@ -602,6 +602,35 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
         }
         return {name, {{"fabric", fab}}}; // fabric.delete, fabric.clear_bias
     }
+    if (name.starts_with("motion.")) {
+        const Movement& motion = project.motion;
+        if (name == "motion.set") {
+            return {name, {{"fade_s", uniform(0, 1)}, {"fps", frame_rates.at(index(4))}}};
+        }
+        if (name.ends_with("_recording") && !motion.recordings.empty()) {
+            json args{{"recording", motion.recordings[0].id.to_string()}};
+            if (name == "motion.set_recording") {
+                args["bones"] = {{"hips", "Bip01"}, {"head", "Skull"}};
+            }
+            return {name, args};
+        }
+        if (name == "motion.import" || name.ends_with("_recording")) {
+            return {"motion.import",
+                    {{"name", "Walk"}, {"file", "walk.bvh"}, {"bones", {{"hips", "Pelvis"}}}}};
+        }
+        if (name == "motion.set_runway") {
+            return {name, {{"character", "elderly"}}};
+        }
+        if (name == "motion.add_step" || motion.steps.empty()) {
+            return {"motion.add_step", {{"clip", "walk_angry"}, {"seconds", uniform(1, 9)}}};
+        }
+        json args{{"step", motion.steps[index(motion.steps.size())].id.to_string()}};
+        if (name == "motion.set_step") {
+            args["position"] = index(motion.steps.size());
+            args["seconds"] = uniform(1, 9);
+        }
+        return {name, args};
+    }
     const auto near_origin = [&](double r) { return pt(uniform(-r, r), uniform(-r, r)); };
     const auto point3 = [&](double lo, double hi) {
         return json::array({uniform(lo, hi), uniform(lo, hi), uniform(lo, hi)});
@@ -989,11 +1018,11 @@ TEST_CASE("FR-PAT-11: 200 commands, 200 undos and 200 redos are byte-identical (
     }
     while (doc.undo_count() < 200 && attempts < 20'000) {
         ++attempts;
-        // Every other draw favours a command that has not yet succeeded, so all are covered.
+        // Three draws in four favour a command that has not yet succeeded, so all are covered.
         std::vector<std::string> pending;
         std::copy_if(names.begin(), names.end(), std::back_inserter(pending),
                      [&](const std::string& n) { return succeeded[n] == 0; });
-        const std::vector<std::string>& pool = !pending.empty() && rng() % 2 == 0 ? pending : names;
+        const std::vector<std::string>& pool = !pending.empty() && rng() % 4 != 0 ? pending : names;
         const std::string wanted = pool[rng() % pool.size()];
         const auto [name, args] = command_for(wanted, doc.project(), rng);
         if (!doc.run(name, args.dump())) {

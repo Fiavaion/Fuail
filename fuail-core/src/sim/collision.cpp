@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <unordered_set>
 #include <utility>
 
 namespace fuail::sim::detail {
@@ -1394,6 +1395,43 @@ void Detector::finish(std::size_t n, const ClothVertexData& data, const Proximit
         }
     }
     sync();
+}
+
+int contact_substeps(int asked, int iterations, std::span<const Vd> now, std::span<const Vd> to,
+                     std::span<const Vd> cloth) {
+    // Near is in the same coarse cell as some cloth, or in one next to it.
+    constexpr double cell = 0.1; // m
+    const auto key = [](Vd p, int dx, int dy, int dz) {
+        const auto at = [](double v, int d) {
+            return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(v / cell)) + d +
+                                              (std::int64_t{1} << 20U)) &
+                   0x1FFFFFU;
+        };
+        return at(p.x, dx) << 42U | at(p.y, dy) << 21U | at(p.z, dz);
+    };
+    std::unordered_set<std::uint64_t> covered;
+    for (const Vd& p : cloth) {
+        covered.insert(key(p, 0, 0, 0));
+    }
+    std::unordered_set<std::uint64_t> near;
+    for (const Vd& p : cloth) {
+        if (covered.erase(key(p, 0, 0, 0)) == 0) {
+            continue; // its cell is done
+        }
+        for (int k = 0; k < 27; ++k) {
+            near.insert(key(p, k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1));
+        }
+    }
+    double most = 0.0;
+    for (std::size_t j = 0; j < now.size(); ++j) {
+        if (const double move = length(to[j] - now[j]);
+            move > most &&
+            (near.contains(key(now[j], 0, 0, 0)) || near.contains(key(to[j], 0, 0, 0)))) {
+            most = move;
+        }
+    }
+    const double step = std::min(move_per_substep, move_per_iteration * std::max(1, iterations));
+    return std::max(asked, static_cast<int>(std::ceil(most / step)));
 }
 
 } // namespace fuail::sim::detail

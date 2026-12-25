@@ -3,6 +3,7 @@
 #include "../fuzz/mutator.hpp"
 
 #include <fuail/core/motion.hpp>
+#include <fuail/core/stage.hpp>
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -340,7 +341,8 @@ TEST_CASE("FR-MOT-02: on bodies of three shapes the feet keep to the floor (M6 C
             CAPTURE(apart);
             MESSAGE(r.file << " " << name << ": standing " << standing << ", sole up to "
                            << 1000 * highest << " mm, down to " << 1000 * lowest << " mm, slide "
-                           << 1000 * slide << " mm a frame, fastest " << jump << " m/s");
+                           << 1000 * slide << " mm a frame, fastest " << jump
+                           << " m/s, forearms up to " << apart << " radians apart");
             CHECK(standing > clip.frames() / 4);
             CHECK(highest < 0.020);
             CHECK(lowest > -0.020);
@@ -354,7 +356,8 @@ TEST_CASE("FR-MOT-02: on bodies of three shapes the feet keep to the floor (M6 C
                 }
             }
             CHECK(jump < 1.7 * theirs); // the tall body, and its longer feet, go further
-            CHECK(apart < 0.01);
+            // An arm that has to clear this body's trunk is swung out from it; it keeps its bend.
+            CHECK(apart < 0.45);
         }
     }
 }
@@ -494,7 +497,8 @@ TEST_CASE("FR-MOT-05: from the drape pose to the first frame no joint moves fast
             REQUIRE(without);
             CHECK(without->lead == 0);
             REQUIRE(with->lead >= 30);
-            REQUIRE(with->frames.size() == with->lead + without->frames.size());
+            // It sets off from rest: half a second later than it would at full pace.
+            REQUIRE(with->frames.size() == with->lead + without->frames.size() + 15);
             // It starts in the very pose the garment was draped in.
             CHECK(distance(with->frames[0].move, {}) < 1e-5);
             const std::vector<Vec3> start = model.pose(shape, drape)->heads;
@@ -527,6 +531,68 @@ TEST_CASE("FR-MOT-05: from the drape pose to the first frame no joint moves fast
             }
             CHECK(fastest < 1.5);
             CHECK(floor < 0.008); // the poses themselves are up to 7.4 mm off it
+            // No jerk where the walk begins: the body never gains more than 0.4 g over a fifth of
+            // a second.
+            double most = 0.0;
+            for (std::size_t f = 6; f + 6 < with->frames.size(); ++f) {
+                const Vec3 a = with->frames[f - 6].move;
+                const Vec3 b = with->frames[f].move;
+                const Vec3 c = with->frames[f + 6].move;
+                most = std::max(
+                    most, std::hypot(double{a.x} - 2.0 * b.x + c.x, double{a.z} - 2.0 * b.z + c.z) /
+                              0.04);
+            }
+            CHECK(most < 4.0);
         }
     }
+}
+
+TEST_CASE("FR-MOT-06: a body in axes that travel with it, and what those axes add to gravity") {
+    const Clip clip = must_read("100style_neutral.bvh");
+    const Mapping mapping = recognise(clip).value();
+    const avatar::Shape shape = shaped({});
+    Timeline t;
+    t.steps = {{.clip = &clip, .mapping = &mapping, .seconds = 3.0}};
+    Message error;
+    const BodyMotion motion =
+        perform(t, body_model(), shape, body_model().pose_rotations("a").value(), error).value();
+    const Stage stage(body_model(), shape, motion);
+    REQUIRE(stage.frames() == motion.frames.size());
+    CHECK(stage.lead() == motion.lead);
+
+    // Put back where the axes stand, the body is where the motion has it; in them it goes nowhere.
+    const std::size_t root = body_model().find_joint("root").value();
+    for (const std::size_t f : {std::size_t{0}, stage.lead(), stage.frames() - 1}) {
+        const Stance& s = motion.frames[f];
+        const avatar::Posed posed = body_model().pose(shape, s.rotations).value();
+        const sim::BodyMesh body = stage.body(f);
+        const Vec3 from = stage.origin(f);
+        double apart = 0.0;
+        for (std::size_t v = 0; v < posed.vertices.size(); v += 97) {
+            const Vec3 world{posed.vertices[v].x + s.move.x, posed.vertices[v].y + s.move.y,
+                             posed.vertices[v].z + s.move.z};
+            const sim::Vec3f p = body.positions[v];
+            apart = std::max(apart, distance(world, {p.x + from.x, p.y, p.z + from.z}));
+        }
+        CHECK(apart < 1e-5);
+        CHECK(std::hypot(posed.heads[root].x + s.move.x - from.x,
+                         posed.heads[root].z + s.move.z - from.z) < 0.25);
+    }
+    CHECK(distance(stage.origin(stage.frames() - 1), {}) > 1.0);
+
+    // A thing left lying on the floor, which only that pull moves, stays where it is on the floor.
+    double x = -double{stage.origin(0).x};
+    double z = -double{stage.origin(0).z};
+    double vx = 0.0;
+    double vz = 0.0;
+    double strayed = 0.0;
+    const double h = stage.frame_time();
+    for (std::size_t f = 1; f < stage.frames(); ++f) {
+        vx += h * stage.pull(f).x;
+        vz += h * stage.pull(f).z;
+        x += h * vx;
+        z += h * vz;
+        strayed = std::max(strayed, std::hypot(x + stage.origin(f).x, z + stage.origin(f).z));
+    }
+    CHECK(strayed < 1e-3);
 }

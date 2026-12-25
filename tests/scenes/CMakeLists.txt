@@ -31,6 +31,7 @@ add_executable(fuail-scene-tests
     pleat_test.cpp
     pleat_tool_test.cpp
     pushed_in_test.cpp
+    runway_test.cpp
     bench_test.cpp
     oracle/oracle_test.cpp)
 target_link_libraries(fuail-scene-tests PRIVATE fuail::core doctest::doctest_with_main
