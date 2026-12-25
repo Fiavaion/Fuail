@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Windows installer (FR-APP-05): for the whole machine, silent with msiexec /qn, and the same
+     on every machine it is put on (NFR-PLAT-03). Built by tools/package/package_windows.py. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="$(DisplayName)" Manufacturer="$(DisplayName)" Version="$(Version)" Codepage="65001"
+           UpgradeCode="0E8C850F-2A7C-4700-A524-2657533E2A73" Scope="perMachine" Compressed="yes">
+    <SummaryInformation Codepage="1252" />
+    <MajorUpgrade DowngradeErrorMessage="$(NewerThere)" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="fuail.ico" SourceFile="$(IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="fuail.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Fiavaion/Fuail" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- The Visual C++ runtime the programs are linked against is not in the package. -->
+    <Property Id="VCRUNTIMEMINOR" Secure="yes">
+      <RegistrySearch Id="VcRuntime" Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+                      Name="Minor" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR VCRUNTIMEMINOR &gt;= &quot;#$(RuntimeMinor)&quot;"
+            Message="$(NeedsRuntime)" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Fuail">
+        <Component Id="App">
+          <File Id="App" Source="$(Stage)\fuail-app.exe" KeyPath="yes">
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="$(DisplayName)"
+                      Icon="fuail.ico" Advertise="yes" WorkingDirectory="INSTALLFOLDER" />
+          </File>
+          <ProgId Id="Fuail.Project" Description="$(DisplayName)" Icon="fuail.ico" Advertise="yes">
+            <Extension Id="fuail">
+              <Verb Id="open" Argument="--open &quot;%1&quot;" />
+            </Extension>
+          </ProgId>
+        </Component>
+        <Component Id="Cli">
+          <File Source="$(Stage)\fuail-cli.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="Licence">
+          <File Source="$(Stage)\LICENSE.txt" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <!-- Where a technician puts machine.json. Made here because any user could make it otherwise,
+         and set values for everyone: administrators and the system write, users read. -->
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="MachineFolder" Name="Fuail">
+        <Component Id="MachineFolder" Guid="66730010-A121-4B1E-929F-C2BCC452469E">
+          <CreateFolder>
+            <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)" />
+          </CreateFolder>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+  </Package>
+</Wix>

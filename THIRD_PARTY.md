@@ -148,6 +148,15 @@ repositories at the pinned tags (2026-12-09).
 | numpy | 2.4.6 | `tools/oracle/` (Warp dependency, and the static energy minimiser); also `tools/bake_avatar` (2.3.5, see the avatar data audit above) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | https://github.com/numpy/numpy | The Windows wheel bundles OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1); see below |
 | scipy | 1.17.1 | `tools/oracle/minimise.py` (static energy minimiser: sparse LU) | BSD-3-Clause | https://github.com/scipy/scipy | `LICENSE.txt` at v1.17.1: BSD-3-Clause. The Windows wheel bundles OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1), as listed in its `LICENSE.txt`, as NumPy's does; see below |
 
+The Windows installer is built with the WiX Toolset 5.0.2 command-line tool (MS-RL,
+https://github.com/wixtoolset/wix), run from the developer's machine. The package uses none of its
+extensions or custom actions, so nothing of WiX is in it. `tools/package/draw_icon.py` uses Pillow
+(HPND). Neither is shipped.
+
+The Windows programs are linked against the Microsoft Visual C++ runtime, whose licence is not on
+the D14 list. It is not in the installer or the zip: the machine must have Microsoft's own
+redistributable package.
+
 The NVIDIA binaries and the GCC runtime in these wheels fall outside the D14 code list. That is
 acceptable for a tool that runs on a developer's machine and is never redistributed; it would
 not be for anything that ships. Anything that would put these packages, or code derived from
