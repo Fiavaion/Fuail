@@ -2089,6 +2089,7 @@ std::vector<Command> motion_commands() {
         }
     }
     std::vector<const char*> parts;
+    parts.reserve(motion::part_count);
     for (std::size_t k = 0; k < motion::part_count; ++k) {
         parts.push_back(motion::part_name(static_cast<motion::Part>(k)).data());
     }

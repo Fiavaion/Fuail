@@ -103,8 +103,8 @@ private:
     void save();
     void begin_path_dialog(const char* id);
     void choose_layout(editor::Layout layout);
-    void build_layout(ImGuiID dockspace); // the chosen one, as it ships
-    void keep_arrangement();              // where the panels are now, as the chosen layout's
+    void build_layout(ImGuiID dockspace) const; // the chosen one, as it ships
+    void keep_arrangement();                    // where the panels are now, as the chosen layout's
     void layout_menu();
     void follow_settings(); // what the rest of the program takes from them
     void save_settings();

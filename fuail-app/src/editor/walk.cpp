@@ -247,19 +247,20 @@ void Walk::carry_on() {
     if (!take_) {
         return;
     }
-    if (take_->worker.valid()) {
-        if (ready(take_->worker)) {
-            finish(take_->worker.get());
+    Take& take = *take_;
+    if (take.worker.valid()) {
+        if (ready(take.worker)) {
+            finish(take.worker.get());
         }
         return;
     }
-    if (take_->stop || take_->run->done()) {
+    if (take.stop || take.run->done()) {
         finish(std::nullopt);
         return;
     }
     try {
         Message error;
-        if (!take_->run->step(error)) {
+        if (!take.run->step(error)) {
             finish(error);
         }
     } catch (const std::exception&) {

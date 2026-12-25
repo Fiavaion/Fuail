@@ -45,9 +45,9 @@ std::string local_time_text(std::int64_t seconds) {
 
 } // namespace
 
-Recovery::Recovery(fs::path folder) {
+Recovery::Recovery(const fs::path& folder) {
     if (!folder.empty()) {
-        file_ = std::move(folder) / (UuidSource().next().to_string() + ".fuail");
+        file_ = folder / (UuidSource().next().to_string() + ".fuail");
     }
 }
 

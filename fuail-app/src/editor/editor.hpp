@@ -220,6 +220,7 @@ enum class DragKind : std::uint8_t {
     background,
 };
 
+// NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
 class Editor {
 public:
     Editor();

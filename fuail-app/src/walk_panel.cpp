@@ -191,7 +191,7 @@ void WalkPanel::step(editor::Editor& editor, const i18n::Translator& tr, std::si
 
 void WalkPanel::add_step(editor::Editor& editor, const i18n::Translator& tr) {
     const std::vector<pattern::Recording>& own = editor.project().motion.recordings;
-    auto chosen =
+    const auto chosen =
         recording_ ? std::ranges::find(own, *recording_, &pattern::Recording::id) : own.end();
     if (chosen == own.end()) {
         recording_.reset();

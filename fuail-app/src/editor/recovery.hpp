@@ -27,7 +27,7 @@ public:
     static constexpr double interval_s = 60.0;
 
     // An empty folder: nothing is kept.
-    explicit Recovery(std::filesystem::path folder = {});
+    explicit Recovery(const std::filesystem::path& folder = {});
     ~Recovery() = default; // leaves its file: only finish() knows that all is well
     Recovery(const Recovery&) = delete;
     Recovery& operator=(const Recovery&) = delete;

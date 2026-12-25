@@ -37,8 +37,8 @@ struct UsdMotion {
 };
 
 // The frames kept of a walk so far, from the drape pose on, in the room.
-[[nodiscard]] UsdMotion walk_motion(std::shared_ptr<const motion::Stage> stage,
-                                    std::shared_ptr<const motion::FrameCache> cache,
+[[nodiscard]] UsdMotion walk_motion(const std::shared_ptr<const motion::Stage>& stage,
+                                    const std::shared_ptr<const motion::FrameCache>& cache,
                                     bool with_body);
 
 // Takes the text of the file bit by bit; false stops the export.

@@ -24,8 +24,8 @@ using nlohmann::json;
 namespace fs = std::filesystem;
 
 // A value of the wrong type or meaning, named by its place in the file.
-struct Wrong {
-    std::string key;
+struct Wrong : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
 
 std::string string_at(const json& object, const char* key, const std::string& name) {
@@ -108,7 +108,7 @@ std::optional<MachineConfig> parse_machine_config(std::string_view text, Message
         // Comments are allowed: a technician can note what a value is for.
         return from_json(json::parse(text, nullptr, true, true));
     } catch (const Wrong& wrong) {
-        error = {"config.error.value", {{"key", wrong.key}}};
+        error = {"config.error.value", {{"key", wrong.what()}}};
     } catch (const json::exception&) {
         error = {"config.error.json", {}};
     }
@@ -118,7 +118,7 @@ std::optional<MachineConfig> parse_machine_config(std::string_view text, Message
 std::optional<fs::path> find_machine_config(const fs::path& program_folder) {
     for (const fs::path& folder : {program_folder, machine_folder()}) {
         std::error_code error;
-        if (const fs::path file = folder / "machine.json";
+        if (fs::path file = folder / "machine.json";
             !folder.empty() && fs::is_regular_file(file, error)) {
             return file;
         }

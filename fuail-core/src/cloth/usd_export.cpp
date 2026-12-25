@@ -98,7 +98,8 @@ std::string plain_name(std::string_view text, std::string_view also, std::string
         return s;
     };
     for (int n = 2; !used.insert(lower(base)).second; ++n) {
-        base = stem + '_' + std::to_string(n) + ending;
+        base = stem;
+        base.append(1, '_').append(std::to_string(n)).append(ending);
     }
     return base;
 }
@@ -224,7 +225,11 @@ private:
         }
         for (std::size_t f = 0; f < motion_.frames; ++f) {
             std::string out = "                " + std::to_string(f + 1) + ": ";
-            if (!write(f, out) || !put(out += ",\n") || !advance()) {
+            if (!write(f, out)) {
+                return false;
+            }
+            out += ",\n";
+            if (!put(out) || !advance()) {
                 return false;
             }
         }
@@ -699,8 +704,8 @@ bool export_usda(const pattern::Project& project, const sim::Model& model, const
     return Exporter(project, model, motion, options, files, sink, progress).run(error);
 }
 
-UsdMotion walk_motion(std::shared_ptr<const motion::Stage> stage,
-                      std::shared_ptr<const motion::FrameCache> cache, bool with_body) {
+UsdMotion walk_motion(const std::shared_ptr<const motion::Stage>& stage,
+                      const std::shared_ptr<const motion::FrameCache>& cache, bool with_body) {
     const auto put_down = [stage](std::size_t frame, std::vector<Vec3f>& points) {
         const motion::Vec3 floor = stage->origin(frame);
         for (Vec3f& p : points) {

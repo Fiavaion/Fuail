@@ -1068,7 +1068,8 @@ public:
                                         {{"frame", std::to_string(cache->recorded())},
                                          {"frames", std::to_string(stage->frames())},
                                          {"distance", fixed(nearest * 1e3, 2)}})
-                          << std::endl; // a long run: seen as it goes
+                          << '\n'
+                          << std::flush; // a long run: seen as it goes
                 nearest = std::numeric_limits<double>::infinity();
             }
         }

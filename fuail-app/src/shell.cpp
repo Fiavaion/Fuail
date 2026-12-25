@@ -170,7 +170,7 @@ void Shell::leave() {
     }
 }
 
-void Shell::build_layout(ImGuiID dockspace) {
+void Shell::build_layout(ImGuiID dockspace) const {
     const Shape& shape = shape_of(settings_.layout);
     ImGui::DockBuilderRemoveNode(dockspace);
     ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
@@ -792,7 +792,9 @@ void Shell::recovery_dialog() {
             recovery_problem_ = tr_.format("app.status.problem", {{"message", tr_.format(*error)}});
         } else {
             // It is this program's to keep now; the others stay for the next time.
-            recovery_->take_over(work);
+            if (recovery_) {
+                recovery_->take_over(work);
+            }
             left_behind_.clear();
             done = true;
         }

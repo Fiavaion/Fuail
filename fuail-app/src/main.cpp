@@ -141,7 +141,7 @@ ExitCode run(const std::vector<std::string>& arguments) {
             }
         } else if (arg == "--ui-scale") {
             if (const auto scale = parse_ui_scale(value)) {
-                options.ui_scale = *scale;
+                options.ui_scale = scale;
             } else {
                 fail({"app.error.invalid_value", arg, value});
             }

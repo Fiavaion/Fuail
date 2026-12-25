@@ -314,7 +314,9 @@ public:
     }
 
 private:
-    [[nodiscard]] V3 rest_at(Part p) const { return wide(rest_pose_[*bone_[index(p)]].at); }
+    // A bone every recording has: one without it was refused.
+    [[nodiscard]] std::size_t bone(Part p) const { return bone_[index(p)].value_or(0); }
+    [[nodiscard]] V3 rest_at(Part p) const { return wide(rest_pose_[bone(p)].at); }
 
     bool measure_recording() {
         rest_pose_ = at_rest(clip_);
@@ -359,12 +361,12 @@ private:
         const std::vector<Placed> pose = at_time(clip_, static_cast<double>(f) * clip_.frame_time);
         std::array<std::optional<Quat>, part_count> want;
         for (std::size_t p = 0; p < part_count; ++p) {
-            if (bone_[p]) {
-                const Quat away = pose[*bone_[p]].turn * inverse(rest_pose_[*bone_[p]].turn);
+            if (const auto& bone = bone_[p]) {
+                const Quat away = pose[*bone].turn * inverse(rest_pose_[*bone].turn);
                 want[p] = axes_ * away * inverse(axes_) * align_[p];
             }
         }
-        const Quat hips = *want[index(Part::hips)];
+        const Quat hips = want[index(Part::hips)].value_or(Quat{});
         const Quat chest = want[index(Part::chest)].value_or(hips);
         const Quat neck = want[index(Part::neck)].value_or(chest);
         const Quat face = want[index(Part::head)].value_or(neck);
@@ -401,12 +403,11 @@ private:
         turns.resize(given.size());
         for (std::size_t j = 0; j < given.size(); ++j) {
             const std::int32_t parent = rig_.model.joints()[j].parent;
-            turns[j] = given[j]     ? *given[j]
-                       : parent < 0 ? Quat{}
-                                    : turns[static_cast<std::size_t>(parent)];
+            turns[j] =
+                given[j].value_or(parent < 0 ? Quat{} : turns[static_cast<std::size_t>(parent)]);
         }
-        const V3 middle = 0.5 * (wide(pose[*bone_[index(Part::thigh_left)]].at) +
-                                 wide(pose[*bone_[index(Part::thigh_right)]].at));
+        const V3 middle =
+            0.5 * (wide(pose[bone(Part::thigh_left)].at) + wide(pose[bone(Part::thigh_right)].at));
         out.hips = scale_ * (axes_ * middle);
         poses_.push_back(std::move(out));
         for (std::size_t k = 0; k < paths_.size(); ++k) {
@@ -443,6 +444,7 @@ private:
                 continue;
             }
             std::vector<double> heights;
+            heights.reserve(path.size());
             for (const V3& p : path) {
                 heights.push_back(p.y);
             }
