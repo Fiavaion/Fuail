@@ -332,8 +332,8 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
             for (const auto [unit, key] : {std::pair{editor::Unit::mm, "app.units.mm"},
                                            std::pair{editor::Unit::cm, "app.units.cm"},
                                            std::pair{editor::Unit::inch, "app.units.inch"}}) {
-                if (ImGui::MenuItem(label(tr_.get(key), key).c_str(), nullptr,
-                                    editor_.unit == unit)) {
+                if (ImGui::MenuItem(label(tr_.get(key), (std::string("###") + key).c_str()).c_str(),
+                                    nullptr, editor_.unit == unit)) {
                     editor_.unit = unit;
                 }
             }
@@ -344,8 +344,8 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
             for (const auto [value, key] :
                  {std::pair{editor::Navigation::blender, "app.view.navigation_blender"},
                   std::pair{editor::Navigation::maya, "app.view.navigation_maya"}}) {
-                if (ImGui::MenuItem(label(tr_.get(key), key).c_str(), nullptr,
-                                    navigation == value)) {
+                if (ImGui::MenuItem(label(tr_.get(key), (std::string("###") + key).c_str()).c_str(),
+                                    nullptr, navigation == value)) {
                     navigation = value;
                 }
             }
