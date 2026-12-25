@@ -5,12 +5,14 @@ add_executable(fuail-editor-tests body_test.cpp drape_test.cpp editor_test.cpp f
     pattern_files_test.cpp
     present_test.cpp
     sew_test.cpp
-    turntable_test.cpp)
+    pictures_job_test.cpp
+    walk_test.cpp)
 target_link_libraries(fuail-editor-tests PRIVATE fuail-editor doctest::doctest_with_main)
 target_compile_definitions(fuail-editor-tests PRIVATE
     FUAIL_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}"
     FUAIL_FIT_DIR="${PROJECT_SOURCE_DIR}/tests/golden/fit"
     FUAIL_GARMENTCODE_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/garmentcode"
+    FUAIL_MOTION_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/motion"
     FUAIL_PDF_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/pdf"
     FUAIL_AVATAR_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/avatars")
 fuail_first_party_options(fuail-editor-tests)

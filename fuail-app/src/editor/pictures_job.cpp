@@ -1,4 +1,4 @@
-#include "turntable.hpp"
+#include "pictures_job.hpp"
 
 #include "../screenshot.hpp"
 #include "program.hpp"
@@ -24,15 +24,15 @@ bool ready(const auto& future) {
 
 } // namespace
 
-TurntableJob::~TurntableJob() {
+PicturesJob::~PicturesJob() {
     stop();
 }
 
-std::string TurntableJob::picture_path(int i) const {
+std::string PicturesJob::picture_path(int i) const {
     return path_text(to_path(folder_) / picture_name(i));
 }
 
-void TurntableJob::start(const TurntableRequest& request) {
+void PicturesJob::start(const PicturesRequest& request) {
     stop();
     request_ = request;
     drawn_ = 0;
@@ -43,7 +43,7 @@ void TurntableJob::start(const TurntableRequest& request) {
     if (temporary_) {
         UuidSource ids;
         const std::filesystem::path base = std::filesystem::temp_directory_path(error);
-        folder_ = path_text(base / ("fuail-turntable-" + ids.next().to_string()));
+        folder_ = path_text(base / ("fuail-pictures-" + ids.next().to_string()));
     } else {
         folder_ = request.folder;
     }
@@ -61,7 +61,7 @@ void TurntableJob::start(const TurntableRequest& request) {
     state_ = State::pictures;
 }
 
-bool TurntableJob::collect(std::size_t leave) {
+bool PicturesJob::collect(std::size_t leave) {
     bool written = true;
     while (writing_.size() > leave || (!writing_.empty() && ready(writing_.front()))) {
         written = writing_.front().get() && written;
@@ -70,7 +70,7 @@ bool TurntableJob::collect(std::size_t leave) {
     return written;
 }
 
-void TurntableJob::advance(const Draw& draw) {
+void PicturesJob::advance(const Draw& draw) {
     if (state_ == State::video) {
         if (!ready(video_)) {
             return;
@@ -86,13 +86,13 @@ void TurntableJob::advance(const Draw& draw) {
     if (state_ != State::pictures) {
         return;
     }
-    const bool all_drawn = drawn_ == request_.turn.frames();
+    const bool all_drawn = drawn_ == request_.frames;
     if (!collect(all_drawn ? 0 : writers - 1)) {
         fail({"app.file.error.write", {{"path", folder_}}});
         return;
     }
     if (!all_drawn) {
-        std::optional<Image> picture = draw(request_.turn.angle(drawn_));
+        std::optional<Image> picture = draw(drawn_);
         if (!picture) {
             fail({"app.present.error.draw", {}});
             return;
@@ -116,8 +116,8 @@ void TurntableJob::advance(const Draw& draw) {
         const std::filesystem::path made =
             (to_path(folder_) / "video").replace_extension(wanted.extension());
         const ProgramResult result = run_program(
-            request_.ffmpeg,
-            ffmpeg_arguments(folder_, request_.turn.frames_per_second, path_text(made)), stop_);
+            request_.ffmpeg, ffmpeg_arguments(folder_, request_.frames_per_second, path_text(made)),
+            stop_);
         if (result.ok()) {
             std::error_code error;
             std::filesystem::copy_file(made, wanted,
@@ -131,18 +131,18 @@ void TurntableJob::advance(const Draw& draw) {
     });
 }
 
-void TurntableJob::stop() {
+void PicturesJob::stop() {
     if (running()) {
         finish(State::stopped);
     }
 }
 
-void TurntableJob::fail(Message error) {
+void PicturesJob::fail(Message error) {
     finish(State::failed);
     error_ = std::move(error);
 }
 
-void TurntableJob::finish(State state) {
+void PicturesJob::finish(State state) {
     stop_ = true;
     if (video_.valid()) {
         video_.wait();

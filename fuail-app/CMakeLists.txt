@@ -43,6 +43,7 @@ add_library(fuail-editor STATIC
     src/editor/editor.cpp
     src/editor/fabrics.cpp
     src/editor/fit_reader.cpp
+    src/editor/movement.cpp
     src/editor/overlay.cpp
     src/editor/paint.cpp
     src/editor/pattern_files.cpp
@@ -50,8 +51,10 @@ add_library(fuail-editor STATIC
     src/editor/project_file.cpp
     src/editor/seams.cpp
     src/editor/swatches.cpp
-    src/editor/turntable.cpp
+    src/editor/pictures_job.cpp
     src/editor/view.cpp
+    src/editor/usd_job.cpp
+    src/editor/walk.cpp
     src/screenshot.cpp)
 if(WIN32)
     target_sources(fuail-editor PRIVATE src/editor/program_windows.cpp)
@@ -84,6 +87,7 @@ add_executable(fuail-app
     src/shell.cpp
     src/solver.cpp
     src/surface.cpp
+    src/walk_panel.cpp
     ${font_cpp})
 target_include_directories(fuail-app PRIVATE src)
 target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::sim_gpu fuail::render imgui

@@ -29,6 +29,7 @@ constexpr const char* garment_id = "###garment";
 constexpr const char* fabric_id = "###fabric";
 constexpr const char* avatar_id = "###avatar";
 constexpr const char* fit_id = "###fit";
+constexpr const char* walk_id = "###walk";
 constexpr const char* present_id = "###present";
 constexpr const char* open_dialog_id = "###open_dialog";
 constexpr const char* save_dialog_id = "###save_dialog";
@@ -54,10 +55,11 @@ void build_default_layout(ImGuiID dockspace) {
     ImGui::DockBuilderSplitNode(right, ImGuiDir_Left, properties_share, &middle, &far_right);
     ImGui::DockBuilderDockWindow(pattern_id, left);
     ImGui::DockBuilderDockWindow(properties_id, middle);
-    // The Body and Present panels share the middle column with Properties, so the 3D view and its
-    // tapes stay in sight beside them.
+    // The Body, Walk and Present panels share the middle column with Properties, so the 3D view and
+    // its tapes stay in sight beside them.
     ImGui::DockBuilderDockWindow(avatar_id, middle);
     ImGui::DockBuilderDockWindow(fit_id, middle);
+    ImGui::DockBuilderDockWindow(walk_id, middle);
     ImGui::DockBuilderDockWindow(present_id, middle);
     // The Fabric panel shares the right-hand column with the 3D view (see Shell::draw for the
     // tab order).
@@ -105,12 +107,13 @@ void Shell::draw(const render::Gpu& gpu) {
     draw_properties_panel();
     draw_avatar_panel();
     draw_fit_panel();
+    draw_walk_panel(gpu);
     draw_present_panel(gpu);
     // Submitted before the garment view so its tab comes first, and brought to the front once
     // every panel exists (a new window takes the focus when it is created).
     draw_fabric_panel();
     draw_garment_panel(gpu);
-    present_.update(gpu, garment_);
+    present_.update(editor_, gpu, garment_);
     if (first_frame) {
         ImGui::SetWindowFocus(properties_id);
         ImGui::SetWindowFocus(play_on_start_ ? garment_id : fabric_id);
@@ -499,6 +502,13 @@ void Shell::draw_fit_panel() {
     ImGui::End();
 }
 
+void Shell::draw_walk_panel(const render::Gpu& gpu) {
+    if (ImGui::Begin(label(tr_.get("app.panel.walk"), walk_id).c_str())) {
+        walk_.draw(editor_, tr_, gpu, garment_);
+    }
+    ImGui::End();
+}
+
 void Shell::draw_present_panel(const render::Gpu& gpu) {
     if (ImGui::Begin(label(tr_.get("app.panel.present"), present_id).c_str())) {
         present_.draw(editor_, tr_, gpu, garment_);
@@ -518,8 +528,8 @@ void Shell::draw_garment_panel(const render::Gpu& gpu) {
     if (ImGui::Begin(label(tr_.get("app.panel.garment"), garment_id).c_str(), nullptr, flags)) {
         garment_.draw(editor_, tr_, gpu);
         if (fit_.marked(garment_) != nullptr) {
-            fit_.draw_mark(garment_); // alone: the tapes would cross it
-        } else {
+            fit_.draw_mark(garment_);            // alone: the tapes would cross it
+        } else if (!garment_.walk().viewing()) { // the tapes lie on the standing body
             avatar_.draw_tapes(editor_, tr_, garment_);
         }
     } else {

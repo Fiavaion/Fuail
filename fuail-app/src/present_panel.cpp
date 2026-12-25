@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <imgui.h>
 #include <span>
 #include <string_view>
@@ -20,24 +21,31 @@ namespace {
 
 // Where messages belong.
 constexpr const char* at_picture = "picture";
-constexpr const char* at_turn = "turn";
+constexpr const char* at_moving = "moving";
 constexpr const char* at_export = "export";
 
 constexpr std::array<int, 4> rates{24, 25, 30, 60};
 constexpr double min_seconds = 1.0;
 constexpr double max_seconds = 60.0;
 
-constexpr std::array<std::pair<io::ObjUnits, const char*>, 3> obj_units{
+constexpr std::array<std::pair<io::ObjUnits, const char*>, 3> length_units{
     {{io::ObjUnits::mm, "app.units.mm"},
      {io::ObjUnits::cm, "app.units.cm"},
      {io::ObjUnits::m, "app.body.units_m"}}};
+
+constexpr std::array<std::pair<std::optional<io::ExportTarget>, const char*>, 5> programs{
+    {{io::ExportTarget::blender, "app.present.program.blender"},
+     {io::ExportTarget::maya, "app.present.program.maya"},
+     {io::ExportTarget::unreal, "app.present.program.unreal"},
+     {io::ExportTarget::unity, "app.present.program.unity"},
+     {std::nullopt, "app.present.program.other"}}};
 
 std::string text(const i18n::Translator& tr, std::string_view key) {
     return std::string(tr.get(key));
 }
 
 bool button(const i18n::Translator& tr, const char* key) {
-    return ImGui::Button((text(tr, key) + "###" + key).c_str());
+    return wrapping_button(text(tr, key) + "###" + key);
 }
 
 // A path field under its label, full width, with a Browse button.
@@ -82,25 +90,42 @@ void PresentPanel::show_result(const i18n::Translator& tr, const char* where) co
     }
 }
 
-void PresentPanel::update(const render::Gpu& gpu, GarmentPanel& garment) {
+void PresentPanel::update(const editor::Editor& editor, const render::Gpu& gpu,
+                          GarmentPanel& garment) {
+    if (const std::optional<editor::UsdJob::Result> saved = usd_job_.finished()) {
+        result(saved->error, saved->path, at_export);
+    }
     if (!job_.running()) {
         return;
     }
-    job_.advance([&](double angle) {
-        const auto [width, height] = editor::picture_sizes.at(turn_size_);
-        editor::OrbitCamera camera = turn_camera_;
-        camera.orbit(angle, 0.0);
-        return garment.picture(gpu, camera, width, height, turn_transparent_);
+    if (job_of_walk_ && !garment.walk().available()) { // its garment has changed under it
+        job_.stop();
+        message_ = Message{"app.present.stopped", {}};
+        failed_ = false;
+        message_at_ = at_moving;
+        return;
+    }
+    job_.advance([&](int frame) {
+        const auto [width, height] = editor::picture_sizes.at(job_size_);
+        editor::OrbitCamera camera = job_camera_;
+        if (job_of_walk_) {
+            garment.show_walk_frame(editor,
+                                    garment.walk().lead() + static_cast<std::size_t>(frame));
+            camera = garment.camera();
+        } else {
+            camera.orbit(job_turn_.angle(frame), 0.0);
+        }
+        return garment.picture(gpu, camera, width, height, job_transparent_);
     });
-    const editor::TurntableRequest& request = job_.request();
-    if (job_.state() == editor::TurntableJob::State::failed) {
-        result(job_.error(), {}, at_turn);
-    } else if (job_.state() == editor::TurntableJob::State::done) {
-        result(std::nullopt, request.video, at_turn);
+    const editor::PicturesRequest& request = job_.request();
+    if (job_.state() == editor::PicturesJob::State::failed) {
+        result(job_.error(), {}, at_moving);
+    } else if (job_.state() == editor::PicturesJob::State::done) {
+        result(std::nullopt, request.video, at_moving);
         if (request.video.empty()) {
-            message_ = Message{
-                "app.present.saved_folder",
-                {{"count", std::to_string(request.turn.frames())}, {"path", request.folder}}};
+            message_ =
+                Message{"app.present.saved_folder",
+                        {{"count", std::to_string(request.frames)}, {"path", request.folder}}};
         }
     }
 }
@@ -108,10 +133,10 @@ void PresentPanel::update(const render::Gpu& gpu, GarmentPanel& garment) {
 void PresentPanel::draw(const editor::Editor& editor, const i18n::Translator& tr,
                         const render::Gpu& gpu, GarmentPanel& garment) {
     lighting(tr, garment.view_settings());
-    // A turn being saved keeps the size and background it began with.
+    // Pictures being saved keep the size and background they began with.
     size_choice(tr);
     picture(tr, gpu, garment);
-    turntable(tr, garment);
+    moving(tr, garment);
     exporting(editor, tr, garment);
 }
 
@@ -187,23 +212,38 @@ void PresentPanel::picture(const i18n::Translator& tr, const render::Gpu& gpu,
     show_result(tr, at_picture);
 }
 
-void PresentPanel::start_turn(GarmentPanel& garment, const editor::TurntableRequest& request) {
+void PresentPanel::start_moving(GarmentPanel& garment, editor::PicturesRequest request) {
+    editor::Walk& walk = garment.walk();
     garment.pause();
-    turn_camera_ = garment.camera();
-    turn_size_ = size_;
+    walk.pause();
+    job_of_walk_ = of_walk_ && walk.available();
+    job_turn_ = turn_;
+    if (job_of_walk_) { // from the first step, without the way there from the drape pose
+        request.frames = static_cast<int>(walk.recorded()) - static_cast<int>(walk.lead());
+        request.frames_per_second = static_cast<int>(std::lround(1.0 / walk.frame_time()));
+        if (request.frames <= 0) {
+            result(Message{"app.present.error.walk_short", {}}, {}, at_moving);
+            return;
+        }
+    } else {
+        request.frames = turn_.frames();
+        request.frames_per_second = turn_.frames_per_second;
+    }
+    job_camera_ = garment.camera();
+    job_size_ = size_;
     // A video has no transparency.
-    turn_transparent_ = transparent_ && request.video.empty();
+    job_transparent_ = transparent_ && request.video.empty();
     message_.reset();
     job_.start(request);
-    if (job_.state() == editor::TurntableJob::State::failed) {
-        result(job_.error(), {}, at_turn);
+    if (job_.state() == editor::PicturesJob::State::failed) {
+        result(job_.error(), {}, at_moving);
     }
 }
 
 void PresentPanel::progress(const i18n::Translator& tr) {
-    const int total = job_.request().turn.frames();
+    const int total = job_.request().frames;
     const std::string line =
-        job_.state() == editor::TurntableJob::State::video
+        job_.state() == editor::PicturesJob::State::video
             ? text(tr, "app.present.making_video")
             : tr.format("app.present.progress",
                         {{"number", std::to_string(std::min(job_.drawn() + 1, total))},
@@ -215,17 +255,11 @@ void PresentPanel::progress(const i18n::Translator& tr) {
         job_.stop();
         message_ = Message{"app.present.stopped", {}};
         failed_ = false;
-        message_at_ = at_turn;
+        message_at_ = at_moving;
     }
 }
 
-void PresentPanel::turntable(const i18n::Translator& tr, GarmentPanel& garment) {
-    heading(text(tr, "app.present.turntable"));
-    wrapped(text(tr, "app.present.turntable_hint"));
-    if (job_.running()) {
-        progress(tr);
-        return;
-    }
+void PresentPanel::turn_length(const i18n::Translator& tr) {
     wrapped(text(tr, "app.present.seconds"));
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputDouble("###seconds", &turn_.seconds, 0.0, 0.0, "%g");
@@ -242,6 +276,32 @@ void PresentPanel::turntable(const i18n::Translator& tr, GarmentPanel& garment) 
         }
         ImGui::EndCombo();
     }
+}
+
+void PresentPanel::moving(const i18n::Translator& tr, GarmentPanel& garment) {
+    heading(text(tr, "app.present.moving"));
+    if (job_.running()) {
+        progress(tr);
+        return;
+    }
+    const bool walked = garment.walk().available();
+    for (const auto& [walk, key] :
+         {std::pair{false, "app.present.of_turn"}, std::pair{true, "app.present.of_walk"}}) {
+        ImGui::PushID(key);
+        ImGui::BeginDisabled(walk && !walked);
+        if (ImGui::RadioButton("###radio", (of_walk_ && walked) == walk)) {
+            of_walk_ = walk;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        wrapped(text(tr, key));
+        ImGui::PopID();
+    }
+    if (of_walk_ && walked) {
+        wrapped(text(tr, "app.present.walk_hint"));
+    } else {
+        turn_length(tr);
+    }
 
     path_field(tr, "app.present.folder_path", folder_path_,
                {.kind = Browse::folder,
@@ -249,7 +309,7 @@ void PresentPanel::turntable(const i18n::Translator& tr, GarmentPanel& garment) 
                 .type_name = {},
                 .extension = {}});
     if (button(tr, "app.present.folder_save") && folder_path_.front() != '\0') {
-        start_turn(garment, {.turn = turn_, .folder = folder_path_.data()});
+        start_moving(garment, {.folder = folder_path_.data()});
     }
 
     ImGui::Spacing();
@@ -265,8 +325,7 @@ void PresentPanel::turntable(const i18n::Translator& tr, GarmentPanel& garment) 
                save_dialog(tr, "app.present.video_title", "app.present.video_type", "mp4"));
     ImGui::BeginDisabled(ffmpeg.empty());
     if (button(tr, "app.present.video_save") && video_path_.front() != '\0') {
-        start_turn(garment,
-                   {.turn = turn_, .video = path_with(video_path_, "mp4"), .ffmpeg = ffmpeg});
+        start_moving(garment, {.video = path_with(video_path_, "mp4"), .ffmpeg = ffmpeg});
     }
     ImGui::EndDisabled();
     path_field(tr, "app.present.ffmpeg_path", ffmpeg_path_,
@@ -274,7 +333,75 @@ void PresentPanel::turntable(const i18n::Translator& tr, GarmentPanel& garment) 
                 .title = text(tr, "app.present.ffmpeg_title"),
                 .type_name = {},
                 .extension = {}});
-    show_result(tr, at_turn);
+    show_result(tr, at_moving);
+}
+
+io::ExportFrame PresentPanel::frame(bool usd) const {
+    if (!program_) {
+        return {.units = units_};
+    }
+    return usd ? io::usd_frame(*program_) : io::obj_frame(*program_);
+}
+
+// The program sets the units and which way is up, which glTF files need no telling (FR-EXP-07).
+void PresentPanel::program_choice(const i18n::Translator& tr) {
+    const auto choice = [&tr](const char* label_key, const auto& options, auto& chosen) {
+        wrapped(text(tr, label_key));
+        const auto now = std::ranges::find(options, chosen, [](const auto& o) { return o.first; });
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo((std::string("###") + label_key).c_str(),
+                              text(tr, now->second).c_str())) {
+            for (const auto& [value, key] : options) {
+                if (ImGui::Selectable(text(tr, key).c_str(), value == chosen)) {
+                    chosen = value;
+                }
+            }
+            ImGui::EndCombo();
+        }
+    };
+    choice("app.present.program", programs, program_);
+    if (!program_) {
+        choice("app.present.units", length_units, units_);
+    }
+}
+
+void PresentPanel::usd(const editor::Editor& editor, const i18n::Translator& tr,
+                       const GarmentPanel& garment) {
+    if (usd_job_.running()) {
+        const double done = usd_job_.done();
+        wrapped(tr.format("app.present.usd_progress",
+                          {{"percent", std::to_string(static_cast<int>(100.0 * done))}}));
+        ImGui::ProgressBar(static_cast<float>(done), {-FLT_MIN, 0}, "");
+        if (button(tr, "app.present.usd_stop")) {
+            usd_job_.stop();
+            message_ = Message{"app.present.stopped", {}};
+            failed_ = false;
+            message_at_ = at_export;
+        }
+        return;
+    }
+    const bool walked = garment.walk().available();
+    for (const auto& [walk, key] :
+         {std::pair{false, "app.present.usd_still"}, std::pair{true, "app.present.of_walk"}}) {
+        ImGui::PushID(key);
+        ImGui::BeginDisabled(walk && !walked);
+        if (ImGui::RadioButton("###usd", (usd_walk_ && walked) == walk)) {
+            usd_walk_ = walk;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        wrapped(text(tr, key));
+        ImGui::PopID();
+    }
+    check(text(tr, "app.present.usd_body"), "###usd_body", usd_body_);
+    path_field(tr, "app.present.usd_path", usd_path_,
+               save_dialog(tr, "app.present.usd_title", "app.present.usd_type", "usda"));
+    if (button(tr, "app.present.usd_save") && usd_path_.front() != '\0') {
+        message_.reset();
+        usd_job_.start(garment.drape(), usd_walk_ && walked ? &garment.walk() : nullptr,
+                       editor.files(), usd_body_, {.frame = frame(true), .thick = thick_},
+                       path_with(usd_path_, "usda"));
+    }
 }
 
 void PresentPanel::exporting(const editor::Editor& editor, const i18n::Translator& tr,
@@ -289,23 +416,15 @@ void PresentPanel::exporting(const editor::Editor& editor, const i18n::Translato
         result(editor::save_glb(garment.drape(), editor.files(), thick_, path), path, at_export);
     }
     ImGui::Spacing();
+    program_choice(tr);
+    ImGui::Spacing();
+    usd(editor, tr, garment);
+    ImGui::Spacing();
     path_field(tr, "app.present.obj_path", obj_path_,
                save_dialog(tr, "app.present.obj_title", "app.present.obj_type", "obj"));
-    wrapped(text(tr, "app.present.obj_units"));
-    const auto unit =
-        std::ranges::find(obj_units, obj_units_, &std::pair<io::ObjUnits, const char*>::first);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::BeginCombo("###obj_units", text(tr, unit->second).c_str())) {
-        for (const auto& [value, key] : obj_units) {
-            if (ImGui::Selectable(text(tr, key).c_str(), value == obj_units_)) {
-                obj_units_ = value;
-            }
-        }
-        ImGui::EndCombo();
-    }
     if (button(tr, "app.present.obj_save") && obj_path_.front() != '\0') {
         const std::string path = path_with(obj_path_, "obj");
-        result(editor::save_obj(garment.drape(), thick_, obj_units_, path), path, at_export);
+        result(editor::save_obj(garment.drape(), thick_, frame(false), path), path, at_export);
     }
     show_result(tr, at_export);
 }

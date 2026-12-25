@@ -73,7 +73,7 @@ std::string text(const i18n::Translator& tr, const std::string& key) {
 }
 
 bool button(const i18n::Translator& tr, const char* key, const char* id) {
-    return ImGui::Button((text(tr, key) + id).c_str());
+    return wrapping_button(text(tr, key) + id);
 }
 
 bool section(const i18n::Translator& tr, const char* key, const char* id, bool open) {
@@ -751,7 +751,7 @@ void AvatarPanel::placement(editor::Editor& editor, const i18n::Translator& tr) 
             flow(button_width(label));
         }
         first = false;
-        if (ImGui::Button(label.c_str())) {
+        if (wrapping_button(label)) {
             apply(nudged);
             nudge = true;
         }
@@ -781,14 +781,14 @@ void AvatarPanel::own_tape(const editor::Editor& editor, const i18n::Translator&
         if (i > 0) {
             flow(button_width(label));
         }
-        if (ImGui::Button(label.c_str())) {
+        if (wrapping_button(label)) {
             picking_end_ = i;
         }
     }
     if (tape_ends_[0] || tape_ends_[1]) {
         const std::string label = text(tr, "app.body.own_tape_clear") + "###clear";
         flow(button_width(label));
-        if (ImGui::Button(label.c_str())) {
+        if (wrapping_button(label)) {
             tape_ends_ = {};
             picking_end_.reset();
         }

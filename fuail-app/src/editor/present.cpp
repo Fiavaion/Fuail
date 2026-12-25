@@ -90,7 +90,7 @@ std::optional<Message> save_glb(const Drape& drape, const Files& files, bool thi
     return write_file(path, {reinterpret_cast<const char*>(glb->data()), glb->size()});
 }
 
-std::optional<Message> save_obj(const Drape& drape, bool thick, io::ObjUnits units,
+std::optional<Message> save_obj(const Drape& drape, bool thick, io::ExportFrame frame,
                                 const std::string& path) {
     const mesh::ProjectMesh* const mesh = drape.garment_mesh();
     if (mesh == nullptr) {
@@ -109,9 +109,9 @@ std::optional<Message> save_obj(const Drape& drape, bool thick, io::ObjUnits uni
         }
     }
     Message error;
-    const std::optional<std::string> obj =
-        io::export_obj(drape.built_from(), *mesh, positions,
-                       {.units = units, .thick = thick, .axes = io::ObjAxes::world}, error);
+    const std::optional<std::string> obj = io::export_obj(
+        drape.built_from(), *mesh, positions,
+        {.units = frame.units, .thick = thick, .axes = io::ObjAxes::world, .up = frame.up}, error);
     return obj ? write_file(path, *obj) : std::optional(error);
 }
 

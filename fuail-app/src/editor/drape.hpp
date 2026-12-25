@@ -106,13 +106,21 @@ public:
     [[nodiscard]] const std::optional<sim::SolverStats>& stats() const { return stats_; }
     [[nodiscard]] const sim::QualityPreset& preset() const { return preset_; }
 
+    // Shows the garment and the body at another moment, such as a frame of a walk, in place of the
+    // drape, which pauses; everything read from here is of that moment. As many positions of each
+    // as there are now. show_drape() goes back, as does any edit, play(), reset() or a grab.
+    void show(std::vector<sim::Vec3f> garment, std::vector<sim::Vec3f> body);
+    void show_drape();
+    [[nodiscard]] bool elsewhere() const { return drape_.has_value(); }
+
     // The garment as drawn: world positions (m) and triangles. revision() changes whenever the
-    // triangles do.
+    // triangles do, moment() whenever anything has moved.
     [[nodiscard]] const std::vector<sim::Vec3f>& positions() const { return positions_; }
     [[nodiscard]] const std::vector<std::array<std::uint32_t, 3>>& triangles() const {
         return model_.mesh.triangles;
     }
     [[nodiscard]] std::uint32_t revision() const { return revision_; }
+    [[nodiscard]] std::uint32_t moment() const { return moment_; }
     // The garment's model as built (mesh in pattern and world space, element parameters,
     // constraints), and what it collides with; the overlays read them (FR-VIS-03).
     [[nodiscard]] const sim::Model& model() const { return model_; }
@@ -168,6 +176,12 @@ private:
         std::optional<mesh::ProjectMesh> mesh{};
     };
 
+    // The garment and the body of the drape while another moment is shown.
+    struct Aside {
+        std::vector<sim::Vec3f> garment{};
+        std::vector<sim::Vec3f> body{};
+    };
+
     void rebuild(const pattern::Project& project);
     // The project's garment at preset_'s particle distance.
     [[nodiscard]] std::optional<sim::Model> build(const pattern::Project& project, Message& error);
@@ -190,6 +204,8 @@ private:
     sim::Model model_{};
     std::vector<sim::Vec3f> positions_{};
     std::uint32_t revision_ = 0;
+    std::uint32_t moment_ = 0;
+    std::optional<Aside> drape_{};
 
     std::optional<pattern::Body> body_source_{};
     std::vector<std::uint8_t> body_file_{}; // the mesh entry it was read from

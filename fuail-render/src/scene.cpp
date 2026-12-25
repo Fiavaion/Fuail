@@ -115,12 +115,14 @@ fn reflected(world: vec3f, roughness: f32) -> vec3f {
 // The share of the key light that reaches a point: 25 taps over 6 texels.
 fn lit(world: vec3f, n: vec3f) -> f32 {
     let p = frame.light * vec4f(world + 3.0 * frame.key.w * n, 1.0);
+    // Beyond the box of what casts a shadow, a point is still behind it.
+    let deep = min(p.z - 0.0005, 1.0);
     var sum = 0.0;
     for (var i = -2; i <= 2; i++) {
         for (var j = -2; j <= 2; j++) {
             sum += textureSampleCompareLevel(shadow_map, shadow_compare,
                                              p.xy + vec2f(f32(i), f32(j)) * (1.5 / 2048.0),
-                                             p.z - 0.0005);
+                                             deep);
         }
     }
     return sum / 25.0;
@@ -811,7 +813,8 @@ void SceneRenderer::draw(const Gpu& gpu, const RenderTarget& target, const Scene
                      l.x * right.y - l.y * right.x};
     Point3f low{1e9F, 1e9F, 1e9F};
     Point3f high{-1e9F, -1e9F, -1e9F};
-    for (const Mesh& mesh : meshes_) {
+    const std::span<const Mesh> casting(meshes_.data(), static_cast<std::size_t>(Layer::floor));
+    for (const Mesh& mesh : casting) {
         if (mesh.index_buffer != nullptr) {
             low = {std::min(low.x, mesh.low.x), std::min(low.y, mesh.low.y),
                    std::min(low.z, mesh.low.z)};
@@ -875,7 +878,7 @@ void SceneRenderer::draw(const Gpu& gpu, const RenderTarget& target, const Scene
     const wgpu::RenderPassEncoder shadow_pass = encoder.BeginRenderPass(&shadow_descriptor);
     shadow_pass.SetPipeline(shadow_);
     shadow_pass.SetBindGroup(0, light_group_);
-    for (const Mesh& mesh : meshes_) {
+    for (const Mesh& mesh : casting) {
         if (mesh.index_buffer != nullptr) {
             shadow_pass.SetVertexBuffer(0, mesh.vertex_buffer);
             shadow_pass.SetIndexBuffer(mesh.index_buffer, wgpu::IndexFormat::Uint32);

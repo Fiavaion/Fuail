@@ -438,6 +438,23 @@ public:
     bool import_body(const std::string& path, double obj_scale);
     bool set_body_transform(const pattern::BodyTransform& transform); // body.set_transform
 
+    // --- the walk (FR-MOT-01 to 04; docs/formats/motion.md; logic in movement.cpp) -----------
+    // Each is one undoable command. In place of the steps there are: walk out, turn, pose, walk
+    // back, in one of the library's characters.
+    bool set_runway(std::string_view character);
+    bool add_step(std::string_view clip); // of the library, by its id
+    bool add_step(const Uuid& recording, double seconds);
+    bool set_step(const pattern::MotionStep& step); // its times, by its id
+    bool move_step(const Uuid& step, std::size_t to);
+    bool delete_step(const Uuid& step);
+    bool set_movement(double fade_s, int fps);
+    // Adds a BVH or FBX file to the project container as "motion/<name>", its bones matched to the
+    // body's when the names are known ones.
+    bool import_recording(const std::string& path);
+    bool set_recording_bones(const Uuid& recording,
+                             const std::map<std::string, std::string>& bones);
+    bool delete_recording(const Uuid& recording); // with the steps that play it
+
     // --- feedback -------------------------------------------------------------------------
     // The last refusal or failure, cleared by the next successful edit or tool change.
     [[nodiscard]] const std::optional<Message>& status() const { return status_; }

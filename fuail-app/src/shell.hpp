@@ -1,5 +1,5 @@
-// The application's UI: menu bar, dock space, the Pattern (2D), Properties, Body, Present,
-// Fabric and Garment (3D) panels, and the file dialogs.
+// The application's UI: menu bar, dock space, the Pattern (2D), Properties, Body, Fit, Walk,
+// Present, Fabric and Garment (3D) panels, and the file dialogs.
 #pragma once
 
 #include "avatar_panel.hpp"
@@ -15,6 +15,7 @@
 #include "photo_dialogs.hpp"
 #include "present_panel.hpp"
 #include "properties_panel.hpp"
+#include "walk_panel.hpp"
 
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/message.hpp>
@@ -70,6 +71,7 @@ private:
     void draw_fabric_panel();
     void draw_avatar_panel();
     void draw_fit_panel();
+    void draw_walk_panel(const render::Gpu& gpu);
     void draw_present_panel(const render::Gpu& gpu);
     void draw_garment_panel(const render::Gpu& gpu);
     void draw_dialogs(const render::Gpu& gpu);
@@ -92,6 +94,7 @@ private:
     GarmentPanel garment_;
     AvatarPanel avatar_;
     FitPanel fit_;
+    WalkPanel walk_;
     PresentPanel present_;
     bool layout_built_ = false;
     bool play_on_start_ = false;

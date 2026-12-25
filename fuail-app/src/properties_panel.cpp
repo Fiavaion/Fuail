@@ -91,7 +91,7 @@ bool position_fields(const i18n::Translator& tr, Vec2 position, Unit unit, Vec2&
 }
 
 bool button(const i18n::Translator& tr, const char* key, const char* id) {
-    return ImGui::Button((text(tr, key) + id).c_str());
+    return wrapping_button(text(tr, key) + id);
 }
 
 // How many cuts or pleats, from 1 up.
@@ -248,7 +248,7 @@ void PropertiesPanel::piece(Editor& editor, const i18n::Translator& tr) {
             const std::string name = tr.format(
                 "app.seam.name",
                 {{"number", std::to_string(editor::seam_number(editor.project(), s->id))}});
-            if (ImGui::Button((name + "###seam" + s->id.to_string()).c_str())) {
+            if (wrapping_button(name + "###seam" + s->id.to_string())) {
                 editor.select({.kind = SelectionKind::seam, .piece = {}, .item = s->id});
             }
         }

@@ -91,7 +91,7 @@ void FabricTestsSection::draw(editor::Editor& editor, const i18n::Translator& tr
     }
     ImGui::PushID("tests");
     ImGui::Spacing();
-    wants_photo_ = ImGui::Button((text(tr, "app.fabric.photo.open") + "###photo").c_str());
+    wants_photo_ = wrapping_button(text(tr, "app.fabric.photo.open") + "###photo");
     item_tooltip(text(tr, "app.fabric.photo.tip"));
     if (ImGui::CollapsingHeader((text(tr, "app.fabric.measure.heading") + "###measure").c_str())) {
         wrapped(text(tr, "app.fabric.measure.intro"));
@@ -207,7 +207,7 @@ void FabricTestsSection::apply(editor::Editor& editor, const i18n::Translator& t
         wrapped(text(tr, "app.fabric.measure.name_swatch"));
     }
     ImGui::BeginDisabled(!named);
-    if (ImGui::Button((text(tr, "app.fabric.measure.action") + "###apply").c_str())) {
+    if (wrapping_button(text(tr, "app.fabric.measure.action") + "###apply")) {
         measured_ = editor.measure_fabric(fabric.id, date_.data(), swatch_.data(), *readings);
         refused_ = !measured_;
     }
@@ -221,10 +221,10 @@ void FabricTestsSection::virtual_tests(const i18n::Translator& tr,
                                        const pattern::ProjectFabric& fabric) {
     wrapped(text(tr, "app.fabric.test.intro"));
     if (run_.running()) {
-        if (ImGui::Button((text(tr, "app.fabric.test.stop") + "###run").c_str())) {
+        if (wrapping_button(text(tr, "app.fabric.test.stop") + "###run")) {
             run_.stop();
         }
-    } else if (ImGui::Button((text(tr, "app.fabric.test.run") + "###run").c_str())) {
+    } else if (wrapping_button(text(tr, "app.fabric.test.run") + "###run")) {
         run_.start(fabric.fabric.parameters,
                    editor::plan_swatches(typed().value_or(fabric::Readings{})));
     }

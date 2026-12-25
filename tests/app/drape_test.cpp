@@ -346,6 +346,12 @@ public:
     void writePositions(std::span<const sim::Vec3f> positions) override {
         solver_->writePositions(positions);
     }
+    [[nodiscard]] std::vector<std::uint8_t> saveState() const override {
+        return solver_->saveState();
+    }
+    void restoreState(std::span<const std::uint8_t> state) override {
+        solver_->restoreState(state);
+    }
     [[nodiscard]] sim::SolverStats stats() const override { return solver_->stats(); }
 
     int builds = 0;

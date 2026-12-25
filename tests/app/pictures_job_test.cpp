@@ -1,6 +1,7 @@
-// Saving a turntable and running FFmpeg (FR-VIS-05, D18; M4 criterion C15), headless.
+// Saving pictures of a turn or a walk and running FFmpeg (FR-VIS-05, D18; M4 criterion C15),
+// headless.
+#include "editor/pictures_job.hpp"
 #include "editor/program.hpp"
-#include "editor/turntable.hpp"
 
 #include <fuail/core/paths.hpp>
 
@@ -22,7 +23,7 @@
 #include <vector>
 
 using namespace fuail::app::editor;
-using State = TurntableJob::State;
+using State = PicturesJob::State;
 
 namespace {
 
@@ -37,8 +38,9 @@ std::filesystem::path work_folder(const std::string& name) {
     return folder;
 }
 
-// A picture that changes with the angle.
-std::optional<fuail::Image> disc(double angle) {
+// A picture of a frame of the turn: no two are alike.
+std::optional<fuail::Image> disc(int frame) {
+    const double angle = half_second.angle(frame);
     fuail::Image image{64, 48, std::vector<std::uint8_t>(std::size_t{64} * 48 * 4, 255)};
     const double x = 32.0 + 16.0 * std::cos(angle);
     for (std::uint32_t row = 0; row < image.height; ++row) {
@@ -51,7 +53,7 @@ std::optional<fuail::Image> disc(double angle) {
     return image;
 }
 
-void finish(TurntableJob& job, const TurntableJob::Draw& draw) {
+void finish(PicturesJob& job, const PicturesJob::Draw& draw) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (job.running() && std::chrono::steady_clock::now() < until) {
         job.advance(draw);
@@ -79,7 +81,7 @@ std::size_t kept_temporary() {
     std::size_t n = 0;
     for (const auto& entry :
          std::filesystem::directory_iterator(std::filesystem::temp_directory_path())) {
-        n += fuail::path_text(entry.path().filename()).starts_with("fuail-turntable-") ? 1 : 0;
+        n += fuail::path_text(entry.path().filename()).starts_with("fuail-pictures-") ? 1 : 0;
     }
     return n;
 }
@@ -88,12 +90,14 @@ std::size_t kept_temporary() {
 
 TEST_CASE("FR-VIS-05: a turntable is saved as one numbered picture for each step of a full turn") {
     const std::filesystem::path folder = work_folder("pictures") / "new";
-    TurntableJob job;
+    PicturesJob job;
     std::vector<double> angles;
-    job.start({.turn = half_second, .folder = fuail::path_text(folder)});
-    finish(job, [&](double angle) {
-        angles.push_back(angle);
-        return disc(angle);
+    job.start({.frames = half_second.frames(),
+               .frames_per_second = 24,
+               .folder = fuail::path_text(folder)});
+    finish(job, [&](int frame) {
+        angles.push_back(half_second.angle(frame));
+        return disc(frame);
     });
     CHECK(job.state() == State::done);
     CHECK(files_in(folder) == 12);
@@ -103,13 +107,15 @@ TEST_CASE("FR-VIS-05: a turntable is saved as one numbered picture for each step
     std::ifstream in(folder / "0004.png", std::ios::binary);
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
                                           std::istreambuf_iterator<char>());
-    CHECK(fuail::io::decode_png(bytes) == disc(angles[3]));
+    CHECK(fuail::io::decode_png(bytes) == disc(3));
 }
 
 TEST_CASE("FR-VIS-05: a turntable that is stopped or cannot be drawn or written says so") {
     const std::filesystem::path folder = work_folder("stopped");
-    TurntableJob job;
-    job.start({.turn = half_second, .folder = fuail::path_text(folder)});
+    PicturesJob job;
+    job.start({.frames = half_second.frames(),
+               .frames_per_second = 24,
+               .folder = fuail::path_text(folder)});
     job.advance(disc);
     job.advance(disc);
     job.stop();
@@ -117,18 +123,24 @@ TEST_CASE("FR-VIS-05: a turntable that is stopped or cannot be drawn or written 
     CHECK(files_in(folder) == 2);
 
     // Pictures already there are never overwritten.
-    job.start({.turn = half_second, .folder = fuail::path_text(folder)});
+    job.start({.frames = half_second.frames(),
+               .frames_per_second = 24,
+               .folder = fuail::path_text(folder)});
     CHECK(job.state() == State::failed);
     CHECK(job.error().key == "app.present.error.folder_used");
     CHECK(files_in(folder) == 2);
 
-    job.start({.turn = half_second, .folder = fuail::path_text(folder / "again")});
-    finish(job, [](double) { return std::nullopt; });
+    job.start({.frames = half_second.frames(),
+               .frames_per_second = 24,
+               .folder = fuail::path_text(folder / "again")});
+    finish(job, [](int) { return std::nullopt; });
     CHECK(job.state() == State::failed);
     CHECK(job.error().key == "app.present.error.draw");
 
     // A folder that cannot be made: its name is a file's.
-    job.start({.turn = half_second, .folder = fuail::path_text(folder / "0001.png")});
+    job.start({.frames = half_second.frames(),
+               .frames_per_second = 24,
+               .folder = fuail::path_text(folder / "0001.png")});
     finish(job, disc);
     CHECK(job.state() == State::failed);
     CHECK(job.error().key == "app.file.error.write");
@@ -140,8 +152,9 @@ TEST_CASE("FR-VIS-05, D18: without FFmpeg a video says so, keeps an older one an
     const std::filesystem::path video = folder / "turn.mp4";
     std::ofstream(video) << "older";
     own_temporary("missing temporary");
-    TurntableJob job;
-    job.start({.turn = half_second,
+    PicturesJob job;
+    job.start({.frames = half_second.frames(),
+               .frames_per_second = 24,
                .video = fuail::path_text(video),
                .ffmpeg = fuail::path_text(folder / "ffmpeg.exe")});
     finish(job, disc);
@@ -163,15 +176,19 @@ TEST_CASE("FR-VIS-05, D18: an FFmpeg on PATH makes the video, and its complaint 
     const std::filesystem::path folder = work_folder("video");
     const std::filesystem::path video = folder / "turn.mp4";
     own_temporary("path temporary");
-    TurntableJob job;
-    job.start({.turn = half_second, .video = fuail::path_text(video), .ffmpeg = *ffmpeg});
+    PicturesJob job;
+    job.start({.frames = half_second.frames(),
+               .frames_per_second = 24,
+               .video = fuail::path_text(video),
+               .ffmpeg = *ffmpeg});
     finish(job, disc);
     CHECK(job.state() == State::done);
     REQUIRE(std::filesystem::exists(video));
     CHECK(std::filesystem::file_size(video) > 500);
     CHECK(kept_temporary() == 0);
 
-    job.start({.turn = half_second,
+    job.start({.frames = half_second.frames(),
+               .frames_per_second = 24,
                .video = fuail::path_text(folder / "turn.nosuchformat"),
                .ffmpeg = *ffmpeg});
     finish(job, disc);

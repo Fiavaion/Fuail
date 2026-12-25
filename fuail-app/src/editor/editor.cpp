@@ -324,8 +324,8 @@ std::optional<Message> Editor::open(const std::string& path) {
 }
 
 std::optional<Message> Editor::save(const std::string& path) {
-    // An avatar mesh the body no longer uses, or a picture no fabric or background shows, stays in
-    // memory, for undo, but is not written.
+    // An avatar mesh the body no longer uses, a picture no fabric or background shows, or a
+    // recording no longer in the project stays in memory, for undo, but is not written.
     std::map<std::string, std::vector<std::uint8_t>> written = files_;
     std::set<std::string> used = body_entries(doc_.project().scene.body, files_);
     for (const pattern::ProjectFabric& f : doc_.project().fabrics) {
@@ -336,8 +336,12 @@ std::optional<Message> Editor::save(const std::string& path) {
     for (const pattern::Background& b : doc_.project().backgrounds) {
         used.insert(b.image);
     }
+    for (const pattern::Recording& r : doc_.project().motion.recordings) {
+        used.insert(r.file);
+    }
     std::erase_if(written, [&](const auto& entry) {
-        return (entry.first.starts_with("bodies/") || entry.first.starts_with("images/")) &&
+        return (entry.first.starts_with("bodies/") || entry.first.starts_with("images/") ||
+                entry.first.starts_with("motion/")) &&
                !used.contains(entry.first);
     });
     Message error;

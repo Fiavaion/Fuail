@@ -38,6 +38,9 @@ void FitReader::update(const Drape& drape, const pattern::Body& body, bool wante
         clear();
         revision_ = drape.revision();
     }
+    if (drape.elsewhere()) { // a frame of a walk: the report stays that of the drape
+        return;
+    }
     if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         fit::Report done = job_.get();
         if (job_revision_ == revision_ && drape.stats()) {

@@ -17,6 +17,7 @@
 #include <fuail/render/target.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -26,7 +27,9 @@
 
 namespace fuail::render {
 
-enum class Layer : std::uint8_t { body, garment };
+// The floor casts no shadow, and may reach far beyond what does.
+enum class Layer : std::uint8_t { body, garment, floor };
+inline constexpr std::size_t layer_count = 3;
 
 // Colours as a screen shows them (sRGB).
 struct Material {
@@ -102,7 +105,7 @@ public:
     // Kept until the mesh is replaced.
     void set_vertex_colours(const Gpu& gpu, Layer layer, std::span<const Colour> colours);
 
-    // Draws both layers into the target and submits the work.
+    // Draws the layers into the target and submits the work.
     void draw(const Gpu& gpu, const RenderTarget& target, const SceneView& view);
 
 private:
@@ -158,7 +161,7 @@ private:
     wgpu::BindGroup light_group_{};
     std::array<Point3f, 9> diffuse_{};
     KeyLight key_{};
-    std::array<Mesh, 2> meshes_{};
+    std::array<Mesh, layer_count> meshes_{};
     wgpu::Texture colour_{};
     wgpu::Texture depth_{};
     std::uint32_t width_ = 0;
