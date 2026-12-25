@@ -1,0 +1,360 @@
+// Recorded movement: the readers against another program's reading of the same files, whose bone is
+// whose, and the body's feet (FR-MOT-01, FR-MOT-02, NFR-QUAL-05; M6 criteria C1 to C3).
+#include "../fuzz/mutator.hpp"
+
+#include <fuail/core/motion.hpp>
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <vector>
+
+using namespace fuail;
+using namespace fuail::motion;
+
+namespace {
+
+std::string read_file(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+Clip must_read(const std::string& name) {
+    Message error;
+    std::optional<Clip> clip =
+        read_motion(name, read_file(std::filesystem::path(FUAIL_MOTION_CORPUS_DIR) / name), error);
+    REQUIRE_MESSAGE(clip, error.key);
+    return std::move(*clip);
+}
+
+double distance(Vec3 a, Vec3 b) {
+    return std::hypot(double{a.x} - b.x, double{a.y} - b.y, double{a.z} - b.z);
+}
+
+struct Recording {
+    std::string file;
+    std::size_t bones; // of the skeleton
+    std::size_t frames;
+    double frame_time;
+    double unit; // m
+};
+const std::vector<Recording> recordings{
+    {"100style_neutral.bvh", 23, 240, 0.016667, 0.01},
+    {"cmu_07_01.bvh", 31, 317, 0.0083333, 0.0254 / 0.45}, // the CMU recordings' own unit
+    {"mixamo_names.fbx", 23, 240, 1.0 / 60.0, 0.01},
+};
+
+const std::map<std::string, std::map<std::string, float>> bodies{
+    {"average", {}},
+    {"tall", {{"height", 0.7F}, {"weight", 0.35F}}},
+    {"short", {{"height", 0.35F}, {"weight", 0.7F}}},
+};
+
+const avatar::BodyModel& body_model() {
+    static const avatar::BodyModel model = [] {
+        std::string error;
+        std::optional<avatar::BodyModel> m = avatar::BodyModel::builtin(error);
+        REQUIRE_MESSAGE(m, error);
+        return std::move(*m);
+    }();
+    return model;
+}
+
+avatar::Shape shaped(const std::map<std::string, float>& parameters) {
+    std::vector<float> values = body_model().default_values();
+    for (const auto& [name, value] : parameters) {
+        values[body_model().find_parameter(name).value()] = value;
+    }
+    return body_model().shape(values).value();
+}
+
+// The skin that a foot carries, by its strongest joint.
+std::vector<std::size_t> foot_skin(const char* foot) {
+    const avatar::BodyModel& model = body_model();
+    const std::size_t joint = model.find_joint(foot).value();
+    std::vector<bool> in(model.joints().size(), false);
+    in[joint] = true;
+    for (std::size_t j = joint + 1; j < in.size(); ++j) {
+        in[j] = in[static_cast<std::size_t>(model.joints()[j].parent)];
+    }
+    std::vector<std::size_t> out;
+    for (std::size_t v = 0; v < model.vertex_count(); ++v) {
+        if (in[model.skin_joints()[v * model.influences()]]) {
+            out.push_back(v);
+        }
+    }
+    return out;
+}
+
+constexpr const char* small =
+    "HIERARCHY\nROOT Hips\n{\n OFFSET 0 0 0\n CHANNELS 6 Xposition "
+    "Yposition Zposition Zrotation Xrotation Yrotation\n JOINT Upper Arm\n"
+    " {\n  OFFSET 0 10 0\n  CHANNELS 3 Zrotation Xrotation Yrotation\n"
+    "  End Site\n  {\n   OFFSET 0 5 0\n  }\n }\n}\nMOTION\nFrames: 2\n"
+    "Frame Time: 0.5\n0 0 0 0 0 0 0 0 0\n1 2 3 90 0 0 0 90 0\n";
+
+} // namespace
+
+TEST_CASE("FR-MOT-01: a BVH file's joints, by hand") {
+    Message error;
+    const std::optional<Clip> clip = read_motion("small.BVH", small, error);
+    REQUIRE_MESSAGE(clip, error.key);
+    REQUIRE(clip->bones.size() == 2);
+    CHECK(clip->bones[1].name == "Upper Arm");
+    CHECK(clip->bones[1].tip.has_value());
+    CHECK(clip->length() == doctest::Approx(0.5));
+    // The hips turned a quarter about Z: what was up now points along -X.
+    const std::vector<Placed> last = at_time(*clip, 0.5);
+    CHECK(distance(last[1].at, {-9, 2, 3}) < 1e-5);
+    // Half-way the turn is half done, and times outside the clip are held to its ends.
+    const std::vector<Placed> middle = at_time(*clip, 0.25);
+    const float s = 10.0F * std::sqrt(0.5F);
+    CHECK(distance(middle[1].at, {0.5F - s, 1.0F + s, 1.5F}) < 1e-5);
+    CHECK(distance(at_time(*clip, 9.0)[1].at, last[1].at) < 1e-6);
+    CHECK(distance(at_time(*clip, -9.0)[1].at, {0, 10, 0}) < 1e-6);
+}
+
+TEST_CASE("FR-MOT-01: every joint is where Blender puts it (M6 C1)") {
+    for (const Recording& r : recordings) {
+        CAPTURE(r.file);
+        const Clip clip = must_read(r.file);
+        CHECK(clip.frames() == r.frames);
+        CHECK(clip.frame_time == doctest::Approx(r.frame_time).epsilon(1e-4));
+        const auto expected = nlohmann::json::parse(
+            read_file((std::filesystem::path(FUAIL_MOTION_CORPUS_DIR) / r.file)
+                          .replace_extension(".expect.json")));
+        double worst = 0.0;
+        std::size_t checked = 0;
+        for (const auto& [frame, joints] : expected["joints"].items()) {
+            const std::vector<Placed> pose = at_time(clip, std::stod(frame) * clip.frame_time);
+            CHECK(joints.size() == r.bones);
+            for (const auto& [name, at] : joints.items()) {
+                const auto bone = std::ranges::find(clip.bones, name, &Bone::name);
+                REQUIRE_MESSAGE(bone != clip.bones.end(), name);
+                worst = std::max(
+                    worst, distance(pose[static_cast<std::size_t>(bone - clip.bones.begin())].at,
+                                    {at[0].get<float>(), at[1].get<float>(), at[2].get<float>()}));
+                ++checked;
+            }
+        }
+        CHECK(checked == 4 * r.bones);
+        CHECK(worst * r.unit < 1e-4);
+    }
+}
+
+TEST_CASE("FR-MOT-01: files that are no recording are refused, with a reason") {
+    const std::string good = small;
+    const auto refused = [](const char* name, const std::string& bytes) {
+        Message error;
+        CHECK_FALSE(read_motion(name, bytes, error).has_value());
+        return error.key;
+    };
+    CHECK(refused("a.txt", good) == "motion.error.type");
+    CHECK(refused("bvh", good) == "motion.error.type");
+    CHECK(refused("a.bvh", "") == "motion.error.not_bvh");
+    CHECK(refused("a.bvh", good.substr(0, good.size() - 6)) == "motion.error.damaged");
+    CHECK(refused("a.fbx", good) == "fbx.error.unreadable");
+    std::string many = good;
+    many.replace(many.find("Frames: 2"), 9, "Frames: 90000000");
+    CHECK(refused("a.bvh", many) == "motion.error.too_large");
+    // A figure that does not move.
+    CHECK(refused("a.fbx", read_file(std::filesystem::path(FUAIL_AVATAR_CORPUS_DIR) /
+                                     "static.fbx")) == "motion.error.still");
+}
+
+TEST_CASE("NFR-QUAL-05: 10,000 mutated BVH files never crash the reader (M6 C2)") {
+    const std::string cmu =
+        read_file(std::filesystem::path(FUAIL_MOTION_CORPUS_DIR) / "cmu_07_01.bvh");
+    std::string few = cmu.substr(0, cmu.find("Frames:")) + "Frames: 2\n";
+    const std::size_t rows = cmu.find("Frame Time");
+    std::size_t end = rows;
+    for (int line = 0; line < 3; ++line) {
+        end = cmu.find('\n', end) + 1;
+    }
+    few += cmu.substr(rows, end - rows);
+    const std::vector<std::string> seeds{small, few};
+    fuzz::Mutator mutator(20261226);
+    int accepted = 0;
+    for (int i = 0; i < 10000; ++i) {
+        Message error;
+        const std::optional<Clip> clip = read_motion("x.bvh", mutator.next(seeds), error);
+        if (!clip) {
+            CHECK_FALSE(error.key.empty());
+            continue;
+        }
+        ++accepted;
+        for (const Placed& p : at_time(*clip, 0.3 * clip->length())) {
+            CHECK(std::isfinite(p.at.x + p.at.y + p.at.z));
+        }
+    }
+    CHECK(accepted > 200);
+    MESSAGE("accepted " << accepted << " of 10000 mutated files");
+}
+
+TEST_CASE("FR-MOT-02: the presets are recognised, and a mapping file comes back the same") {
+    const std::vector<std::string> chests{"Chest4", "Spine1", "mixamorig:Spine2"};
+    for (std::size_t i = 0; i < recordings.size(); ++i) {
+        CAPTURE(recordings[i].file);
+        Clip clip = must_read(recordings[i].file);
+        const std::optional<Mapping> mapping = recognise(clip);
+        REQUIRE(mapping);
+        CHECK(mapping->size() == part_count);
+        CHECK(mapping->at(Part::chest) == chests[i]);
+        Message error;
+        CHECK(from_fubones(to_fubones(*mapping), error) == mapping);
+        // Without a shin no preset fits.
+        for (Bone& b : clip.bones) {
+            if (b.name == mapping->at(Part::shin_left)) {
+                b.name = "other";
+            }
+        }
+        CHECK_FALSE(recognise(clip).has_value());
+        CHECK(missing(clip, *mapping) == std::vector<Part>{Part::shin_left});
+        CHECK_FALSE(retarget(clip, *mapping, body_model(), shaped({}), error).has_value());
+        CHECK(error.key == "motion.error.unmapped");
+    }
+    const auto refused = [](const char* text) {
+        Message error;
+        CHECK_FALSE(from_fubones(text, error).has_value());
+        return error.key;
+    };
+    CHECK(refused("{") == "motion.error.not_mapping");
+    CHECK(refused(R"({"schema":1})") == "motion.error.not_mapping");
+    CHECK(refused(R"({"schema":2,"bones":{}})") == "motion.error.mapping_schema");
+    CHECK(refused(R"({"schema":1,"bones":{"tail":"x"}})") == "motion.error.mapping_part");
+    CHECK(refused(R"({"schema":1,"bones":{"hips":3}})") == "motion.error.mapping_part");
+}
+
+TEST_CASE("FR-MOT-02: on bodies of three shapes the feet keep to the floor (M6 C3)") {
+    const std::array<std::vector<std::size_t>, 2> skin{foot_skin("foot.L"), foot_skin("foot.R")};
+    for (const Recording& r : recordings) {
+        const Clip clip = must_read(r.file);
+        const Mapping mapping = recognise(clip).value();
+        // When each foot stands, by the recording alone: its toes' joint is low and hardly moves.
+        std::array<std::vector<bool>, 2> stands;
+        std::vector<std::vector<Placed>> poses;
+        for (std::size_t f = 0; f < clip.frames(); ++f) {
+            poses.push_back(at_time(clip, static_cast<double>(f) * clip.frame_time));
+        }
+        for (std::size_t side = 0; side < 2; ++side) {
+            const std::string& toes = mapping.at(side == 0 ? Part::toes_left : Part::toes_right);
+            const auto bone = static_cast<std::size_t>(
+                std::ranges::find(clip.bones, toes, &Bone::name) - clip.bones.begin());
+            stands[side].assign(clip.frames(), false);
+            double floor = 1e9;
+            for (std::size_t f = 1; f < clip.frames(); ++f) {
+                floor = std::min(floor, double{poses[f][bone].at.y});
+            }
+            for (std::size_t f = 3; f + 2 < clip.frames(); ++f) {
+                stands[side][f] = (poses[f][bone].at.y - floor) * r.unit < 0.03 &&
+                                  distance(poses[f - 2][bone].at, poses[f + 2][bone].at) * r.unit /
+                                          (4.0 * clip.frame_time) <
+                                      0.2;
+            }
+        }
+        for (const auto& [name, parameters] : bodies) {
+            CAPTURE(r.file);
+            CAPTURE(name);
+            const avatar::Shape shape = shaped(parameters);
+            Message error;
+            const std::optional<BodyMotion> motion =
+                retarget(clip, mapping, body_model(), shape, error);
+            REQUIRE_MESSAGE(motion, error.key);
+            REQUIRE(motion->frames.size() == clip.frames());
+            double highest = 0.0; // of a standing foot's sole
+            double lowest = 0.0;  // of either foot, ever
+            double slide = 0.0;   // of the toes of a standing foot in one frame
+            double jump = 0.0;    // of any joint, m/s
+            double apart = 0.0;   // the forearms' slope against the recording's, radians
+            std::array<std::optional<Vec3>, 2> stood;
+            std::vector<Vec3> before;
+            std::size_t standing = 0;
+            for (std::size_t f = 1; f < clip.frames(); ++f) { // CMU's first is a calibration pose
+                const Stance& stance = motion->frames[f];
+                std::optional<avatar::Posed> posed = body_model().pose(shape, stance.rotations);
+                REQUIRE(posed);
+                for (std::vector<Vec3>* points : {&posed->vertices, &posed->heads}) {
+                    for (Vec3& p : *points) {
+                        p = {p.x + stance.move.x, p.y + stance.move.y, p.z + stance.move.z};
+                    }
+                }
+                for (std::size_t side = 0; side < 2; ++side) {
+                    double low = 1e9;
+                    for (const std::size_t v : skin[side]) {
+                        low = std::min(low, double{posed->vertices[v].y});
+                    }
+                    lowest = std::min(lowest, low);
+                    if (!stands[side][f]) {
+                        stood[side].reset();
+                        continue;
+                    }
+                    ++standing;
+                    highest = std::max(highest, low);
+                    const Vec3 ball =
+                        posed->heads
+                            [body_model().find_joint(side == 0 ? "toe1-1.L" : "toe1-1.R").value()];
+                    if (stood[side]) {
+                        slide = std::max(slide, std::hypot(double{ball.x} - stood[side]->x,
+                                                           double{ball.z} - stood[side]->z));
+                    }
+                    stood[side] = ball;
+                }
+                for (const auto& [from, to, elbow, wrist] :
+                     {std::tuple{Part::forearm_left, Part::hand_left, "lowerarm01.L", "wrist.L"},
+                      std::tuple{Part::forearm_right, Part::hand_right, "lowerarm01.R",
+                                 "wrist.R"}}) {
+                    const auto placed = [&](Part part) {
+                        const auto bone =
+                            std::ranges::find(clip.bones, mapping.at(part), &Bone::name);
+                        return poses[f][static_cast<std::size_t>(bone - clip.bones.begin())].at;
+                    };
+                    const auto slope = [](Vec3 a, Vec3 b) {
+                        return std::asin((double{b.y} - a.y) / distance(a, b));
+                    };
+                    apart = std::max(
+                        apart,
+                        std::abs(slope(placed(from), placed(to)) -
+                                 slope(posed->heads[body_model().find_joint(elbow).value()],
+                                       posed->heads[body_model().find_joint(wrist).value()])));
+                }
+                if (!before.empty()) {
+                    for (std::size_t j = 0; j < before.size(); ++j) {
+                        jump =
+                            std::max(jump, distance(before[j], posed->heads[j]) / clip.frame_time);
+                    }
+                }
+                before = posed->heads;
+            }
+            CAPTURE(slide);
+            CAPTURE(jump);
+            CAPTURE(apart);
+            MESSAGE(r.file << " " << name << ": standing " << standing << ", sole up to "
+                           << 1000 * highest << " mm, down to " << 1000 * lowest << " mm, slide "
+                           << 1000 * slide << " mm a frame, fastest " << jump << " m/s");
+            CHECK(standing > clip.frames() / 4);
+            CHECK(highest < 0.020);
+            CHECK(lowest > -0.020);
+            CHECK(slide / clip.frame_time < 0.25);
+            // No joint is thrown about: none is much faster than the recording's fastest.
+            double theirs = 0.0;
+            for (std::size_t f = 2; f < clip.frames(); ++f) {
+                for (std::size_t b = 0; b < clip.bones.size(); ++b) {
+                    theirs = std::max(theirs, distance(poses[f - 1][b].at, poses[f][b].at) *
+                                                  r.unit / clip.frame_time);
+                }
+            }
+            CHECK(jump < 1.7 * theirs); // the tall body, and its longer feet, go further
+            CHECK(apart < 0.01);
+        }
+    }
+}

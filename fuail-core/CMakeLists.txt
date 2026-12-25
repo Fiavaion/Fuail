@@ -89,6 +89,7 @@ add_library(fuail-core STATIC
     src/fabric/property_maps.cpp
     src/i18n/i18n.cpp
     src/io/body_file.cpp
+    src/io/bvh.cpp
     src/io/container.cpp
     src/io/garmentcode.cpp
     src/io/image.cpp
@@ -96,6 +97,7 @@ add_library(fuail-core STATIC
     src/io/dxf_export.cpp
     src/io/dxf_import.cpp
     src/io/fbx_import.cpp
+    src/io/fbx_motion.cpp
     src/io/gltf_import.cpp
     src/io/import_shared.cpp
     src/io/obj_export.cpp
@@ -110,6 +112,10 @@ add_library(fuail-core STATIC
     src/io/svg_import.cpp
     src/io/text_encoding.cpp
     src/mesh/mesher.cpp
+    src/motion/clip.cpp
+    src/motion/mapping.cpp
+    src/motion/read.cpp
+    src/motion/retarget.cpp
     src/pattern/commands.cpp
     src/pattern/construction.cpp
     src/pattern/drafting.cpp

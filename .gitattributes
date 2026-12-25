@@ -19,3 +19,7 @@
 tests/corpus/**/*.svg -text
 tests/corpus/**/*.dxf -text
 tests/corpus/garmentcode/*_specification.json -text
+
+# Recorded movement: as published, line endings included.
+tests/corpus/**/*.bvh -text
+*.fbx binary
