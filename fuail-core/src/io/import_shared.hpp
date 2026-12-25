@@ -41,8 +41,8 @@ struct OutlinePoint {
                                               pattern::Vec2 p);
 
 // Sets each outline edge's seam allowance (FR-PAT-06) from the cut line drawn round the stitch
-// line: the distance from the edge's midpoint to `cut_line` (a flattened closed loop), to 0.01 mm,
-// clamped to [0, max_seam_allowance_mm].
+// line: the distance straight out from the edge's midpoint to `cut_line` (a flattened closed loop),
+// or to its nearest point if it is not that way, to 0.01 mm, clamped to [0, max_seam_allowance_mm].
 void seam_allowance_from_cut_line(std::vector<pattern::Node>& outline,
                                   std::span<const pattern::Vec2> cut_line);
 

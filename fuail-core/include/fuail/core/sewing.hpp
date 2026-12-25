@@ -56,12 +56,25 @@ struct SeamMeasure {
     // some paired stretches of outline or hole have the cloth on the same side of their sewing
     // directions, joining the outside of one piece to the inside of the other. Internal lines
     // have cloth on both sides and are never twisted, nor are seams between layers: the same side
-    // there lays one piece over the other, as a lining on its shell.
+    // there lays one piece over the other, as a lining on its shell. In a piece with folds pressed
+    // flat, two runs of its own are judged by where the folds bring them (ADR 0014).
     bool twisted = false;
 };
 
 // Measures a seam of a valid project; nullopt if one of its runs is not valid.
 [[nodiscard]] std::optional<SeamMeasure> measure_seam(const Project& project, const Seam& seam);
+
+// A notch met while walking a seam (FR-PAT-09): how far from the seam's start it lies along each
+// side, mm. The other side is missing where no notch there matches it.
+struct WalkedNotch {
+    std::optional<double> a;
+    std::optional<double> b;
+};
+
+// Walks the two sides of a seam against each other from its start, as with paper pieces: every
+// notch on the sewn stretches, matched with the one nearest to it on the other side by its share
+// of the side's length, in sewing order. Empty for a seam that does not measure.
+[[nodiscard]] std::vector<WalkedNotch> walk_seam(const Project& project, const Seam& seam);
 
 // Keeps seams and elastics on their stretch after an edit (ADRs 0003, 0007), given the project
 // before and after it. A run end whose segment no longer exists, or now ends at another node (split

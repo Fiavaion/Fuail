@@ -118,9 +118,12 @@ struct ProjectMesh {
 // at every run end of both sides. At a dart inside a run, the two leg ends are one point once the
 // dart is closed; the pair names the leg end sewn first. Darts are sewn the same way, leg to leg.
 //
-// Limits: two seams sewing overlapping stretches (layers) are refused with
-// mesh.error.layered_seams (layered sewing is M3). Where another internal line crosses a sewn
-// internal line, the triangulation adds a vertex at the crossing that no pair names.
+// Layers: where two seams sew the same stretch (a pleat's folds and the band over them), the later
+// one in the project takes over the vertices that the earlier one put there. A breakpoint of the
+// later seam's other side may still add a vertex that the earlier seam does not pair.
+//
+// Limit: where another internal line crosses a sewn internal line, the triangulation adds a vertex
+// at the crossing that no pair names.
 //
 // Same input, same output, byte for byte. On failure returns nullopt and sets `error` to a
 // string-table key with its values (D17).

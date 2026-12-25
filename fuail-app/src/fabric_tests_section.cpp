@@ -91,6 +91,8 @@ void FabricTestsSection::draw(editor::Editor& editor, const i18n::Translator& tr
     }
     ImGui::PushID("tests");
     ImGui::Spacing();
+    wants_photo_ = ImGui::Button((text(tr, "app.fabric.photo.open") + "###photo").c_str());
+    item_tooltip(text(tr, "app.fabric.photo.tip"));
     if (ImGui::CollapsingHeader((text(tr, "app.fabric.measure.heading") + "###measure").c_str())) {
         wrapped(text(tr, "app.fabric.measure.intro"));
         readings(tr);
@@ -189,18 +191,14 @@ void FabricTestsSection::apply(editor::Editor& editor, const i18n::Translator& t
             continue;
         }
         const std::optional<double> before = editor::field_value(fabric.fabric.parameters, field);
-        const auto shown = [](double v) {
-            // Three significant figures: no table-top test gives more.
-            const double unit = v > 0.0 ? std::pow(10.0, std::floor(std::log10(v)) - 2.0) : 1.0;
-            return editor::format_value(std::round(v / unit) * unit);
-        };
         const std::string after =
-            shown(editor::field_value(measured->parameters, field).value_or(0.0));
+            editor::three_figures(editor::field_value(measured->parameters, field).value_or(0.0));
         const std::string label = text(tr, editor::label_key(field));
-        wrapped(before ? tr.format("app.fabric.measure.change", {{"label", label},
-                                                                 {"before", shown(*before)},
-                                                                 {"after", after},
-                                                                 {"unit", field.unit}})
+        wrapped(before ? tr.format("app.fabric.measure.change",
+                                   {{"label", label},
+                                    {"before", editor::three_figures(*before)},
+                                    {"after", after},
+                                    {"unit", field.unit}})
                        : tr.format("app.fabric.measure.new",
                                    {{"label", label}, {"after", after}, {"unit", field.unit}}));
     }

@@ -123,8 +123,9 @@ ProgramResult run_program(const std::string& program, const std::vector<std::str
         return result;
     }
     std::array<HANDLE, 2> handles{write_end, nothing};
-    UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(),
-                              sizeof(handles), nullptr, nullptr);
+    UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                              static_cast<void*>(handles.data()), sizeof(handles), nullptr,
+                              nullptr);
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;

@@ -1,0 +1,13 @@
+{
+  "source": "Valentina 0.7.53, PDF; drafted in sources/valentina_bodice_mm.val; measured in the file with PyMuPDF",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 199.7362,
+      "height": 419.7357,
+      "perimeter": 1358.6589,
+      "area": 75303.05,
+      "holes": 0
+    }
+  ]
+}

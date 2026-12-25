@@ -113,6 +113,9 @@ M6 preparation (found while building M4):
       off (4.6 mm at finer steps). Likely cause: neighbouring vertices either side of the
       reference-move threshold get different references. A fix moves every golden; do it before
       the walking garments
+- [ ] Cloth pressed flat searches for contact in every iteration, since vertices beside a crease
+      have almost no room to move (ADR 0014): 22 ms a search for 1,300 vertices, 50 a frame. A
+      vertex held back again at the same place need not call for another search
 
 ## In Progress
 

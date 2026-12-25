@@ -88,7 +88,7 @@ std::optional<sim::BodyMesh> import_fbx_mesh(std::span<const std::uint8_t> bytes
             for (std::uint32_t t = 0; t < count; ++t) {
                 std::array<std::uint32_t, 3> v{};
                 for (std::size_t k = 0; k < 3; ++k) {
-                    const std::uint32_t corner = corners[3 * t + k];
+                    const std::uint32_t corner = corners[std::size_t{3} * t + k];
                     if (corner >= mesh.vertex_indices.count ||
                         mesh.vertex_indices.data[corner] >= mesh.vertices.count) {
                         return fail(error, "fbx.error.unreadable");

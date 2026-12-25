@@ -108,6 +108,8 @@ set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
 FetchContent_MakeAvailable(nlohmann_json miniz pugixml fast_float doctest Dawn glfw imgui noto_sans CDT cgltf ufbx)
 
+include(cmake/opencv.cmake)
+
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)
 # The Linux archive keeps its package config in lib64/, which CMake does not search on Debian-based

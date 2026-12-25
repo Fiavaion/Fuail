@@ -133,6 +133,7 @@ struct LookImage {
     const char* key;
     std::string Appearance::* value;
 };
+constexpr double max_misfit_mm = 1000.0;
 constexpr std::array<LookImage, 2> look_images{
     {{"normal_map", &Appearance::normal_map}, {"texture", &Appearance::texture}}};
 
@@ -186,6 +187,23 @@ Appearance read_appearance(Reader& read, const json& j, const std::string& path,
     return a;
 }
 
+PhotoEvidence read_photo(Reader& read, const json& j, const std::string& path, bool images) {
+    PhotoEvidence out;
+    if (!read.keys(j, path, {"high", "low", "misfit_mm"}, {"image"})) {
+        return out;
+    }
+    out.misfit_mm = read.number(j["misfit_mm"], path + ".misfit_mm");
+    out.low = read.number(j["low"], path + ".low");
+    out.high = read.number(j["high"], path + ".high");
+    if (j.contains("image")) {
+        out.image = read.text(j["image"], path + ".image");
+        if (!images || out.image.empty()) {
+            read.fail("bad_value", path + ".image");
+        }
+    }
+    return out;
+}
+
 // The older form's one provenance: {"status": "provisional"}, or "measured" with the date and the
 // swatch of every value.
 void read_provenance(Reader& read, const json& j, const std::string& path, Fabric& fabric) {
@@ -196,7 +214,7 @@ void read_provenance(Reader& read, const json& j, const std::string& path, Fabri
     if (status == "measured") {
         if (read.keys(j, path, {"status", "date", "swatch"})) {
             const Measurement test{read.text(j["date"], path + ".date"),
-                                   read.text(j["swatch"], path + ".swatch")};
+                                   read.text(j["swatch"], path + ".swatch"), std::nullopt};
             for (const ParameterInfo& p : table) {
                 fabric.measured[p.key] = test;
             }
@@ -218,6 +236,24 @@ std::span<const AppearanceNumber> appearance_numbers() {
     return look_numbers;
 }
 
+std::vector<std::string> images_of(const Fabric& fabric) {
+    std::vector<std::string> out;
+    const auto add = [&out](const std::string& name) {
+        if (!name.empty() && std::ranges::find(out, name) == out.end()) {
+            out.push_back(name);
+        }
+    };
+    for (const LookImage& i : look_images) {
+        add(fabric.appearance.*i.value);
+    }
+    for (const auto& [k, test] : fabric.measured) {
+        if (test.photo) {
+            add(test.photo->image);
+        }
+    }
+    return out;
+}
+
 std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
                                 const std::string& path) {
     const auto bad = [&](const std::string& at) {
@@ -227,12 +263,17 @@ std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
         return bad(path + ".name");
     }
     for (const auto& [k, test] : fabric.measured) {
-        const std::string at = path + ".measured." + k;
-        const bool has_value =
-            k == bias_key ? fabric.parameters.bending_bias_un_m.has_value()
-                          : std::any_of(table.begin(), table.end(),
-                                        [&](const ParameterInfo& p) { return k == p.key; });
-        if (!has_value) {
+        const std::string at = std::string(path).append(".measured.").append(k);
+        std::optional<double> value;
+        if (k == bias_key) {
+            value = fabric.parameters.bending_bias_un_m;
+        }
+        for (const ParameterInfo& p : table) {
+            if (k == p.key) {
+                value = fabric.parameters.*p.value;
+            }
+        }
+        if (!value) {
             return bad(at);
         }
         if (!iso_date(test.date)) {
@@ -240,6 +281,19 @@ std::optional<Message> validate(const Fabric& fabric, std::string_view prefix,
         }
         if (test.swatch.empty() || !pattern::is_utf8(test.swatch)) {
             return bad(at + ".swatch");
+        }
+        if (test.photo) {
+            const PhotoEvidence& e = *test.photo;
+            if (!pattern::is_utf8(e.image)) {
+                return bad(at + ".photo.image");
+            }
+            if (!(e.misfit_mm >= 0.0 && e.misfit_mm <= max_misfit_mm)) {
+                return bad(at + ".photo.misfit_mm");
+            }
+            if (!(e.low > 0.0 && e.low <= *value && *value <= e.high &&
+                  e.high <= max_bending_un_m * 10.0)) {
+                return bad(at + ".photo.low");
+            }
         }
     }
     for (const ParameterInfo& p : table) {
@@ -286,6 +340,15 @@ json to_json(const Fabric& fabric, bool images) {
     json measured = json::object();
     for (const auto& [k, test] : fabric.measured) {
         measured[k] = {{"date", test.date}, {"swatch", test.swatch}};
+        if (test.photo) {
+            json& photo = measured[k]["photo"];
+            photo = {{"misfit_mm", test.photo->misfit_mm},
+                     {"low", test.photo->low},
+                     {"high", test.photo->high}};
+            if (images && !test.photo->image.empty()) {
+                photo["image"] = test.photo->image;
+            }
+        }
     }
     json out{{"name", fabric.name},
              {"measured", std::move(measured)},
@@ -335,11 +398,15 @@ std::optional<Fabric> from_json(const json& j, std::string_view prefix, const st
         } else {
             for (const auto& [k, value] : measured.items()) {
                 const std::string entry = child(at, k);
-                if (!read.keys(value, entry, {"date", "swatch"})) {
+                if (!read.keys(value, entry, {"date", "swatch"}, {"photo"})) {
                     break;
                 }
-                fabric.measured[k] = {read.text(value["date"], entry + ".date"),
-                                      read.text(value["swatch"], entry + ".swatch")};
+                fabric.measured[k] = {
+                    read.text(value["date"], entry + ".date"),
+                    read.text(value["swatch"], entry + ".swatch"),
+                    value.contains("photo")
+                        ? std::optional(read_photo(read, value["photo"], entry + ".photo", images))
+                        : std::nullopt};
             }
         }
     }

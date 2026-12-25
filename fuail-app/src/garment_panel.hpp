@@ -42,6 +42,8 @@ struct ViewSettings {
     editor::Navigation navigation = editor::Navigation::blender;
 };
 
+// One of a kind, so its members stay in the order they are read, not the tightest one.
+// NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
 class GarmentPanel {
 public:
     // What a left click or drag on the cloth does.

@@ -1,29 +1,15 @@
 #include "present.hpp"
 
+#include "project_file.hpp"
+
 #include <fuail/core/cloth.hpp>
-#include <fuail/core/paths.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
-#include <ios>
 #include <numbers>
-#include <span>
 
 namespace fuail::app::editor {
-
-namespace {
-
-std::optional<Message> write_file(const std::string& path, std::span<const char> bytes) {
-    std::ofstream out(to_path(path), std::ios::binary);
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    out.close();
-    return out.fail() ? std::optional(Message{"app.file.error.write", {{"path", path}}})
-                      : std::nullopt;
-}
-
-} // namespace
 
 ViewMove view_move(Navigation navigation, MouseButton button, HeldKeys keys) {
     if (button == MouseButton::right && !keys.shift && !keys.ctrl && !keys.alt) {

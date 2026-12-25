@@ -13,7 +13,9 @@
 *.otf binary
 *.fuail binary
 *.fuavatar binary
+*.pdf binary
 
 # Import corpus: keep the exporters' bytes exactly, line endings included.
 tests/corpus/**/*.svg -text
 tests/corpus/**/*.dxf -text
+tests/corpus/garmentcode/*_specification.json -text

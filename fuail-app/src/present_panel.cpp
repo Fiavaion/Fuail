@@ -56,16 +56,6 @@ FileDialog save_dialog(const i18n::Translator& tr, const char* title_key, const 
             .extension = extension};
 }
 
-// The path typed, with the extension it needs when it has none.
-std::string path_with(std::span<const char> buffer, std::string_view extension) {
-    std::string path(buffer.data());
-    const std::size_t name = path.find_last_of("/\\") + 1; // 0 without a folder
-    if (path.find('.', name) == std::string::npos) {
-        path.append(".").append(extension);
-    }
-    return path;
-}
-
 std::string size_text(const i18n::Translator& tr, std::size_t i) {
     const auto [width, height] = editor::picture_sizes.at(i);
     return tr.format("app.present.size_value",

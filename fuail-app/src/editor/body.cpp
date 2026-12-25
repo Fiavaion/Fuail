@@ -1,6 +1,7 @@
 #include "body.hpp"
 
 #include "editor.hpp"
+#include "project_file.hpp"
 
 #include <fuail/core/avatar.hpp>
 #include <fuail/core/geometry.hpp>
@@ -20,7 +21,6 @@
 #include <ios>
 #include <limits>
 #include <span>
-#include <sstream>
 
 namespace fuail::app::editor {
 
@@ -146,19 +146,6 @@ Vec3d skinned(const avatar::BodyModel& model, std::span<const avatar::SkinTransf
     return out;
 }
 
-std::optional<std::string> read_file(const std::string& path) {
-    std::ifstream in(to_path(path), std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    std::ostringstream text;
-    text << in.rdbuf();
-    if (in.bad()) {
-        return std::nullopt;
-    }
-    return std::move(text).str();
-}
-
 Message file_problem(const char* key, const std::string& path) {
     return Message{key, {{"path", path}}};
 }
@@ -266,6 +253,9 @@ BodyTape BodyMeasures::on_body(const std::vector<avatar::Vec3>& points, bool clo
     const avatar::BodyModel& model = *builtin_model();
     BodyTape tape;
     tape.closed = closed;
+    if (!shape_) {
+        return tape;
+    }
     for (const avatar::Vec3& rest : points) {
         const Vec3d p = to_d(rest);
         const std::size_t v = nearest_vertex(shape_->vertices, p);
@@ -329,7 +319,7 @@ const std::optional<OwnTape>& BodyMeasures::own_tape(const BodyPoint& from, cons
 std::vector<Message> unmet_messages(const std::vector<MeasurementRow>& rows) {
     std::vector<Message> out;
     for (const MeasurementRow& row : rows) {
-        if (!row.met()) {
+        if (row.target_mm && !row.met()) {
             out.push_back(Message{"body.fit.unmet." + std::string(row.name),
                                   {{"target", one_decimal(*row.target_mm)},
                                    {"achieved", one_decimal(row.achieved_mm)}}});

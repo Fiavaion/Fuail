@@ -6,7 +6,9 @@
 
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/project_json.hpp>
 #include <fuail/core/sewing.hpp>
+#include <fuail/core/svg.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -45,13 +47,18 @@ constexpr double edge_end_margin = 0.001;
 // edge-length labels.
 constexpr double fit_margin_radii = 4.0;
 
-constexpr std::array<ToolInfo, 16> tool_list{{
+// Between the pieces already drawn and imported ones.
+constexpr double import_gap_mm = 50.0;
+
+constexpr std::array<ToolInfo, 18> tool_list{{
     {Tool::select, "app.tool.select", 'V'},
     {Tool::rectangle, "app.tool.rectangle", 'R'},
     {Tool::circle, "app.tool.circle", 'C'},
     {Tool::polygon, "app.tool.polygon", 'P'},
     {Tool::add_point, "app.tool.add_point", 'A'},
     {Tool::dart, "app.tool.dart", 'D'},
+    {Tool::slash, "app.tool.slash", 'X'},
+    {Tool::pleat, "app.tool.pleat", 'E'},
     {Tool::notch, "app.tool.notch", 'N'},
     {Tool::grainline, "app.tool.grainline", 'G'},
     {Tool::internal_line, "app.tool.internal_line", 'L'},
@@ -180,7 +187,10 @@ Message refusal(const Message& error) {
             return Message{"app.refusal.seam", {}};
         }
     }
-    static constexpr std::array<std::pair<std::string_view, const char*>, 8> plain{{
+    static constexpr std::array<std::pair<std::string_view, const char*>, 11> plain{{
+        {"command.error.cut_end", "app.refusal.cut_end"},
+        {"command.error.cut_line", "app.refusal.cut_line"},
+        {"command.error.cut_width", "app.refusal.cut_width"},
         {"command.error.dart", "app.refusal.dart"},
         {"command.error.fold", "app.refusal.fold"},
         {"command.error.not_cubic", "app.refusal.curve"},
@@ -319,8 +329,9 @@ std::optional<Message> Editor::save(const std::string& path) {
     std::map<std::string, std::vector<std::uint8_t>> written = files_;
     std::set<std::string> used = body_entries(doc_.project().scene.body, files_);
     for (const pattern::ProjectFabric& f : doc_.project().fabrics) {
-        used.insert(f.fabric.appearance.texture);
-        used.insert(f.fabric.appearance.normal_map);
+        for (std::string& image : fabric::images_of(f.fabric)) {
+            used.insert(std::move(image));
+        }
     }
     for (const pattern::Background& b : doc_.project().backgrounds) {
         used.insert(b.image);
@@ -337,6 +348,62 @@ std::optional<Message> Editor::save(const std::string& path) {
     saved_ = doc_.project();
     path_ = path;
     return std::nullopt;
+}
+
+bool Editor::add_pattern(std::vector<Piece> pieces, std::vector<pattern::Background> backgrounds,
+                         std::vector<pattern::Seam> seams) {
+    // Beside the pieces already here, level with the foot of the pattern.
+    const auto reach = [](const std::vector<Piece>& of, Vec2& lo, Vec2& hi) {
+        lo = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
+        hi = {std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest()};
+        for (const Piece& piece : of) {
+            for (const Vec2 p : pattern::cut_line(piece)) {
+                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+            }
+        }
+    };
+    if (!doc_.project().pieces.empty() && !pieces.empty()) {
+        Vec2 here_lo;
+        Vec2 here_hi;
+        Vec2 new_lo;
+        Vec2 new_hi;
+        reach(doc_.project().pieces, here_lo, here_hi);
+        reach(pieces, new_lo, new_hi);
+        for (const pattern::Background& b : backgrounds) {
+            new_lo.x = std::min(new_lo.x, b.origin.x);
+        }
+        const Vec2 shift{here_hi.x + import_gap_mm - new_lo.x, here_lo.y - new_lo.y};
+        io::translate(pieces, shift);
+        for (pattern::Background& b : backgrounds) {
+            b.origin = b.origin + shift;
+        }
+    }
+    Project imported;
+    imported.pieces = std::move(pieces);
+    imported.backgrounds = std::move(backgrounds);
+    imported.seams = std::move(seams);
+    const json text = json::parse(pattern::to_json(imported));
+    if (!run("pattern.add", json{{"pieces", text.at("pieces")},
+                                 {"seams", text.at("seams")},
+                                 {"backgrounds", text.at("backgrounds")}}
+                                .dump())) {
+        return false;
+    }
+    fit_all();
+    return true;
+}
+
+bool Editor::add_block(std::string_view kind, const pattern::BlockNames& names) {
+    if (!run("block.add", json{{"kind", kind},
+                               {"front", names.front},
+                               {"back", names.back},
+                               {"sleeve", names.sleeve}}
+                              .dump())) {
+        return false;
+    }
+    fit_all();
+    return true;
 }
 
 std::string Editor::new_piece_name() const {
@@ -383,6 +450,17 @@ void Editor::fit_if_pending() {
             hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
             any = true;
         }
+    }
+    for (const pattern::Background& b : doc_.project().backgrounds) {
+        const std::optional<std::array<Vec2, 4>> corners = background_corners(b);
+        if (!b.visible || !corners) {
+            continue;
+        }
+        for (const Vec2 p : *corners) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+        }
+        any = true;
     }
     if (any) {
         view_.fit(lo, hi, fit_margin_radii * hit_radius_px_);
@@ -554,6 +632,14 @@ Selection Editor::hit_test(Vec2 at, Drag& drag) const {
         return {SelectionKind::piece, p->id, {}};
     }
     drag.kind = DragKind::none;
+    for (const pattern::Background& b : doc_.project().backgrounds) { // the last is on top
+        const std::optional<std::array<Vec2, 4>> corners = background_corners(b);
+        if (b.visible && !b.locked && corners &&
+            inside_polygon({corners->begin(), corners->end()}, at)) {
+            drag.kind = DragKind::background;
+            drag.node = b.id;
+        }
+    }
     return {};
 }
 
@@ -606,8 +692,8 @@ void Editor::pointer_move(Vec2 at, Modifiers mods) {
         return;
     }
     const bool edge_tool = tool_ == Tool::add_point || tool_ == Tool::notch ||
-                           tool_ == Tool::fold || tool_ == Tool::sew ||
-                           (tool_ == Tool::dart && !pending_edge_);
+                           tool_ == Tool::fold || tool_ == Tool::sew || tool_ == Tool::slash ||
+                           tool_ == Tool::pleat || (tool_ == Tool::dart && !pending_edge_);
     if (edge_tool && !mods.shift) {
         const bool outline_only = tool_ != Tool::add_point && tool_ != Tool::sew;
         if (const std::optional<EdgeHit> e = edge_at(at, outline_only)) {
@@ -649,6 +735,16 @@ void Editor::click(Vec2 at, Modifiers mods) {
 
 std::optional<std::string> Editor::drag_command(std::string& name) const {
     const Project& p = doc_.project();
+    if (drag_.kind == DragKind::background) {
+        const auto b = std::ranges::find(p.backgrounds, drag_.node, &pattern::Background::id);
+        if (b == p.backgrounds.end()) {
+            return std::nullopt;
+        }
+        name = "background.set";
+        return json{{"background", b->id.to_string()},
+                    {"origin", pt(b->origin + drag_.current - drag_.start)}}
+            .dump();
+    }
     const Piece* piece = pattern::find_piece(p, drag_.target.piece);
     if (piece == nullptr) {
         return std::nullopt;
@@ -656,6 +752,7 @@ std::optional<std::string> Editor::drag_command(std::string& name) const {
     json args{{"piece", piece->id.to_string()}};
     switch (drag_.kind) {
     case DragKind::none:
+    case DragKind::background: // above
         return std::nullopt;
     case DragKind::piece:
         name = "piece.move";
@@ -708,7 +805,7 @@ std::optional<std::string> Editor::drag_command(std::string& name) const {
 void Editor::update_preview() {
     std::string name = "map.stroke";
     const std::optional<std::string> args =
-        paint_ ? std::optional(stroke_args()) : drag_command(name);
+        paint_ ? std::optional(stroke_args(*paint_)) : drag_command(name);
     if (!args) {
         preview_.reset();
         return;
@@ -718,6 +815,47 @@ void Editor::update_preview() {
         preview_.reset(); // refused: show the project as it is
     } else {
         preview_ = scratch.project();
+    }
+}
+
+void Editor::draft(const EdgeHit& from, const EdgeHit& to) {
+    const Piece& piece = *pattern::find_piece(doc_.project(), from.piece);
+    // A click close to a corner means the corner.
+    const auto place = [&](const EdgeHit& hit) {
+        const auto i = static_cast<std::size_t>(
+            std::ranges::find(piece.outline, hit.edge, &Node::id) - piece.outline.begin());
+        const Node& start = piece.outline[i];
+        const Node& end = piece.outline[(i + 1) % piece.outline.size()];
+        const double near = 0.5 * hit_radius_mm();
+        if (distance(hit.position, start.position) <= near) {
+            return json{{"edge", start.id.to_string()}, {"fraction", 0.0}};
+        }
+        if (distance(hit.position, end.position) <= near) {
+            return json{{"edge", end.id.to_string()}, {"fraction", 0.0}};
+        }
+        return json{{"edge", start.id.to_string()}, {"fraction", hit.fraction}};
+    };
+    json args{{"piece", from.piece.to_string()}, {"from", place(from)}, {"to", place(to)}};
+    const char* name = "piece.slash";
+    if (tool_ == Tool::pleat) {
+        name = "piece.add_pleats";
+        args["kind"] = options_.pleat_kind;
+        args["count"] = options_.pleats;
+        args["depth_mm"] = options_.pleat_depth;
+        args["spacing_mm"] = options_.pleat_spacing;
+        args["turned"] = options_.pleats_turned;
+    } else {
+        args["open_from_mm"] = options_.open_from;
+        args["open_to_mm"] = options_.open_to;
+        if (options_.cuts > 1) {
+            name = "piece.add_fullness";
+            args["from"] = from.edge.to_string();
+            args["to"] = to.edge.to_string();
+            args["count"] = options_.cuts;
+        }
+    }
+    if (run(name, args.dump())) {
+        selection_ = {SelectionKind::piece, from.piece, {}};
     }
 }
 
@@ -837,6 +975,23 @@ void Editor::tool_click(Vec2 raw, Vec2 press, Modifiers mods) {
                              {"width", options_.dart_width},
                              {"apex", pt(q)}}
                             .dump());
+        return;
+    }
+    case Tool::slash:
+    case Tool::pleat: {
+        const std::optional<EdgeHit> e = edge_at(raw, true);
+        if (!e) {
+            fail("app.error.no_edge");
+        } else if (!pending_edge_) {
+            pending_edge_ = e;
+            status_.reset();
+        } else if (e->piece != pending_edge_->piece) {
+            fail("app.error.other_piece");
+        } else {
+            const EdgeHit start = *pending_edge_;
+            pending_edge_.reset();
+            draft(start, *e);
+        }
         return;
     }
     case Tool::notch: {
@@ -1458,6 +1613,10 @@ const char* Editor::hint() const {
         return "app.hint.add_point";
     case Tool::dart:
         return pending_edge_ ? "app.hint.dart_apex" : "app.hint.dart";
+    case Tool::slash:
+        return pending_edge_ ? "app.hint.slash_end" : "app.hint.slash";
+    case Tool::pleat:
+        return pending_edge_ ? "app.hint.pleat_end" : "app.hint.pleat";
     case Tool::notch:
         return "app.hint.notch";
     case Tool::grainline:

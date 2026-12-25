@@ -1,5 +1,6 @@
 // From the project and its mesh to solver input (ADR 0004, ADR 0005): placement, SI conversion
 // (D10), the property sampler (D6) and the constraints (FR-SEW-05, FR-SEW-09, FR-SIM-06).
+#include "../pattern/pressed.hpp"
 #include "body.hpp"
 #include "elements.hpp"
 
@@ -61,8 +62,8 @@ Frame grain_frame(const std::optional<pattern::Grainline>& grainline) {
 // With an arrangement point's frame (FR-AVA-06, ADR 0007) the placed point is an offset in that
 // frame: origin + [x y z] * offset.
 Vec3d place(const pattern::Placement& placement, const avatar::ArrangementFrame* frame, Vec2 centre,
-            Vec2 q) {
-    const pattern::Point3 p = pattern::place_point(placement, centre, q);
+            Vec2 q, double lift) {
+    const pattern::Point3 p = pattern::place_point(placement, centre, q, lift);
     const Vec3d local{p.x * mm, p.y * mm, p.z * mm};
     if (frame == nullptr) {
         return local;
@@ -526,9 +527,13 @@ std::optional<Model> build_simulation(const pattern::Project& project,
         if (frame != nullptr && !placement.wrap_radius_mm) {
             placement.wrap_radius_mm = frame->wrap_radius / mm; // the point's own wrap radius
         }
-        const Vec2 centre = pattern::outline_centre(piece);
+        // Folds pressed flat start folded (ADR 0014), the layers just clear of each other.
+        const pattern::PressedFolds pressed(piece, std::max(1.0, 2.0 * p.fabric->thickness_mm));
+        const Vec2 centre = pressed.any() ? pressed.centre() : pattern::outline_centre(piece);
         for (const Vec2 q : m.positions) {
-            world.push_back(place(placement, frame, centre, q));
+            const pattern::PressedFolds::Folded f =
+                pressed.any() ? pressed(q) : pattern::PressedFolds::Folded{q, 0.0};
+            world.push_back(place(placement, frame, centre, f.at, f.lift));
             out.pattern_mm.push_back(q);
         }
         for (const auto& t : m.triangles) {

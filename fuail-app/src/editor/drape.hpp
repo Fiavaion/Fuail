@@ -63,6 +63,8 @@ struct PieceHold {
     friend bool operator==(const PieceHold&, const PieceHold&) = default;
 };
 
+// One of a kind, so its members stay in the order they are read, not the tightest one.
+// NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
 class Drape {
 public:
     static constexpr float frame_s = 1.0F / 30.0F;

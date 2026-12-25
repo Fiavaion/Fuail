@@ -5,9 +5,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace fuail::app::editor {
@@ -62,6 +65,27 @@ bool save_project_file(const std::string& path, const pattern::ProjectFile& file
         return false;
     }
     return true;
+}
+
+std::optional<std::string> read_file(const std::string& path) {
+    const std::ifstream in(to_path(path), std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    std::ostringstream text;
+    text << in.rdbuf();
+    if (in.bad()) {
+        return std::nullopt;
+    }
+    return std::move(text).str();
+}
+
+std::optional<Message> write_file(const std::string& path, std::span<const char> bytes) {
+    std::ofstream out(to_path(path), std::ios::binary);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    return out.fail() ? std::optional(Message{"app.file.error.write", {{"path", path}}})
+                      : std::nullopt;
 }
 
 } // namespace fuail::app::editor

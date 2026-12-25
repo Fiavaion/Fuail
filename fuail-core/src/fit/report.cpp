@@ -253,7 +253,10 @@ private:
 
     void add(FindingKind kind, double severity, Message text, V at,
              std::vector<std::uint32_t> triangles) {
-        Finding f{.kind = kind, .severity = severity, .text = std::move(text)};
+        Finding f;
+        f.kind = kind;
+        f.severity = severity;
+        f.text = std::move(text);
         locate(f, at);
         std::set<std::uint32_t> pieces;
         for (const std::uint32_t t : triangles) {

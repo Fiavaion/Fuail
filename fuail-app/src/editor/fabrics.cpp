@@ -94,6 +94,11 @@ std::string format_value(double value) {
     return text == "-0" ? "0" : text;
 }
 
+std::string three_figures(double value) {
+    const double unit = value > 0.0 ? std::pow(10.0, std::floor(std::log10(value)) - 2.0) : 1.0;
+    return format_value(std::round(value / unit) * unit);
+}
+
 std::optional<Message> check_value(const FabricField& field, double value) {
     if (value >= field.minimum && value <= field.maximum) { // NaN fails
         return std::nullopt;
@@ -202,6 +207,39 @@ bool Editor::measure_fabric(const Uuid& fabric, const std::string& date, const s
                                      .dump());
 }
 
+bool Editor::measure_by_photo(const Uuid& fabric, const std::string& date,
+                              const std::string& swatch, const std::string& name,
+                              const Image& photo, const assist::BendingEstimate& bending,
+                              double weight_g, double thickness_mm) {
+    // Kept as evidence, no finer than the eye needs.
+    Image kept = photo;
+    while (std::max(kept.width, kept.height) > most_kept_side) {
+        kept = halved(kept, true);
+    }
+    const auto [entry, added] = keep_image(name, kept);
+    if (!run("fabric.measure_by_photo", json{{"fabric", fabric.to_string()},
+                                             {"date", date},
+                                             {"swatch", swatch},
+                                             {"image", entry},
+                                             {"estimate",
+                                              {{"warp", bending.warp.value},
+                                               {"warp_low", bending.warp.low},
+                                               {"warp_high", bending.warp.high},
+                                               {"weft", bending.weft.value},
+                                               {"weft_low", bending.weft.low},
+                                               {"weft_high", bending.weft.high},
+                                               {"misfit_mm", bending.misfit_mm},
+                                               {"swatch_weight_g", weight_g},
+                                               {"thickness_mm", thickness_mm}}}}
+                                            .dump())) {
+        if (added) {
+            files_.erase(entry);
+        }
+        return false;
+    }
+    return true;
+}
+
 bool Editor::rename_fabric(const Uuid& fabric, const std::string& name) {
     if (name.empty()) {
         status_ = Message{"app.fabric.error.empty_name", {}};
@@ -259,9 +297,8 @@ bool Editor::set_look(const Uuid& fabric, std::string_view key, const fabric::Rg
                                             .dump());
 }
 
-bool Editor::add_fabric_image(const Uuid& fabric, std::string_view slot, const std::string& name,
-                              const Image& image) {
-    std::vector<std::uint8_t> png = io::encode_png(image.width, image.height, image.rgba);
+std::pair<std::string, bool> Editor::keep_image(const std::string& name, const Image& image) {
+    const std::vector<std::uint8_t> png = io::encode_png(image.width, image.height, image.rgba);
     // Named after the file it came from, and numbered when another picture has the name.
     std::string stem = path_text(to_path(name).stem());
     std::erase_if(stem, [](char c) {
@@ -272,7 +309,13 @@ bool Editor::add_fabric_image(const Uuid& fabric, std::string_view slot, const s
     for (int n = 2; files_.contains(entry) && files_.at(entry) != png; ++n) {
         entry = std::format("images/{}-{}.png", stem, n);
     }
-    const bool added = files_.try_emplace(entry, std::move(png)).second;
+    const bool added = files_.try_emplace(entry, png).second;
+    return {std::move(entry), added};
+}
+
+bool Editor::add_fabric_image(const Uuid& fabric, std::string_view slot, const std::string& name,
+                              const Image& image) {
+    const auto [entry, added] = keep_image(name, image);
     if (!run("fabric.set_appearance", json{{"fabric", fabric.to_string()}, {slot, entry}}.dump())) {
         if (added) {
             files_.erase(entry);
