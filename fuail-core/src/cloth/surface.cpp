@@ -1,4 +1,6 @@
 // The garment as cloth to look at: see fuail/core/cloth.hpp.
+#include "shell.hpp"
+
 #include <fuail/core/cloth.hpp>
 #include <fuail/core/print.hpp>
 
@@ -74,6 +76,46 @@ Surface surface(const pattern::Project& project, const sim::Model& model) {
                 }
             }
         }
+    }
+    return out;
+}
+
+detail::Shell detail::shell(const Surface& cloth, const sim::SimMesh& mesh,
+                            std::span<const sim::Vec3f> positions, bool thick) {
+    const std::size_t count = positions.size();
+    Shell out{.positions = std::vector<sim::Vec3f>(count),
+              .normals = std::vector<sim::Vec3f>(count),
+              .half = std::vector<float>(count, 0.0F)};
+    std::vector<sim::Vec3f>& x = out.positions;
+    std::vector<float> members(count, 0.0F);
+    // At the mean of those sewn together, with half their mean thickness.
+    for (std::size_t v = 0; v < count; ++v) {
+        const std::uint32_t j = cloth.joined[v];
+        x[j] = plus(x[j], positions[v]);
+        out.half[j] += 0.5F * cloth.thickness[v];
+        members[j] += 1.0F;
+    }
+    for (std::size_t v = 0; v < count; ++v) {
+        const std::uint32_t j = cloth.joined[v]; // the first of its group, so already divided
+        if (j == v) {
+            x[v] = times(1.0F / members[v], x[v]);
+            out.half[v] /= members[v];
+        } else {
+            x[v] = x[j];
+            out.half[v] = out.half[j];
+        }
+    }
+    for (const auto& t : mesh.triangles) {
+        const sim::Vec3f n = cross(minus(x[t[1]], x[t[0]]), minus(x[t[2]], x[t[0]]));
+        for (const std::uint32_t v : t) {
+            sim::Vec3f& sum = out.normals[cloth.joined[v]];
+            sum = plus(sum, n);
+        }
+    }
+    for (std::size_t v = 0; v < count; ++v) {
+        const std::uint32_t j = cloth.joined[v];
+        out.normals[v] = j == v ? unit(out.normals[v]) : out.normals[j];
+        out.half[v] = thick ? out.half[v] : 0.0F;
     }
     return out;
 }

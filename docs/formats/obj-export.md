@@ -13,9 +13,9 @@ lines, with no normals and no material library. The same input always gives the 
 - **Axes**: for the flat layout (`ObjAxes::pattern`, the default), x and y are the pattern's x and
   y (y up in the pattern); z is along the pattern's normal, towards the viewer of the 2D window.
   For a draped garment (`ObjAxes::world`) they are the world axes of ADR 0005: +y up, +z the
-  body's front, +x the body's left, which is the OBJ convention Blender's importer expects. The
-  option changes only the header line; the positions are written as given. Axis and scale presets for Blender, Maya, Unreal
-  and Unity are FR-EXP-07 and come later.
+  body's front, +x the body's left, which is the OBJ convention Blender's importer expects. With
+  `ObjOptions::up` at `UpAxis::z` they are turned: +z up, -y the body's front, +x its left. What each program
+  expects is in [usd-export.md](usd-export.md) (FR-EXP-07); `--for` and the Present panel choose by the program.
 - **Faces** are the mesh triangles, anticlockwise seen from +z in the flat layout.
 - **Unwelded** (the default): one `o` per piece, holding the piece's own vertices, UVs and faces.
   Sewn edges are left as separate, coincident (once draped) vertices.
@@ -55,7 +55,8 @@ spans less. Thick output uses the same UVs on the back faces and walls.
 ```
 
 With `ObjAxes::world` the axes line reads
-`# axes: world; y up, z the body's front, x the body's left`.
+`# axes: world; y up, z the body's front, x the body's left`, or
+`# axes: world; z up, -y the body's front, x the body's left`.
 
 `uv_scale_mm` and `uv_origin_mm` give the real scale: the pattern point at UV (u, v) is
 (origin x + u × scale, origin y + v × scale) mm. A fabric texture that covers S mm of cloth

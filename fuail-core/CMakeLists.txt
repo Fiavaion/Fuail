@@ -101,6 +101,7 @@ add_library(fuail-core STATIC
     src/avatar/measure.cpp
     src/cloth/gltf_export.cpp
     src/cloth/surface.cpp
+    src/cloth/usd_export.cpp
     src/assist/bending.cpp
     src/assist/swatch_photo.cpp
     src/digitise/boards.cpp

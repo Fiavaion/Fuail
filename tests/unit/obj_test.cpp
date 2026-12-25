@@ -380,6 +380,18 @@ TEST_CASE("FR-EXP-01: a 100 mm square in metres measures 0.1 and its UVs give ba
     const Obj world = parse(export_text(project, m, options));
     CHECK(world.header.at("axes") == "world; y up, z the body's front, x the body's left");
     CHECK(world.v == cm.v);
+
+    // Standing up along +z, as Unreal takes an OBJ (FR-EXP-07, M6 C14).
+    options.units = fuail::io::obj_frame(fuail::io::ExportTarget::unreal).units;
+    options.up = fuail::io::obj_frame(fuail::io::ExportTarget::unreal).up;
+    const Obj standing = parse(export_text(project, m, options));
+    CHECK(standing.header.at("axes") == "world; z up, -y the body's front, x the body's left");
+    REQUIRE(standing.v.size() == cm.v.size());
+    for (std::size_t i = 0; i < cm.v.size(); ++i) {
+        CHECK(standing.v[i].x == cm.v[i].x);
+        CHECK(standing.v[i].y == -cm.v[i].z);
+        CHECK(standing.v[i].z == cm.v[i].y);
+    }
 }
 
 TEST_CASE("FR-EXP-01: the layout's longer side spans the UV square; the other keeps the scale") {
