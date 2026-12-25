@@ -70,6 +70,31 @@ struct Clip {
 [[nodiscard]] std::optional<Clip> read_motion(std::string_view name, std::string_view bytes,
                                               Message& error);
 
+// --- the walks that ship (FR-MOT-03)
+// --------------------------------------------------------------
+
+enum class ClipKind : std::uint8_t {
+    walk,  // a stride that repeats, straight ahead
+    turn,  // half a turn within a walk
+    stand, // standing, which repeats
+};
+
+struct LibraryClip {
+    std::string id; // "walk_neutral"
+    ClipKind kind = ClipKind::walk;
+    std::string character; // "neutral": its name is the string motion.character.neutral
+    std::string style;     // what the recording's makers called it
+    std::string title;     // of the data it is from, and whose that is
+    std::string author;
+    std::string url;
+    std::string licence; // SPDX
+    std::string changes; // what was done to it, in English
+};
+
+[[nodiscard]] std::span<const LibraryClip> library();
+// Its recording; nullopt when no clip has that id.
+[[nodiscard]] std::optional<Clip> library_clip(std::string_view id);
+
 // --- whose bone is whose (FR-MOT-02) -------------------------------------------------------------
 
 // The parts of a body that a recording can move.
@@ -134,6 +159,7 @@ struct Stance {
 // The whole clip on one body.
 struct BodyMotion {
     double frame_time = 1.0 / 30.0;
+    std::size_t lead = 0; // how many frames come before the first recorded one
     std::vector<Stance> frames;
     // For each frame, whether the left and the right foot stand on the floor.
     std::vector<std::array<bool, 2>> standing;
@@ -146,5 +172,33 @@ struct BodyMotion {
 [[nodiscard]] std::optional<BodyMotion> retarget(const Clip& clip, const Mapping& mapping,
                                                  const avatar::BodyModel& model,
                                                  const avatar::Shape& shape, Message& error);
+
+// --- one after another (FR-MOT-04, FR-MOT-05)
+// -----------------------------------------------------
+
+// A recording, or part of one, in a sequence.
+struct Step {
+    const Clip* clip = nullptr;
+    const Mapping* mapping = nullptr;
+    // The clip's last frame is its first again, further on: it can go on for ever.
+    bool repeats = false;
+    double from = 0.0;    // s into the clip; chosen to fit the step before if the clip repeats
+    double seconds = 0.0; // how long it is played
+};
+
+struct Timeline {
+    std::vector<Step> steps;
+    double fade = 0.4; // s that one step takes to give way to the next, within the time of both
+    double frame_time = 1.0 / 30.0;
+};
+
+// Plays the steps on a body as retarget() does one clip. Each starts where the last has got to, on
+// its course; a step that repeats goes on for up to one round more, until the next one fits. With a
+// drape pose, a rotation for each joint, the body first goes from that, standing at the origin, to
+// the first frame.
+[[nodiscard]] std::optional<BodyMotion> perform(const Timeline& timeline,
+                                                const avatar::BodyModel& model,
+                                                const avatar::Shape& shape,
+                                                std::span<const Mat3> drape_pose, Message& error);
 
 } // namespace fuail::motion

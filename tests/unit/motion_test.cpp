@@ -358,3 +358,175 @@ TEST_CASE("FR-MOT-02: on bodies of three shapes the feet keep to the floor (M6 C
         }
     }
 }
+
+TEST_CASE(
+    "FR-MOT-03: ten characters ship, each walk repeats without a jump, and each says whose it "
+    "is (M6 C5)") {
+    std::map<std::string, int> walks;
+    for (const LibraryClip& c : library()) {
+        CAPTURE(c.id);
+        CHECK_FALSE(c.style.empty());
+        CHECK_FALSE(c.author.empty());
+        CHECK((c.licence == "CC-BY-4.0" || c.licence == "CC0-1.0"));
+        const std::optional<Clip> clip = library_clip(c.id);
+        REQUIRE(clip);
+        CHECK(clip->frame_time == doctest::Approx(1.0 / 30.0).epsilon(1e-4));
+        const std::optional<Mapping> mapping = recognise(*clip);
+        REQUIRE(mapping);
+        if (c.kind == ClipKind::turn) {
+            continue;
+        }
+        walks[c.character] += c.kind == ClipKind::walk ? 1 : 0;
+        // The last frame against the first, taken as far on as the hips are; cm.
+        const std::vector<Placed> first = at_time(*clip, 0.0);
+        const std::vector<Placed> last = at_time(*clip, clip->length());
+        const Vec3 on{last[0].at.x - first[0].at.x, 0.0F, last[0].at.z - first[0].at.z};
+        CHECK(std::abs(on.x) < 0.1);
+        CHECK((c.kind == ClipKind::walk) == (on.z > 30.0F));
+        for (std::size_t b = 0; b < first.size(); ++b) {
+            CHECK(distance(last[b].at,
+                           {first[b].at.x + on.x, first[b].at.y, first[b].at.z + on.z}) < 0.1);
+            const Quat p = first[b].turn;
+            const Quat q = last[b].turn;
+            CHECK(std::abs(p.w * q.w + p.x * q.x + p.y * q.y + p.z * q.z) >
+                  std::cos(0.5 * 0.2 * 3.14159 / 180.0));
+        }
+    }
+    for (const char* character : {"neutral", "confident", "pompous", "introverted", "hurried",
+                                  "elderly", "stiff", "graceful", "elated", "angry"}) {
+        CHECK(walks[character] == 1);
+    }
+    CHECK_FALSE(library_clip("walk_backwards").has_value());
+}
+
+TEST_CASE("FR-MOT-04: out, a turn, a pose and back, with the feet on the floor (M6 C6)") {
+    const std::array<std::vector<std::size_t>, 2> skin{foot_skin("foot.L"), foot_skin("foot.R")};
+    const Clip stand = library_clip("stand_hands_on_hips").value();
+    const Mapping mapping = recognise(stand).value();
+    const avatar::Shape shape = shaped({});
+    for (const LibraryClip& c : library()) {
+        if (c.kind != ClipKind::walk) {
+            continue;
+        }
+        CAPTURE(c.id);
+        const Clip walk = library_clip(c.id).value();
+        const Clip turn = library_clip("turn_" + c.character).value();
+        Timeline t;
+        t.steps = {
+            {.clip = &walk, .mapping = &mapping, .repeats = true, .seconds = 4.0},
+            {.clip = &stand, .mapping = &mapping, .repeats = true, .seconds = 2.0},
+            {.clip = &turn, .mapping = &mapping, .seconds = turn.length()},
+            {.clip = &walk, .mapping = &mapping, .repeats = true, .seconds = 4.0},
+        };
+        Message error;
+        const std::optional<BodyMotion> motion = perform(t, body_model(), shape, {}, error);
+        REQUIRE_MESSAGE(motion, error.key);
+        double highest = 0.0;
+        double lowest = 0.0;
+        double slide = 0.0; // m/s, of the slower of heel and ball of a standing foot
+        double fastest = 0.0;
+        std::vector<Vec3> before;
+        for (std::size_t f = 0; f < motion->frames.size(); ++f) {
+            const Stance& stance = motion->frames[f];
+            std::optional<avatar::Posed> posed = body_model().pose(shape, stance.rotations);
+            REQUIRE(posed);
+            for (std::vector<Vec3>* points : {&posed->vertices, &posed->heads}) {
+                for (Vec3& p : *points) {
+                    p = {p.x + stance.move.x, p.y + stance.move.y, p.z + stance.move.z};
+                }
+            }
+            for (std::size_t side = 0; side < 2; ++side) {
+                double low = 1e9;
+                for (const std::size_t v : skin[side]) {
+                    low = std::min(low, double{posed->vertices[v].y});
+                }
+                lowest = std::min(lowest, low);
+                if (!motion->standing[f][side]) {
+                    continue;
+                }
+                highest = std::max(highest, low);
+                if (f > 0 && motion->standing[f - 1][side]) {
+                    double least = 1e9;
+                    for (const std::size_t v : skin[side]) {
+                        least = std::min(least, distance(posed->vertices[v], before[v]));
+                    }
+                    slide = std::max(slide, least / motion->frame_time);
+                }
+            }
+            if (!before.empty()) {
+                for (std::size_t v = 0; v < before.size(); ++v) {
+                    fastest = std::max(fastest, distance(before[v], posed->vertices[v]) /
+                                                    motion->frame_time);
+                }
+            }
+            before = std::move(posed->vertices);
+        }
+        const Vec3 end = motion->frames.back().move;
+        const Vec3 start = motion->frames.front().move;
+        MESSAGE(c.id << ": " << motion->frames.size() << " frames, sole " << 1000 * lowest << " to "
+                     << 1000 * highest << " mm, slide " << slide << " m/s, fastest " << fastest
+                     << " m/s, ends " << end.x - start.x << ", " << end.z - start.z);
+        CHECK(highest < 0.020);
+        CHECK(lowest > -0.020);
+        CHECK(slide < 0.25);
+        CHECK(fastest < 9.0);
+    }
+}
+
+TEST_CASE("FR-MOT-05: from the drape pose to the first frame no joint moves faster than 1.5 m/s "
+          "against the hips, and the feet keep to the floor (M6 C7)") {
+    const avatar::BodyModel& model = body_model();
+    const Clip clip = must_read("100style_neutral.bvh");
+    const Mapping mapping = recognise(clip).value();
+    const std::size_t hips = model.find_joint("root").value();
+    for (const auto& [name, parameters] : bodies) {
+        CAPTURE(name);
+        const avatar::Shape shape = shaped(parameters);
+        for (const std::string pose : {"a", "t", "relaxed"}) {
+            CAPTURE(pose);
+            const std::vector<Mat3> drape = model.pose_rotations(pose).value();
+            Timeline t;
+            t.steps = {{.clip = &clip, .mapping = &mapping, .seconds = 1.0}};
+            Message error;
+            const std::optional<BodyMotion> with = perform(t, model, shape, drape, error);
+            const std::optional<BodyMotion> without = perform(t, model, shape, {}, error);
+            REQUIRE(with);
+            REQUIRE(without);
+            CHECK(without->lead == 0);
+            REQUIRE(with->lead >= 30);
+            REQUIRE(with->frames.size() == with->lead + without->frames.size());
+            // It starts in the very pose the garment was draped in.
+            CHECK(distance(with->frames[0].move, {}) < 1e-5);
+            const std::vector<Vec3> start = model.pose(shape, drape)->heads;
+            const std::vector<Vec3> first = model.pose(shape, with->frames[0].rotations)->heads;
+            double apart = 0.0;
+            for (std::size_t j = 0; j < start.size(); ++j) {
+                apart = std::max(apart, distance(start[j], first[j]));
+            }
+            CHECK(apart < 1e-4);
+            double fastest = 0.0;
+            double floor = 0.0;
+            std::vector<Vec3> before;
+            for (std::size_t f = 0; f <= with->lead; ++f) {
+                const Stance& s = with->frames[f];
+                const avatar::Posed posed = model.pose(shape, s.rotations).value();
+                float low = 1e9F;
+                for (const Vec3& v : posed.vertices) {
+                    low = std::min(low, v.y + s.move.y);
+                }
+                floor = std::max(floor, std::abs(double{low}));
+                std::vector<Vec3> now = posed.heads;
+                for (Vec3& v : now) {
+                    v = {v.x - posed.heads[hips].x, v.y - posed.heads[hips].y,
+                         v.z - posed.heads[hips].z};
+                }
+                for (std::size_t j = 0; j < before.size(); ++j) {
+                    fastest = std::max(fastest, distance(before[j], now[j]) / with->frame_time);
+                }
+                before = std::move(now);
+            }
+            CHECK(fastest < 1.5);
+            CHECK(floor < 0.008); // the poses themselves are up to 7.4 mm off it
+        }
+    }
+}

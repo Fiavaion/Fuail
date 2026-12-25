@@ -49,6 +49,35 @@ add_custom_command(
     COMMENT "Embedding the built-in body body.fuavatar"
     VERBATIM)
 
+# The walk library (FR-MOT-03), compiled in for the same reason: whatever tools/bake_motion has made,
+# with a table of the clips' names.
+set(motion_dir ${PROJECT_SOURCE_DIR}/assets/motion)
+file(GLOB motion_files CONFIGURE_DEPENDS ${motion_dir}/*.bvh)
+set(motion_sources "")
+set(motion_declared "")
+set(motion_listed "")
+foreach(motion_file IN LISTS motion_files motion_dir)
+    get_filename_component(motion_id ${motion_file} NAME_WE)
+    if(motion_file STREQUAL motion_dir)
+        set(motion_file ${motion_dir}/library.json)
+        set(motion_id library_json)
+    else()
+        string(APPEND motion_listed "    {\"${motion_id}\", ${motion_id}},\n")
+    endif()
+    string(APPEND motion_declared "std::string_view ${motion_id}();\n")
+    set(motion_cpp ${generated_dir}/motion_${motion_id}.cpp)
+    add_custom_command(
+        OUTPUT ${motion_cpp}
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${motion_file} -DOUTPUT=${motion_cpp}
+                -DHEADER=embedded_motion.hpp -DNAMESPACE=fuail::motion::detail
+                -DFUNCTION=${motion_id} -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        DEPENDS ${motion_file} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        COMMENT "Embedding the clip ${motion_id}"
+        VERBATIM)
+    list(APPEND motion_sources ${motion_cpp})
+endforeach()
+configure_file(src/motion/embedded_motion.hpp.in ${generated_dir}/embedded_motion.hpp @ONLY)
+
 # miniz, built from its unmodified amalgamated source. Memory only: no stdio, and no clock, so
 # zip entries carry a zero timestamp and saving the same project gives the same bytes.
 add_library(miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
@@ -113,6 +142,7 @@ add_library(fuail-core STATIC
     src/io/text_encoding.cpp
     src/mesh/mesher.cpp
     src/motion/clip.cpp
+    src/motion/library.cpp
     src/motion/mapping.cpp
     src/motion/read.cpp
     src/motion/retarget.cpp
@@ -137,12 +167,13 @@ add_library(fuail-core STATIC
     src/sim/topology.cpp
     ${table_sources}
     ${preset_sources}
+    ${motion_sources}
     ${avatar_cpp})
 add_library(fuail::core ALIAS fuail-core)
 
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
-    PRIVATE src/i18n src/fabric src/avatar)
+    PRIVATE ${generated_dir} src/i18n src/fabric src/avatar)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
     FastFloat::fast_float CDT::CDT cgltf ufbx Threads::Threads
     ${OpenCV_LIBS})

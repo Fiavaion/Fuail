@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "clips": [
+    {
+      "id": "walk_neutral",
+      "kind": "walk",
+      "style": "Neutral",
+      "character": "neutral",
+      "source": "100style"
+    },
+    {
+      "id": "turn_neutral",
+      "kind": "turn",
+      "style": "Neutral",
+      "character": "neutral",
+      "source": "100style"
+    },
+    {
+      "id": "walk_confident",
+      "kind": "walk",
+      "style": "Proud",
+      "character": "confident",
+      "source": "100style"
+    },
+    {
+      "id": "turn_confident",
+      "kind": "turn",
+      "style": "Proud",
+      "character": "confident",
+      "source": "100style"
+    },
+    {
+      "id": "walk_pompous",
+      "kind": "walk",
+      "style": "Strutting",
+      "character": "pompous",
+      "source": "100style"
+    },
+    {
+      "id": "turn_pompous",
+      "kind": "turn",
+      "style": "Strutting",
+      "character": "pompous",
+      "source": "100style"
+    },
+    {
+      "id": "walk_introverted",
+      "kind": "walk",
+      "style": "Depressed",
+      "character": "introverted",
+      "source": "100style"
+    },
+    {
+      "id": "turn_introverted",
+      "kind": "turn",
+      "style": "Depressed",
+      "character": "introverted",
+      "source": "100style"
+    },
+    {
+      "id": "walk_hurried",
+      "kind": "walk",
+      "style": "Rushed",
+      "character": "hurried",
+      "source": "100style"
+    },
+    {
+      "id": "turn_hurried",
+      "kind": "turn",
+      "style": "Rushed",
+      "character": "hurried",
+      "source": "100style"
+    },
+    {
+      "id": "walk_elderly",
+      "kind": "walk",
+      "style": "Old",
+      "character": "elderly",
+      "source": "100style"
+    },
+    {
+      "id": "turn_elderly",
+      "kind": "turn",
+      "style": "Old",
+      "character": "elderly",
+      "source": "100style"
+    },
+    {
+      "id": "walk_stiff",
+      "kind": "walk",
+      "style": "Stiff",
+      "character": "stiff",
+      "source": "100style"
+    },
+    {
+      "id": "turn_stiff",
+      "kind": "turn",
+      "style": "Stiff",
+      "character": "stiff",
+      "source": "100style"
+    },
+    {
+      "id": "walk_graceful",
+      "kind": "walk",
+      "style": "GracefulArms",
+      "character": "graceful",
+      "source": "100style"
+    },
+    {
+      "id": "turn_graceful",
+      "kind": "turn",
+      "style": "GracefulArms",
+      "character": "graceful",
+      "source": "100style"
+    },
+    {
+      "id": "walk_elated",
+      "kind": "walk",
+      "style": "Elated",
+      "character": "elated",
+      "source": "100style"
+    },
+    {
+      "id": "turn_elated",
+      "kind": "turn",
+      "style": "Elated",
+      "character": "elated",
+      "source": "100style"
+    },
+    {
+      "id": "walk_angry",
+      "kind": "walk",
+      "style": "Angry",
+      "character": "angry",
+      "source": "100style"
+    },
+    {
+      "id": "turn_angry",
+      "kind": "turn",
+      "style": "Angry",
+      "character": "angry",
+      "source": "100style"
+    },
+    {
+      "id": "stand_neutral",
+      "kind": "stand",
+      "style": "Neutral",
+      "character": "neutral",
+      "source": "100style"
+    },
+    {
+      "id": "stand_confident",
+      "kind": "stand",
+      "style": "Proud",
+      "character": "confident",
+      "source": "100style"
+    },
+    {
+      "id": "stand_hands_on_hips",
+      "kind": "stand",
+      "style": "Akimbo",
+      "character": "hands_on_hips",
+      "source": "100style"
+    }
+  ],
+  "sources": {
+    "100style": {
+      "title": "The 100STYLE Dataset",
+      "author": "Ian Mason",
+      "url": "https://doi.org/10.5281/zenodo.8127870",
+      "licence": "CC-BY-4.0",
+      "changes": "Trimmed, straightened, made to repeat, and sampled at 30 frames a second"
+    }
+  }
+}

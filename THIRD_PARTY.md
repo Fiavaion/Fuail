@@ -27,6 +27,7 @@ two parts:
 | `OpenCV` | see manifest | runtime: finding the printed markers and tracing paper in photos (FR-IMP-03, ADR 0012); only the modules `core`, `imgproc`, `flann`, `features2d`, `calib3d` and `objdetect`, built from unmodified source with every optional and binary third-party part off (`cmake/opencv.cmake`). Those modules carry SoftFloat, KAZE, AKAZE and the MSCR table (BSD-3-Clause), DLPack headers (Apache-2.0) and zlib (Zlib); each licence text was read from the build's `etc/licenses`, 2026-12-24 | Apache-2.0 AND BSD-3-Clause AND Zlib | https://github.com/opencv/opencv |
 | `noto_sans` | see manifest | runtime: UI font NotoSans-Regular.ttf, embedded; covers Irish orthography (NFR-UX-04) | OFL-1.1 | https://github.com/notofonts/notofonts.github.io (release site of https://github.com/notofonts/latin-greek-cyrillic) |
 | `makehuman-body` | see manifest | runtime: parametric body `assets/avatar/body.fuavatar`, baked by `tools/bake_avatar` from MakeHuman base mesh, rig, weights, macro targets, `measure-*` modifier targets and T pose (D11, ADR 0006; files and SHA256s in `tools/bake_avatar/sources.json`) | CC0-1.0 | https://github.com/makehumancommunity/mpfb2 |
+| `100style` | see manifest | runtime: the walk library `assets/motion`, made by `tools/bake_motion` from 14 recordings of The 100STYLE Dataset by Ian Mason: trimmed, straightened, made to repeat, sampled at 30 frames a second (FR-MOT-03, D12; files and SHA256s in `tools/bake_motion/sources.json`) | CC-BY-4.0 (Zenodo record read 2026-12-25). Attribution: "The 100STYLE Dataset", Ian Mason, changes made | https://doi.org/10.5281/zenodo.8127870 |
 
 Binary releases reproduce each runtime dependency's copyright and permission notice on the
 in-app credits screen (FR-APP-07) and in the installer.
@@ -95,7 +96,7 @@ Checked 2026-12-06 from the files at pinned commits. Full table and evidence:
 | MakeHuman assets via MPFB2 at `3dd4b202`: `3dobjs/base.obj`, `rigs/standard/rig.default.json` (bone heads, tails and rolls), `rigs/standard/weights.default.json`, 192 `targets/macrodetails/` files (young and old, all muscle, weight, height and proportions variants), the 40 `targets/{arms,feet,hands,legs,neck,torso}/measure-*-{decr,incr}` files and `poses/default_fk/t-pose.json` (236 files, listed with SHA256 in `tools/bake_avatar/sources.json`) | Body mesh, skeleton, skinning, shape targets, measurement modifiers, T pose (D11, ADR 0006) | CC0-1.0 | MPFB2 `LICENSE.md` section C ("the base mesh", "targets and modifiers", "rigs, poses and expressions", "JSON data with mesh information" are CC0), read at the pinned commit on 2026-12-10, and `LICENSE.ASSETS.md`; CC0 header in `base.obj`; `"license": "CC0"` in the weights file | Allowed; in the build as `makehuman-body` |
 | MPFB2 and MakeHuman code | Not used | GPL-3.0 (MPFB2), AGPL-3.0 (MakeHuman) | MPFB2 `LICENSE.md` section B, `LICENSE.CODE.md` | Denied; nothing copied or ported |
 | Anny (NAVER LABS) | Parameterisation scheme only (phenotype anchors and products) | Apache-2.0 | `LICENSE`, github.com/naver/anny | Allowed; no Anny code or file is vendored or fetched. Its `smplx`/`smpl` topologies, `smpl.py`, `cached/*.pth`, `keypoints/coco.pth` and `shape_calibration/*.pth` are not used |
-| NumPy 2.3.5 | `tools/bake_avatar` and preview (dev only) | BSD-3-Clause (wheel bundles a GCC runtime under GPL-3.0 WITH GCC-exception-3.1) | `pip show numpy` licence text | Dev-only, never shipped |
+| NumPy 2.3.5 | `tools/bake_avatar`, its preview and `tools/bake_motion` (dev only) | BSD-3-Clause (wheel bundles a GCC runtime under GPL-3.0 WITH GCC-exception-3.1) | `pip show numpy` licence text | Dev-only, never shipped |
 
 ### Open items before adopting a component
 
@@ -118,7 +119,7 @@ component enters the build:
 - SIL OFL-1.1 (Noto Sans): ship the font's copyright notice and the OFL text with the binary.
 - MPL-2.0 (Eigen, CDT): ship the licence text; the source of any modified MPL file must be
   published.
-- CC BY (assets, if any are reused): show the attribution text in the app (D12).
+- CC BY (the walk library): show the attribution text in the app (D12).
 
 ### Corrections to RESEARCH.md §12.2
 
