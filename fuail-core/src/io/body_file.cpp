@@ -44,7 +44,7 @@ bool read_numbers(const json& j, const std::string& path, std::map<std::string, 
     }
     for (const auto& [name, value] : j.items()) {
         if (!value.is_number()) {
-            error = at("body.error.wrong_type", path + "." + name);
+            error = at("body.error.wrong_type", std::string(path).append(".").append(name));
             return false;
         }
         out[name] = value.get<double>();

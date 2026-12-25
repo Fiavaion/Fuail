@@ -53,9 +53,9 @@ struct PhotoEvidence {
 
 // The test a measured value came from.
 struct Measurement {
-    std::string date;                   // ISO 8601 (YYYY-MM-DD)
-    std::string swatch;                 // the swatch's reference
-    std::optional<PhotoEvidence> photo; // for a value estimated from a photo
+    std::string date;                     // ISO 8601 (YYYY-MM-DD)
+    std::string swatch;                   // the swatch's reference
+    std::optional<PhotoEvidence> photo{}; // for a value estimated from a photo
 
     friend bool operator==(const Measurement&, const Measurement&) = default;
 };

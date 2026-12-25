@@ -1851,6 +1851,7 @@ std::vector<const char*> parameter_choices() {
 template <std::size_t N>
 std::vector<const char*> name_choices(const std::array<std::string_view, N>& list) {
     std::vector<const char*> out;
+    out.reserve(N);
     for (const std::string_view name : list) {
         out.push_back(name.data()); // string literals: null-terminated
     }
@@ -2238,6 +2239,7 @@ std::optional<Message> stroke_map(const Call& c) {
     }
     const auto reflected = [](const std::vector<Vec2>& line, Vec2 a, Vec2 b) {
         std::vector<Vec2> out;
+        out.reserve(line.size());
         for (const Vec2 v : line) {
             out.push_back(reflect(v, a, b));
         }
@@ -2373,6 +2375,7 @@ std::optional<Message> delete_interfacing(const Call& c) {
 std::vector<Command> painting_commands() {
     const Arg piece{.name = "piece", .type = Type::uuid};
     std::vector<const char*> channel_choices;
+    channel_choices.reserve(channel_names.size() + 1);
     for (const std::string_view name : channel_names) {
         channel_choices.push_back(name.data()); // string literals, so null-terminated
     }

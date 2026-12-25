@@ -1482,12 +1482,13 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         return cli.import_pattern(target, in, out, scale, pdf, options.force);
     }
     if (command == "trace") {
-        std::optional<double> line_mm = fuail::digitise::check_line_mm;
-        if (options.line && !(line_mm = parse_positive(*options.line))) {
+        const std::optional<double> line_mm =
+            options.line ? parse_positive(*options.line) : fuail::digitise::check_line_mm;
+        if (!line_mm) {
             return cli.fail("cli.error.positive", {{"value", *options.line}});
         }
-        std::optional<double> dpi;
-        if (options.dpi && !(dpi = parse_positive(*options.dpi))) {
+        const std::optional<double> dpi = options.dpi ? parse_positive(*options.dpi) : std::nullopt;
+        if (options.dpi && !dpi) {
             return cli.fail("cli.error.positive", {{"value", *options.dpi}});
         }
         return cli.trace(target, in, out, *line_mm, dpi, options.force);

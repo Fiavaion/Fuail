@@ -507,6 +507,7 @@ void draw_cover(PdfPage& page, const Tiling& t, const std::vector<Sheet>& sheets
     page.line_width(thin_width);
     for (const Sheet& s : sheets) {
         std::vector<Vec2> cut;
+        cut.reserve(s.cut.size());
         for (const Vec2 p : s.cut) {
             cut.push_back(on_map(p + s.at));
         }
@@ -595,6 +596,7 @@ std::optional<PatternPdf> export_pattern_pdf(const pattern::Project& project,
     i18n::Translator tr;
     tr.set_language(options.language);
     std::vector<Sheet> sheets;
+    sheets.reserve(project.pieces.size());
     for (const Piece& piece : project.pieces) {
         sheets.push_back(measured(piece));
     }

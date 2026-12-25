@@ -608,8 +608,10 @@ private:
     }
 
     static std::int64_t key(std::int64_t i, std::int64_t j, std::int64_t k) {
-        constexpr std::int64_t span = std::int64_t{1} << 20;
-        return ((i & (span - 1)) << 40) | ((j & (span - 1)) << 20) | (k & (span - 1));
+        constexpr std::uint64_t low = (std::uint64_t{1} << 20U) - 1;
+        return static_cast<std::int64_t>((static_cast<std::uint64_t>(i) & low) << 40U |
+                                         (static_cast<std::uint64_t>(j) & low) << 20U |
+                                         (static_cast<std::uint64_t>(k) & low));
     }
 
     std::span<const V> x_;
@@ -814,9 +816,9 @@ void place_body(BodyMesh& mesh, const pattern::BodyTransform& t) {
 
 bool has_extension(std::string_view file, std::string_view ext) {
     return file.size() > ext.size() &&
-           std::equal(ext.begin(), ext.end(), file.end() - ext.size(), [](char a, char b) {
-               return a == std::tolower(static_cast<unsigned char>(b));
-           });
+           std::equal(
+               ext.begin(), ext.end(), file.substr(file.size() - ext.size()).begin(),
+               [](char a, char b) { return a == std::tolower(static_cast<unsigned char>(b)); });
 }
 
 } // namespace

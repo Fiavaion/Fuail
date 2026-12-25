@@ -55,6 +55,11 @@ TrianglePoint closest_on_edges(Vd p, Vd a, Vd b, Vd c) {
     return best;
 }
 
+// The cell of the grid with cells 2^l as wide that holds cell `c`.
+std::int64_t at_level(std::int64_t c, int l) {
+    return c >> l; // NOLINT(bugprone-signed-bitwise): C++20 rounds down, below zero too
+}
+
 } // namespace
 
 TrianglePoint closest_on_triangle(Vd p, Vd a, Vd b, Vd c) {
@@ -186,14 +191,14 @@ void HashGrid::build(std::span<const Box> boxes, double cell, unsigned w, unsign
         const std::int64_t extent =
             std::max({r.hi[0] - r.lo[0], r.hi[1] - r.lo[1], r.hi[2] - r.lo[2]}) + 1;
         int l = 0;
-        while ((std::int64_t{1} << l) < extent) {
+        while (at_level(extent - 1, l) > 0) {
             ++l;
         }
         level_[i] = static_cast<std::uint8_t>(l);
-        part.levels |= std::uint64_t{1} << l;
-        part.entries += static_cast<std::size_t>(((r.hi[0] >> l) - (r.lo[0] >> l) + 1) *
-                                                 ((r.hi[1] >> l) - (r.lo[1] >> l) + 1) *
-                                                 ((r.hi[2] >> l) - (r.lo[2] >> l) + 1));
+        part.levels |= std::uint64_t{1} << static_cast<unsigned int>(l);
+        part.entries += static_cast<std::size_t>((at_level(r.hi[0], l) - at_level(r.lo[0], l) + 1) *
+                                                 (at_level(r.hi[1], l) - at_level(r.lo[1], l) + 1) *
+                                                 (at_level(r.hi[2], l) - at_level(r.lo[2], l) + 1));
     }
     sync();
     if (w == 0) {
@@ -214,9 +219,10 @@ void HashGrid::build(std::span<const Box> boxes, double cell, unsigned w, unsign
             for (std::uint32_t i = 0; i < n; ++i) {
                 const int l = level_[i];
                 const Range& r = ranges_[i];
-                for (std::int64_t z = r.lo[2] >> l; z <= r.hi[2] >> l; ++z) {
-                    for (std::int64_t y = r.lo[1] >> l; y <= r.hi[1] >> l; ++y) {
-                        for (std::int64_t x = r.lo[0] >> l; x <= r.hi[0] >> l; ++x) {
+                for (std::int64_t z = at_level(r.lo[2], l); z <= at_level(r.hi[2], l); ++z) {
+                    for (std::int64_t y = at_level(r.lo[1], l); y <= at_level(r.hi[1], l); ++y) {
+                        for (std::int64_t x = at_level(r.lo[0], l); x <= at_level(r.hi[0], l);
+                             ++x) {
                             f(nested_bucket(l, {x, y, z}), i);
                         }
                     }
@@ -259,12 +265,12 @@ std::span<const std::uint64_t> HashGrid::query(const Box& box, Scratch& s,
     // holds items of other cells that hash to it: their cells miss the query's and they are
     // skipped.
     for (int l = 0; l < 64; ++l) {
-        if ((levels_ >> l & 1U) == 0) {
+        if (((levels_ >> static_cast<unsigned int>(l)) & 1U) == 0) {
             continue;
         }
-        for (std::int64_t z = lo[2] >> l; z <= hi[2] >> l; ++z) {
-            for (std::int64_t y = lo[1] >> l; y <= hi[1] >> l; ++y) {
-                for (std::int64_t x = lo[0] >> l; x <= hi[0] >> l; ++x) {
+        for (std::int64_t z = at_level(lo[2], l); z <= at_level(hi[2], l); ++z) {
+            for (std::int64_t y = at_level(lo[1], l); y <= at_level(hi[1], l); ++y) {
+                for (std::int64_t x = at_level(lo[0], l); x <= at_level(hi[0], l); ++x) {
                     const std::uint32_t b = nested_bucket(l, {x, y, z});
                     for (std::uint32_t k = nested_offset_[b]; k < nested_offset_[b + 1]; ++k) {
                         const std::uint32_t item = nested_items_[k];
@@ -281,7 +287,7 @@ std::span<const std::uint64_t> HashGrid::query(const Box& box, Scratch& s,
                         const std::int64_t cy = std::max(r.lo[1], lo[1]) - lo[1];
                         const std::int64_t cz = std::max(r.lo[2], lo[2]) - lo[2];
                         s.found.push_back(
-                            static_cast<std::uint64_t>((cz * ny + cy) * nx + cx) << 32 | item);
+                            static_cast<std::uint64_t>((cz * ny + cy) * nx + cx) << 32U | item);
                     }
                 }
             }
@@ -703,7 +709,8 @@ void Detector::prepare(std::span<const Vd> x, const std::vector<std::array<std::
             for (const auto& t : obstacle.triangles) {
                 obstacle_edges += length(obstacle.end[t[1]] - obstacle.end[t[0]]);
             }
-            obstacle_cell_ = std::max(obstacle_edges / obstacle.triangles.size(), 1e-3);
+            obstacle_cell_ =
+                std::max(obstacle_edges / static_cast<double>(obstacle.triangles.size()), 1e-3);
         }
     }
     sync();

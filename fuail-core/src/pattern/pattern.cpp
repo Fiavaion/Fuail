@@ -455,9 +455,10 @@ bool has_mesh_extension(std::string_view file) {
     return std::any_of(
         body_mesh_extensions.begin(), body_mesh_extensions.end(), [file](std::string_view ext) {
             return file.size() > ext.size() &&
-                   std::equal(ext.begin(), ext.end(), file.end() - ext.size(), [](char a, char b) {
-                       return a == std::tolower(static_cast<unsigned char>(b));
-                   });
+                   std::equal(ext.begin(), ext.end(), file.substr(file.size() - ext.size()).begin(),
+                              [](char a, char b) {
+                                  return a == std::tolower(static_cast<unsigned char>(b));
+                              });
         });
 }
 

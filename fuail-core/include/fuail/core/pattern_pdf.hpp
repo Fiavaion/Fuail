@@ -21,7 +21,7 @@ inline constexpr double max_roll_width_mm = 3000.0;
 struct PatternPdfOptions {
     Paper paper = Paper::a4;
     double roll_width_mm = 914.0; // Paper::roll only: 36 inches, the usual plotter roll
-    std::string title;            // printed on the first page, for example the project's name
+    std::string title{};          // printed on the first page, for example the project's name
     i18n::Language language = i18n::Language::en; // of the words printed
 };
 

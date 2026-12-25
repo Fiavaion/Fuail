@@ -298,7 +298,7 @@ bool Editor::set_look(const Uuid& fabric, std::string_view key, const fabric::Rg
 }
 
 std::pair<std::string, bool> Editor::keep_image(const std::string& name, const Image& image) {
-    std::vector<std::uint8_t> png = io::encode_png(image.width, image.height, image.rgba);
+    const std::vector<std::uint8_t> png = io::encode_png(image.width, image.height, image.rgba);
     // Named after the file it came from, and numbered when another picture has the name.
     std::string stem = path_text(to_path(name).stem());
     std::erase_if(stem, [](char c) {
@@ -309,7 +309,7 @@ std::pair<std::string, bool> Editor::keep_image(const std::string& name, const I
     for (int n = 2; files_.contains(entry) && files_.at(entry) != png; ++n) {
         entry = std::format("images/{}-{}.png", stem, n);
     }
-    const bool added = files_.try_emplace(entry, std::move(png)).second;
+    const bool added = files_.try_emplace(entry, png).second;
     return {std::move(entry), added};
 }
 

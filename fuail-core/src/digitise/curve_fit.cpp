@@ -88,6 +88,7 @@ std::vector<std::ptrdiff_t> find_corners(const Ring& ring, double spacing) {
         return {};
     }
     std::vector<double> turns;
+    turns.reserve(static_cast<std::size_t>(ring.size()));
     for (std::ptrdiff_t i = 0; i < ring.size(); ++i) {
         turns.push_back(std::abs(turn_at(ring, i, gap, reach)));
     }
@@ -303,6 +304,7 @@ std::vector<Node> fit_outline(std::span<const Vec2> points, double spacing, doub
         corners = {0, ring.size() / 2};
     }
     std::vector<Vec2> places;
+    places.reserve(corners.size());
     for (const std::ptrdiff_t c : corners) {
         places.push_back(smooth ? ring[c] : sharp_corner(ring, c, spacing));
     }

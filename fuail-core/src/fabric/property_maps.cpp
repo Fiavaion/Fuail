@@ -15,8 +15,8 @@ using pattern::Texels;
 
 namespace {
 
-constexpr double exponent_steps = 32767.0; // texel steps per unit of exponent
-const double log_20 = std::log(20.0);
+constexpr double exponent_steps = 32767.0;   // texel steps per unit of exponent
+constexpr double log_20 = 2.995732273553991; // ln 20: the reach of a map, 0.05 to 20 times
 
 struct Axes {
     Vec2 u;

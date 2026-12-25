@@ -76,6 +76,7 @@ constexpr std::uint32_t body_words = 8;
 constexpr std::uint32_t chunk_words = 4;
 // A timed step's dispatches per query set: two timestamps each, 4096 a set (WebGPU's limit).
 constexpr std::uint32_t timed_per_set = 2048;
+constexpr std::size_t counter_bytes = std::size_t{flag_counters} * sizeof(std::uint32_t);
 // Element indices in incidence entries keep 27 bits, body items 29.
 constexpr std::uint32_t max_element = (1U << 27U) - 1U;
 
@@ -594,7 +595,7 @@ public:
         pipelines_ = shaders.get();
         globals_buffer_ = make_buffer(sizeof(Globals), wgpu::BufferUsage::Uniform, "fuail globals");
         counters_readback_ =
-            make_buffer(flag_counters * 4, wgpu::BufferUsage::MapRead, "fuail counters readback");
+            make_buffer(counter_bytes, wgpu::BufferUsage::MapRead, "fuail counters readback");
     }
 
     void build(const SimMesh& mesh, const ElementParams& params,
@@ -816,9 +817,10 @@ public:
         write_globals();
         write_loop(iterations, settings.chebyshev_rho);
         const std::uint32_t zero = 0;
-        queue_.WriteBuffer(flags_, 0, &zero, 4);                // the fastest speed
-        queue_.WriteBuffer(flags_, f_overflow * 4, &zero, 4);   // overflow this step
-        queue_.WriteBuffer(flags_, f_detections * 4, &zero, 4); // detections this step
+        queue_.WriteBuffer(flags_, 0, &zero, 4);                             // the fastest speed
+        queue_.WriteBuffer(flags_, std::uint64_t{f_overflow} * 4, &zero, 4); // overflow this step
+        queue_.WriteBuffer(flags_, std::uint64_t{f_detections} * 4, &zero,
+                           4); // detections this step
         const bool moving = !body_.empty() && body_.moving();
         if (moving) {
             upload_moving_body(substeps);
@@ -895,13 +897,13 @@ public:
             dispatch(pass, pipelines_.latch, groups(pairs_), 0, plain_slot());
         }
         pass.End();
-        encoder.CopyBufferToBuffer(flags_, 0, counters_readback_, 0, flag_counters * 4);
+        encoder.CopyBufferToBuffer(flags_, 0, counters_readback_, 0, counter_bytes);
         if (times_ != nullptr) {
             resolve_times(encoder);
         }
         const wgpu::CommandBuffer commands = encoder.Finish();
         queue_.Submit(1, &commands);
-        map_read(counters_readback_, flag_counters * 4, counters_.data());
+        map_read(counters_readback_, counter_bytes, counters_.data());
         if (times_ != nullptr) {
             add_times();
         }
@@ -1238,7 +1240,7 @@ private:
         // R: records, kept pairs, their lagged friction; as many records as fit one binding.
         const std::size_t limit = limits_.maxStorageBufferBindingSize / 4;
         const std::size_t kept = std::max<std::size_t>(kept_per_vertex * n, 64);
-        if (5 * kept + 6 * 256 > limit || std::max(a_words, k_words) > limit) {
+        if (5 * kept + std::size_t{6} * 256 > limit || std::max(a_words, k_words) > limit) {
             throw std::invalid_argument("sim: the mesh is too large for the GPU solver");
         }
         const std::size_t records =
@@ -1406,7 +1408,7 @@ private:
 
     // Copies this step's timestamps to the readback buffer, once the step's passes are encoded.
     void resolve_times(const wgpu::CommandEncoder& encoder) {
-        const std::uint64_t set_bytes = 2 * timed_per_set * sizeof(std::uint64_t);
+        const std::uint64_t set_bytes = std::uint64_t{2} * timed_per_set * sizeof(std::uint64_t);
         const std::uint64_t bytes = query_sets_.size() * set_bytes;
         if (!times_resolve_ || times_resolve_.GetSize() < bytes) {
             times_resolve_ = make_buffer(
@@ -1426,7 +1428,7 @@ private:
 
     // Adds this step's dispatch times to times_, by entry point.
     void add_times() {
-        std::vector<std::uint64_t> ticks(2 * timed_per_set * query_sets_.size());
+        std::vector<std::uint64_t> ticks(std::size_t{2} * timed_per_set * query_sets_.size());
         map_read(times_readback_, ticks.size() * sizeof(std::uint64_t), ticks.data());
         for (std::size_t k = 0; k < timed_.size(); ++k) {
             const std::string& entry = pipelines_.entry_names[timed_[k]].second;

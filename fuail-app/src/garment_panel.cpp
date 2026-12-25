@@ -527,9 +527,12 @@ void GarmentPanel::holding(const editor::Editor& editor, const i18n::Translator&
         double strength = hold.solid.value_or(sim::default_solidify_strength);
         wrapped(text(tr, "app.drape.hold_strength"));
         ImGui::SetNextItemWidth(-FLT_MIN);
+        // ImGui's flag type is a plain int, so the bitwise OR is on signed values by design.
+        // NOLINTNEXTLINE(bugprone-signed-bitwise)
+        const int flags = ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp;
         ImGui::SliderScalar("###strength", ImGuiDataType_Double, &strength,
                             &sim::min_solidify_strength, &sim::max_solidify_strength, "%.0f ×",
-                            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+                            flags);
         hold.solid = strength;
     } else {
         hold.solid.reset();
