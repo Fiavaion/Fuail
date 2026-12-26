@@ -610,7 +610,7 @@ SHIRT_PLACE = {
     # The collar starts as an open ring this wide, tipped down in front as the neckline is, with its
     # neck edge this far above the top of the back.
     "collar_wrap": 80.0,
-    "collar_up": 20.0,
+    "collar_up": 32.0,
     "stand_tilt_deg": -12.0,
     "fall_tilt_deg": -24.0,   # its curve lifts its ends: tipped down to the stand's
     "fall_gap": 6.0,          # the fall starts this far outside the stand
