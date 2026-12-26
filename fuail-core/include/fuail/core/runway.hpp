@@ -106,15 +106,20 @@ public:
     // Goes on from the state kept at or before `frame`, forgetting what was recorded after it. The
     // cache must be of the same garment and movement; its cloth and settings may have changed.
     [[nodiscard]] bool resume(std::size_t frame, std::uint64_t made_from, Message& error);
-    // Simulates the next frame and records it. Not after the last.
+    // Simulates the next frame and records it. Not after the last. A frame in which the body goes
+    // more than 2 mm through cloth is taken again, the body in `finer_steps` times smaller steps.
     [[nodiscard]] bool step(Message& error);
     [[nodiscard]] bool done() const { return cache_.recorded() >= stage_.frames(); }
 
     // What the solver settings of a frame of 1/30 s become at the stage's frame rate.
     [[nodiscard]] static sim::StepSettings at_rate(sim::StepSettings settings, double frame_time);
+    static constexpr int finer_steps = 4;
 
 private:
     void stand(std::size_t frame);
+    // Reads the positions, and which of them are deeper in the frame's body than 2 mm with a way
+    // out of it.
+    [[nodiscard]] std::vector<std::uint8_t> sunk(std::size_t frame);
     [[nodiscard]] bool record(Message& error);
 
     const Stage& stage_;
@@ -122,6 +127,7 @@ private:
     FrameCache& cache_;
     sim::StepSettings settings_;
     std::vector<sim::Vec3f> positions_;
+    std::vector<std::uint8_t> sunk_{}; // of the frame recorded last; empty when not yet looked at
 };
 
 // What a cache for a run about to begin has to say of itself.

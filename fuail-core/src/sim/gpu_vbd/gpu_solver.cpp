@@ -789,7 +789,8 @@ public:
         const bool moving = !body_.empty() && body_.moving();
         const int substeps =
             moving ? detail::contact_substeps(std::max(1, settings.substeps), settings.iterations,
-                                              body_.now, body_.target, local_x())
+                                              std::max(1, settings.body_steps), body_.now,
+                                              body_.target, local_x())
                    : std::max(1, settings.substeps);
         substeps_ = substeps;
         const int iterations = std::max(0, settings.iterations);

@@ -320,6 +320,10 @@ public:
 
     [[nodiscard]] double signed_distance(Vec3d world) const; // m
     [[nodiscard]] Vec3d closest_point(Vec3d world) const;
+    // Whether a point inside could be outside: just beyond the nearest skin there is room. There
+    // is none where the body is folded on itself, as an arm hanging against the chest is at the
+    // armpit: the skins overlap there, and cloth held between them is inside whichever way it goes.
+    [[nodiscard]] bool has_way_out(Vec3d inside) const;
 
 private:
     struct Impl;
@@ -361,7 +365,8 @@ scene_colliders(const pattern::Body& body,
 // `iterations` Gauss-Seidel sweeps over the vertex colouring, started from where the velocity
 // carries the cloth, with Chebyshev acceleration (Spike A2) when chebyshev_rho > 0.
 struct StepSettings {
-    int substeps = 10; // at least: a body that moves fast near the cloth takes more (ADR 0008)
+    int substeps = 10;  // at least: a body that moves fast near the cloth takes more (ADR 0008)
+    int body_steps = 1; // and then this many times as many again, for cloth it still goes through
     int iterations = 20;
     float chebyshev_rho = 0.9F;
     Vec3f gravity{0.0F, -9.81F, 0.0F}; // m/s², world (+Y up)

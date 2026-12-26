@@ -435,9 +435,9 @@ public:
 
     void step(float dt, const StepSettings& settings) override {
         const auto start = std::chrono::steady_clock::now();
-        const int substeps =
-            detail::contact_substeps(std::max(1, settings.substeps), settings.iterations,
-                                     obstacle_now_, obstacle_target_, x_);
+        const int substeps = detail::contact_substeps(
+            std::max(1, settings.substeps), settings.iterations, std::max(1, settings.body_steps),
+            obstacle_now_, obstacle_target_, x_);
         substeps_ = substeps;
         const double h = dt / static_cast<double>(substeps);
         const V g = to_v(settings.gravity);

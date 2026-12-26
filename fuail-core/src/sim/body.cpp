@@ -558,6 +558,14 @@ Vec3d BodyDistance::closest_point(Vec3d world) const {
     return {q.x, q.y, q.z};
 }
 
+bool BodyDistance::has_way_out(Vec3d inside) const {
+    constexpr double beyond = 0.001; // m
+    const Vec3d skin = closest_point(inside);
+    const double k = beyond / std::abs(signed_distance(inside));
+    return signed_distance({skin.x + k * (skin.x - inside.x), skin.y + k * (skin.y - inside.y),
+                            skin.z + k * (skin.z - inside.z)}) > 0.5 * beyond;
+}
+
 namespace {
 
 // The pull-out pass repeats until no vertex is more than this short of its offset (m), at most

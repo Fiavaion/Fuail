@@ -122,6 +122,8 @@ losing speed is added to gravity (`Stage::pull`), so the result is the same as i
   would tear the garment off.
 - The substeps of the project's quality are for 1/30 s. At another frame rate their number changes with the
   frame's length, rounded up. Where the body moves fast near the cloth the solver takes more (ADR 0008).
+- A frame that puts cloth more than 2 mm into the body is taken again from the frame before, with the body in
+  four times smaller steps. Cloth held between two folds of the body's own skin does not count.
 - An imported body has no joints the program knows, so it cannot walk.
 - The ten bundled walks are checked in full on the GPU solver (`tests/scenes/gpu_runway_test.cpp`). On the CPU
   solver one takes hours, so there only the first 1.5 s are checked.

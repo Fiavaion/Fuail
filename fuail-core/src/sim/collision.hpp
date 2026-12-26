@@ -309,10 +309,10 @@ struct SurfaceFrame {
 // `move_per_substep`, or than `move_per_iteration` for each iteration. A body that moves further
 // than contact reaches into it passes the cloth by; one that outruns the iterations goes through
 // folds, where the motion bounds let the cloth give way only by a part of the gap ahead of it in
-// each.
+// each. `finer` divides both moves.
 inline constexpr double move_per_substep = 0.01;     // m, half ProximitySettings::depth_obstacle
 inline constexpr double move_per_iteration = 1.5e-4; // m
-[[nodiscard]] int contact_substeps(int asked, int iterations, std::span<const Vd> now,
+[[nodiscard]] int contact_substeps(int asked, int iterations, int finer, std::span<const Vd> now,
                                    std::span<const Vd> to, std::span<const Vd> cloth);
 
 // A pair's geometry at the current positions.

@@ -224,7 +224,7 @@ into a moving arm at twice. Within a layer it stays `k_c`: at three times it, tw
 
 **A body that walks (FR-MOT-06, added in M6).** A leg or a hand passes the cloth at up to 7 m/s, 80 mm in one
 of Draft's three substeps, while VB reaches 20 mm into the body. Whatever the body overtook by more was let go inside it
-and stayed there: on the walking circle skirt 140 vertices of 2584, up to 92 mm deep. Four changes, none of
+and stayed there: on the walking circle skirt 140 vertices of 2584, up to 92 mm deep. Five changes, none of
 them to the contact itself:
 - A step takes more substeps than asked for when the body is fast: as many as keep every part of it that
   is near the cloth, before or after the step, from moving more than 10 mm in one, half VB's reach. Near is in the same or
@@ -237,6 +237,13 @@ them to the contact itself:
   0.3 mm it was still up to 31 mm deep for a few frames, at 0.2 mm 4 mm for one, at 0.15 mm nowhere. More
   iterations do as well as more substeps, stiffer contact and a faster solver do not. A frame of the walk takes
   about half as long again.
+- A frame in which cloth still goes in is taken again. A loose fold caught between a thigh and the taut skirt
+  round it is several layers at once, all of which have to move before the leg can, and in the confident walk's
+  turn 124 vertices were up to 70 mm deep for 18 frames. Reaching deeper than 20 mm did not help: the fold was
+  pushed out against the cloth closed over it, and stayed. So `motion::Run` looks for vertices that a frame has
+  put more than 2 mm into the body, sets the solver back to the frame before, and takes the frame once more with
+  the body's moves four times smaller (`StepSettings::body_steps`). At twice smaller from the same frame up to 11
+  vertices still went in for four frames; at four times none did. Only the frames that need it cost more.
 - Tacks to the body are carried by it: `hold_to_body` fixes each to the nearest point of the body the garment
   was made for, and both solvers move it with the body in every substep. Held at a point in the room, the skirt's
   waist was left behind and pulled 65 mm into the back.

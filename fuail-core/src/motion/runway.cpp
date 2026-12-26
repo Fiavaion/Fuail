@@ -240,6 +240,7 @@ bool Run::resume(std::size_t frame, std::uint64_t made_from, Message& error) {
         error = {"motion.error.cache", {}};
         return false;
     }
+    sunk_.clear();
     if (!cache_.go_on_after(from, made_from)) {
         error = {"motion.error.cache_write", {}};
         return false;
@@ -254,8 +255,44 @@ bool Run::step(Message& error) {
     const Vec3 pull = stage_.pull(frame);
     settings.gravity = {settings.gravity.x + pull.x, settings.gravity.y + pull.y,
                         settings.gravity.z + pull.z};
+    if (sunk_.empty()) {
+        sunk_ = sunk(frame - 1);
+    }
+    const std::vector<std::uint8_t> before = solver_.saveState();
     solver_.step(static_cast<float>(stage_.frame_time()), settings);
+    std::vector<std::uint8_t> now = sunk(frame);
+    const auto sinks = [&] {
+        for (std::size_t v = 0; v < now.size(); ++v) {
+            if (now[v] != 0 && sunk_[v] == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (sinks()) {
+        // The body went through a fold it met. Contact seldom gets cloth back out, so the frame is
+        // taken again with the body in smaller steps.
+        stand(frame - 1);
+        solver_.restoreState(before);
+        stand(frame);
+        settings.body_steps = finer_steps;
+        solver_.step(static_cast<float>(stage_.frame_time()), settings);
+        now = sunk(frame);
+    }
+    sunk_ = std::move(now);
     return record(error);
+}
+
+std::vector<std::uint8_t> Run::sunk(std::size_t frame) {
+    constexpr double deep = 0.002; // m
+    solver_.readPositions(positions_);
+    const sim::BodyDistance body(stage_.body(frame));
+    std::vector<std::uint8_t> out(positions_.size(), 0);
+    for (std::size_t v = 0; v < out.size(); ++v) {
+        const sim::Vec3d p{positions_[v].x, positions_[v].y, positions_[v].z};
+        out[v] = body.signed_distance(p) < -deep && body.has_way_out(p) ? 1 : 0;
+    }
+    return out;
 }
 
 } // namespace fuail::motion

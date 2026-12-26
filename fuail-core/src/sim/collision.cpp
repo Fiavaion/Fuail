@@ -1416,8 +1416,8 @@ void Detector::finish(std::size_t n, const ClothVertexData& data, const Proximit
     sync();
 }
 
-int contact_substeps(int asked, int iterations, std::span<const Vd> now, std::span<const Vd> to,
-                     std::span<const Vd> cloth) {
+int contact_substeps(int asked, int iterations, int finer, std::span<const Vd> now,
+                     std::span<const Vd> to, std::span<const Vd> cloth) {
     // Near is in the same coarse cell as some cloth, or in one next to it.
     constexpr double cell = 0.1; // m
     const auto key = [](Vd p, int dx, int dy, int dz) {
@@ -1449,7 +1449,8 @@ int contact_substeps(int asked, int iterations, std::span<const Vd> now, std::sp
             most = move;
         }
     }
-    const double step = std::min(move_per_substep, move_per_iteration * std::max(1, iterations));
+    const double step =
+        std::min(move_per_substep, move_per_iteration * std::max(1, iterations)) / finer;
     return std::max(asked, static_cast<int>(std::ceil(most / step)));
 }
 

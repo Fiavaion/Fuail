@@ -4,10 +4,12 @@
 #include <fuail/core/motion.hpp>
 #include <fuail/core/project_json.hpp>
 #include <fuail/core/runway.hpp>
+#include <fuail/core/sim.hpp>
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -15,6 +17,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -72,6 +75,44 @@ struct TemporaryFile {
         std::error_code ignored;
         std::filesystem::remove(path, ignored);
     }
+};
+
+// Cloth of three points beside the body. From the `sinks_at`-th step on, the first is inside the
+// chest, unless the body is taken in smaller steps there.
+class SinkingCloth final : public sim::ISolver {
+public:
+    explicit SinkingCloth(std::uint8_t sinks_at) : sinks_at_(sinks_at) {}
+
+    void build(const sim::SimMesh& /*mesh*/, const sim::ElementParams& /*params*/,
+               const sim::ConstraintSet& /*constraints*/) override {}
+    void updateParams(std::span<const sim::ElementParamPatch> /*patches*/) override {}
+    void updateConstraints(const sim::ConstraintSet& /*constraints*/) override {}
+    void setColliders(const sim::ColliderSet& /*colliders*/) override {}
+    void step(float /*dt*/, const sim::StepSettings& settings) override {
+        ++state_[0];
+        if (state_[0] >= sinks_at_ && settings.body_steps == 1) {
+            state_[1] = 1;
+        }
+        body_steps.push_back(settings.body_steps);
+    }
+    void readPositions(std::span<sim::Vec3f> out) override {
+        std::ranges::fill(out, sim::Vec3f{2.0F, 1.0F, 0.0F});
+        if (state_[1] != 0) {
+            out[0] = {0.0F, 1.2F, 0.0F};
+        }
+    }
+    void writePositions(std::span<const sim::Vec3f> /*positions*/) override {}
+    [[nodiscard]] std::vector<std::uint8_t> saveState() const override { return state_; }
+    void restoreState(std::span<const std::uint8_t> state) override {
+        state_.assign(state.begin(), state.end());
+    }
+    [[nodiscard]] sim::SolverStats stats() const override { return {}; }
+
+    std::vector<int> body_steps{}; // of every step taken
+
+private:
+    std::uint8_t sinks_at_;
+    std::vector<std::uint8_t> state_{0, 0}; // steps taken, sunk
 };
 
 } // namespace
@@ -278,4 +319,39 @@ TEST_CASE("FR-MOT-06: a cache keeps frames and states exactly, and forgets those
         .write(reinterpret_cast<const char*>(bytes.data()),
                static_cast<std::streamsize>(bytes.size()));
     CHECK_FALSE(motion::FrameCache::open(bad.path.string(), error));
+}
+
+TEST_CASE(
+    "FR-MOT-06: a frame in which the body goes through cloth is taken again in smaller steps") {
+    Document doc(pattern::Project{}, UuidSource(11));
+    ok(doc, "motion.add_step", {{"clip", "walk_neutral"}, {"seconds", 2.0}});
+    Message error;
+    const std::optional<motion::Stage> stage = motion::project_stage(doc.project(), {}, error);
+    REQUIRE_MESSAGE(stage, error.key);
+    sim::Model model;
+    model.mesh.positions.resize(3);
+    SinkingCloth cloth(3);
+    const TemporaryFile file("fuail_sinking_test.fucache");
+    const auto cache =
+        motion::FrameCache::create(file.path.string(),
+                                   {.vertices = 3,
+                                    .frames = static_cast<std::uint32_t>(stage->frames()),
+                                    .fps = 30,
+                                    .state_bytes = 2},
+                                   error);
+    REQUIRE_MESSAGE(cache, error.key);
+    motion::Run run(*stage, cloth, model, {}, *cache);
+    REQUIRE(run.begin(error));
+    for (int k = 0; k < 4; ++k) {
+        REQUIRE(run.step(error));
+    }
+    // The third and fourth sank, and were taken again; what is kept is the second try.
+    const int finer = motion::Run::finer_steps;
+    CHECK(cloth.body_steps == std::vector<int>{1, 1, 1, finer, 1, finer});
+    CHECK(cache->recorded() == 5);
+    std::vector<sim::Vec3f> x;
+    for (std::size_t f = 0; f < 5; ++f) {
+        REQUIRE(cache->read(f, x));
+        CHECK(x[0].x == 2.0F);
+    }
 }
