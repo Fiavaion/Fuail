@@ -801,11 +801,15 @@
     "frozen": [],
     "placements": [
       {
+        "bend": {
+          "height_mm": 44.0,
+          "radius_mm": 195.0
+        },
         "layer": 0,
         "piece": "999a099c-f08e-41e9-a098-a71726b570aa",
         "position_mm": [
           0.0,
-          1268.36,
+          1343.36,
           220.0
         ],
         "rotation_deg": [
@@ -813,14 +817,18 @@
           0.0,
           0.0
         ],
-        "wrap_radius_mm": 200.0
+        "wrap_radius_mm": 400.0
       },
       {
+        "bend": {
+          "height_mm": 99.0,
+          "radius_mm": 160.0
+        },
         "layer": 0,
         "piece": "c4980021-99e0-4d36-8a77-a9e04a61cf94",
         "position_mm": [
           0.0,
-          1268.36,
+          1343.36,
           -180.0
         ],
         "rotation_deg": [
@@ -828,7 +836,7 @@
           180.0,
           0.0
         ],
-        "wrap_radius_mm": 200.0
+        "wrap_radius_mm": 400.0
       },
       {
         "layer": 0,
@@ -895,30 +903,30 @@
         "piece": "15184da2-f9d2-45b3-b295-1488de33c8ba",
         "position_mm": [
           0.0,
-          1713.36,
-          -80.0
+          1637.36,
+          -50.0
         ],
         "rotation_deg": [
-          -20.0,
+          -12.0,
           180.0,
           0.0
         ],
-        "wrap_radius_mm": 110.0
+        "wrap_radius_mm": 80.0
       },
       {
         "layer": 0,
         "piece": "c9dded5c-c0c5-4cf5-858d-82a4741a0c45",
         "position_mm": [
           0.0,
-          1722.1689,
-          -86.0
+          1646.1689,
+          -56.0
         ],
         "rotation_deg": [
-          -32.0,
+          -24.0,
           180.0,
           0.0
         ],
-        "wrap_radius_mm": 116.0
+        "wrap_radius_mm": 86.0
       }
     ],
     "simulation": {

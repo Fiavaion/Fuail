@@ -588,9 +588,18 @@ SHIRT = {
 }
 SHIRT["sleeve_half"] = cap_width(armhole_length(SHIRT))
 SHIRT_PLACE = {
-    "hem_y": 100.0,
-    "axis_z": 20.0,
-    "wrap": 200.0,
+    "hem_y": 175.0,
+    "front_z": 220.0,         # the middle of the front, and of the back
+    "back_z": -180.0,
+    "wrap": 400.0,
+    # From these heights of the pattern the front bends backwards over the shoulders and the back
+    # forwards, on arcs of these radii, so that the neckline starts beside the collar's stand.
+    # Upright, the front neckline started far in front of the neck; on its way to the stand it
+    # passed under the fall and swept it up, and the collar settled standing or with a point inside.
+    "front_bend": 394.0,
+    "front_radius": 195.0,
+    "back_bend": 449.0,
+    "back_radius": 160.0,
     # Each sleeve starts as a tube this wide, open along its underside, its axis this far below the
     # arm's: its underarm then starts below the armpit, not against it.
     "sleeve_drop": 0.0,
@@ -598,17 +607,13 @@ SHIRT_PLACE = {
     "sleeve_low": 20.0,
     "cuff_up": 20.0,
     "neck_z": 30.0,          # the centre of the body's neck, front to back
-    # The collar starts as an open ring this wide, clear of the head, its open front tipped down as
-    # the neckline runs. Level and 130 mm wide it lay so far from the neckline's front that one end
-    # whipped round and under before its seam closed, and the seam shut on the end (10 mm open).
-    "collar_wrap": 110.0,
-    "stand_tilt_deg": -20.0,
-    "fall_tilt_deg": -32.0,   # its curve lifts its ends: tipped down to the stand's
+    # The collar starts as an open ring this wide, tipped down in front as the neckline is, with its
+    # neck edge this far above the top of the back.
+    "collar_wrap": 80.0,
+    "collar_up": 20.0,
+    "stand_tilt_deg": -12.0,
+    "fall_tilt_deg": -24.0,   # its curve lifts its ends: tipped down to the stand's
     "fall_gap": 6.0,          # the fall starts this far outside the stand
-    # The neck edge starts this far below the bodice's neck points: above them, so that
-    # the fall, already turned down, comes down outside the shirt, but below the jaw. 5 mm higher,
-    # one end of the stand hooked on the jaw at Draft quality and hung there.
-    "collar_drop": -80.0,
 }
 
 
@@ -726,8 +731,13 @@ def shirt():
     poplin = fabric(ids, "poplin")
     pieces = [front, back, left, right, *cuffs, stand, fall]
     y = p["hem_y"] + 0.5 * t["length"]
-    placements = [front_placement(front, p["axis_z"], p["wrap"], y, 0),
-                  back_placement(back, p["axis_z"], p["wrap"], y, 0)]
+    placements = [front_placement(front, p["front_z"] - p["wrap"], p["wrap"], y, 0),
+                  back_placement(back, p["back_z"] + p["wrap"], p["wrap"], y, 0)]
+    # Bent over the shoulders, front backwards and back forwards, so that the neckline starts at the
+    # collar.
+    for place, side in zip(placements, ("front", "back")):
+        place["bend"] = {"height_mm": num(p[f"{side}_bend"] - 0.5 * t["length"]),
+                         "radius_mm": p[f"{side}_radius"]}
     (_, y0), (_, y1) = outline_bounds(left)
     arm = lowered(ARM_T, p["sleeve_low"])
     cuff_radius = TUBE_EASE * 2.0 * t["cuff_half"] / (2.0 * math.pi)
@@ -740,7 +750,7 @@ def shirt():
                                    t["sleeve_length"] - p["cuff_up"] + 0.5 * t["cuff_depth"], cuff_radius, 0,
                                    ARM_T))
     # The stand, and the fall already turned down outside it, their backs level at the roll.
-    y = p["hem_y"] + t["length"] - p["collar_drop"]
+    y = p["hem_y"] + p["back_bend"] + p["back_radius"] + p["collar_up"]
     r = p["collar_wrap"]
     placements.append(placement(stand, (0.0, y + 0.5 * t["collar_stand"], p["neck_z"] - r),
                                 (p["stand_tilt_deg"], 180.0, 0.0), r, 0))
