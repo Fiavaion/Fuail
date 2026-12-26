@@ -27,7 +27,7 @@ a per-vertex displacement bound that stands in for continuous collision detectio
 - **VF:** a cloth vertex against a cloth triangle.
 - **EE:** a cloth edge against a cloth edge.
 - **VB:** a cloth vertex against a body triangle.
-- **BF:** a body vertex against a cloth triangle.
+- **BF:** a body vertex against a cloth triangle, one pair for each layer of cloth on it.
 
 Planes and spheres stay analytic. The body distance grid leaves the solver: the body is a
 kinematic triangle mesh whose positions the caller may update every frame.
@@ -102,10 +102,24 @@ squeezed between body and jacket stood still in space while the arm rose 14 mm t
 half second, and up to 235 vertices ended inside the body. With the barrier none does. Body pairs
 keep the quadratic: they are signed, have no bound, and must push from the inside too.
 
+Cloth against cloth of another layer takes `3 k_c`, in both laws. The bounds let a squeezed layer
+move 0.4 of its gap at a time, so the gap that a given pressure leaves decides how fast layers can
+follow the body. A ball pressed down into three stacked sheets sank 50 mm through them at `k_c`, and
+stays within 1 mm of the surface at 3, 5 and 10 times it; under a jacket, shirt sleeves still sank
+into a moving arm at twice. Within a layer it stays `k_c`: at three times it, two halves that start
+100 mm through each other could no longer close their seam.
+
 **Signed and one-sided pairs:**
 - **VB** uses the signed distance to the nearest body feature, with the sign taken from its
   angle-weighted pseudo-normal (Bærentzen and Aanæs 2005). The query reaches
   `depth_body = 20 mm` inside, so a vertex pushed in by a moving limb comes back out.
+- **BF** makes a pair with the nearest cloth triangle of each layer within reach. Taking the nearest
+  of all held up one layer: once the inner of two gave a little, the outer was the nearer, every
+  body vertex went over to it, and the inner sank in with only its own vertices (VB) to hold it.
+  The shirt's sleeves went 34 mm into the arms under the jacket that way. Taking the innermost
+  alone made it carry the outer layers' load, which closed the gaps between them. Taking every
+  triangle that faces the vertex gripped one layer several times over, and trousers settled with
+  creases the fit report names.
 - **BF** pushes the cloth triangle out along the body vertex's normal. It acts only while the
   body vertex's closest point lies inside the triangle: near a cloth edge the direction to the
   closest point turns sideways and pushed a draped poncho slowly off the shoulders. Contact at
