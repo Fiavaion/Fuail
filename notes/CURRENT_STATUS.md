@@ -2,8 +2,8 @@
 
 **Last updated:** 2026-12-26, session closed in the middle of M6.
 **Phase / focus:** M6 motion, export and release (`docs/milestones/m6-motion-release.md`) on
-`m6/motion`. Every slice is written and the one review pass is done; two scene faults, the commits of
-the last slices and the gate are left. The owner asked on 2026-12-08 for M2 to M6 in one run without
+`m6/motion`. Every slice is written and the one review pass is done; the shirt's collar, findings on
+Linux, the commits of the last slices and the gate are left. The owner asked on 2026-12-08 for M2 to M6 in one run without
 stopping at each gate. D5: VBD with quality presets (ADR 0004). **Windows first** (owner,
 2026-12-09): macOS is parked (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
 
@@ -33,18 +33,19 @@ whole recording is still put on the body, not only the stretch that plays.
   checks and the 123 checker tests pass.
 - Scenes on that tree, before the second retake: the jacket and the shirt each pushed out of the
   body, the layer test on the CPU, and the fit report's collar, tight sleeves, hem and control pass.
-- Runway (C9) on the GPU: neutral, confident, introverted, stiff, graceful, hurried and elated pass,
-  angry fails, pompous and elderly have no result. All were run before the review fixes.
+- Runway (C9) on the GPU: all ten styles pass. Angry was run with the second retake (0 frames deep,
+  14 without it); the other nine before it and before the review fixes.
+- **Linux, clang: the uncommitted tree does not build** (10 missing initialisers in `alterations.cpp`
+  and `tutor_test.cpp`), and clang-tidy has 16 findings. Two of them are doubled member lines in
+  `fit_panel.hpp` and `present_panel.hpp`, which may stop the Windows app from building as well.
 
 ## What's broken
 - **The shirt sample's collar (C18).** One point ends up inside the neckline, and the widest sewn
   gap is 5.93 mm against 1 mm. The collar starts 80 mm up as a wide ring (`SHIRT_PLACE` in
   `tools/samples/make_samples.py`). Of the starts tried, `collar_wrap` 90 with `collar_drop` -55
   leaves both points even and outside after 130 frames, but the back of the fall stands up instead
-  of turning down. Its seam gaps were not measured.
-- **The angry walk (C9).** Cloth stays more than 2 mm inside a leg for 14 frames; the limit is 10.
-  Written but not shown to help: a frame is retaken from 1 mm deep instead of 2, and a second time
-  with 16 times smaller steps.
+  of turning down. Its seam gaps were not measured. Four more starts were worse, and in all of them
+  the back turned up although it starts turned down.
 - NFR-PERF-01: the GPU solver takes 345 to 370 ms a frame at 31k vertices (target 33 ms).
 
 Deferred on purpose: macOS (TD-002), garment scenes in CI (TD-006), hairlines on D3D12 (TD-007),
@@ -52,9 +53,10 @@ fabric from a photo for limp cloth (TD-008), some starter blocks (TD-009). Small
 `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. Finish the collar: a start that also turns down at the back, then the sample, its golden and the
-   scenes that use the shirt again.
-2. Finish the angry walk, then walk all ten styles on the final code.
+1. Fix the findings on Linux and see the Windows app build and run.
+2. Finish the collar: find the frame in which its back turns up and whether the pressed roll seam
+   holds it, then the sample, its golden and the scenes that use the shirt again. Walk the other
+   nine styles again on the final code.
 3. Commit the slices, lint on Linux, run the gate, push and open the M6 PR on top of #18.
 
 ## Blockers

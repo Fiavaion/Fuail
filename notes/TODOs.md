@@ -112,9 +112,10 @@ M6 (`docs/milestones/m6-motion-release.md`):
 - [ ] Shirt sample: a start for the collar that settles even, outside the shirt and turned down at
       the back, with every sewn pair closed to 1 mm. Then make the sample and its golden again, run
       the shirt, pushed-in and layer scenes, and correct the frame count in TD-004
-- [ ] Angry walk: no more than 10 frames with cloth 2 mm inside the body. A second, finer retake and
-      an earlier trigger (1 mm) are written; measure whether they help
-- [ ] Walk all ten styles on the GPU solver on the final code; pompous and elderly have no result yet
+- [ ] Fix the clang build errors and the 16 clang-tidy findings of the open slices; build the app
+- [x] Angry walk: no more than 10 frames with cloth 2 mm inside the body (2026-12-26: 0 frames, with a
+      second, finer retake and an earlier trigger at 1 mm)
+- [ ] Walk the other nine styles again on the GPU solver on the final code (all passed before it)
 - [ ] Measure the seam gaps of the T-shirt, circle skirt, jacket and pleated skirt against C18's limits
 - [ ] Look at the Walk and Fit panels in the app after the review fixes (en and ga, 100% and 200%), and
       at a starter block draped in the app
