@@ -54,7 +54,8 @@ std::vector<fit::BodyTape> body_tapes(const pattern::Body& body) {
 }
 
 // Reports nothing from `most` up after `frames` of draping; 1 is the fit report's own threshold.
-void drapes_cleanly(BlockKind kind, const char* on, int frames = 240, double most = 1.0) {
+void drapes_cleanly(BlockKind kind, const char* on, int frames = 240, double most = 1.0,
+                    pattern::Quality quality = pattern::Quality::draft) {
     UuidSource ids(7);
     pattern::Project project;
     project.scene.body.parameters = bodies.at(on);
@@ -67,7 +68,7 @@ void drapes_cleanly(BlockKind kind, const char* on, int frames = 240, double mos
     project.scene.placements = std::move(block->placements);
     Message error;
 
-    const sim::QualityPreset preset = sim::quality_preset(pattern::Quality::draft);
+    const sim::QualityPreset preset = sim::quality_preset(quality);
     scene::Scene s = scene::make_scene(std::move(project), preset.particle_distance_mm, 3);
     const auto colliders = sim::scene_colliders(body, {}, error);
     REQUIRE_MESSAGE(colliders, error.key);
@@ -103,6 +104,12 @@ TEST_CASE("FR-PAT-10: a bodice block drapes on a tall body without a fault (M5 C
 }
 TEST_CASE("FR-PAT-10: a bodice block drapes on a short body without a fault (M5 C13)") {
     drapes_cleanly(BlockKind::bodice, "short");
+}
+// At Normal, the quality the app starts with. A bodice that hung upright at the start slid off the
+// shoulders before their seams had closed: nine faults, up to 1.9.
+TEST_CASE("FR-PAT-10: a bodice block drapes on an average body at Normal quality with slight "
+          "faults at most (M5 C13, TD-009)") {
+    drapes_cleanly(BlockKind::bodice, "average", 240, slight_fault, pattern::Quality::normal);
 }
 TEST_CASE("FR-PAT-10: a sleeved block drapes on an average body with slight faults at most (M5 "
           "C13, TD-009)") {

@@ -409,10 +409,23 @@ void draft_bodice(const Measures& m, Drawing& d, const BlockNames& names, bool s
     for (const bool is_front : {true, false}) {
         const Piece& p = d.block().pieces[index[is_front ? 0 : 1]];
         const double top = is_front ? front.neck_y : back.neck_y;
+        // Bent over the shoulders by a turn that ends at the neck points, front and back almost
+        // meeting there and at the shoulder points. Upright or turned less, it slid down the body
+        // before the shoulder seams had closed; turned further, the waist starts too high and
+        // bunches.
+        constexpr double turn = 65.0 * std::numbers::pi / 180.0;
+        const double ahead = is_front ? m.side_z() - side_neck.z : side_neck.z - m.side_z();
+        const double deep =
+            ahead + std::min(round * std::cos(neck_half / round) - 10.0,
+                             round * std::cos(shoulder_half / round) + drop * std::sin(turn) - 5.0);
+        const double radius = deep / (1.0 - std::cos(turn));
+        const double start = top - radius * turn;
         Placement at;
         at.piece = p.id;
-        at.position_mm = {0.0, side_neck.y + 20.0 - top + outline_centre(p).y,
-                          m.side_z() + (is_front ? round : -round)};
+        at.bend = pattern::Bend{start - outline_centre(p).y, radius};
+        at.position_mm = {
+            0.0, side_neck.y + 20.0 - (start + radius * std::sin(turn)) + outline_centre(p).y,
+            m.side_z() + (is_front ? round : -round)};
         at.rotation_deg = {0.0, is_front ? 0.0 : 180.0, 0.0};
         at.wrap_radius_mm = round;
         d.block().placements.push_back(at);
