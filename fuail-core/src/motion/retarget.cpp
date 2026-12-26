@@ -186,7 +186,12 @@ public:
 
     // Whether the joint that moves a vertex most is `joint` or hangs from it.
     [[nodiscard]] bool belongs_to(std::uint32_t vertex, std::size_t joint) const {
-        auto at = static_cast<std::int32_t>(model.skin_joints()[vertex * model.influences()]);
+        return under(model.skin_joints()[vertex * model.influences()], joint);
+    }
+
+    // Whether a joint is `joint` or hangs from it.
+    [[nodiscard]] bool under(std::size_t j, std::size_t joint) const {
+        auto at = static_cast<std::int32_t>(j);
         while (at >= 0) {
             if (static_cast<std::size_t>(at) == joint) {
                 return true;
@@ -479,6 +484,67 @@ private:
 };
 
 // A pose for each frame of what is to be played, put on its feet.
+// How far the body without its arms and head comes one way, seen from there: by height and by
+// distance along the floor across that way.
+class Outline {
+public:
+    // With `hanging`, no less at any height than above it.
+    Outline(const Rig& rig, const Pose& pose, const std::vector<V3>& at, V3 across, V3 way,
+            bool hanging)
+        : across_(across), way_(way), hips_(pose.hips),
+          corner_(pose.hips - V3{0.0, 0.8, 0.0} - 0.5 * cell * wide * across),
+          most_(up * wide, -1.0) {
+        constexpr int around = 1; // cells a vertex stands for, either way
+        for (const std::uint32_t v : rig.trunk) {
+            const V3 p = rig.skin(pose, v, at);
+            const auto [y, z] = place(p);
+            for (std::ptrdiff_t j = y - around; j <= y + around; ++j) {
+                for (std::ptrdiff_t k = z - around; k <= z + around; ++k) {
+                    if (inside(j, k)) {
+                        double& most = most_[index(j, k)];
+                        most = std::max(most, far(p));
+                    }
+                }
+            }
+        }
+        for (std::size_t i = up * wide - wide; hanging && i-- > 0;) {
+            most_[i] = std::max(most_[i], most_[i + wide]);
+        }
+    }
+
+    // How far that way a point is, in m from the hips.
+    [[nodiscard]] double far(V3 p) const { return dot(p - hips_, way_); }
+
+    // How far the body comes where a point is; -1 where there is none of it.
+    [[nodiscard]] double at(V3 p) const {
+        const auto [y, z] = place(p);
+        return inside(y, z) ? most_[index(y, z)] : -1.0;
+    }
+
+private:
+    static constexpr double cell = 0.01;   // m
+    static constexpr std::size_t up = 160; // cells, from below the knees to above the shoulders
+    static constexpr std::size_t wide = 140;
+
+    [[nodiscard]] std::pair<std::ptrdiff_t, std::ptrdiff_t> place(V3 p) const {
+        const V3 d = p - corner_;
+        return {static_cast<std::ptrdiff_t>(std::floor(d.y / cell)),
+                static_cast<std::ptrdiff_t>(std::floor(dot(d, across_) / cell))};
+    }
+    [[nodiscard]] static bool inside(std::ptrdiff_t y, std::ptrdiff_t z) {
+        return y >= 0 && z >= 0 && y < std::ptrdiff_t{up} && z < std::ptrdiff_t{wide};
+    }
+    [[nodiscard]] static std::size_t index(std::ptrdiff_t y, std::ptrdiff_t z) {
+        return static_cast<std::size_t>(y) * wide + static_cast<std::size_t>(z);
+    }
+
+    V3 across_;
+    V3 way_;
+    V3 hips_;
+    V3 corner_;
+    std::vector<double> most_;
+};
+
 class Performance {
 public:
     Performance(const Rig& rig, std::vector<Pose> poses, double frame_time)
@@ -683,8 +749,8 @@ private:
 
     // A recording's arms may pass through this body's trunk and thighs, or leave no room for cloth
     // between. The upper arm is then swung out from the shoulder until it clears them, the forearm
-    // still hanging as it was; then the forearm from the elbow, if it has to be; and at last the
-    // whole arm, where neither was enough.
+    // still hanging as it was; then the forearm from the elbow, if it has to be; and then the
+    // whole arm, where neither was enough. A hand held up before the trunk is brought forward.
     void clear_arms() {
         for (std::size_t side = 0; side < 2; ++side) {
             const std::size_t arm = rig_.joint(Part::upper_arm_left, side);
@@ -696,7 +762,78 @@ private:
             std::vector<std::uint32_t> whole = skin[0];
             whole.insert(whole.end(), skin[1].begin(), skin[1].end());
             swing_out(side, arm, forearm, false, whole);
+            bring_forward(forearm, hand, skin[1]);
         }
+    }
+
+    // Turns a forearm and its hand forwards from the elbow until what is held up before the trunk,
+    // where swing_out() does not reach, leaves room for the cloth there.
+    void bring_forward(std::size_t forearm, std::size_t hand,
+                       const std::vector<std::uint32_t>& skin) {
+        std::vector<double> turn(poses_.size());
+        for (std::size_t f = 0; f < poses_.size(); ++f) {
+            turn[f] = turn_to_clear(poses_[f], forearm, hand, skin);
+        }
+        smooth(turn, 0.25);
+        for (std::size_t f = 0; f < poses_.size(); ++f) {
+            Pose& pose = poses_[f];
+            const std::vector<V3> at = rig_.heads(pose);
+            const Quat forwards = about(forward_axis(pose, at[hand] - at[forearm]), turn[f]);
+            for (std::size_t j = forearm; j < pose.turns.size(); ++j) {
+                if (rig_.under(j, forearm)) {
+                    pose.turns[j] = normalised(forwards * pose.turns[j]);
+                }
+            }
+        }
+    }
+
+    // What a limb turns about to point more the way the chest faces.
+    [[nodiscard]] V3 forward_axis(const Pose& pose, V3 limb) const {
+        const V3 axis = cross(limb, ahead(pose));
+        return size(axis) > 1e-3 ? unit(axis) : V3{0, 1, 0};
+    }
+
+    // The angle, radians, for bring_forward(): how far forward the trunk comes, by height and
+    // distance to the side, and below its fullest part as far as there, for cloth hangs from it.
+    [[nodiscard]] double turn_to_clear(const Pose& pose, std::size_t forearm, std::size_t hand,
+                                       const std::vector<std::uint32_t>& on_arm) const {
+        const std::vector<V3> at = rig_.heads(pose);
+        const V3 front = ahead(pose);
+        const V3 middle = at[rig_.joint(Part::chest)];
+        const V3 pivot = at[forearm];
+        std::vector<V3> skin;
+        for (const std::uint32_t v : on_arm) {
+            const V3 p = rig_.skin(pose, v, at);
+            if (pivot.y - p.y < shortest_lever && dot(p - middle, front) > 0.0) {
+                skin.push_back(p - pivot);
+            }
+        }
+        if (skin.empty()) {
+            return 0.0;
+        }
+        const Outline outline(rig_, pose, at, {front.z, 0.0, -front.x}, front, true);
+        const V3 limb = at[hand] - pivot;
+        const V3 axis = forward_axis(pose, limb);
+        double angle = 0.0;
+        for (int round = 0; round < 8; ++round) {
+            const Quat forwards = about(axis, angle);
+            double more = 0.0;
+            for (const V3& s : skin) {
+                const V3 p = forwards * s;
+                const double lever = dot(cross(axis, p), front);
+                if (lever > shortest_lever) {
+                    more = std::max(
+                        more,
+                        (outline.at(pivot + p) + arm_clearance - outline.far(pivot + p)) / lever);
+                }
+            }
+            angle += more;
+            if (more < 1e-3) {
+                break;
+            }
+        }
+        // Pointing straight ahead it is as clear as it can be.
+        return std::min(angle, std::acos(std::clamp(dot(unit(limb), front), -1.0, 1.0)));
     }
 
     // Swings `joint` and what hangs from it outwards until `skin` clears the body, or until the
@@ -737,37 +874,10 @@ private:
     [[nodiscard]] double swing_to_clear(const Pose& pose, std::size_t side, std::size_t joint,
                                         std::size_t end,
                                         const std::vector<std::uint32_t>& on_arm) const {
-        constexpr double cell = 0.01;   // m
-        constexpr int around = 1;       // cells a vertex stands for, either way
-        constexpr std::size_t up = 160; // cells, from below the knees to above the shoulders
-        constexpr std::size_t deep = 140;
         const std::vector<V3> at = rig_.heads(pose);
         const V3 front = ahead(pose);
         const V3 outward = side == 0 ? V3{front.z, 0.0, -front.x} : V3{-front.z, 0.0, front.x};
-        const V3 corner = pose.hips - V3{0.0, 0.8, 0.0} - 0.5 * cell * deep * front;
-        const auto place = [&](V3 p) {
-            const V3 d = p - corner;
-            return std::pair{static_cast<std::ptrdiff_t>(std::floor(d.y / cell)),
-                             static_cast<std::ptrdiff_t>(std::floor(dot(d, front) / cell))};
-        };
-        const auto inside = [&](std::ptrdiff_t y, std::ptrdiff_t z) {
-            return y >= 0 && z >= 0 && y < std::ptrdiff_t{up} && z < std::ptrdiff_t{deep};
-        };
-        std::vector<double> outline(up * deep, -1.0);
-        for (const std::uint32_t v : rig_.trunk) {
-            const V3 p = rig_.skin(pose, v, at);
-            const double far = dot(p - pose.hips, outward);
-            const auto [y, z] = place(p);
-            for (std::ptrdiff_t j = y - around; j <= y + around; ++j) {
-                for (std::ptrdiff_t k = z - around; k <= z + around; ++k) {
-                    if (inside(j, k)) {
-                        double& most = outline[static_cast<std::size_t>(j) * deep +
-                                               static_cast<std::size_t>(k)];
-                        most = std::max(most, far);
-                    }
-                }
-            }
-        }
+        const Outline outline(rig_, pose, at, front, outward, false);
         const V3 pivot = at[joint];
         const V3 limb = at[end] - pivot;
         const double most_swing = widest_arm - std::atan2(dot(limb, outward), -limb.y);
@@ -786,16 +896,9 @@ private:
                 if (pivot.y + p.y > pit || -p.y < shortest_lever) {
                     continue;
                 }
-                const auto [y, z] = place(pivot + p);
-                if (inside(y, z)) {
-                    const double most =
-                        outline[static_cast<std::size_t>(y) * deep + static_cast<std::size_t>(z)];
-                    const double far = dot(pivot + p - pose.hips, outward);
-                    more = std::max(
-                        more, (most + std::min(arm_clearance, arm_opening * (pit - pivot.y - p.y)) -
-                               far) /
-                                  -p.y);
-                }
+                const double room = std::min(arm_clearance, arm_opening * (pit - pivot.y - p.y));
+                more =
+                    std::max(more, (outline.at(pivot + p) + room - outline.far(pivot + p)) / -p.y);
             }
             angle += more;
             if (more < 1e-3 || angle > most_swing) {

@@ -99,6 +99,9 @@ therefore swung outwards, over the whole sequence:
 - How far is read from the body's outline seen from that side: at the height and depth of each point of the
   arm's skin, how far out the trunk or a leg comes. The arm keeps 15 mm from it, less near the armpit, and
   nothing within 60 mm below the shoulder counts, where arm and trunk are one.
+- A forearm held up before the trunk is turned forwards from the elbow instead, until the hand is 15 mm before
+  the trunk there, and below its fullest part before that, because cloth hangs from it. In the graceful walk
+  the hand was up to 61 mm inside the trunk and pushed the bodice in.
 - No limb is swung out beyond 0.45 radians from hanging down: nothing is in its way there.
 - The angle is the most needed within 0.25 s either side, then the mean over as long, so the arm does not
   jerk.
@@ -120,6 +123,8 @@ losing speed is added to gravity (`Stage::pull`), so the result is the same as i
 - The substeps of the project's quality are for 1/30 s. At another frame rate their number changes with the
   frame's length, rounded up. Where the body moves fast near the cloth the solver takes more (ADR 0008).
 - An imported body has no joints the program knows, so it cannot walk.
+- The ten bundled walks are checked in full on the GPU solver (`tests/scenes/gpu_runway_test.cpp`). On the CPU
+  solver one takes hours, so there only the first 1.5 s are checked.
 
 ### Kept frames (`.fucache`)
 

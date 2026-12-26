@@ -80,9 +80,9 @@ avatar::Shape shaped(const std::map<std::string, float>& parameters) {
 }
 
 // The skin that a foot carries, by its strongest joint.
-std::vector<std::size_t> foot_skin(const char* foot) {
+std::vector<std::size_t> skin_of(const char* part) {
     const avatar::BodyModel& model = body_model();
-    const std::size_t joint = model.find_joint(foot).value();
+    const std::size_t joint = model.find_joint(part).value();
     std::vector<bool> in(model.joints().size(), false);
     in[joint] = true;
     for (std::size_t j = joint + 1; j < in.size(); ++j) {
@@ -237,7 +237,7 @@ TEST_CASE("FR-MOT-02: the presets are recognised, and a mapping file comes back 
 }
 
 TEST_CASE("FR-MOT-02: on bodies of three shapes the feet keep to the floor (M6 C3)") {
-    const std::array<std::vector<std::size_t>, 2> skin{foot_skin("foot.L"), foot_skin("foot.R")};
+    const std::array<std::vector<std::size_t>, 2> skin{skin_of("foot.L"), skin_of("foot.R")};
     for (const Recording& r : recordings) {
         const Clip clip = must_read(r.file);
         const Mapping mapping = recognise(clip).value();
@@ -403,7 +403,7 @@ TEST_CASE(
 }
 
 TEST_CASE("FR-MOT-04: out, a turn, a pose and back, with the feet on the floor (M6 C6)") {
-    const std::array<std::vector<std::size_t>, 2> skin{foot_skin("foot.L"), foot_skin("foot.R")};
+    const std::array<std::vector<std::size_t>, 2> skin{skin_of("foot.L"), skin_of("foot.R")};
     const Clip stand = library_clip("stand_hands_on_hips").value();
     const Mapping mapping = recognise(stand).value();
     const avatar::Shape shape = shaped({});
@@ -474,6 +474,67 @@ TEST_CASE("FR-MOT-04: out, a turn, a pose and back, with the feet on the floor (
         CHECK(slide < 0.25);
         CHECK(fastest < 9.0);
     }
+}
+
+TEST_CASE("FR-MOT-02, FR-MOT-03: a hand held up before the trunk leaves room for cloth there, and "
+          "below the fullest part as much as there (M6 C7)") {
+    std::vector<bool> off_trunk(body_model().vertex_count(), false);
+    for (const char* part : {"upperarm01.L", "upperarm01.R", "neck01"}) {
+        for (const std::size_t v : skin_of(part)) {
+            off_trunk[v] = true;
+        }
+    }
+    const std::array<std::vector<std::size_t>, 2> hands{skin_of("wrist.L"), skin_of("wrist.R")};
+    const auto joint = [](const char* name) { return body_model().find_joint(name).value(); };
+    const avatar::Shape shape = shaped({});
+    std::size_t held_up = 0; // hand and frame
+    for (const LibraryClip& c : library()) {
+        if (c.kind != ClipKind::walk) {
+            continue;
+        }
+        CAPTURE(c.id);
+        const Clip walk = library_clip(c.id).value();
+        Message error;
+        const std::optional<BodyMotion> motion =
+            retarget(walk, recognise(walk).value(), body_model(), shape, error);
+        REQUIRE(motion);
+        double least = 1.0; // m
+        for (std::size_t f = 0; f < motion->frames.size(); f += 3) {
+            const std::optional<avatar::Posed> posed =
+                body_model().pose(shape, motion->frames[f].rotations);
+            REQUIRE(posed);
+            const Vec3 left = posed->heads[joint("upperarm01.L")];
+            const Vec3 right = posed->heads[joint("upperarm01.R")];
+            const double wide = std::hypot(double{left.x} - right.x, double{left.z} - right.z);
+            const double ax = (double{left.x} - right.x) / wide; // to the left, along the floor
+            const double az = (double{left.z} - right.z) / wide;
+            const auto across = [&](Vec3 p) { return ax * p.x + az * p.z; };
+            const auto ahead = [&](Vec3 p) { return ax * p.z - az * p.x; };
+            for (std::size_t side = 0; side < 2; ++side) {
+                const Vec3 elbow = posed->heads[joint(side == 0 ? "lowerarm01.L" : "lowerarm01.R")];
+                const Vec3 wrist = posed->heads[joint(side == 0 ? "wrist.L" : "wrist.R")];
+                if (wrist.y < elbow.y) {
+                    continue;
+                }
+                bool before = false;
+                for (const std::size_t h : hands[side]) {
+                    const Vec3 hand = posed->vertices[h];
+                    for (std::size_t v = 0; v < off_trunk.size(); ++v) {
+                        const Vec3 p = posed->vertices[v];
+                        if (!off_trunk[v] && p.y > hand.y - 0.005F &&
+                            std::abs(across(p) - across(hand)) < 0.005) {
+                            least = std::min(least, ahead(hand) - ahead(p));
+                            before = true;
+                        }
+                    }
+                }
+                held_up += before ? 1 : 0;
+            }
+        }
+        MESSAGE(c.id << ": a hand held up is " << 1000 * least << " mm before the trunk");
+        CHECK(least > 0.010);
+    }
+    CHECK(held_up > 0);
 }
 
 TEST_CASE("FR-MOT-05: from the drape pose to the first frame no joint moves faster than 1.5 m/s "
