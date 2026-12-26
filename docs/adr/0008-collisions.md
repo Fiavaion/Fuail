@@ -240,10 +240,13 @@ them to the contact itself:
 - A frame in which cloth still goes in is taken again. A loose fold caught between a thigh and the taut skirt
   round it is several layers at once, all of which have to move before the leg can, and in the confident walk's
   turn 124 vertices were up to 70 mm deep for 18 frames. Reaching deeper than 20 mm did not help: the fold was
-  pushed out against the cloth closed over it, and stayed. So `motion::Run` looks for vertices that a frame has
-  put more than 2 mm into the body, sets the solver back to the frame before, and takes the frame once more with
-  the body's moves four times smaller (`StepSettings::body_steps`). At twice smaller from the same frame up to 11
-  vertices still went in for four frames; at four times none did. Only the frames that need it cost more.
+  pushed out against the cloth closed over it, and stayed. So `motion::Carrier` looks for vertices that a frame
+  has put more than 1 mm into the body, sets the solver back to the frame before, and takes the frame once more
+  with the body's moves four times smaller (`StepSettings::body_steps`), and if that does not help, sixteen
+  times. At twice smaller from the same frame up to 11 vertices still went in for four frames; at four times none
+  did, but the angry walk needed sixteen. Only the frames that need it cost more. The shirt under the jacket needs
+  it too: as the arms came down, its sleeve went up to 36 mm into the forearm, and with smaller steps it stayed
+  out.
 - Tacks to the body are carried by it: `hold_to_body` fixes each to the nearest point of the body the garment
   was made for, and both solvers move it with the body in every substep. Held at a point in the room, the skirt's
   waist was left behind and pulled 65 mm into the back.

@@ -93,6 +93,31 @@ private:
     std::size_t recorded_ = 0;
 };
 
+// Takes a garment along with a moving body, a frame at a time. A frame in which the body goes more
+// than 1 mm through cloth is taken again, the body in the first of `finer_steps` times smaller
+// steps, and if it still does, in the second.
+class Carrier {
+public:
+    // `solver` holds a garment of so many vertices and must outlive the carrier.
+    Carrier(sim::ISolver& solver, std::size_t vertices) : solver_(solver), positions_(vertices) {}
+
+    // One frame of `seconds`, the body going from `from`, where it stands now, to `to`.
+    void step(const sim::BodyMesh& from, const sim::BodyMesh& to, float seconds,
+              sim::StepSettings settings);
+    // To be called when the garment was changed other than by step().
+    void forget() { sunk_.clear(); }
+
+    static constexpr std::array<int, 2> finer_steps{4, 16};
+
+private:
+    // Which vertices are deeper in the body than 1 mm with a way out of it.
+    [[nodiscard]] std::vector<std::uint8_t> sunk(const sim::BodyMesh& body);
+
+    sim::ISolver& solver_;
+    std::vector<sim::Vec3f> positions_;
+    std::vector<std::uint8_t> sunk_{}; // after the last frame; empty when not yet looked at
+};
+
 // Takes a garment through a stage, a frame at a time.
 class Run {
 public:
@@ -107,21 +132,15 @@ public:
     // Goes on from the state kept at or before `frame`, forgetting what was recorded after it. The
     // cache must be of the same garment and movement; its cloth and settings may have changed.
     [[nodiscard]] bool resume(std::size_t frame, std::uint64_t made_from, Message& error);
-    // Simulates the next frame and records it. Not after the last. A frame in which the body goes
-    // more than 1 mm through cloth is taken again, the body in the first of `finer_steps` times
-    // smaller steps, and if it still does, in the second.
+    // Simulates the next frame, as Carrier does, and records it. Not after the last.
     [[nodiscard]] bool step(Message& error);
     [[nodiscard]] bool done() const { return cache_.recorded() >= stage_.frames(); }
 
     // What the solver settings of a frame of 1/30 s become at the stage's frame rate.
     [[nodiscard]] static sim::StepSettings at_rate(sim::StepSettings settings, double frame_time);
-    static constexpr std::array<int, 2> finer_steps{4, 16};
 
 private:
     void stand(std::size_t frame);
-    // Reads the positions, and which of them are deeper in the frame's body than 1 mm with a way
-    // out of it.
-    [[nodiscard]] std::vector<std::uint8_t> sunk(std::size_t frame);
     [[nodiscard]] bool record(Message& error);
 
     const Stage& stage_;
@@ -129,7 +148,7 @@ private:
     FrameCache& cache_;
     sim::StepSettings settings_;
     std::vector<sim::Vec3f> positions_;
-    std::vector<std::uint8_t> sunk_{}; // of the frame recorded last; empty when not yet looked at
+    Carrier carrier_;
 };
 
 // What a cache for a run about to begin has to say of itself.

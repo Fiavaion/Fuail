@@ -10,8 +10,8 @@
 //   (about the body's front-to-back axis), from 3 to 6 s they rise again, and from 6 to 10 s the
 //   body holds still in the T pose. The angle follows a half cosine each way,
 //   so the arms start and stop without a jump in speed.
-// The body is kinematic (ADR 0008): each frame the built-in body is posed by skinning and handed
-// to the solver, which carries it from where it was over the frame.
+// The body is kinematic (ADR 0008): each frame the built-in body is posed by skinning, and the
+// garments are taken along with it as a walk takes them (motion::Carrier).
 //
 // At the end: no cloth vertex inside the body (exact signed distance below zero) and no cloth edge
 // crossing a cloth triangle, within or between the garments (scene::crossings, as C8, with the two
@@ -26,6 +26,7 @@
 #include <fuail/core/commands.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
+#include <fuail/core/runway.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <doctest/doctest.h>
@@ -213,13 +214,11 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
     }
     report("draped, 5 s", *rest.body);
 
-    sim::BodyMesh body;
+    sim::BodyMesh body = *rest.body;
+    motion::Carrier carrier(*s.solver, s.sim.mesh.positions.size());
     for (int f = 1; f <= raise_frames + lower_frames + hold_frames; ++f) {
-        body = arms.at(arm_angle(f));
-        sim::ColliderSet colliders;
-        colliders.body = std::make_shared<const sim::BodyMesh>(body);
-        s.solver->setColliders(colliders);
-        s.solver->step(frame_s, preset.step);
+        const sim::BodyMesh before = std::exchange(body, arms.at(arm_angle(f)));
+        carrier.step(before, body, frame_s, preset.step);
         if (f == lower_frames) {
             report("arms lowered 40 degrees, 3 s", body);
         } else if (f == raise_frames + lower_frames) {

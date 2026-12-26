@@ -368,7 +368,7 @@ TEST_CASE(
         REQUIRE(run.step(error));
     }
     // The third sank once and the fourth twice; what is kept is the last try.
-    const auto [finer, finest] = motion::Run::finer_steps;
+    const auto [finer, finest] = motion::Carrier::finer_steps;
     CHECK(cloth.body_steps == std::vector<int>{1, 1, 1, finer, 1, finer, finest});
     CHECK(cache->recorded() == 5);
     std::vector<sim::Vec3f> x;

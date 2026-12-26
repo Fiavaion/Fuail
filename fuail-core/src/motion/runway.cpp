@@ -78,6 +78,12 @@ std::optional<Source> recorded_source(const pattern::Recording& recording, const
     return out;
 }
 
+void stand(sim::ISolver& solver, sim::BodyMesh body) {
+    sim::ColliderSet colliders;
+    colliders.body = std::make_shared<const sim::BodyMesh>(std::move(body));
+    solver.setColliders(colliders);
+}
+
 } // namespace
 
 std::optional<Stage> project_stage(const pattern::Project& project, const Files& files,
@@ -198,7 +204,8 @@ sim::StepSettings Run::at_rate(sim::StepSettings settings, double frame_time) {
 Run::Run(const Stage& stage, sim::ISolver& solver, const sim::Model& model,
          const sim::StepSettings& settings, FrameCache& cache)
     : stage_(stage), solver_(solver), cache_(cache),
-      settings_(at_rate(settings, stage.frame_time())), positions_(model.mesh.positions.size()) {
+      settings_(at_rate(settings, stage.frame_time())), positions_(model.mesh.positions.size()),
+      carrier_(solver, positions_.size()) {
     sim::ConstraintSet constraints = model.constraints;
     std::erase_if(constraints.pins, [](const sim::Pin& pin) { return !pin.to_body; });
     constraints.frozen.clear();
@@ -207,9 +214,7 @@ Run::Run(const Stage& stage, sim::ISolver& solver, const sim::Model& model,
 }
 
 void Run::stand(std::size_t frame) {
-    sim::ColliderSet colliders;
-    colliders.body = std::make_shared<const sim::BodyMesh>(stage_.body(frame));
-    solver_.setColliders(colliders);
+    motion::stand(solver_, stage_.body(frame));
 }
 
 bool Run::record(Message& error) {
@@ -240,7 +245,7 @@ bool Run::resume(std::size_t frame, std::uint64_t made_from, Message& error) {
         error = {"motion.error.cache", {}};
         return false;
     }
-    sunk_.clear();
+    carrier_.forget();
     if (!cache_.go_on_after(from, made_from)) {
         error = {"motion.error.cache_write", {}};
         return false;
@@ -250,17 +255,24 @@ bool Run::resume(std::size_t frame, std::uint64_t made_from, Message& error) {
 
 bool Run::step(Message& error) {
     const std::size_t frame = cache_.recorded();
-    stand(frame);
     sim::StepSettings settings = settings_;
     const Vec3 pull = stage_.pull(frame);
     settings.gravity = {settings.gravity.x + pull.x, settings.gravity.y + pull.y,
                         settings.gravity.z + pull.z};
+    carrier_.step(stage_.body(frame - 1), stage_.body(frame),
+                  static_cast<float>(stage_.frame_time()), settings);
+    return record(error);
+}
+
+void Carrier::step(const sim::BodyMesh& from, const sim::BodyMesh& to, float seconds,
+                   sim::StepSettings settings) {
+    stand(solver_, to);
     if (sunk_.empty()) {
-        sunk_ = sunk(frame - 1);
+        sunk_ = sunk(from);
     }
     const std::vector<std::uint8_t> before = solver_.saveState();
-    solver_.step(static_cast<float>(stage_.frame_time()), settings);
-    std::vector<std::uint8_t> now = sunk(frame);
+    solver_.step(seconds, settings);
+    std::vector<std::uint8_t> now = sunk(to);
     const auto sinks = [&] {
         for (std::size_t v = 0; v < now.size(); ++v) {
             if (now[v] != 0 && sunk_[v] == 0) {
@@ -275,25 +287,24 @@ bool Run::step(Message& error) {
         }
         // The body went through a fold it met. Contact seldom gets cloth back out, so the frame is
         // taken again with the body in smaller steps.
-        stand(frame - 1);
+        stand(solver_, from);
         solver_.restoreState(before);
-        stand(frame);
+        stand(solver_, to);
         settings.body_steps = finer;
-        solver_.step(static_cast<float>(stage_.frame_time()), settings);
-        now = sunk(frame);
+        solver_.step(seconds, settings);
+        now = sunk(to);
     }
     sunk_ = std::move(now);
-    return record(error);
 }
 
-std::vector<std::uint8_t> Run::sunk(std::size_t frame) {
+std::vector<std::uint8_t> Carrier::sunk(const sim::BodyMesh& body) {
     constexpr double deep = 0.001; // m
     solver_.readPositions(positions_);
-    const sim::BodyDistance body(stage_.body(frame));
+    const sim::BodyDistance distance(body);
     std::vector<std::uint8_t> out(positions_.size(), 0);
     for (std::size_t v = 0; v < out.size(); ++v) {
         const sim::Vec3d p{positions_[v].x, positions_[v].y, positions_[v].z};
-        out[v] = body.signed_distance(p) < -deep && body.has_way_out(p) ? 1 : 0;
+        out[v] = distance.signed_distance(p) < -deep && distance.has_way_out(p) ? 1 : 0;
     }
     return out;
 }
