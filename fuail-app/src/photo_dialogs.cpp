@@ -162,11 +162,12 @@ void PhotoDialogs::trace_dialog(editor::Editor& editor, const i18n::Translator& 
     }
     bool done = false;
     if (traced_) {
-        found(*traced_, editor, tr);
+        const Traced& traced = *traced_;
+        found(traced, editor, tr);
         const bool any = std::ranges::find(wanted_, 1) != wanted_.end();
         ImGui::BeginDisabled(!any && !keep_picture_);
         if (ImGui::Button(label(tr, "app.photo.action", "###add").c_str())) {
-            done = add(*traced_, editor);
+            done = add(traced, editor);
         }
         ImGui::EndDisabled();
         ImGui::SameLine();

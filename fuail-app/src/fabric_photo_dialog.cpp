@@ -343,6 +343,7 @@ void FabricPhotoDialog::estimate(const i18n::Translator& tr) {
     const bool can = placed_[0] && placed_[1] && weight_g_ > 0.0 && !working();
     ImGui::BeginDisabled(!can);
     if (ImGui::Button(label(tr, "app.fabric.photo.estimate", "###find").c_str()) && flat_) {
+        auto photo = *flat_;
         error_.reset();
         forget_result();
         stop_ = stale_ = false;
@@ -350,8 +351,8 @@ void FabricPhotoDialog::estimate(const i18n::Translator& tr) {
         fabric::Parameters cloth = cloth_;
         cloth.density_g_m2 = assist::density_of_swatch(weight_g_);
         cloth.thickness_mm = thickness_mm_;
-        finding_ = std::async(std::launch::async, [this, cloth, flat = *flat_, ends = ends_,
-                                                   support = support_] {
+        finding_ = std::async(std::launch::async, [this, cloth, flat = std::move(photo),
+                                                   ends = ends_, support = support_] {
             Found out;
             out.swatch = assist::find_swatch(flat, ends, support, out.error);
             if (out.swatch) {
