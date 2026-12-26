@@ -29,14 +29,14 @@ enum class AlterationKind : std::uint8_t {
 
 struct Alteration {
     AlterationKind kind = AlterationKind::let_out;
-    std::vector<std::size_t> findings; // what it answers, by place in the report
-    std::vector<Uuid> pieces;          // `balance`: in pairs, the one that loses width first
-    std::vector<Uuid> seams;           // whose edges it moves
-    double amount = 0.0;               // mm; `straighten`, degrees
-    std::string interfacing;           // `interface`: the preset's id
+    std::vector<std::size_t> findings{}; // what it answers, by place in the report
+    std::vector<Uuid> pieces{};          // `balance`: in pairs, the one that loses width first
+    std::vector<Uuid> seams{};           // whose edges it moves
+    double amount = 0.0;                 // mm; `straighten`, degrees
+    std::string interfacing{};           // `interface`: the preset's id
     // The edit, as commands that together are one step (pattern.steps). Empty: the program cannot
     // make it, only the student can.
-    std::vector<pattern::CommandRecord> steps;
+    std::vector<pattern::CommandRecord> steps{};
 };
 
 // The alterations for a report on this project, in the order of its findings. Each edit was tried

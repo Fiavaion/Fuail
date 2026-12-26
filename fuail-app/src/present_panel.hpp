@@ -68,7 +68,6 @@ private:
     // As when it began: what of, the turn, its view, and how the pictures are drawn.
     bool job_of_walk_ = false;
     std::shared_ptr<const void> walk_in_use_{}; // while it is drawn from
-    std::shared_ptr<const void> walk_in_use_{}; // while it is drawn from
     editor::Turntable job_turn_{};
     editor::OrbitCamera job_camera_{};
     std::size_t job_size_ = 0;

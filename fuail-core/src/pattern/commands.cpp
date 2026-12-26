@@ -3371,8 +3371,7 @@ std::optional<Message> check_args(const Command& cmd, json& args, UuidSource& id
 // checked, and its new UUIDs filled in, as if it was run alone.
 std::optional<Message> check_steps(const Command& cmd, const Arg& arg, json& steps,
                                    UuidSource& ids) {
-    const Message malformed{"command.error.wrong_type",
-                            {{"command", cmd.name}, {"field", arg.name}}};
+    Message malformed{"command.error.wrong_type", {{"command", cmd.name}, {"field", arg.name}}};
     if (!steps.is_array() || steps.empty() || steps.size() > max_steps) {
         return malformed;
     }

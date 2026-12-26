@@ -62,7 +62,6 @@ private:
     editor::Tutor tutor_;
     std::array<char, 1024> thoughts_{};    // what the student typed; kept here only
     std::optional<std::uint32_t> project_; // Editor::project_number() of what the tutor was asked
-    std::optional<std::uint32_t> project_; // Editor::project_number() of what the tutor was asked
     bool shown_ = false;
 };
 

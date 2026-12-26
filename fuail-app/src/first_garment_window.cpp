@@ -26,9 +26,11 @@ void FirstGarmentWindow::draw(const i18n::Translator& tr, const editor::Keys& ke
     if (std::exchange(focus_, false)) {
         ImGui::SetNextWindowFocus();
     }
-    if (ImGui::Begin(label(tr, "app.first.title", "###first_garment").c_str(), &shown_,
-                     ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
-                         ImGuiWindowFlags_AlwaysAutoResize)) {
+    // NOLINTNEXTLINE(bugprone-signed-bitwise)
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDocking |
+                                       ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_AlwaysAutoResize;
+    if (ImGui::Begin(label(tr, "app.first.title", "###first_garment").c_str(), &shown_, flags)) {
         const std::string play_key = editor::chord_text(keys.chord("play"));
         const std::string save_key = editor::chord_text(keys.chord("save"));
         const auto step_text = [&](const char* text_key) {

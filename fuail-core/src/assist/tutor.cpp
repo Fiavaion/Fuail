@@ -326,7 +326,9 @@ std::optional<std::size_t> place(const json& id, char letter) {
 std::set<std::size_t> places(const json& question, const char* list, char letter) {
     std::set<std::size_t> out;
     for (const json& item : question.at(list)) {
-        out.insert(place(item.at("id"), letter).value());
+        if (const std::optional<std::size_t> at = place(item.at("id"), letter)) {
+            out.insert(*at);
+        }
     }
     return out;
 }
@@ -514,7 +516,7 @@ const std::vector<Entry>& knowledge() {
 }
 
 const Entry* entry_for(const fit::Finding& finding) {
-    std::string covered = kind_name(finding.kind);
+    const std::string covered = kind_name(finding.kind);
     constexpr std::string_view prefix = "fit.place.";
     const bool tight = finding.kind == fit::FindingKind::tight;
     const std::string measured =

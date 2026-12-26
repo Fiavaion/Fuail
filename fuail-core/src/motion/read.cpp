@@ -17,7 +17,7 @@ std::string readable(const std::string& name) {
     }
     std::string out;
     for (const char c : name) {
-        const auto byte = static_cast<unsigned char>(c);
+        const unsigned byte = static_cast<unsigned char>(c);
         if (byte < 0x80U) {
             out += c;
         } else {

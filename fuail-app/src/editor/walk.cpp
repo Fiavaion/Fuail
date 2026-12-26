@@ -296,7 +296,7 @@ void Walk::carry_on() {
         }
         return;
     }
-    if (take.stop || take.run->done()) {
+    if (take.stop || !take.run || take.run->done()) {
         finish(std::nullopt);
         return;
     }

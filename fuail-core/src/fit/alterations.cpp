@@ -210,7 +210,8 @@ std::optional<Corner> image(const Project& project, const Piece& piece, std::siz
     return Corner{other, static_cast<std::size_t>(found - other->outline.begin())};
 }
 Vec2 across_pair(const Piece& piece, Vec2 at) {
-    return pattern::reflect(at, piece.symmetry->axis_start, piece.symmetry->axis_end);
+    const std::optional<pattern::Symmetry>& pair = piece.symmetry;
+    return pair ? pattern::reflect(at, pair->axis_start, pair->axis_end) : at;
 }
 // The mirrored outline runs the other way round, so its edge starts at this one's end.
 std::optional<Spot> image(const Project& project, const Spot& spot) {
