@@ -77,6 +77,13 @@ AdapterResult request_adapter(const Gpu& gpu, const wgpu::RequestAdapterOptions&
 
 } // namespace
 
+bool is_software(wgpu::AdapterType type, std::uint32_t vendor_id, std::uint32_t device_id) {
+    constexpr std::uint32_t microsoft = 0x1414;
+    constexpr std::uint32_t basic_render_driver = 0x8C;
+    return type == wgpu::AdapterType::CPU ||
+           (vendor_id == microsoft && device_id == basic_render_driver);
+}
+
 Gpu::~Gpu() = default;
 
 Gpu::Gpu() {
@@ -130,6 +137,7 @@ GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
         return GpuStatus::failed;
     }
     adapter_name_ = to_string(info.device) + " (" + describe(info.backendType) + ")";
+    software_ = is_software(info.adapterType, info.vendorID, info.deviceID);
     if (info.adapterType == wgpu::AdapterType::CPU && !options.allow_fallback_adapter) {
         error = "only a software adapter is available: " + adapter_name_;
         return GpuStatus::no_adapter;

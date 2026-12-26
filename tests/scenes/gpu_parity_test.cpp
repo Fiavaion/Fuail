@@ -1,8 +1,8 @@
 // NFR-QUAL-04 (M2 criterion C5): the GPU solver agrees with the CPU reference. Each scene is built
 // once, run to rest on both solvers side by side, and the settled positions compared: mean and
 // largest vertex distance, each against the scene's stated tolerance (docs/formats/simulation.md).
-// Without a WebGPU adapter every case prints "SKIP:", which CTest reports as skipped; on a
-// software adapter so do the drape and poncho, naming it.
+// Without a WebGPU adapter, or with only a software one, every case prints "SKIP:", which CTest
+// reports as skipped.
 #include "gpu_support.hpp"
 #include "scene_support.hpp"
 
@@ -33,9 +33,7 @@
 namespace {
 
 using namespace fuail;
-using scene::adapter;
 using scene::device;
-using scene::software_skip;
 
 // Settled: no vertex faster than rest_speed for 10 frames running (M2 criterion C10). The time
 // taken, or -1 when it did not settle; overflow is the most contact pairs lost in any step.
@@ -244,7 +242,7 @@ void lay_flat(pattern::Project& project, pattern::Point3 centre_mm) {
 } // namespace
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a sheet draped over a sphere") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // As contact_test.cpp: 400 x 400 mm of calico 30 mm above a sphere of radius 150 mm.
@@ -307,7 +305,7 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a calico strip held at its strain l
 }
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in body") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // As contact_test.cpp: 700 x 500 mm of calico with a neck hole, dropped round the neck.
@@ -537,7 +535,7 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on the friction slope at the default c
 
 TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a satin strip folded onto itself (M3 C8, "
           "C16)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     scene::Scene s = scene::satin_strip();
@@ -567,7 +565,7 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a satin strip folded ont
 
 TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on two sheets dropped on a ball (M3 C8, "
           "C16)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     scene::Scene s = scene::two_sheets(30.0, 1);
@@ -582,7 +580,7 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on two sheets dropped on a 
 
 TEST_CASE("NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on a higher layer pushed out over a lower one "
           "(M3 C13, C16)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // Piece 0 is layer 1 and starts 6 mm below piece 1, layer 0. Crossings are expected while the
@@ -619,7 +617,7 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on a higher layer pushed ou
 
 TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a lower layer placed wrong side out on a "
           "body, as a pleat's under layer is (ADR 0008)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // As collision_test.cpp: the lower sheet turned over, its right side towards the ball, which
@@ -669,7 +667,7 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a lower layer placed wro
 
 TEST_CASE("FR-SEW-05, FR-SIM-07: on the GPU too, a welded seam whose piece is moved away is sewn "
           "shut again") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     const scene::Cantilever c = scene::make_cantilever(fabric::default_fabric().parameters, false,
@@ -685,7 +683,7 @@ TEST_CASE("FR-SEW-05, FR-SIM-07: on the GPU too, a welded seam whose piece is mo
 TEST_CASE(
     "NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on two halves that start through each other at "
     "their seam (ADR 0008)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     scene::Scene s = scene::crossed_seam(30.0, 10.0, 1);
@@ -711,7 +709,7 @@ TEST_CASE("NFR-QUAL-04, FR-MOT-06: on the GPU too, tacks to the body go where th
 
 TEST_CASE("FR-MOT-06: a leap of the body that takes more substeps than fit one buffer is walked on "
           "the GPU whole") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // A strip of calico tacked to the built-in body's chest, which goes 400 mm in one frame.

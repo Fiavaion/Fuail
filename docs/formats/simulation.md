@@ -258,10 +258,11 @@ block 263.46 mm), 292.80 and 292.71 mm at µ = 0.5 (288.83 mm); 2° short of it 
 0.15 mm. The test requires the GPU within 2% of the CPU and of the rigid block when sliding, and
 within 1 mm of the CPU when holding.
 
-Each GPU test prints the adapter it runs on and its backend, and whether it is a hardware or a
-software adapter. Without an adapter the scenes print `SKIP:` and CTest reports them skipped. On a
-software adapter (WARP, SwiftShader) the cantilever and slope scenes still run; the sheet on a
-sphere and the poncho print `SKIP:` naming the adapter, as they are too slow to settle there. Every
+Each GPU test prints the adapter it runs on and its backend. Without an adapter, or with only a
+software one, the scenes print `SKIP:` and CTest reports them skipped, as the solver is not run
+there: a software adapter takes minutes to compile it, and that of the CI runner crashed on it.
+Windows offers its software adapter as an ordinary one when no graphics driver is installed
+(`render::is_software`). Every
 `gpu`-labelled CTest case has a timeout (60 s, the parity scenes 1 200 s).
 
 **Performance (NFR-PERF-01), indicative.** `fuail-gpu-bench` (not in CTest) times 30 frames of
@@ -329,7 +330,7 @@ fuail-cli simulate <project.fuail> [--frames N] [--quality draft|normal|fine] [-
 Opens the project, meshes it at `simulation_settings`' particle distance, builds it and steps N
 frames (default 90) of 1/30 s with the project's settings, on the project's body
 (`scene_colliders`, above); `--quality` and `--solver` replace the project's quality and solver for
-this run. `auto` starts a headless hardware adapter (no software fallback) and drapes on the GPU
+this run. `auto` starts a headless hardware adapter (never a software one) and drapes on the GPU
 solver; without one, or when the solver cannot start on it, it drapes on the CPU solver and prints
 the reason. `cpu` always uses the CPU solver. It prints progress once per simulated second, a
 summary (frames, simulated seconds, wall time, fastest vertex at the end) and the least signed

@@ -903,7 +903,7 @@ public:
             fuail::render::GpuOptions gpu_options;
             gpu_options.shader_cache = fuail::render::user_shader_cache();
             if (gpu.init(gpu_options, unused) == fuail::render::GpuStatus::ok) {
-                device = gpu.device();
+                device = gpu.solver_device();
             }
         }
         const fuail::sim::SolverSelection selection =

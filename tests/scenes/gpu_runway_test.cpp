@@ -12,7 +12,7 @@
 namespace {
 
 void walk_in(const std::string& character) {
-    if (scene::device() == nullptr || scene::software_skip()) {
+    if (scene::device() == nullptr) {
         return;
     }
     scene::walk_in(character, fuail::sim::make_gpu_solver(*scene::device()));

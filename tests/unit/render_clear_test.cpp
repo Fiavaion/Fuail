@@ -116,9 +116,21 @@ bool check_pattern(const fuail::render::Gpu& gpu, wgpu::TextureFormat format,
     return true;
 }
 
+// What Windows offers without a graphics driver is a software adapter, whatever it calls itself.
+bool check_software() {
+    using fuail::render::is_software;
+    using enum wgpu::AdapterType;
+    return is_software(DiscreteGPU, 0x1414, 0x8C) && is_software(CPU, 0, 0) &&
+           !is_software(DiscreteGPU, 0x10DE, 0x8C) && !is_software(IntegratedGPU, 0x8086, 0x9A49);
+}
+
 } // namespace
 
 int main() {
+    if (!check_software()) {
+        std::fprintf(stderr, "FAIL: a software adapter is not known as one\n");
+        return EXIT_FAILURE;
+    }
     fuail::render::Gpu gpu;
     std::string error;
     fuail::render::GpuOptions options;

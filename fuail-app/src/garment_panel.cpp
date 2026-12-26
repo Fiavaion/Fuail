@@ -279,15 +279,15 @@ void GarmentPanel::choose_tool(editor::Editor& editor, MouseTool tool) {
 }
 
 void GarmentPanel::prepare_shaders(const render::Gpu& gpu) {
-    if (shaders_ == nullptr) {
-        shaders_ = sim::compile_gpu_shaders(gpu.device());
+    if (const wgpu::Device device = gpu.solver_device(); device && shaders_ == nullptr) {
+        shaders_ = sim::compile_gpu_shaders(device);
     }
 }
 
 editor::SolverFactory GarmentPanel::solver_factory(const render::Gpu& gpu) {
     prepare_shaders(gpu);
     return [this, &gpu](const pattern::Project& project, const sim::Model& model) {
-        return make_solver_for(project, model, gpu.device(), shaders_.get());
+        return make_solver_for(project, model, gpu.solver_device(), shaders_.get());
     };
 }
 
