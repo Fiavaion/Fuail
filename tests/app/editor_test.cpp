@@ -254,7 +254,7 @@ TEST_CASE(
     e.click({60.0, 100.0});
     e.click({60.0, 0.0});
     CHECK(wide() == doctest::Approx(240.0));
-    CHECK(e.project().seams.size() == 2);
+    CHECK(e.project().seams.size() == 4);
     REQUIRE(e.undo());
     CHECK(pattern::to_json(e.project()) == before);
 

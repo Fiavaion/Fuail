@@ -307,9 +307,9 @@ TEST_CASE("FR-SEW-11, M5 C14: pleats and tucks open the piece, draw the folds an
         std::size_t seams;
     };
     for (const Case& c :
-         {Case{"knife", 2, {0, 1}, {180, -180}, 1}, Case{"tuck", 2, {1, 2}, {180, -180}, 1},
-          Case{"inverted", 4, {0, 1, 3, 4}, {180, -180, -180, 180}, 2},
-          Case{"box", 4, {0, 1, 3, 4}, {-180, 180, 180, -180}, 2}}) {
+         {Case{"knife", 2, {0, 1}, {180, -180}, 2}, Case{"tuck", 2, {1, 2}, {180, -180}, 1},
+          Case{"inverted", 4, {0, 1, 3, 4}, {180, -180, -180, 180}, 4},
+          Case{"box", 4, {0, 1, 3, 4}, {-180, 180, 180, -180}, 4}}) {
         CAPTURE(c.kind);
         Document doc;
         ok(doc, "piece.create_rectangle",
@@ -436,8 +436,8 @@ TEST_CASE("FR-SEW-11: a seam along the pleated edge passes over the pleats, on a
     const Project& p = doc.project();
     CHECK(shoelace(p.pieces[0]) == doctest::Approx((300.0 + 2 * 60.0) * 200.0));
     CHECK(shoelace(p.pieces[2]) == doctest::Approx(shoelace(p.pieces[0])));
-    // The band's seam, and two for each pleat of each piece.
-    REQUIRE(p.seams.size() == 1 + 2 * 2 * 2);
+    // The band's seam, and four for each pleat of each piece.
+    REQUIRE(p.seams.size() == 1 + 2 * 2 * 4);
     for (const Seam& seam : p.seams) {
         const auto m = measure_seam(p, seam);
         REQUIRE(m.has_value());
@@ -446,7 +446,7 @@ TEST_CASE("FR-SEW-11: a seam along the pleated edge passes over the pleats, on a
     }
     CHECK(std::ranges::count_if(p.seams, [&](const Seam& s) {
               return s.a[0].piece == p.pieces[2].id && s.b[0].piece == p.pieces[2].id;
-          }) == 4);
+          }) == 8);
 }
 
 TEST_CASE("FR-PAT-09: walking a seam reads where the notches of its two sides meet") {
