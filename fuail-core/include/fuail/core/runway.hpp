@@ -9,6 +9,7 @@
 #include <fuail/core/sim.hpp>
 #include <fuail/core/stage.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -25,8 +26,8 @@ namespace fuail::motion {
 using Files = std::map<std::string, std::vector<std::uint8_t>>;
 
 // The project's steps walked by its built-in body, from the pose the garment is draped in. On
-// failure (no steps, an imported body, a recording that cannot be read or lacks bones) returns
-// nullopt and sets `error`.
+// failure (no steps, an imported body, a recording that cannot be read, lacks bones or
+// jumps) returns nullopt and sets `error`.
 [[nodiscard]] std::optional<Stage> project_stage(const pattern::Project& project,
                                                  const Files& files, Message& error);
 
@@ -107,17 +108,18 @@ public:
     // cache must be of the same garment and movement; its cloth and settings may have changed.
     [[nodiscard]] bool resume(std::size_t frame, std::uint64_t made_from, Message& error);
     // Simulates the next frame and records it. Not after the last. A frame in which the body goes
-    // more than 2 mm through cloth is taken again, the body in `finer_steps` times smaller steps.
+    // more than 1 mm through cloth is taken again, the body in the first of `finer_steps` times
+    // smaller steps, and if it still does, in the second.
     [[nodiscard]] bool step(Message& error);
     [[nodiscard]] bool done() const { return cache_.recorded() >= stage_.frames(); }
 
     // What the solver settings of a frame of 1/30 s become at the stage's frame rate.
     [[nodiscard]] static sim::StepSettings at_rate(sim::StepSettings settings, double frame_time);
-    static constexpr int finer_steps = 4;
+    static constexpr std::array<int, 2> finer_steps{4, 16};
 
 private:
     void stand(std::size_t frame);
-    // Reads the positions, and which of them are deeper in the frame's body than 2 mm with a way
+    // Reads the positions, and which of them are deeper in the frame's body than 1 mm with a way
     // out of it.
     [[nodiscard]] std::vector<std::uint8_t> sunk(std::size_t frame);
     [[nodiscard]] bool record(Message& error);

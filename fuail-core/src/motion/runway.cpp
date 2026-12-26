@@ -269,13 +269,16 @@ bool Run::step(Message& error) {
         }
         return false;
     };
-    if (sinks()) {
+    for (const int finer : finer_steps) {
+        if (!sinks()) {
+            break;
+        }
         // The body went through a fold it met. Contact seldom gets cloth back out, so the frame is
         // taken again with the body in smaller steps.
         stand(frame - 1);
         solver_.restoreState(before);
         stand(frame);
-        settings.body_steps = finer_steps;
+        settings.body_steps = finer;
         solver_.step(static_cast<float>(stage_.frame_time()), settings);
         now = sunk(frame);
     }
@@ -284,7 +287,7 @@ bool Run::step(Message& error) {
 }
 
 std::vector<std::uint8_t> Run::sunk(std::size_t frame) {
-    constexpr double deep = 0.002; // m
+    constexpr double deep = 0.001; // m
     solver_.readPositions(positions_);
     const sim::BodyDistance body(stage_.body(frame));
     std::vector<std::uint8_t> out(positions_.size(), 0);

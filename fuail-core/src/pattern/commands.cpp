@@ -15,6 +15,7 @@
 #include <fuail/core/motion.hpp>
 #include <fuail/core/project_json.hpp>
 #include <fuail/core/property_maps.hpp>
+#include <fuail/core/samples.hpp>
 #include <fuail/core/sewing.hpp>
 
 #include <nlohmann/json.hpp>
@@ -65,6 +66,7 @@ enum class Type : std::uint8_t {
     objects,     // [{...}, ...], at least `min_items`; read by the command
     numbers,     // {name: number, ...}: names from `choices`; minimum and maximum apply to each
     texts,       // {name: text, ...}: names from `choices`
+    steps,       // [{command, arguments}, ...]: other commands, run in turn
 };
 
 using Count = std::size_t (*)(const json& args);
@@ -83,6 +85,7 @@ struct Arg {
 
 constexpr std::size_t max_points = 100'000;
 constexpr std::size_t max_runs = 1'000; // per seam side
+constexpr std::size_t max_steps = 1'000;
 
 // The arguments of one call, already checked against the command's specification, so reads
 // cannot fail.
@@ -2232,21 +2235,26 @@ constexpr Choice<BlockKind> block_kinds[] = {{BlockKind::bodice, "bodice"},
                                              {BlockKind::skirt, "skirt"},
                                              {BlockKind::trousers, "trousers"}};
 
-// Beside the pieces already here, level with their foot.
+// Where the lower left corner of a garment added to these pieces goes: beside them, level with
+// their foot.
+Vec2 beside(const std::vector<Piece>& pieces) {
+    constexpr double gap = 60.0;
+    if (pieces.empty()) {
+        return {};
+    }
+    Vec2 corner{-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    for (const Piece& p : pieces) {
+        const Extent box = outline_bounds(p);
+        corner = {std::max(corner.x, box.high.x + gap), std::min(corner.y, box.low.y)};
+    }
+    return corner;
+}
+
 std::optional<Message> add_block(const Call& c) {
     if (c.project.scene.body.source != BodySource::builtin) {
         return c.fail("command.error.builtin_body", "kind");
     }
-    constexpr double gap = 60.0;
-    Vec2 corner{};
-    if (!c.project.pieces.empty()) {
-        corner = {-std::numeric_limits<double>::infinity(),
-                  std::numeric_limits<double>::infinity()};
-        for (const Piece& p : c.project.pieces) {
-            const Extent box = outline_bounds(p);
-            corner = {std::max(corner.x, box.high.x + gap), std::min(corner.y, box.low.y)};
-        }
-    }
+    const Vec2 corner = beside(c.project.pieces);
     BlockNames called;
     for (const auto& [field, name] :
          {std::pair{"front", &called.front}, std::pair{"back", &called.back},
@@ -2264,6 +2272,36 @@ std::optional<Message> add_block(const Call& c) {
     std::ranges::move(block->seams, std::back_inserter(c.project.seams));
     std::ranges::move(block->elastics, std::back_inserter(c.project.elastics));
     std::ranges::move(block->placements, std::back_inserter(c.project.scene.placements));
+    return std::nullopt;
+}
+
+// --- sample garments (FR-APP-06) ---------------------------------------------------------------
+
+// The whole garment, placed as it is in its own project, so that one can go on over another. The
+// body stays as it is, except that the first garment brings the pose it is arranged for.
+std::optional<Message> add_sample(const Call& c) {
+    Project garment = with_new_ids(sample(c.text("sample")), c.id("id"));
+    if (c.project.pieces.empty() && c.project.scene.body.source == BodySource::builtin) {
+        c.project.scene.body.pose = garment.scene.body.pose;
+    }
+    Vec2 low{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    for (const Piece& p : garment.pieces) {
+        const Extent box = outline_bounds(p);
+        low = {std::min(low.x, box.low.x), std::min(low.y, box.low.y)};
+    }
+    const Vec2 shift = beside(c.project.pieces) - low;
+    for (Piece& p : garment.pieces) {
+        move_rigidly(garment, p, [shift](Vec2 v) { return v + shift; });
+    }
+    std::ranges::move(garment.pieces, std::back_inserter(c.project.pieces));
+    std::ranges::move(garment.seams, std::back_inserter(c.project.seams));
+    std::ranges::move(garment.fabrics, std::back_inserter(c.project.fabrics));
+    c.project.assignments.merge(garment.assignments);
+    std::ranges::move(garment.pins, std::back_inserter(c.project.pins));
+    std::ranges::move(garment.tacks, std::back_inserter(c.project.tacks));
+    std::ranges::move(garment.elastics, std::back_inserter(c.project.elastics));
+    std::ranges::move(garment.interfacing, std::back_inserter(c.project.interfacing));
+    std::ranges::move(garment.scene.placements, std::back_inserter(c.project.scene.placements));
     return std::nullopt;
 }
 
@@ -2780,6 +2818,10 @@ std::vector<Command> scene_commands() {
     };
 }
 
+// --- several commands as one -----------------------------------------------------------------
+
+std::optional<Message> run_steps(const Call& c);
+
 // --- the registry ----------------------------------------------------------------------------
 
 std::size_t three(const json& /*args*/) {
@@ -3039,6 +3081,13 @@ const std::vector<Command>& registry() {
               {.name = "point", .type = Type::uuid},
               {.name = "position", .type = Type::point}},
              move_point},
+            {"pattern.steps", {{.name = "steps", .type = Type::steps}}, run_steps},
+            {"sample.add",
+             {new_id(),
+              {.name = "sample",
+               .type = Type::choice,
+               .choices = {sample_ids().begin(), sample_ids().end()}}},
+             add_sample},
             {"segment.set_handles",
              {piece_arg(),
               {.name = "node", .type = Type::uuid},
@@ -3087,6 +3136,24 @@ const Command* find_command(std::string_view name) {
         }
     }
     return nullptr;
+}
+
+// Leaves the project as if the steps were run one by one; the first that fails ends it.
+std::optional<Message> run_steps(const Call& c) {
+    for (const json& step : c.args.at("steps")) {
+        const Command& inner = *find_command(step.at("command").get<std::string>());
+        const Call call{inner.name, step.at("arguments"), c.project, c.before};
+        if (std::optional<Message> failed = inner.run(call)) {
+            return failed;
+        }
+        sync_symmetry(c.before, c.project);
+        prune_references(c.before, c.project);
+        if (std::optional<Message> invalid = validate(c.project)) {
+            return invalid;
+        }
+        c.before = c.project;
+    }
+    return std::nullopt;
 }
 
 // --- argument checking and schemas -----------------------------------------------------------
@@ -3290,12 +3357,42 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
             }
         }
         return "";
+    case Type::steps: // check_steps()
+        break;
     }
     return "command.error.wrong_type";
 }
 
 // Checks `args` against the command and fills in UUIDs for new objects. New-UUID lists come
 // last, because their length depends on the other arguments.
+std::optional<Message> check_args(const Command& cmd, json& args, UuidSource& ids);
+
+// Each step is a command like any other, except one that runs steps itself. Its arguments are
+// checked, and its new UUIDs filled in, as if it was run alone.
+std::optional<Message> check_steps(const Command& cmd, const Arg& arg, json& steps,
+                                   UuidSource& ids) {
+    const Message malformed{"command.error.wrong_type",
+                            {{"command", cmd.name}, {"field", arg.name}}};
+    if (!steps.is_array() || steps.empty() || steps.size() > max_steps) {
+        return malformed;
+    }
+    for (json& step : steps) {
+        if (!step.is_object() || step.size() != 2 || !step.contains("command") ||
+            !step["command"].is_string() || !step.contains("arguments")) {
+            return malformed;
+        }
+        const std::string name = step["command"].get<std::string>();
+        const Command* const inner = find_command(name);
+        if (inner == nullptr || inner == &cmd) {
+            return Message{"command.error.unknown", {{"command", name}}};
+        }
+        if (std::optional<Message> bad = check_args(*inner, step["arguments"], ids)) {
+            return bad;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<Message> check_args(const Command& cmd, json& args, UuidSource& ids) {
     const auto fail = [&cmd](const char* key, std::string_view field) {
         return Message{key, {{"command", cmd.name}, {"field", std::string(field)}}};
@@ -3325,6 +3422,12 @@ std::optional<Message> check_args(const Command& cmd, json& args, UuidSource& id
                     args[a.name] = std::move(list);
                 } else if (a.required) {
                     return fail("command.error.missing", a.name);
+                }
+                continue;
+            }
+            if (a.type == Type::steps) {
+                if (std::optional<Message> bad = check_steps(cmd, a, args[a.name], ids)) {
+                    return bad;
                 }
                 continue;
             }
@@ -3526,6 +3629,18 @@ json arg_schema(const Arg& a) {
              {"additionalProperties", std::move(value)}};
         break;
     }
+    case Type::steps:
+        s = {{"type", "array"},
+             {"items",
+              {{"type", "object"},
+               {"properties",
+                {{"command", {{"type", "string"}}}, {"arguments", {{"type", "object"}}}}},
+               {"required", {"command", "arguments"}},
+               {"additionalProperties", false}}},
+             {"minItems", 1},
+             {"maxItems", max_steps},
+             {"description", "Commands run in turn, as one step of the history."}};
+        break;
     case Type::texts:
         s = {{"type", "object"},
              {"propertyNames", {{"enum", a.choices}}},

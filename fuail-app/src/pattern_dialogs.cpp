@@ -334,11 +334,9 @@ void PatternDialogs::scale_step(editor::PatternDraft& draft, const editor::Edito
     }
     const std::vector<Message>& warnings = draft.warnings();
     if (!warnings.empty() &&
-        ImGui::CollapsingHeader(
-            (tr.format("app.import.warnings", {{"count", std::to_string(warnings.size())}}) +
-             "###warnings")
-                .c_str(),
-            ImGuiTreeNodeFlags_DefaultOpen)) {
+        fold_out(tr.format("app.import.warnings", {{"count", std::to_string(warnings.size())}}) +
+                     "###warnings",
+                 ImGuiTreeNodeFlags_DefaultOpen)) {
         constexpr float most_lines = 6.0F;
         const float line = ImGui::GetTextLineHeightWithSpacing();
         ImGui::SetNextWindowSizeConstraints({0.0F, line}, {FLT_MAX, most_lines * line});

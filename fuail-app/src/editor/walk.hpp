@@ -25,6 +25,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fuail::app::editor {
 
@@ -47,6 +48,10 @@ public:
     // Simulates on from the frame shown, or a little before, with the cloth and settings as they
     // are now; what came before it stays.
     bool simulate_from_here(const Editor& editor, Drape& drape, const SolverFactory& make);
+    // The frames are being read elsewhere, by motion() or in_use(): they may not be made anew.
+    [[nodiscard]] bool busy() const { return cache_ && !take_ && cache_.use_count() > 1; }
+    // Keeps them so while what is returned lives.
+    [[nodiscard]] std::shared_ptr<const void> in_use() const { return cache_; }
     void stop(); // what is done stays, and can be gone on with
     [[nodiscard]] bool working() const { return preparing_.valid() || take_ != nullptr; }
     [[nodiscard]] bool preparing() const { return preparing_.valid(); }
@@ -118,9 +123,11 @@ private:
     void take_stage(StagePtr stage);
     void close();
     void find_kept(const Editor& editor, const Drape& drape);
+    void follow(const Editor& editor);
     void show(Drape& drape);
     // Where the project's frames go; for one never saved, among the system's temporary files.
     [[nodiscard]] static std::pair<std::string, bool> place(const Editor& editor);
+    [[nodiscard]] static std::string temporary_place();
 
     std::optional<std::uint32_t> project_{}; // Editor::project_number() of what is here
     // Of the garment and the body that fits_ was found for.
@@ -132,11 +139,13 @@ private:
     std::shared_ptr<motion::FrameCache> cache_{};
     std::string path_{};
     bool temporary_ = false;
+    std::optional<std::string> saved_as_{}; // the project's file when path_ was chosen
     StagePtr stage_{};
     std::array<Vec3d, 2> ground_{};
 
     // While the steps are being put on the body, and what is to be done then.
     std::future<Staged> preparing_{};
+    std::vector<std::future<Staged>> left_{}; // of projects closed since; nobody waits for these
     struct Wanted {
         SolverFactory make{}; // empty: only to look at the frames there are
         pattern::Project project{};

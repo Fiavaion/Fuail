@@ -295,19 +295,24 @@ void WalkPanel::simulate(const editor::Editor& editor, const i18n::Translator& t
         }
     } else {
         const bool draped = garment.drape().stats().has_value();
-        if (!draped) {
+        const bool busy = walk.busy();
+        if (busy) {
+            wrapped(text(tr, "app.walk.in_use"));
+        } else if (!draped) {
             wrapped(text(tr, "app.walk.drape_first"));
         }
-        ImGui::BeginDisabled(!draped);
+        ImGui::BeginDisabled(!draped || busy);
         if (button(tr, "app.walk.simulate")) {
             garment.simulate_walk(editor, gpu, false);
         }
         ImGui::EndDisabled();
         item_tooltip(text(tr, "app.walk.simulate_tip"));
         if (walk.available()) {
+            ImGui::BeginDisabled(busy);
             if (button(tr, "app.walk.from_here")) {
                 garment.simulate_walk(editor, gpu, true);
             }
+            ImGui::EndDisabled();
             item_tooltip(text(tr, "app.walk.from_here_tip"));
         }
     }

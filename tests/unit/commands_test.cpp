@@ -4,6 +4,7 @@
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/project_json.hpp>
+#include <fuail/core/samples.hpp>
 #include <fuail/core/sewing.hpp>
 
 #include <doctest/doctest.h>
@@ -369,6 +370,49 @@ TEST_CASE("FR-PAT-11: undo and redo; a new command discards the redo list") {
     CHECK(last_piece(doc).quantity == 2);
 }
 
+TEST_CASE("FR-APP-10, FR-AI-02: several commands run as one step, all or none (pattern.steps)") {
+    Document doc({}, UuidSource(5));
+    Document one_by_one({}, UuidSource(5));
+    const std::string piece = "00000000-0000-4000-8000-000000000001";
+    const json create{
+        {"id", piece}, {"name", "Yoke"}, {"origin", pt(0, 0)}, {"width", 100}, {"height", 50}};
+    const json move{{"piece", piece}, {"offset", pt(10, 20)}};
+    const auto steps = [](std::initializer_list<std::pair<const char*, json>> list) {
+        json out = json::array();
+        for (const auto& [name, args] : list) {
+            out.push_back({{"command", name}, {"arguments", args}});
+        }
+        return json{{"steps", out}}.dump();
+    };
+    REQUIRE_FALSE(doc.run("pattern.steps",
+                          steps({{"piece.create_rectangle", create}, {"piece.move", move}})));
+    REQUIRE_FALSE(one_by_one.run("piece.create_rectangle", create.dump()));
+    REQUIRE_FALSE(one_by_one.run("piece.move", move.dump()));
+    CHECK(to_json(doc.project()) == to_json(one_by_one.project()));
+    CHECK(doc.undo_count() == 1);
+
+    // The ids it made are kept with the step: run again from its record, the result is the same.
+    Document again;
+    const CommandRecord record = doc.history().front();
+    REQUIRE_FALSE(again.run(record.name, record.args_json));
+    CHECK(to_json(again.project()) == to_json(doc.project()));
+
+    REQUIRE(doc.undo());
+    CHECK(doc.project().pieces.empty());
+
+    // The second step fails, so the first is not done either.
+    const std::string before = to_json(doc.project());
+    const auto refused = doc.run(
+        "pattern.steps", steps({{"piece.create_rectangle", create},
+                                {"piece.delete", {{"piece", UuidSource(9).next().to_string()}}}}));
+    REQUIRE(refused);
+    CHECK(to_json(doc.project()) == before);
+    // Not within itself, and not an unknown command.
+    CHECK(doc.run("pattern.steps", steps({{"pattern.steps", json::parse(steps({}))}})));
+    CHECK(doc.run("pattern.steps", steps({{"piece.sing", json::object()}})));
+    CHECK(doc.run("pattern.steps", steps({})));
+}
+
 TEST_CASE("FR-PAT-11: a piece held across a change stays readable, with its old values") {
     Document doc = rectangle_document();
     const Piece& held = last_piece(doc);
@@ -689,7 +733,26 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
                 name,
                 {{"kind", std::array{"bodice", "bodice_sleeves", "skirt", "trousers"}[index(4)]}}};
         }
+        return {"piece.delete", {{"piece", pick(project.pieces)}}}; // until there is room
+    }
+    if (name == "pattern.steps") {
+        if (!project.pieces.empty()) {
+            const json move{{"command", "piece.move"},
+                            {"arguments",
+                             {{"piece", pick(project.pieces)}, {"offset", pt(uniform(-9, 9), 3)}}}};
+            const json add{{"command", "piece.create_rectangle"},
+                           {"arguments",
+                            {{"name", "S"}, {"origin", pt(0, 0)}, {"width", 40}, {"height", 30}}}};
+            return {name, {{"steps", json::array({move, add})}}};
+        }
         name = "piece.move";
+    }
+    if (name == "sample.add") {
+        if (project.pieces.size() < 12) {
+            const auto samples = sample_ids();
+            return {name, {{"sample", samples[index(samples.size())]}}};
+        }
+        return {"piece.delete", {{"piece", pick(project.pieces)}}};
     }
     if (name == "pin.delete" && !project.pins.empty()) {
         return {name, {{"pin", pick(project.pins)}}};

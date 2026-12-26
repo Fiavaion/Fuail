@@ -85,6 +85,9 @@ std::unique_ptr<FrameCache> FrameCache::open(const std::string& path, Message& e
     std::error_code failed;
     const std::uint64_t size = std::filesystem::file_size(to_path(path), failed);
     cache->file_.open(to_path(path), std::ios::binary | std::ios::in | std::ios::out);
+    if (!cache->file_.is_open()) { // on a share that is only for reading: to be watched
+        cache->file_.open(to_path(path), std::ios::binary | std::ios::in);
+    }
     Header h;
     if (failed || !cache->file_.read(reinterpret_cast<char*>(&h), sizeof h) || h.kind != magic ||
         h.vertices == 0 || h.vertices > most_vertices || h.frames > most_frames ||

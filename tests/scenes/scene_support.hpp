@@ -65,6 +65,9 @@ constexpr double body_lift_mm = fuail::pattern::schema3_body_floor_mm;
 // is printed.
 const fuail::sim::ColliderSet& default_body();
 
+// A sample's own body, in the pose its pieces are arranged for.
+fuail::sim::ColliderSet body_of(const fuail::pattern::Project& project);
+
 // Meshes the project at h, builds it and makes a CPU solver with this many threads.
 Scene make_scene(fuail::pattern::Project project, double h_mm, unsigned threads = 1);
 
@@ -209,7 +212,7 @@ double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 std::size_t crossings(const fuail::sim::SimMesh& mesh, const std::vector<fuail::sim::Vec3f>& x,
                       std::span<const fuail::sim::SewingPair> sewing = {});
 
-// The sample project fuail-app/samples/<name>/project.json (FR-APP-06).
+// The sample project fuail-core/samples/<name>/project.json (FR-APP-06).
 fuail::pattern::Project load_sample(const std::string& name);
 
 // The fastest any vertex moved between two snapshots `seconds` apart, m/s: how the sample scenes

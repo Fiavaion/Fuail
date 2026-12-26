@@ -51,9 +51,9 @@ here, and the owner is asked to confirm it.
 - **C8.** The twisted sheet is a 120 × 300 mm satin strip pinned along both ends, one of them
   turned two and a half times in 5 s.
 - **C9.** Run at Draft (20 mm). The shirt drapes alone for 5 s first and the jacket is put on over
-  it, as in dressing. The jacket starts 30 mm further out front and back, and its sleeves 60 mm
-  further up the arms, than in the sample file: from the sample's own arrangement its sleeve rims
-  caught on the shirt's cuffs. Both then drape for 5 s before the criterion's 10 s.
+  it, as in dressing. Both then drape for 5 s before the criterion's 10 s. Until M6 the jacket had to
+  start further out than its sample file placed it; since then it goes on from its own arrangement.
+  Both samples are now arranged in the T pose, so the arms come down 40° and rise again.
 - **C11.** The wording asks for every placement 40 mm inwards. Pushed that far along their own
   normals, neighbouring pieces also pass through each other, which is a different fault from a
   piece through the body. So each piece goes in by the largest of 40, 30, 20 and 10 mm that

@@ -9,6 +9,7 @@
 #include "editor/settings.hpp"
 #include "fabric_panel.hpp"
 #include "fabric_photo_dialog.hpp"
+#include "first_garment_window.hpp"
 #include "fit_panel.hpp"
 #include "garment_panel.hpp"
 #include "pattern_canvas.hpp"
@@ -84,7 +85,7 @@ public:
 
 private:
     // An action waiting for the user to confirm that unsaved changes may be lost.
-    enum class Pending : std::uint8_t { none, new_project, open, quit };
+    enum class Pending : std::uint8_t { none, new_project, open, open_sample, quit };
 
     void draw_menu_bar(const render::Gpu& gpu);
     void handle_shortcuts(const render::Gpu& gpu);
@@ -100,6 +101,7 @@ private:
     void path_dialog(const char* id, const char* title_key, const char* action_key, bool saving);
     void request(Pending action);
     void carry_out(Pending action);
+    void draw_sample_menus();
     void save();
     void begin_path_dialog(const char* id);
     void choose_layout(editor::Layout layout);
@@ -123,6 +125,7 @@ private:
     std::optional<Message> notice_; // about the machine's file, the settings or unsaved work
     SettingsDialog settings_dialog_;
     CreditsDialog credits_;
+    FirstGarmentWindow first_garment_;
     editor::Editor editor_;
     CanvasState canvas_;
     PatternPrint print_;
@@ -147,7 +150,8 @@ private:
     const char* open_popup_ = nullptr; // a popup to open on this frame
     bool focus_path_ = false;
     Pending pending_ = Pending::none;
-    bool open_menus_ = false; // asked for by its shortcut, for the next menu bar drawn
+    std::string pending_sample_; // for Pending::open_sample
+    bool open_menus_ = false;    // asked for by its shortcut, for the next menu bar drawn
     std::string dialog_error_;
     bool quit_ = false;
 };

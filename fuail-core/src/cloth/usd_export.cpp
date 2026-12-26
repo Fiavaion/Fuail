@@ -744,9 +744,12 @@ bool save_usda(const std::string& path, const pattern::Project& project, const s
         error = {"usd.error.write", {{"path", path_text(what)}}};
         return false;
     };
+    // A file already there is replaced only by a whole one.
+    std::filesystem::path partial = target;
+    partial += ".partial";
     std::error_code failed;
     {
-        std::ofstream out(target, std::ios::binary | std::ios::trunc);
+        std::ofstream out(partial, std::ios::binary | std::ios::trunc);
         if (!out) {
             return unwritten(target);
         }
@@ -760,7 +763,7 @@ bool save_usda(const std::string& path, const pattern::Project& project, const s
         const bool kept = static_cast<bool>(out.flush());
         if (!whole || !kept) {
             out.close();
-            std::filesystem::remove(target, failed);
+            std::filesystem::remove(partial, failed);
             return kept ? false : unwritten(target);
         }
     }
@@ -772,8 +775,15 @@ bool save_usda(const std::string& path, const pattern::Project& project, const s
         if (!out.write(reinterpret_cast<const char*>(bytes.data()),
                        static_cast<std::streamsize>(bytes.size())) ||
             !out.flush()) {
+            out.close();
+            std::filesystem::remove(partial, failed);
             return unwritten(at);
         }
+    }
+    std::filesystem::rename(partial, target, failed);
+    if (failed) {
+        std::filesystem::remove(partial, failed);
+        return unwritten(target);
     }
     return true;
 }

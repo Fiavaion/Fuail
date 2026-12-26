@@ -53,6 +53,12 @@
   ],
   "interfacing": [],
   "maps": [],
+  "motion": {
+    "fade_s": 0.4,
+    "fps": 30,
+    "recordings": [],
+    "steps": []
+  },
   "pieces": [
     {
       "darts": [],
@@ -420,7 +426,7 @@
       "solver": "auto"
     }
   },
-  "schema": 5,
+  "schema": 6,
   "seams": [
     {
       "a": [

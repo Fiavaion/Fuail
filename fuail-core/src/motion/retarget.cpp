@@ -6,6 +6,7 @@
 // other before that, so one step is planted once whatever it is made of.
 #include "rotation.hpp"
 
+#include <format>
 #include <iterator>
 #include <limits>
 #include <ranges>
@@ -20,6 +21,7 @@ constexpr double standing_speed = 0.45; // m/s, along the floor and if it moves 
 constexpr double sole_height = 0.008;   // m: the skin this low at rest is the sole
 constexpr double shortest_lead = 1.0;   // s, from the drape pose to the first frame
 constexpr double lead_speed = 0.8;  // m/s, on average, of what moves most: at its fastest 1.5 times
+constexpr double fastest = 20.0;    // m/s: a sprinter's foot; faster is a fault in the recording
 constexpr double set_off = 1.0;     // s that a body at rest takes to reach the first clip's pace
 constexpr double step_speed = 0.6;  // m/s: no foot is carried sideways to its place faster
 constexpr double step_lift = 0.15;  // of how far it is carried
@@ -75,6 +77,15 @@ V3 nearest_axis(V3 v) {
         return {std::copysign(1.0, v.x), 0, 0};
     }
     return y >= z ? V3{0, std::copysign(1.0, v.y), 0} : V3{0, 0, std::copysign(1.0, v.z)};
+}
+
+// How far the joint that moves most goes from one pose to another.
+double furthest(const std::vector<V3>& was, const std::vector<V3>& is) {
+    double most = 0.0;
+    for (std::size_t j = 0; j < was.size(); ++j) {
+        most = std::max(most, size(is[j] - was[j]));
+    }
+    return most;
 }
 
 // Over the time from `from` to `to`, a value that eases from 0 to 1.
@@ -287,6 +298,7 @@ public:
         for (std::size_t f = 0; f < clip_.frames(); ++f) {
             take_pose(f);
         }
+        drop_first_stance();
         find_floor();
         for (std::size_t side = 0; side < 2; ++side) {
             const std::vector<On> on = stands(side);
@@ -319,6 +331,18 @@ public:
     }
 
 private:
+    // CMU's files, and others, begin with one frame of a standing pose (a T) that is no part of the
+    // movement: the body is then taken as the next frame has it.
+    void drop_first_stance() {
+        if (poses_.size() > 1 &&
+            furthest(rig_.heads(poses_[0]), rig_.heads(poses_[1])) > fastest * clip_.frame_time) {
+            poses_[0] = poses_[1];
+            for (std::vector<V3>& path : paths_) {
+                path[0] = path[1];
+            }
+        }
+    }
+
     // A bone every recording has: one without it was refused.
     [[nodiscard]] std::size_t bone(Part p) const { return bone_[index(p)].value_or(0); }
     [[nodiscard]] V3 rest_at(Part p) const { return wide(rest_pose_[bone(p)].at); }
@@ -483,7 +507,6 @@ private:
     std::vector<Pose> poses_;
 };
 
-// A pose for each frame of what is to be played, put on its feet.
 // How far the body without its arms and head comes one way, seen from there: by height and by
 // distance along the floor across that way.
 class Outline {
@@ -545,6 +568,7 @@ private:
     std::vector<double> most_;
 };
 
+// A pose for each frame of what is to be played, put on its feet.
 class Performance {
 public:
     Performance(const Rig& rig, std::vector<Pose> poses, double frame_time)
@@ -577,11 +601,7 @@ public:
         from.hips = rig_.head(0) - loose[0];
         const std::vector<V3> was = rig_.heads(from);
         const std::vector<V3> is = rig_.heads(poses_.front());
-        double furthest = 0.0;
-        for (std::size_t j = 0; j < was.size(); ++j) {
-            furthest = std::max(furthest, size(is[j] - was[j]));
-        }
-        const double seconds = std::max(shortest_lead, furthest / lead_speed);
+        const double seconds = std::max(shortest_lead, furthest(was, is) / lead_speed);
         lead_ = static_cast<std::size_t>(std::ceil(seconds / frame_time_));
         std::vector<Pose> lead;
         double low_at_first = 0.0;
@@ -601,6 +621,20 @@ public:
         }
         poses_.insert(poses_.begin(), std::make_move_iterator(lead.begin()),
                       std::make_move_iterator(lead.end()));
+    }
+
+    // The first frame in which some joint is further from where it was than a person can move it,
+    // as where a recording has a fault. Contact would need thousands of steps to follow it.
+    [[nodiscard]] std::optional<std::size_t> jump() const {
+        std::vector<V3> was = rig_.heads(poses_.front());
+        for (std::size_t f = 1; f < poses_.size(); ++f) {
+            std::vector<V3> is = rig_.heads(poses_[f]);
+            if (furthest(was, is) > fastest * frame_time_) {
+                return f;
+            }
+            was = std::move(is);
+        }
+        return std::nullopt;
     }
 
     [[nodiscard]] BodyMotion finish() const {
@@ -1176,6 +1210,12 @@ std::optional<BodyMotion> perform(const Timeline& timeline, const avatar::BodyMo
                             timeline.frame_time);
     if (!drape_pose.empty()) {
         performance.lead_in(drape_pose);
+    }
+    if (const std::optional<std::size_t> at = performance.jump()) {
+        error = {
+            "motion.error.jump",
+            {{"seconds", std::format("{:.1f}", static_cast<double>(*at) * timeline.frame_time)}}};
+        return std::nullopt;
     }
     return performance.finish();
 }

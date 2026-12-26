@@ -1,6 +1,6 @@
 # Sample garment goldens (FR-APP-06, M2 criterion C10)
 
-One file per sample in `fuail-app/samples/`: where the CPU solver settled it on the built-in body at
+One file per sample in `fuail-core/samples/`: where the CPU solver settled it on the built-in body at
 the Normal setting. `tests/scenes/samples_test.cpp` drapes each sample again and compares.
 
 ## Format (`fuail-garment-golden`, version 1)

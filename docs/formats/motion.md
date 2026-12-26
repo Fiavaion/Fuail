@@ -13,7 +13,11 @@ Covers FR-MOT-01 to FR-MOT-07. Code: `fuail-core/src/motion/`, `fuail-core/src/i
 The unit and the axes of a file are not needed: up is the axis that best follows hips to shoulders in the
 rest pose, left the one from the right hip to the left, and sizes are taken in proportion to the legs.
 
-A recording may have up to 1,000 bones and 50 million poses (bones times frames).
+A recording may have up to 1,000 bones and 50 million poses (bones times frames). Bone names that are not UTF-8 are
+read as Latin-1.
+
+A walk in which a joint moves faster than 20 m/s is refused, with the time at which it does: that is a fault in the
+recording, and no contact could follow it.
 
 ## Whose bone is whose
 
@@ -122,8 +126,8 @@ losing speed is added to gravity (`Stage::pull`), so the result is the same as i
   would tear the garment off.
 - The substeps of the project's quality are for 1/30 s. At another frame rate their number changes with the
   frame's length, rounded up. Where the body moves fast near the cloth the solver takes more (ADR 0008).
-- A frame that puts cloth more than 2 mm into the body is taken again from the frame before, with the body in
-  four times smaller steps. Cloth held between two folds of the body's own skin does not count.
+- A frame that puts cloth more than 1 mm into the body is taken again from the frame before, with the body in
+  four times smaller steps, and if that does not help, in sixteen times smaller ones. Cloth held between two folds of the body's own skin does not count.
 - An imported body has no joints the program knows, so it cannot walk.
 - The ten bundled walks are checked in full on the GPU solver (`tests/scenes/gpu_runway_test.cpp`). On the CPU
   solver one takes hours, so there only the first 1.5 s are checked.
@@ -131,7 +135,8 @@ losing speed is added to gravity (`Stage::pull`), so the result is the same as i
 ### Kept frames (`.fucache`)
 
 The frames of a run are kept beside the project, in a file with its name and the ending `.fucache` (D13). It can be
-deleted at any time; the walk is then simulated again. It is read only by the same build of the program on the same
+deleted at any time; the walk is then simulated again. A project saved under another name takes a copy along. Where the
+project's folder is only for reading, kept frames can be watched and new ones last until the program closes. It is read only by the same build of the program on the same
 kind of machine: numbers lie in it as they do in memory, little-endian.
 
 | Bytes | What |

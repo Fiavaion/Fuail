@@ -78,8 +78,10 @@ void FitReader::update(const Drape& drape, const pattern::Body& body, bool wante
         body_revision_ = drape.body_revision();
     }
     std::vector<fit::BodyTape> tapes;
+    body_.clear();
     for (const MeasurementRow& row : measures_.update(body)) {
         tapes.push_back({std::string(row.name), row.tape.points, row.tape.closed, row.achieved_mm});
+        body_.push_back({std::string(row.name), row.achieved_mm});
     }
     read_cloth_s_ = cloth_s;
     read_now_s_ = now_s;

@@ -7,6 +7,7 @@
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/project_json.hpp>
+#include <fuail/core/samples.hpp>
 #include <fuail/core/sewing.hpp>
 #include <fuail/core/svg.hpp>
 
@@ -212,6 +213,10 @@ Message refusal(const Message& error) {
 }
 
 } // namespace
+
+bool Editor::alter(const fit::Alteration& alteration) {
+    return run("pattern.steps", fit::steps_json(alteration));
+}
 
 bool Editor::run(std::string_view name, const std::string& args_json) {
     if (const std::optional<Message> error = doc_.run(name, args_json)) {
@@ -425,6 +430,26 @@ bool Editor::add_block(std::string_view kind, const pattern::BlockNames& names) 
         return false;
     }
     fit_all();
+    return true;
+}
+
+void Editor::open_sample(std::string_view id) {
+    new_project();
+    doc_ = pattern::Document(pattern::sample(id));
+    saved_ = doc_.project();
+    fit_all();
+}
+
+bool Editor::add_sample(std::string_view id) {
+    if (!run("sample.add", json{{"sample", id}}.dump())) {
+        return false;
+    }
+    fit_all();
+    const pattern::Body& body = doc_.project().scene.body;
+    if (body.source != pattern::BodySource::builtin ||
+        body.pose != pattern::sample(id).scene.body.pose) {
+        status_ = Message{"app.note.sample_pose", {}};
+    }
     return true;
 }
 

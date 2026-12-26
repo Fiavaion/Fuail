@@ -4,7 +4,8 @@ Checks an installed or unpacked copy of the program (FR-APP-05, NFR-PLAT-02 to 0
     powershell -ExecutionPolicy Bypass -File smoke_windows.ps1 [-Folder "C:\Program Files\Fuail"] [-Project file.fuail]
 
 Run it as the user who will use the program, not as an administrator. It exits with 0 when every
-check passes. It leaves nothing behind.
+check passes. It leaves nothing behind but the compiled shaders the program keeps in
+%LOCALAPPDATA%\fuail.
 #>
 param(
     [string]$Folder = "$env:ProgramFiles\Fuail",

@@ -49,11 +49,14 @@ std::pair<std::string, bool> Walk::place(const Editor& editor) {
     if (const std::optional<std::string>& project = editor.path()) {
         return {path_text(to_path(*project).replace_extension(".fucache")), false};
     }
+    return {temporary_place(), true};
+}
+
+std::string Walk::temporary_place() {
     std::error_code ignored;
     UuidSource ids;
-    return {path_text(std::filesystem::temp_directory_path(ignored) /
-                      ("fuail-walk-" + ids.next().to_string() + ".fucache")),
-            true};
+    return path_text(std::filesystem::temp_directory_path(ignored) /
+                     ("fuail-walk-" + ids.next().to_string() + ".fucache"));
 }
 
 void Walk::close() {
@@ -63,8 +66,7 @@ void Walk::close() {
     }
     take_.reset();
     if (preparing_.valid()) {
-        preparing_.wait();
-        preparing_ = {};
+        left_.push_back(std::move(preparing_)); // it works on copies, and may take a while yet
     }
     wanted_ = {};
     cache_.reset();
@@ -73,6 +75,7 @@ void Walk::close() {
         std::filesystem::remove(to_path(path_), ignored);
     }
     path_.clear();
+    saved_as_.reset();
     temporary_ = false;
     stage_.reset();
     fits_ = stale_ = viewing_ = playing_ = following_ = false;
@@ -85,10 +88,14 @@ void Walk::close() {
 void Walk::prepare(const Editor& editor) {
     preparing_ = std::async(
         std::launch::async, [project = editor.project(), files = editor.files()]() -> Staged {
-            Message why;
-            std::optional<motion::Stage> stage = motion::project_stage(project, files, why);
-            return {stage ? std::make_shared<const motion::Stage>(*std::move(stage)) : nullptr,
-                    why};
+            try {
+                Message why;
+                std::optional<motion::Stage> stage = motion::project_stage(project, files, why);
+                return {stage ? std::make_shared<const motion::Stage>(*std::move(stage)) : nullptr,
+                        why};
+            } catch (const std::exception&) { // no memory for a very long recording
+                return {nullptr, {"motion.error.too_large", {}}};
+            }
         });
 }
 
@@ -119,7 +126,33 @@ void Walk::find_kept(const Editor& editor, const Drape& drape) {
     }
     cache_ = std::move(kept);
     path_ = path;
+    saved_as_ = editor.path();
     prepare(editor);
+}
+
+// The project has been saved, or saved under another name: its frames go to be beside it.
+void Walk::follow(const Editor& editor) {
+    if (!cache_ || working() || busy() || !editor.path() || saved_as_ == editor.path()) {
+        return;
+    }
+    saved_as_ = editor.path();
+    const std::string beside = place(editor).first;
+    std::error_code failed;
+    std::filesystem::copy_file(to_path(path_), to_path(beside),
+                               std::filesystem::copy_options::overwrite_existing, failed);
+    Message error;
+    std::shared_ptr<motion::FrameCache> moved =
+        failed ? nullptr : motion::FrameCache::open(beside, error);
+    if (!moved) {
+        error_ = Message{"motion.error.cache_write", {}};
+        return;
+    }
+    cache_ = std::move(moved);
+    if (temporary_) {
+        std::filesystem::remove(to_path(path_), failed);
+    }
+    path_ = beside;
+    temporary_ = false;
 }
 
 bool Walk::simulate(const Editor& editor, Drape& drape, const SolverFactory& make) {
@@ -138,6 +171,10 @@ bool Walk::simulate_from_here(const Editor& editor, Drape& drape, const SolverFa
 bool Walk::begin(const Editor& editor, Drape& drape, const SolverFactory& make,
                  std::optional<std::size_t> from) {
     if (working()) {
+        return false;
+    }
+    if (busy()) {
+        error_ = Message{"app.walk.in_use", {}};
         return false;
     }
     error_.reset();
@@ -189,11 +226,15 @@ void Walk::start(const Editor& editor) {
             }
             cache_.reset(); // the file is about to be written over
             std::tie(path_, temporary_) = place(editor);
-            cache_ =
-                motion::FrameCache::create(path_,
-                                           motion::cache_info(*stage_, *take->solver, take->model,
-                                                              wanted.project, editor.files()),
-                                           error);
+            saved_as_ = editor.path();
+            const motion::CacheInfo info = motion::cache_info(*stage_, *take->solver, take->model,
+                                                              wanted.project, editor.files());
+            cache_ = motion::FrameCache::create(path_, info, error);
+            if (!cache_ && !temporary_) { // the project is on a share that is only for reading
+                path_ = temporary_place();
+                temporary_ = true;
+                cache_ = motion::FrameCache::create(path_, info, error);
+            }
             if (!cache_) {
                 error_ = error;
                 return;
@@ -286,6 +327,8 @@ void Walk::update(const Editor& editor, Drape& drape, double elapsed_s) {
         solver_note_.reset();
         find_kept(editor, drape);
     }
+    std::erase_if(left_, [](const std::future<Staged>& f) { return ready(f); });
+    follow(editor);
     if (preparing_.valid() && ready(preparing_)) {
         Staged staged = preparing_.get();
         if (wanted_.make) {

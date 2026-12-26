@@ -394,3 +394,20 @@ TEST_CASE("FR-APP-02: a narrower panel still shows every piece, unless the view 
     e.fit_if_pending();
     CHECK(e.view().scale() == zoomed);
 }
+
+TEST_CASE("FR-APP-06: a sample is opened, and another put on with it as one step") {
+    Editor e = make_editor();
+    e.open_sample("shirt");
+    const std::size_t shirt = e.project().pieces.size();
+    CHECK_FALSE(e.dirty());
+    REQUIRE(e.add_sample("lined_jacket"));
+    CHECK(e.project().pieces.size() > shirt);
+    CHECK_FALSE(e.status());
+    REQUIRE(e.undo());
+    CHECK(e.project().pieces.size() == shirt);
+
+    // The skirt is arranged for the body in another pose than the shirt: it is added, with a note.
+    REQUIRE(e.add_sample("circle_skirt"));
+    REQUIRE(e.status());
+    CHECK(e.status()->key == "app.note.sample_pose");
+}

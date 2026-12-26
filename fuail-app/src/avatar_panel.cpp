@@ -77,8 +77,8 @@ bool button(const i18n::Translator& tr, const char* key, const char* id) {
 }
 
 bool section(const i18n::Translator& tr, const char* key, const char* id, bool open) {
-    return ImGui::CollapsingHeader((text(tr, key) + id).c_str(),
-                                   open ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None);
+    return fold_out(text(tr, key) + id,
+                    open ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None);
 }
 
 void copy_to(std::span<char> buffer, std::string_view value) {

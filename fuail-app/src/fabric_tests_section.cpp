@@ -93,12 +93,12 @@ void FabricTestsSection::draw(editor::Editor& editor, const i18n::Translator& tr
     ImGui::Spacing();
     wants_photo_ = wrapping_button(text(tr, "app.fabric.photo.open") + "###photo");
     item_tooltip(text(tr, "app.fabric.photo.tip"));
-    if (ImGui::CollapsingHeader((text(tr, "app.fabric.measure.heading") + "###measure").c_str())) {
+    if (fold_out(text(tr, "app.fabric.measure.heading") + "###measure")) {
         wrapped(text(tr, "app.fabric.measure.intro"));
         readings(tr);
         apply(editor, tr, fabric);
     }
-    if (ImGui::CollapsingHeader((text(tr, "app.fabric.test.heading") + "###virtual").c_str())) {
+    if (fold_out(text(tr, "app.fabric.test.heading") + "###virtual")) {
         virtual_tests(tr, fabric);
     }
     ImGui::PopID();

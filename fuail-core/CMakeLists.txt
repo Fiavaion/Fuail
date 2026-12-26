@@ -37,6 +37,47 @@ foreach(preset IN ITEMS calico poplin linen denim wool_suiting wool_coating sati
     list(APPEND preset_sources ${preset_cpp})
 endforeach()
 
+# The sample garments (FR-APP-06), compiled in for the same reason.
+set(sample_sources "")
+foreach(sample IN ITEMS t_shirt shirt lined_jacket circle_skirt pleated_skirt)
+    set(sample_file ${PROJECT_SOURCE_DIR}/fuail-core/samples/${sample}/project.json)
+    set(sample_cpp ${generated_dir}/sample_${sample}.cpp)
+    add_custom_command(
+        OUTPUT ${sample_cpp}
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${sample_file} -DOUTPUT=${sample_cpp}
+                -DHEADER=embedded_samples.hpp -DNAMESPACE=fuail::pattern::detail
+                -DFUNCTION=sample_${sample} -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        DEPENDS ${sample_file} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        COMMENT "Embedding the sample ${sample}"
+        VERBATIM)
+    list(APPEND sample_sources ${sample_cpp})
+endforeach()
+
+# The fitting knowledge base (FR-AI-02), compiled in for the same reason, with a table of its entries.
+set(knowledge_dir ${PROJECT_SOURCE_DIR}/docs/fitting-kb)
+file(GLOB knowledge_files CONFIGURE_DEPENDS ${knowledge_dir}/*.md)
+list(REMOVE_ITEM knowledge_files ${knowledge_dir}/README.md)
+set(knowledge_sources "")
+set(knowledge_declared "")
+set(knowledge_listed "")
+foreach(entry_file IN LISTS knowledge_files)
+    get_filename_component(entry_name ${entry_file} NAME_WE)
+    string(MAKE_C_IDENTIFIER ${entry_name} entry_id)
+    string(APPEND knowledge_declared "std::string_view ${entry_id}();\n")
+    string(APPEND knowledge_listed "    {\"${entry_name}\", ${entry_id}},\n")
+    set(entry_cpp ${generated_dir}/knowledge_${entry_id}.cpp)
+    add_custom_command(
+        OUTPUT ${entry_cpp}
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${entry_file} -DOUTPUT=${entry_cpp}
+                -DHEADER=embedded_knowledge.hpp -DNAMESPACE=fuail::tutor::detail
+                -DFUNCTION=${entry_id} -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        DEPENDS ${entry_file} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+        COMMENT "Embedding the fitting entry ${entry_name}"
+        VERBATIM)
+    list(APPEND knowledge_sources ${entry_cpp})
+endforeach()
+configure_file(src/assist/embedded_knowledge.hpp.in ${generated_dir}/embedded_knowledge.hpp @ONLY)
+
 # The built-in body (D11, FR-SIM-03), compiled in for the same reason.
 set(avatar_file ${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar)
 set(avatar_cpp ${generated_dir}/builtin_body.cpp)
@@ -149,12 +190,15 @@ add_library(fuail-core STATIC
     src/cloth/usd_export.cpp
     src/assist/bending.cpp
     src/assist/swatch_photo.cpp
+    src/assist/tutor.cpp
     src/digitise/boards.cpp
     src/digitise/curve_fit.cpp
     src/digitise/flatten.cpp
     src/digitise/trace.cpp
     src/fit/maps.cpp
+    src/fit/alterations.cpp
     src/fit/report.cpp
+    src/fit/words.cpp
     src/fabric/fabric.cpp
     src/fabric/fabric_tests.cpp
     src/fabric/library.cpp
@@ -204,6 +248,7 @@ add_library(fuail-core STATIC
     src/pattern/pressed.cpp
     src/pattern/pattern.cpp
     src/pattern/project_json.cpp
+    src/pattern/samples.cpp
     src/pattern/sewing.cpp
     src/pattern/uuid.cpp
     src/sim/body.cpp
@@ -217,7 +262,9 @@ add_library(fuail-core STATIC
     src/sim/topology.cpp
     ${table_sources}
     ${preset_sources}
+    ${sample_sources}
     ${motion_sources}
+    ${knowledge_sources}
     ${credit_sources}
     src/credits/credits.cpp
     ${avatar_cpp})
@@ -225,14 +272,17 @@ add_library(fuail::core ALIAS fuail-core)
 
 target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
-    PRIVATE ${generated_dir} src/i18n src/fabric src/avatar)
+    PRIVATE ${generated_dir} src/i18n src/fabric src/avatar src/pattern)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
     FastFloat::fast_float CDT::CDT cgltf ufbx Threads::Threads
     ${OpenCV_LIBS})
 if(WIN32)
     # The UTF-16 command line (paths.cpp, utf8_arguments) needs CommandLineToArgvW.
     target_compile_definitions(fuail-core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(fuail-core PRIVATE shell32)
+    target_link_libraries(fuail-core PRIVATE shell32 winhttp)
+    target_sources(fuail-core PRIVATE src/assist/endpoint_windows.cpp)
+else()
+    target_sources(fuail-core PRIVATE src/assist/endpoint_none.cpp)
 endif()
 fuail_first_party_options(fuail-core)
 

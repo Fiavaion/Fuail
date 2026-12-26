@@ -1,11 +1,11 @@
 add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp cloth_test.cpp commands_test.cpp
-    blocks_test.cpp construction_test.cpp digitise_test.cpp drafting_test.cpp
+    blocks_test.cpp construction_test.cpp digitise_test.cpp drafting_test.cpp samples_test.cpp alterations_test.cpp
     body_data_test.cpp body_test.cpp container_test.cpp credits_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
     fabric_test.cpp fabric_tests_test.cpp garmentcode_test.cpp i18n_test.cpp live_test.cpp machine_config_test.cpp measure_test.cpp mesh_test.cpp motion_test.cpp pattern_test.cpp pdf_import_test.cpp
     image_test.cpp paper_test.cpp print_test.cpp
     property_maps_test.cpp
     runway_test.cpp
-    sewing_test.cpp sim_test.cpp svg_test.cpp)
+    sewing_test.cpp sim_test.cpp svg_test.cpp tutor_test.cpp tutor_answers_test.cpp endpoint_test.cpp)
 target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json miniz cgltf)
 # sim_test.cpp checks the solver's element energies, which are internal to fuail-core.
@@ -21,8 +21,15 @@ target_compile_definitions(fuail-unit-tests PRIVATE
     FUAIL_GARMENTCODE_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/garmentcode"
     FUAIL_MOTION_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/motion"
     FUAIL_PDF_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/pdf"
-    FUAIL_SAMPLE_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples"
+    FUAIL_SAMPLE_DIR="${PROJECT_SOURCE_DIR}/fuail-core/samples"
+    FUAIL_TUTOR_DIR="${PROJECT_SOURCE_DIR}/tests/golden/tutor"
     FUAIL_SVG_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/svg")
+if(WIN32) # endpoint_test.cpp listens as a server; tutor_answers_test.cpp reads the environment
+    set_source_files_properties(tutor_answers_test.cpp PROPERTIES
+        COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(fuail-unit-tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(fuail-unit-tests PRIVATE ws2_32)
+endif()
 fuail_first_party_options(fuail-unit-tests)
 # doctest always includes <ciso646> under Clang, and libstdc++ 15 / libc++ flag that header with a
 # #warning in C++20; -Werror would turn it into an error. Test target only.

@@ -48,15 +48,13 @@ inline void beside(const std::string& line) {
     wrapped(line);
 }
 
-// A button whose words go on to a second line where the panel is narrower than they are. The
-// label is "words###id".
-inline bool wrapping_button(const std::string& label) {
+// A label, "words###id", with its words broken into lines that fit `room`.
+inline std::string in_lines(const std::string& label, float room) {
     const std::size_t id = label.find("###");
     const std::string words = label.substr(0, id);
-    const float room = ImGui::GetContentRegionAvail().x - 2.0F * ImGui::GetStyle().FramePadding.x;
     if (id == std::string::npos || room <= ImGui::GetFontSize() ||
         ImGui::CalcTextSize(words.c_str()).x <= room) {
-        return ImGui::Button(label.c_str());
+        return label;
     }
     std::string lines;
     const char* at = words.c_str();
@@ -73,7 +71,24 @@ inline bool wrapping_button(const std::string& label) {
             lines += '\n';
         }
     }
-    return ImGui::Button((lines + label.substr(id)).c_str());
+    return lines + label.substr(id);
+}
+
+// A button whose words go on to a second line where the panel is narrower than they are. The
+// label is "words###id".
+inline bool wrapping_button(const std::string& label) {
+    return ImGui::Button(
+        in_lines(label, ImGui::GetContentRegionAvail().x - 2.0F * ImGui::GetStyle().FramePadding.x)
+            .c_str());
+}
+
+// Likewise a heading that folds out what is under it. Returns whether it is open.
+inline bool fold_out(const std::string& label, ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_None) {
+    const float arrow = ImGui::GetFontSize() + 3.0F * ImGui::GetStyle().FramePadding.x;
+    return ImGui::CollapsingHeader(
+        in_lines(label, ImGui::GetContentRegionAvail().x - arrow - ImGui::GetStyle().FramePadding.x)
+            .c_str(),
+        flags);
 }
 
 inline void heading(const std::string& title) {

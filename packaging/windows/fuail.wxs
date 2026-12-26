@@ -49,7 +49,7 @@
       <Directory Id="MachineFolder" Name="Fuail">
         <Component Id="MachineFolder" Guid="66730010-A121-4B1E-929F-C2BCC452469E">
           <CreateFolder>
-            <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)" />
+            <PermissionEx Sddl="O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)" />
           </CreateFolder>
         </Component>
       </Directory>

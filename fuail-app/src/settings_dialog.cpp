@@ -98,7 +98,7 @@ void SettingsDialog::draw(editor::Settings& settings, const i18n::Translator& tr
 
 void SettingsDialog::keys(editor::Settings& settings, const i18n::Translator& tr) {
     ImGui::Spacing();
-    if (!ImGui::CollapsingHeader(label(tr, "app.settings.keys", "###keys").c_str())) {
+    if (!fold_out(label(tr, "app.settings.keys", "###keys"))) {
         asking_.clear();
         return;
     }

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <fuail/core/message.hpp>
+#include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 #include <fuail/core/uuid.hpp>
 
@@ -76,14 +77,27 @@ struct Finding {
     // Where, as string keys: "fit.place.*", and "fit.side.*" or empty.
     std::string place;
     std::string side;
-    sim::Vec3d at{};                      // world, m
-    std::vector<Uuid> pieces;             // the pattern pieces involved
+    sim::Vec3d at{}; // world, m
+    // The place on the pattern nearest to `at`.
+    Uuid at_piece;
+    pattern::Vec2 at_mm{};
+    // `tight`: the middle of the line round the body on each piece it crosses.
+    std::vector<pattern::ClothPoint> round;
+    // How much is wrong, mm: `tight`, what is lacking round; `extra_length`, what is spare; `hem`,
+    // how much lower it hangs; `collapse`, the drop. `side_seam`, degrees, positive when it swings
+    // to the front on its way down. 0 for the others.
+    double amount = 0.0;
+    // `plumb`: the direction on the pattern that hangs straight up here.
+    pattern::Vec2 plumb{};
+    std::vector<Uuid> pieces; // the pattern pieces involved; of a side seam, front first
     std::vector<std::uint32_t> triangles; // the cloth to highlight
 };
 
 struct Report {
     std::vector<Ease> ease;
     std::vector<Finding> findings; // most severe first
+    // The middle of each seam that runs down a side of the body, on one of its pieces.
+    std::vector<pattern::ClothPoint> side_seams;
 };
 
 // Reads the fit of a garment at rest. `tapes` are the body's (of a limb, the left one: the right

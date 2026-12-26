@@ -177,7 +177,7 @@ def dress(name, front=None, back=None, sleeves=None, collar=False, extra_hem=0.0
         second = copy.deepcopy(half_front)
         second["from"]["fraction"], second["to"]["fraction"] = 0.5 + gap, 1.0
         seams.append(ms.seam(ids, "neck", [ms.run(c, 0, 0)],
-                             [second, stretch(b, ids, "neck_right", "neck_left", True), first]))
+                             [first, stretch(b, ids, "neck_right", "neck_left", True), second]))
         radius = length / (2.0 * math.pi) + 8.0
         placements.append(ms.placement(c, (0.0, NECK_Y + 20.0 + 0.5 * height, 15.0 - radius),
                                        (0.0, 180.0, 0.0), radius))

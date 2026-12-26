@@ -6,6 +6,7 @@
 
 #include "view.hpp"
 
+#include <fuail/core/alterations.hpp>
 #include <fuail/core/assist.hpp>
 #include <fuail/core/blocks.hpp>
 #include <fuail/core/body_file.hpp>
@@ -309,6 +310,11 @@ public:
     // Adds a starter block for the body as it is now (FR-PAT-10), to the right of the pieces
     // already here, sewn up and placed. `kind` is the block.add command's.
     bool add_block(std::string_view kind, const pattern::BlockNames& names);
+    // A sample garment (FR-APP-06) as a new project, not saved yet; `id` is one of sample_ids().
+    void open_sample(std::string_view id);
+    // Adds a sample garment to this project, over what is worn already, as one step. The status
+    // says so when the body stands in another pose than the garment is arranged for.
+    bool add_sample(std::string_view id);
     // Adds pieces traced over a picture, and the picture behind them, as one step. The pieces'
     // coordinates are from the picture's lower left corner. `name` is the file it came from.
     bool add_traced(std::vector<pattern::Piece> pieces, const std::string& name,
@@ -449,6 +455,10 @@ public:
     bool import_body(const std::string& path, double obj_scale);
     bool set_body_transform(const pattern::BodyTransform& transform); // body.set_transform
 
+    // --- the fit (FR-AI-02) ------------------------------------------------------------------
+    // Makes an alteration worked out for this pattern, as one step.
+    bool alter(const fit::Alteration& alteration);
+
     // --- the walk (FR-MOT-01 to 04; docs/formats/motion.md; logic in movement.cpp) -----------
     // Each is one undoable command. In place of the steps there are: walk out, turn, pose, walk
     // back, in one of the library's characters.
@@ -467,7 +477,8 @@ public:
     bool delete_recording(const Uuid& recording); // with the steps that play it
 
     // --- feedback -------------------------------------------------------------------------
-    // The last refusal or failure, cleared by the next successful edit or tool change.
+    // The last refusal or failure, cleared by the next successful edit or tool change. A key that
+    // begins with "app.note." tells of something to know about an edit that was made.
     [[nodiscard]] const std::optional<Message>& status() const { return status_; }
     // The string-table key of what the active tool wants next.
     [[nodiscard]] const char* hint() const;

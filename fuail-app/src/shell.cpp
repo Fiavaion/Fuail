@@ -6,6 +6,7 @@
 
 #include <fuail/core/paths.hpp>
 #include <fuail/core/product.hpp>
+#include <fuail/core/samples.hpp>
 
 #include <algorithm>
 #include <array>
@@ -312,6 +313,9 @@ void Shell::carry_out(Pending action) {
     case Pending::open:
         begin_path_dialog(open_dialog_id);
         break;
+    case Pending::open_sample:
+        editor_.open_sample(pending_sample_);
+        break;
     case Pending::quit:
         quit_ = true;
         break;
@@ -360,12 +364,14 @@ void Shell::handle_shortcuts(const render::Gpu& gpu) {
         begin_path_dialog(save_dialog_id);
     } else if (down("settings")) {
         settings_dialog_.open();
+    } else if (down("first_garment")) {
+        first_garment_.open();
+    } else if (down("menus")) {
+        open_menus_ = true;
     }
     for (const editor::LayoutInfo& info : editor::layouts()) {
         if (down(std::string("layout_") + info.id)) {
             choose_layout(info.layout);
-    } else if (down("menus")) {
-        open_menus_ = true;
         }
     }
     // The editor's own actions, by the letters it knows them by. Tools' shortcuts work wherever the
@@ -386,9 +392,33 @@ void Shell::handle_shortcuts(const render::Gpu& gpu) {
     }
 }
 
+void Shell::draw_sample_menus() {
+    const auto list = [&](const char* key, const char* id, bool enabled, const auto& chosen) {
+        if (!ImGui::BeginMenu(label(tr_.get(key), id).c_str(), enabled)) {
+            return;
+        }
+        for (const char* sample : pattern::sample_ids()) {
+            const std::string name = std::string("app.sample.") + sample;
+            if (ImGui::MenuItem(label(tr_.get(name), ("###" + name).c_str()).c_str())) {
+                chosen(sample);
+            }
+        }
+        ImGui::EndMenu();
+    };
+    list("app.sample.open", "###open_sample", true, [&](const char* sample) {
+        pending_sample_ = sample;
+        request(Pending::open_sample);
+    });
+    list("app.sample.add", "###add_sample", !editor_.project().pieces.empty(),
+         [&](const char* sample) { editor_.add_sample(sample); });
+}
+
 void Shell::draw_menu_bar(const render::Gpu& gpu) {
     if (!ImGui::BeginMainMenuBar()) {
         return;
+    }
+    if (std::exchange(open_menus_, false)) {
+        ImGui::OpenPopup("###file"); // the arrow keys go on to the others
     }
     if (ImGui::BeginMenu(label(tr_.get("app.menu.file"), "###file").c_str())) {
         if (ImGui::MenuItem(label(tr_.get("app.file.new"), "###new").c_str(),
@@ -399,6 +429,7 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
                             key_name("open").c_str())) {
             request(Pending::open);
         }
+        draw_sample_menus();
         if (ImGui::MenuItem(label(tr_.get("app.file.save"), "###save").c_str(),
                             key_name("save").c_str())) {
             save();
@@ -415,9 +446,6 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
         if (ImGui::MenuItem(label(tr_.get("app.file.exit"), "###exit").c_str())) {
             request(Pending::quit);
         }
-    if (std::exchange(open_menus_, false)) {
-        ImGui::OpenPopup("###file"); // the arrow keys go on to the others
-    }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(label(tr_.get("app.menu.edit"), "###edit").c_str())) {
@@ -547,6 +575,10 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(label(tr_.get("app.menu.help"), "###help").c_str())) {
+        if (ImGui::MenuItem(label(tr_.get("app.first.open"), "###first_garment").c_str(),
+                            key_name("first_garment").c_str())) {
+            first_garment_.open();
+        }
         if (ImGui::MenuItem(label(tr_.get("app.credits.open"), "###credits").c_str())) {
             credits_.open();
         }
@@ -568,11 +600,16 @@ void Shell::draw_pattern_panel(const render::Gpu& gpu) {
         // The status line: what the tool wants next, any problem, and the pointer position.
         const std::string hint(tr_.get(editor_.hint()));
         std::string problem;
+        bool note = false;
         if (const std::optional<Message>& status = editor_.status() ? editor_.status()
                                                    : recovery_ && recovery_->error()
                                                        ? recovery_->error()
                                                        : notice_) {
-            problem = tr_.format("app.status.problem", {{"message", tr_.format(*status)}});
+            note = status->key.starts_with("app.note.");
+            // Only an edit was asked for and refused; the others say what went wrong themselves.
+            problem = note || !editor_.status()
+                          ? tr_.format(*status)
+                          : tr_.format("app.status.problem", {{"message", tr_.format(*status)}});
         }
         const editor::Unit unit = editor_.unit;
         std::string position =
@@ -621,7 +658,8 @@ void Shell::draw_pattern_panel(const render::Gpu& gpu) {
             {.values = overlay,
              .pieces = &garment_.overlay_pieces(),
              .marked = finding != nullptr ? &finding->triangles : nullptr,
-             .mesh = &garment_.drape().model().mesh},
+             .mesh = &garment_.drape().model().mesh,
+             .altered = fit_.altered(editor_)},
             prints, [&](ImDrawList& list) { pictures_.draw(gpu, editor_, list); }, reserve);
         if (overlay != nullptr) {
             draw_legend(overlay->map, tr_);
@@ -629,7 +667,8 @@ void Shell::draw_pattern_panel(const render::Gpu& gpu) {
         }
         ImGui::TextWrapped("%s", hint.c_str());
         if (!problem.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, problem_colour);
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  note ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : problem_colour);
             ImGui::TextWrapped("%s", problem.c_str());
             ImGui::PopStyleColor();
         }
@@ -668,7 +707,7 @@ void Shell::draw_avatar_panel() {
 
 void Shell::draw_fit_panel() {
     if (ImGui::Begin(label(tr_.get("app.panel.fit"), fit_id).c_str())) {
-        fit_.draw(editor_, tr_, garment_);
+        fit_.draw(editor_, tr_, garment_, machine_.ai);
     } else {
         fit_.hidden();
     }
@@ -718,6 +757,10 @@ void Shell::draw_dialogs(const render::Gpu& gpu) {
         ImGui::OpenPopup(open_popup_);
         open_popup_ = nullptr;
     }
+    first_garment_.draw(tr_, settings_.keys, editor_.project(),
+                        {.draped = garment_.drape().state() != editor::DrapeState::stopped,
+                         .fit_read = fit_.has_read(garment_),
+                         .saved = editor_.path().has_value() && !editor_.dirty()});
     pattern_dialogs_.draw(editor_, tr_);
     photo_dialogs_.draw(gpu, editor_, tr_);
     fabric_photo_.draw(gpu, editor_, tr_);

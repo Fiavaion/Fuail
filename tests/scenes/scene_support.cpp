@@ -511,6 +511,13 @@ std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& x
     return count;
 }
 
+sim::ColliderSet body_of(const pattern::Project& project) {
+    Message error;
+    std::optional<sim::ColliderSet> body = sim::scene_colliders(project.scene.body, {}, error);
+    REQUIRE_MESSAGE(body.has_value(), error.key);
+    return std::move(*body);
+}
+
 pattern::Project load_sample(const std::string& name) {
     const std::string text =
         read_text(std::filesystem::path(FUAIL_SAMPLES_DIR) / name / "project.json");

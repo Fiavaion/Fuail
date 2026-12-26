@@ -35,6 +35,7 @@ std::vector<Action> all_actions() {
         {"undo", "app.edit.undo", {.key = "Z", .ctrl = true}, everywhere, 'Z'},
         {"redo", "app.edit.redo", {.key = "Y", .ctrl = true}, everywhere, 'Y'},
         {"settings", "app.settings.open", {}},
+        {"first_garment", "app.first.open", {.key = "F1"}},
         {"menus", "app.keys.menus", {.key = "F10"}},
         {"play", "app.keys.play", {.key = "F5"}},
         {"reset", "app.drape.reset", {.key = "F5", .shift = true}},

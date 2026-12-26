@@ -148,6 +148,20 @@ TEST_CASE("FR-MOT-01, FR-MOT-02: a recording brought into the project, with its 
     CHECK(again.files().empty());
     std::filesystem::remove(saved);
 
+    // Bones named in another character set than UTF-8 (NFR-QUAL-05).
+    std::ifstream in(corpus + "/cmu_07_01.bvh", std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(in), {}};
+    for (std::size_t at = 0; (at = text.find("LeftUpLeg", at)) != std::string::npos;) {
+        text.replace(at, 9, "J\xF6rg:Bein");
+    }
+    const std::string german = std::string(FUAIL_TEST_WORK_DIR) + "/walk_german.bvh";
+    std::ofstream(german, std::ios::binary) << text;
+    CHECK(editor.import_recording(german));
+    std::filesystem::remove(german);
+    REQUIRE(editor.project().motion.recordings.size() == 1);
+    const Uuid id = editor.project().motion.recordings[0].id;
+    CHECK(editor.set_recording_bones(id, {{"thigh_left", "J\u00F6rg:Bein"}}));
+
     CHECK_FALSE(editor.import_recording(corpus + "/no_such_file.bvh"));
     CHECK(editor.status()->key == "app.file.error.read");
 }
@@ -197,8 +211,18 @@ TEST_CASE("FR-MOT-05, FR-MOT-06: a walk is simulated, stopped, gone on with, wat
         const std::string usd = std::string(FUAIL_TEST_WORK_DIR) + "/walk_test.usda";
         UsdJob job;
         job.start(drape, &walk, editor.files(), true, {}, usd);
+        CHECK(walk.busy()); // its frames may not be made anew under it
+        CHECK_FALSE(walk.simulate(editor, drape, cpu_solver));
+        CHECK(walk.error()->key == "app.walk.in_use");
         job.stop();
+        CHECK_FALSE(walk.busy());
         CHECK_FALSE(std::filesystem::exists(usd));
+        // Stopped over an older file, that file stays.
+        std::ofstream(usd) << "older";
+        job.start(drape, &walk, editor.files(), true, {}, usd);
+        job.stop();
+        CHECK(std::filesystem::file_size(usd) == 5);
+        CHECK_FALSE(std::filesystem::exists(usd + ".partial"));
         job.start(drape, &walk, editor.files(), true, {}, usd);
         std::optional<UsdJob::Result> made;
         REQUIRE(until(walk, editor, drape, [&] { return (made = job.finished()).has_value(); }));
@@ -270,6 +294,23 @@ TEST_CASE("FR-MOT-05, FR-MOT-06: a walk is simulated, stopped, gone on with, wat
     CHECK_FALSE(walk.available());
     CHECK_FALSE(fresh.elsewhere());
 
+    // Saved under another name, the frames go along (and are there for a share that is only for
+    // reading).
+    const std::string other = std::string(FUAIL_TEST_WORK_DIR) + "/walk_other.fuail";
+    const std::string beside = std::string(FUAIL_TEST_WORK_DIR) + "/walk_other.fucache";
+    REQUIRE_FALSE(again.save(other));
+    walk.update(again, fresh, 0.0);
+    CHECK(std::filesystem::exists(beside));
+    CHECK(walk.recorded() == walk.frames());
+    std::filesystem::permissions(beside, std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::remove);
+    {
+        Message error;
+        CHECK(motion::FrameCache::open(beside, error));
+    }
+    std::filesystem::permissions(beside, std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::add);
+
     // A walk of a project with no file is kept only while it is open.
     again.new_project();
     fresh.sync(again.project(), again.files());
@@ -277,6 +318,8 @@ TEST_CASE("FR-MOT-05, FR-MOT-06: a walk is simulated, stopped, gone on with, wat
     CHECK(walk.recorded() == 0);
     std::filesystem::remove(project);
     std::filesystem::remove(cache);
+    std::filesystem::remove(other);
+    std::filesystem::remove(beside);
 }
 
 TEST_CASE("FR-MOT-07: the cameras of a walk") {

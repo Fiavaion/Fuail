@@ -90,7 +90,8 @@ public:
     void setColliders(const sim::ColliderSet& /*colliders*/) override {}
     void step(float /*dt*/, const sim::StepSettings& settings) override {
         ++state_[0];
-        if (state_[0] >= sinks_at_ && settings.body_steps == 1) {
+        // At first with the body in one step, and from the next frame on in fewer than ten.
+        if (state_[0] >= sinks_at_ && settings.body_steps < (state_[0] == sinks_at_ ? 2 : 10)) {
             state_[1] = 1;
         }
         body_steps.push_back(settings.body_steps);
@@ -209,6 +210,27 @@ TEST_CASE("NFR-ENG-03: a schema 5 project reads with nothing to walk") {
     bad["motion"]["steps"][0]["clip"] = "walk_sleepy";
     CHECK_FALSE(pattern::from_json(bad.dump(), error));
     CHECK(error.key == "project.error.bad_reference");
+}
+
+TEST_CASE("FR-MOT-04: a recording that jumps is refused, with the place") {
+    Document doc({}, UuidSource(8));
+    ok(doc, "motion.import", recording_args());
+    ok(doc, "motion.add_step",
+       {{"recording", doc.project().motion.recordings[0].id.to_string()}, {"seconds", 1.5}});
+    motion::Files files = recording_files();
+    std::vector<std::uint8_t>& bytes = files.begin()->second;
+    std::string text(bytes.begin(), bytes.end());
+    std::size_t line = text.find('\n', text.find("Frame Time:")) + 1;
+    for (int k = 0; k < 40; ++k) {
+        if (k >= 30) { // some frames of it, 30 m away
+            text.replace(line, text.find_first_of(" \t", line) - line, "3000");
+        }
+        line = text.find('\n', line) + 1;
+    }
+    bytes.assign(text.begin(), text.end());
+    Message error;
+    CHECK_FALSE(motion::project_stage(doc.project(), files, error));
+    CHECK(error.key == "motion.error.jump");
 }
 
 TEST_CASE("FR-MOT-04, FR-MOT-07: a project's steps become a stage at its frame rate") {
@@ -345,9 +367,9 @@ TEST_CASE(
     for (int k = 0; k < 4; ++k) {
         REQUIRE(run.step(error));
     }
-    // The third and fourth sank, and were taken again; what is kept is the second try.
-    const int finer = motion::Run::finer_steps;
-    CHECK(cloth.body_steps == std::vector<int>{1, 1, 1, finer, 1, finer});
+    // The third sank once and the fourth twice; what is kept is the last try.
+    const auto [finer, finest] = motion::Run::finer_steps;
+    CHECK(cloth.body_steps == std::vector<int>{1, 1, 1, finer, 1, finer, finest});
     CHECK(cache->recorded() == 5);
     std::vector<sim::Vec3f> x;
     for (std::size_t f = 0; f < 5; ++f) {

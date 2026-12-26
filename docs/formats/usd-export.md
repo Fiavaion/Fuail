@@ -58,4 +58,5 @@ the Maya variant: every point within 0.001 mm, upright, life-size, with its mate
 ## When it fails
 
 The keys are `usd.error.*`: no garment, a frame that cannot be read, a point that is not a number, a missing image, a
-file that cannot be written, or an export that was stopped. What was written of the file is then removed.
+file that cannot be written, or an export that was stopped. What was written is then removed, and a file
+that was there before stays as it was.

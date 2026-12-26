@@ -42,6 +42,7 @@ add_library(fuail-editor STATIC
     src/editor/drape.cpp
     src/editor/editor.cpp
     src/editor/fabrics.cpp
+    src/editor/first_garment.cpp
     src/editor/fit_reader.cpp
     src/editor/keys.cpp
     src/editor/movement.cpp
@@ -54,6 +55,7 @@ add_library(fuail-editor STATIC
     src/editor/seams.cpp
     src/editor/settings.cpp
     src/editor/swatches.cpp
+    src/editor/tutor.cpp
     src/editor/pictures_job.cpp
     src/editor/view.cpp
     src/editor/usd_job.cpp
@@ -78,6 +80,7 @@ add_executable(fuail-app
     src/fabric_panel.cpp
     src/fabric_photo_dialog.cpp
     src/fabric_tests_section.cpp
+    src/first_garment_window.cpp
     src/fit_panel.cpp
     src/garment_panel.cpp
     src/key_input.cpp

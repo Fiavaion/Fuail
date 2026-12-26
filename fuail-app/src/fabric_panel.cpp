@@ -339,7 +339,7 @@ void FabricPanel::fabric_editor(editor::Editor& editor, const i18n::Translator& 
 
 void FabricPanel::look(editor::Editor& editor, const i18n::Translator& tr,
                        const pattern::ProjectFabric& pf) {
-    if (!ImGui::CollapsingHeader((text(tr, "app.fabric.look.heading") + "###look").c_str())) {
+    if (!fold_out(text(tr, "app.fabric.look.heading") + "###look")) {
         return;
     }
     // A command replaces the project's fabrics, so each control reads the fabric afresh.
@@ -450,8 +450,8 @@ void FabricPanel::look_picture(editor::Editor& editor, const i18n::Translator& t
 
 void FabricPanel::print_placement(editor::Editor& editor, const i18n::Translator& tr,
                                   const pattern::Piece& piece) {
-    if (!ImGui::CollapsingHeader((text(tr, "app.fabric.print.heading") + "###print").c_str(),
-                                 ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (!fold_out(text(tr, "app.fabric.print.heading") + "###print",
+                  ImGuiTreeNodeFlags_DefaultOpen)) {
         return;
     }
     const std::vector<pattern::Print>& prints = editor.project().prints;

@@ -161,8 +161,7 @@ void PropertiesPanel::backgrounds(Editor& editor, const i18n::Translator& tr) {
         const std::optional<std::array<Vec2, 4>> corners = editor.background_corners(b);
         ImGui::PushID(b.id.to_string().c_str());
         const std::string name = b.image.substr(b.image.rfind('/') + 1);
-        if (!ImGui::CollapsingHeader((name + "###picture").c_str(),
-                                     ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (!fold_out(name + "###picture", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::PopID();
             continue;
         }

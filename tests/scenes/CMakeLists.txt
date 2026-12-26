@@ -41,9 +41,10 @@ target_include_directories(fuail-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail
     ${PROJECT_SOURCE_DIR}/tests/unit) # synthetic_camera.hpp
 target_compile_definitions(fuail-scene-tests PRIVATE
     FUAIL_ORACLE_DIR="${PROJECT_SOURCE_DIR}/tests/golden/oracle"
-    FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples"
+    FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-core/samples"
     FUAIL_GARMENT_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/golden/garments"
     FUAIL_FIT_DIR="${PROJECT_SOURCE_DIR}/tests/golden/fit"
+    FUAIL_TUTOR_DIR="${PROJECT_SOURCE_DIR}/tests/golden/tutor"
     FUAIL_DRAPE_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/golden/drapes"
     FUAIL_NECK_TO_HEM_GOLDEN="${PROJECT_SOURCE_DIR}/tests/golden/scenes/neck_to_hem.json")
 fuail_first_party_options(fuail-scene-tests)
@@ -68,7 +69,7 @@ target_link_libraries(fuail-gpu-scene-tests PRIVATE fuail::core fuail::sim_gpu f
 target_include_directories(fuail-gpu-scene-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-gpu-scene-tests PRIVATE
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
-    FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples")
+    FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-core/samples")
 fuail_first_party_options(fuail-gpu-scene-tests)
 target_compile_options(fuail-gpu-scene-tests PRIVATE
     "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
@@ -85,7 +86,7 @@ target_link_libraries(fuail-gpu-bench PRIVATE fuail::core fuail::sim_gpu fuail::
 target_include_directories(fuail-gpu-bench PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-gpu-bench PRIVATE
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
-    FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-app/samples")
+    FUAIL_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/fuail-core/samples")
 fuail_first_party_options(fuail-gpu-bench)
 target_compile_options(fuail-gpu-bench PRIVATE
     "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")

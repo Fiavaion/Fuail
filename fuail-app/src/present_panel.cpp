@@ -100,6 +100,7 @@ void PresentPanel::update(const editor::Editor& editor, const render::Gpu& gpu,
         result(saved->error, saved->path, at_export);
     }
     if (!job_.running()) {
+        walk_in_use_.reset();
         return;
     }
     if (job_of_walk_ && !garment.walk().available()) { // its garment has changed under it
@@ -238,6 +239,7 @@ void PresentPanel::start_moving(GarmentPanel& garment, editor::PicturesRequest r
     // A video has no transparency.
     job_transparent_ = transparent_ && request.video.empty();
     message_.reset();
+    walk_in_use_ = job_of_walk_ ? walk.in_use() : nullptr;
     job_.start(request);
     if (job_.state() == editor::PicturesJob::State::failed) {
         result(job_.error(), {}, at_moving);

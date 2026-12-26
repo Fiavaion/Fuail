@@ -138,9 +138,9 @@ std::size_t crossings_with(const scene::Scene& s, std::size_t i, const std::vect
 }
 
 void check_pushed_in(const std::string& name, pattern::Quality quality, int max_frames) {
-    const sim::ColliderSet& colliders = scene::default_body();
-    const sim::BodyDistance body(*colliders.body);
     pattern::Project sample = scene::load_sample(name);
+    const sim::ColliderSet colliders = scene::body_of(sample);
+    const sim::BodyDistance body(*colliders.body);
     sample.scene.simulation.quality = quality;
     const sim::QualityPreset preset = sim::simulation_settings(sample.scene.simulation);
     // Piece by piece, the largest push that crosses no cloth, given the pushes chosen before it.
@@ -235,6 +235,14 @@ void check_pushed_in(const std::string& name, pattern::Quality quality, int max_
     std::printf("%s pushed in: %u threads; settled after %d frames in %.1f s wall time; %zu "
                 "inside the body and %zu crossing edge-triangle pairs at the end\n",
                 name.c_str(), s.solver->stats().threads, settled, wall, inside_at_end, crossed);
+    for (std::size_t v = 0; v < x.size(); ++v) {
+        const double d = body.signed_distance({x[v].x, x[v].y, x[v].z});
+        if (d < 0.0) {
+            std::printf("  vertex %zu is %.2f mm inside at (%.3f, %.3f, %.3f)\n", v, -1e3 * d,
+                        static_cast<double>(x[v].x), static_cast<double>(x[v].y),
+                        static_cast<double>(x[v].z));
+        }
+    }
     CHECK(settled > 0);
     CHECK(inside_at_end == 0U);
     CHECK(crossed == 0U);

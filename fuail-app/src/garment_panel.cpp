@@ -640,7 +640,7 @@ void GarmentPanel::status(const editor::Editor& editor, const i18n::Translator& 
 }
 
 void GarmentPanel::holding(const editor::Editor& editor, const i18n::Translator& tr) {
-    if (!ImGui::CollapsingHeader((text(tr, "app.drape.hold") + "###hold").c_str())) {
+    if (!fold_out(text(tr, "app.drape.hold") + "###hold")) {
         return;
     }
     const pattern::Piece* piece = editor.selected_piece();
@@ -678,7 +678,7 @@ void GarmentPanel::holding(const editor::Editor& editor, const i18n::Translator&
 }
 
 void GarmentPanel::advanced(editor::Editor& editor, const i18n::Translator& tr) const {
-    if (!ImGui::CollapsingHeader((text(tr, "app.drape.advanced") + "###advanced").c_str())) {
+    if (!fold_out(text(tr, "app.drape.advanced") + "###advanced")) {
         return;
     }
     const sim::QualityPreset& preset = drape_.preset();
