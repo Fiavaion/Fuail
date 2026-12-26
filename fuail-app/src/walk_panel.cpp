@@ -19,6 +19,7 @@ namespace {
 
 constexpr const char* at_steps = "steps";
 constexpr const char* at_recordings = "recordings";
+constexpr const char* at_bones = "bones";
 
 constexpr std::array<double, 5> speeds{0.1, 0.25, 0.5, 1.0, 2.0};
 constexpr std::array<std::pair<editor::WalkCamera, const char*>, 4> cameras{
@@ -454,17 +455,30 @@ void WalkPanel::bones(editor::Editor& editor, const i18n::Translator& tr,
         Message error;
         changed = editor::read_bones(path_with(bones_path_, "fubones"), error);
         problem_ = changed ? std::nullopt : std::optional(error);
-        problem_at_ = at_recordings;
+        problem_at_ = at_bones;
+        bones_of_ = recording.id;
+        bones_saved_.clear();
     }
     flow(text(tr, "app.walk.bones_save"));
     if (button(tr, "app.walk.bones_save") && named) {
-        problem_ = editor::write_bones(path_with(bones_path_, "fubones"), recording);
-        problem_at_ = at_recordings;
+        const std::string path = path_with(bones_path_, "fubones");
+        problem_ = editor::write_bones(path, recording);
+        problem_at_ = at_bones;
+        bones_of_ = recording.id;
+        bones_saved_ = problem_ ? std::string() : path;
     }
     ImGui::EndDisabled();
+    if (bones_of_ == recording.id) {
+        show_problem(tr, at_bones);
+        if (!bones_saved_.empty()) {
+            wrapped(tr.format("app.walk.bones_saved", {{"path", bones_saved_}}));
+        }
+    }
     ImGui::TreePop();
     if (changed) {
-        result(editor, editor.set_recording_bones(recording.id, *changed), at_recordings);
+        result(editor, editor.set_recording_bones(recording.id, *changed), at_bones);
+        bones_of_ = recording.id;
+        bones_saved_.clear();
     }
 }
 
@@ -484,6 +498,7 @@ void WalkPanel::recordings(editor::Editor& editor, const i18n::Translator& tr) {
         result(editor, done, at_recordings);
         if (done) {
             recording_ = editor.project().motion.recordings.back().id;
+            show_recording_ = recording_;
         }
     }
     show_problem(tr, at_recordings);
@@ -498,6 +513,12 @@ void WalkPanel::recordings(editor::Editor& editor, const i18n::Translator& tr) {
         } else {
             wrapped(tr.format("app.walk.recording",
                               {{"name", r.name}, {"seconds", fixed(known->seconds, 1)}}));
+            const bool fresh = show_recording_ == r.id;
+            if (fresh) {
+                // It is added below the button, where it may be out of sight.
+                ImGui::SetScrollHereY(0.0F);
+                show_recording_.reset();
+            }
             std::string lacking;
             for (const motion::Part part : editor::parts_missing(r, *known)) {
                 lacking += (lacking.empty() ? "" : ", ") +
@@ -507,6 +528,9 @@ void WalkPanel::recordings(editor::Editor& editor, const i18n::Translator& tr) {
                 wrapped(text(tr, "app.walk.bones_ready"));
             } else {
                 problem(tr.format("app.walk.bones_missing", {{"parts", lacking}}));
+            }
+            if (fresh && !lacking.empty()) {
+                ImGui::SetNextItemOpen(true);
             }
             bones(editor, tr, r, *known);
         }

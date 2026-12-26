@@ -52,8 +52,11 @@ private:
     // What the Add button adds: a clip of the library, or a recording.
     std::string clip_ = "walk_neutral";
     std::optional<Uuid> recording_{};
+    std::optional<Uuid> show_recording_{}; // the one to scroll to, just imported
     TextBuffer import_path_{};
     TextBuffer bones_path_{};
+    std::optional<Uuid> bones_of_{}; // the recording whose bone file was last loaded or saved
+    std::string bones_saved_;        // the file written, until something else is done
     std::map<std::string, std::optional<editor::RecordingFacts>> facts_{}; // by its file
     std::uint32_t facts_project_ = 0;
 

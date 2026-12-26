@@ -881,6 +881,7 @@
   "app.walk.bones_path": "Bone mapping file (.fubones), with its folder:",
   "app.walk.bones_ready": "Every part of the body that needs a bone has one.",
   "app.walk.bones_save": "Save",
+  "app.walk.bones_saved": "Saved {path}.",
   "app.walk.bones_title": "Bone mapping file",
   "app.walk.bones_type": "Bone mapping files",
   "app.walk.camera": "Camera",

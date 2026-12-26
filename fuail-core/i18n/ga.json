@@ -881,6 +881,7 @@
   "app.walk.bones_path": "Comhad mapála cnámh (.fubones), lena fhillteán:",
   "app.walk.bones_ready": "Tá cnámh ag gach ball den chorp a dteastaíonn ceann uaidh.",
   "app.walk.bones_save": "Sábháil",
+  "app.walk.bones_saved": "Sábháladh {path}.",
   "app.walk.bones_title": "Comhad mapála cnámh",
   "app.walk.bones_type": "Comhaid mapála cnámh",
   "app.walk.camera": "Ceamara",
