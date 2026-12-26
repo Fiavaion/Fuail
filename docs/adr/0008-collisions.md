@@ -289,7 +289,8 @@ vertex keeps a fixed-capacity pair list, and overflow is counted and reported in
   by the largest item half-size of its kind.
 - Candidate pairs go to a record buffer of at most one storage binding (128 MB), up to 1024 per
   vertex; the folded strip and the two sheets peak at about 160 per vertex. Each vertex lists at
-  most 64 kept pairs, not 32: two sheets in contact gave some vertices more than 32.
+  most 96 kept pairs: two sheets in contact gave some vertices more than 32, and a lined jacket
+  closing over a draped shirt more than 64, which left up to 611 pairs of a frame out.
 - Atomics append in an arbitrary order, so each vertex's list is sorted by pair content before it
   is used, and the result does not depend on thread timing.
 - Records are appended as they are found, so a vertex's one-sided pair is known only once its

@@ -468,7 +468,7 @@ const DEPTH_FACE: f32 = 0.005; // m (depth_obstacle_face)
 const LAYER_STIFFNESS: f32 = 3.0; // collision.hpp, layer_stiffness
 const DEPTH_LAYER: f32 = 0.01; // m (depth_layer)
 const GAMMA: f32 = 0.4;        // the bound's share of the nearest distance
-const LIST: u32 = 64u;         // list entries per vertex
+const LIST: u32 = 96u;         // list entries per vertex
 const SPREAD_PASSES: u32 = 4u;
 // Pair kinds (collision.hpp, PairKind).
 const VF: u32 = 0u;
