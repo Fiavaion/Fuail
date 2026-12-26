@@ -74,8 +74,9 @@ M2 (from the spikes):
       clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
-- [ ] Body tacks are pins (1e4 N/m) to a fixed world point, right for the static M2 body. When
-      the body moves (posing, M6 motion) they must follow the body point each step
+- [x] Body tacks are pins (1e4 N/m) to a fixed world point, right for the static M2 body. When
+      the body moves (posing, M6 motion) they must follow the body point each step (2026-12-25:
+      they go with the body's skin in a walk)
 - [ ] Twist bones or dual-quaternion skinning for forearm twist
 - [ ] File-size budget for exposed parameters; closed collider proxy; floor placement
 
@@ -103,9 +104,23 @@ M3 (found while building, 2026-12-10):
 
 Later:
 - [ ] Fluent review of `fuail-core/i18n/ga.json`, including the `app.error.*` keys (PRD M6)
-- [ ] Credits screen (FR-APP-07) carries the OFL text for Noto Sans, the Apache-2.0 notices for
+- [x] Credits screen (FR-APP-07) carries the OFL text for Noto Sans, the Apache-2.0 notices for
       abseil and SPIRV-Tools, and the Khronos and webgpu-headers notices (`THIRD_PARTY.md`)
 - [ ] Move CI off `windows-2025-vs2026` when VS 2027 replaces it (ADR 0001)
+
+M6 (`docs/milestones/m6-motion-release.md`):
+- [ ] Shirt sample: a start for the collar that settles even, outside the shirt and turned down at
+      the back, with every sewn pair closed to 1 mm. Then make the sample and its golden again, run
+      the shirt, pushed-in and layer scenes, and correct the frame count in TD-004
+- [ ] Angry walk: no more than 10 frames with cloth 2 mm inside the body. A second, finer retake and
+      an earlier trigger (1 mm) are written; measure whether they help
+- [ ] Walk all ten styles on the GPU solver on the final code; pompous and elderly have no result yet
+- [ ] Measure the seam gaps of the T-shirt, circle skirt, jacket and pleated skirt against C18's limits
+- [ ] Look at the Walk and Fit panels in the app after the review fixes (en and ga, 100% and 200%), and
+      at a starter block draped in the app
+- [ ] Timings on an idle machine: start-up (5.2 s under load against 5 s), fit report, GPU frame time
+      with the larger contact lists and the retakes
+- [ ] Commit the open slices, lint on Linux, gate, PR
 
 M6 preparation (found while building M4):
 - [ ] Contact motion bounds distort cloth that moves at a moderate speed. A solidified shallow
