@@ -61,6 +61,17 @@ pattern::Project dress() {
     return project;
 }
 
+// Whether a point inside the body could be outside it: just beyond the nearest skin there is room.
+// There is none where the body is folded on itself, as an arm hanging against the chest is at the
+// armpit: the skins overlap there, and cloth held between them is inside whichever way it goes.
+bool has_room(const sim::BodyDistance& body, sim::Vec3d p, double depth) {
+    constexpr double beyond = 0.001; // m
+    const sim::Vec3d skin = body.closest_point(p);
+    const double k = beyond / depth;
+    return body.signed_distance({skin.x + k * (skin.x - p.x), skin.y + k * (skin.y - p.y),
+                                 skin.z + k * (skin.z - p.z)}) > 0.5 * beyond;
+}
+
 } // namespace
 
 void walk_in(const std::string& character, std::unique_ptr<sim::ISolver> solver,
@@ -106,7 +117,9 @@ void walk_in(const std::string& character, std::unique_ptr<sim::ISolver> solver,
     REQUIRE(run.begin(error));
 
     std::vector<std::size_t> inside(s.sim.mesh.positions.size(), 0); // frames running, per vertex
+    std::vector<std::size_t> held(inside.size(), 0); // the same, between two folds of the body
     std::size_t longest = 0;
+    std::size_t longest_held = 0;
     std::size_t crossed = 0;
     std::size_t longest_crossed = 0;
     double deepest = 0.0;
@@ -124,9 +137,14 @@ void walk_in(const std::string& character, std::unique_ptr<sim::ISolver> solver,
         const std::vector<sim::Vec3f> x = s.positions();
         const sim::BodyDistance body(stage->body(f));
         for (std::size_t v = 0; v < x.size(); ++v) {
-            const double h = body.signed_distance({x[v].x, x[v].y, x[v].z});
+            const sim::Vec3d p{x[v].x, x[v].y, x[v].z};
+            const double h = body.signed_distance(p);
             deepest = std::min(deepest, h);
-            inside[v] = h < -deep_m ? inside[v] + 1 : 0;
+            const bool deep = h < -deep_m;
+            const bool pinched = deep && !has_room(body, p, -h);
+            held[v] = pinched ? held[v] + 1 : 0;
+            longest_held = std::max(longest_held, held[v]);
+            inside[v] = deep && !pinched ? inside[v] + 1 : 0;
             longest = std::max(longest, inside[v]);
         }
         crossed = scene::crossings(s.sim.mesh, x, s.sim.constraints.sewing) > 0 ? crossed + 1 : 0;
@@ -138,13 +156,15 @@ void walk_in(const std::string& character, std::unique_ptr<sim::ISolver> solver,
             lead_stretch = stretch;
         }
     }
-    std::printf("runway, %s: %zu vertices, %zu frames, %.1f substeps a frame; deepest %.1f mm, "
-                "deeper than 2 mm for %zu frames at most, crossed for %zu; stretch %.0f%% as it "
-                "sets off, %.0f%% in all; widest seam %.2f mm\n",
-                character.c_str(), inside.size(), cache->recorded(),
-                static_cast<double>(substeps) / static_cast<double>(cache->recorded() - 1),
-                deepest * 1e3, longest, longest_crossed, lead_stretch * 100.0, stretch * 100.0,
-                scene::max_pair_gap(s) * 1e3);
+    std::printf(
+        "runway, %s: %zu vertices, %zu frames, %.1f substeps a frame; deepest %.1f mm, "
+        "deeper than 2 mm for %zu frames at most (%zu in the body's own folds), crossed for "
+        "%zu; stretch %.0f%% as it "
+        "sets off, %.0f%% in all; widest seam %.2f mm\n",
+        character.c_str(), inside.size(), cache->recorded(),
+        static_cast<double>(substeps) / static_cast<double>(cache->recorded() - 1), deepest * 1e3,
+        longest, longest_held, longest_crossed, lead_stretch * 100.0, stretch * 100.0,
+        scene::max_pair_gap(s) * 1e3);
     cache.reset();
     std::filesystem::remove(file);
     CHECK(longest <= most_frames);
