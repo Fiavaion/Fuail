@@ -364,6 +364,8 @@ void Shell::handle_shortcuts(const render::Gpu& gpu) {
     for (const editor::LayoutInfo& info : editor::layouts()) {
         if (down(std::string("layout_") + info.id)) {
             choose_layout(info.layout);
+    } else if (down("menus")) {
+        open_menus_ = true;
         }
     }
     // The editor's own actions, by the letters it knows them by. Tools' shortcuts work wherever the
@@ -413,6 +415,9 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
         if (ImGui::MenuItem(label(tr_.get("app.file.exit"), "###exit").c_str())) {
             request(Pending::quit);
         }
+    if (std::exchange(open_menus_, false)) {
+        ImGui::OpenPopup("###file"); // the arrow keys go on to the others
+    }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(label(tr_.get("app.menu.edit"), "###edit").c_str())) {
@@ -554,7 +559,7 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
 
 void Shell::draw_pattern_panel(const render::Gpu& gpu) {
     // The canvas handles its own keys (Tab, arrows, Escape), so ImGui navigation stays out of
-    // this window; Ctrl+Tab and the menu bar (Alt) still reach the other panels.
+    // this window; Ctrl+Tab still reaches the other panels and F10 the menus.
     // ImGui's flag type is a plain int, so the bitwise OR is on signed values by design.
     // NOLINTNEXTLINE(bugprone-signed-bitwise)
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoScrollbar |

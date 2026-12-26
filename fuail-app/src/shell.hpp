@@ -147,6 +147,7 @@ private:
     const char* open_popup_ = nullptr; // a popup to open on this frame
     bool focus_path_ = false;
     Pending pending_ = Pending::none;
+    bool open_menus_ = false; // asked for by its shortcut, for the next menu bar drawn
     std::string dialog_error_;
     bool quit_ = false;
 };

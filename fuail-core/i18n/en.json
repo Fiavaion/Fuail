@@ -522,6 +522,7 @@
   "app.key.minus": "-",
   "app.key.plus": "+",
   "app.key.shift": "Shift+{key}",
+  "app.keys.menus": "Open the menus",
   "app.keys.play": "Drape: play or pause",
   "app.keys.view_freeze": "In the 3D view: freeze or free a piece",
   "app.keys.view_grab": "In the 3D view: grab the cloth, or let go",

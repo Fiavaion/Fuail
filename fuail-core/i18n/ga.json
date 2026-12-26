@@ -522,6 +522,7 @@
   "app.key.minus": "-",
   "app.key.plus": "+",
   "app.key.shift": "Shift+{key}",
+  "app.keys.menus": "Oscail na roghchláir",
   "app.keys.play": "Crochadh: seinn nó cuir ar sos",
   "app.keys.view_freeze": "San amharc 3T: reoigh nó scaoil píosa",
   "app.keys.view_grab": "San amharc 3T: beir ar an éadach, nó lig dó",
