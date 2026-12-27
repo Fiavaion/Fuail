@@ -65,6 +65,9 @@ constexpr double body_lift_mm = fuail::pattern::schema3_body_floor_mm;
 // is printed.
 const fuail::sim::ColliderSet& default_body();
 
+// A sample's own body, in the pose its pieces are arranged for.
+fuail::sim::ColliderSet body_of(const fuail::pattern::Project& project);
+
 // Meshes the project at h, builds it and makes a CPU solver with this many threads.
 Scene make_scene(fuail::pattern::Project project, double h_mm, unsigned threads = 1);
 
@@ -189,6 +192,15 @@ struct PartedSeam {
 };
 PartedSeam part_seam(const Scene& s, fuail::sim::ISolver& solver);
 
+// How far a strip's cloth comes from where its tacks to the body should be, m, at worst over a
+// second in which the body, a board, slides 1 m and turns by a quarter (FR-SEW-09, FR-MOT-06).
+double carried_strip_gap(fuail::sim::ISolver& solver);
+
+// A run gone on with from a saved state (FR-MOT-06): two layers of cloth on a ball that rolls and
+// stops, with a state saved on the way. The largest distance, m, between a vertex of the first run
+// and of a second solver that restores the state, and of the first solver put back to it.
+double resumed_run_gap(fuail::sim::ISolver& first, fuail::sim::ISolver& second);
+
 // The least signed distance of any cloth vertex to the colliders, m (FR-SIM-03).
 double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 
@@ -200,7 +212,7 @@ double min_distance(const Scene& s, const fuail::sim::ColliderSet& colliders);
 std::size_t crossings(const fuail::sim::SimMesh& mesh, const std::vector<fuail::sim::Vec3f>& x,
                       std::span<const fuail::sim::SewingPair> sewing = {});
 
-// The sample project fuail-app/samples/<name>/project.json (FR-APP-06).
+// The sample project fuail-core/samples/<name>/project.json (FR-APP-06).
 fuail::pattern::Project load_sample(const std::string& name);
 
 // The fastest any vertex moved between two snapshots `seconds` apart, m/s: how the sample scenes

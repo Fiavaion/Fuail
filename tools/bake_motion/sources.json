@@ -1,0 +1,53 @@
+{
+  "sources": {
+    "100style": {
+      "title": "The 100STYLE Dataset",
+      "author": "Ian Mason",
+      "url": "https://doi.org/10.5281/zenodo.8127870",
+      "licence": "CC-BY-4.0",
+      "changes": "Trimmed, straightened, made to repeat, and sampled at 30 frames a second",
+      "files": {
+        "Akimbo_ID.bvh": "5669e8987c17ea66beb54e575ed670fcc88b1d55f344e33d1c4ce7fe4e4c3e29",
+        "Angry_FW.bvh": "8b9972926e14b73134abced127be068c9d99b6b9fd77fdbf585ae26bdd6739e4",
+        "Angry_TR1.bvh": "184456aa409e8d2d6ed591495d507f414c0285ef024d6cb5162f90810b88cec2",
+        "Depressed_FW.bvh": "16e5a44ae16fbf732a52dca8e59d2a9b6eeb7be9822ad5758402f73828088b66",
+        "Elated_FW.bvh": "c7dd0a6b9c85d6cac9946ac403f173facbdea06e227d3c57b1a1d40b6725f9e2",
+        "GracefulArms_FW.bvh": "4620664970fbef65cf621ae756892d709a0c94b867f5ca0682b6bffcedfe3e8a",
+        "Neutral_FW.bvh": "2f28800baa299547c42c257d1c926172542a1e69b46a3d3e6aa0aded0e9b40f6",
+        "Neutral_ID.bvh": "71aead2e3246bdb47a5b839cb3e60e0574e9a1a046c071cc147e2922a35f259f",
+        "Old_FW.bvh": "382d2685a3cc928c696974d79fc6d710a154830beff39e2239270ec15b5e3a84",
+        "Proud_FW.bvh": "dde403f6e8a64f1ff13689354d6b3e495c41c295fe364c620965ba98beeb7dca",
+        "Proud_ID.bvh": "9e29739d07c5b8d340011907099d11e298182de9280701d76e8497fd6826382b",
+        "Rushed_FW.bvh": "c6fd20797c3d75afd99ea9c8588ac89d722912083703ef778012d0c7e1a91758",
+        "Rushed_TR1.bvh": "130beacb659644a19caec219079b04936322dc82de70685185649745c2100e51",
+        "Stiff_FW.bvh": "3ae4503f9f84faadbb03546bf32195b374c2d21842449c6448da8667c9424eb7",
+        "Strutting_FW.bvh": "bd56c27cbc6a40a6626f45cd28a7fd805f08ea09eeaf9645fb487dc8c2ba49d6"
+      }
+    }
+  },
+  "clips": [
+    {"id": "walk_neutral", "kind": "walk", "character": "neutral", "style": "Neutral", "file": "Neutral_FW.bvh", "frames": [327, 7445], "source": "100style", "pace": 0.9},
+    {"id": "turn_neutral", "kind": "turn", "character": "neutral", "style": "Neutral", "file": "Neutral_FW.bvh", "frames": [327, 7445], "source": "100style", "pace": 0.9},
+    {"id": "walk_confident", "kind": "walk", "character": "confident", "style": "Proud", "file": "Proud_FW.bvh", "frames": [497, 6181], "source": "100style", "pace": 1.1},
+    {"id": "turn_confident", "kind": "turn", "character": "confident", "style": "Proud", "file": "Proud_FW.bvh", "frames": [497, 6181], "source": "100style", "pace": 1.1},
+    {"id": "walk_pompous", "kind": "walk", "character": "pompous", "style": "Strutting", "file": "Strutting_FW.bvh", "frames": [508, 8453], "source": "100style", "pace": 0.75},
+    {"id": "turn_pompous", "kind": "turn", "character": "pompous", "style": "Strutting", "file": "Strutting_FW.bvh", "frames": [508, 8453], "source": "100style", "pace": 0.75},
+    {"id": "walk_introverted", "kind": "walk", "character": "introverted", "style": "Depressed", "file": "Depressed_FW.bvh", "frames": [410, 9154], "source": "100style", "pace": 0.65},
+    {"id": "turn_introverted", "kind": "turn", "character": "introverted", "style": "Depressed", "file": "Depressed_FW.bvh", "frames": [410, 9154], "source": "100style", "pace": 0.65},
+    {"id": "walk_hurried", "kind": "walk", "character": "hurried", "style": "Rushed", "file": "Rushed_TR1.bvh", "frames": [428, 6927], "source": "100style", "pace": 1.6},
+    {"id": "turn_hurried", "kind": "turn", "character": "hurried", "style": "Rushed", "file": "Rushed_FW.bvh", "frames": [343, 3265], "source": "100style", "pace": 1.6},
+    {"id": "walk_elderly", "kind": "walk", "character": "elderly", "style": "Old", "file": "Old_FW.bvh", "frames": [513, 15462], "source": "100style", "pace": 0.24},
+    {"id": "turn_elderly", "kind": "turn", "character": "elderly", "style": "Old", "file": "Old_FW.bvh", "frames": [513, 15462], "source": "100style", "pace": 0.24},
+    {"id": "walk_stiff", "kind": "walk", "character": "stiff", "style": "Stiff", "file": "Stiff_FW.bvh", "frames": [501, 9189], "source": "100style", "pace": 0.65},
+    {"id": "turn_stiff", "kind": "turn", "character": "stiff", "style": "Stiff", "file": "Stiff_FW.bvh", "frames": [501, 9189], "source": "100style", "pace": 0.65},
+    {"id": "walk_graceful", "kind": "walk", "character": "graceful", "style": "GracefulArms", "file": "GracefulArms_FW.bvh", "frames": [491, 6364], "source": "100style", "pace": 1.0},
+    {"id": "turn_graceful", "kind": "turn", "character": "graceful", "style": "GracefulArms", "file": "GracefulArms_FW.bvh", "frames": [491, 6364], "source": "100style", "pace": 1.0},
+    {"id": "walk_elated", "kind": "walk", "character": "elated", "style": "Elated", "file": "Elated_FW.bvh", "frames": [482, 4956], "source": "100style", "pace": 1.4},
+    {"id": "turn_elated", "kind": "turn", "character": "elated", "style": "Elated", "file": "Elated_FW.bvh", "frames": [482, 4956], "source": "100style", "pace": 1.4},
+    {"id": "walk_angry", "kind": "walk", "character": "angry", "style": "Angry", "file": "Angry_TR1.bvh", "frames": [513, 7220], "source": "100style", "pace": 1.3},
+    {"id": "turn_angry", "kind": "turn", "character": "angry", "style": "Angry", "file": "Angry_FW.bvh", "frames": [569, 4407], "source": "100style", "pace": 1.3},
+    {"id": "stand_neutral", "kind": "stand", "character": "neutral", "style": "Neutral", "file": "Neutral_ID.bvh", "frames": [655, 1555], "source": "100style"},
+    {"id": "stand_confident", "kind": "stand", "character": "confident", "style": "Proud", "file": "Proud_ID.bvh", "frames": [705, 1147], "source": "100style"},
+    {"id": "stand_hands_on_hips", "kind": "stand", "character": "hands_on_hips", "style": "Akimbo", "file": "Akimbo_ID.bvh", "frames": [461, 1178], "source": "100style"}
+  ]
+}

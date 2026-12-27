@@ -18,6 +18,7 @@
 //   speed, contact counters, Chebyshev guard, closed sewing pairs).
 #include "collision.hpp"
 #include "embedded_shader.hpp"
+#include "state_bytes.hpp"
 #include "topology.hpp"
 
 #include <fuail/sim/gpu_solver.hpp>
@@ -54,7 +55,7 @@ constexpr std::uint32_t flag_counters = 24;
 constexpr std::uint32_t f_overflow = 8;
 constexpr std::uint32_t f_detections = 9;
 constexpr std::uint32_t f_pairs = 4;       // vertex-triangle, edge-edge, vertex-body, body-vertex
-constexpr std::uint32_t list_entries = 64; // per vertex, vbd.wgsl LIST (ADR 0008)
+constexpr std::uint32_t list_entries = 96; // per vertex, vbd.wgsl LIST (ADR 0008)
 constexpr std::uint32_t spread_passes = 4; // vbd.wgsl, SPREAD_PASSES
 constexpr std::uint32_t record_words = 6;  // vbd.wgsl, R
 constexpr std::uint32_t records_per_vertex =
@@ -72,6 +73,7 @@ constexpr float unbounded = 3.0e38F;        // vbd.wgsl, BIG
 constexpr std::uint32_t triangle_words = 16;
 constexpr std::uint32_t hinge_words = 10;
 constexpr std::uint32_t vertex_words = 9;
+constexpr std::uint32_t spring_words = 6;
 constexpr std::uint32_t body_words = 8;
 constexpr std::uint32_t chunk_words = 4;
 // A timed step's dispatches per query set: two timestamps each, 4096 a set (WebGPU's limit).
@@ -231,6 +233,15 @@ std::uint32_t triangle_flags(const SimMesh& mesh, const detail::ClothTopology& c
     return flags;
 }
 
+void put_spring(std::uint32_t* r, const detail::PointSpring& s) {
+    r[0] = s.first;
+    r[1] = s.count;
+    r[2] = bits(static_cast<float>(s.stiffness));
+    r[3] = bits(static_cast<float>(s.target.x));
+    r[4] = bits(static_cast<float>(s.target.y));
+    r[5] = bits(static_cast<float>(s.target.z));
+}
+
 Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSet& constraints,
             const std::vector<std::uint8_t>& frozen, const detail::Topology& topo,
             const detail::ClothTopology& cloth) {
@@ -291,10 +302,7 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
     }
     p.tb1[0] = at();
     for (const detail::PointSpring& s : topo.springs) {
-        w.insert(w.end(),
-                 {s.first, s.count, bits(static_cast<float>(s.stiffness)),
-                  bits(static_cast<float>(s.target.x)), bits(static_cast<float>(s.target.y)),
-                  bits(static_cast<float>(s.target.z))});
+        put_spring(grow(spring_words), s);
     }
     p.tb1[1] = at();
     for (const detail::Term& t : topo.terms) {
@@ -389,12 +397,16 @@ Packed pack(const SimMesh& mesh, const ElementParams& params, const ConstraintSe
 // The body in the solver's frame: its triangles' pseudo-normals and where it is.
 struct BodyState {
     detail::Obstacle obstacle{};
-    std::vector<Vec3d> now{};    // where the body is now, garment-local
-    std::vector<Vec3d> target{}; // where it is at the end of the next step
-    double mean_edge = 0.0;      // m
+    std::vector<detail::Vd> now{};    // where the body is now, garment-local
+    std::vector<detail::Vd> target{}; // where it is at the end of the next step
+    double mean_edge = 0.0;           // m
 
     [[nodiscard]] bool empty() const { return obstacle.empty(); }
-    [[nodiscard]] bool moving() const { return now != target; }
+    [[nodiscard]] bool moving() const {
+        return !std::ranges::equal(now, target, [](const detail::Vd& a, const detail::Vd& b) {
+            return a.x == b.x && a.y == b.y && a.z == b.z;
+        });
+    }
 };
 
 // The body as vbd.wgsl reads it from Colliders after the planes and spheres: per vertex its end
@@ -706,6 +718,7 @@ public:
             frozen = constraints.frozen;
         }
         topo_cpu_ = detail::build_topology(mesh_, constraints_, frozen);
+        carry_pins();
         packed_ = pack(mesh_, params_, constraints_, frozen, topo_cpu_, cloth_);
         if (packed_.words.size() * 4 > limits_.maxStorageBufferBindingSize ||
             packed_.chunks > limits_.maxComputeWorkgroupsPerDimension) {
@@ -726,7 +739,7 @@ public:
         if (!same_seams) {
             sides_known_ = false;
             flags_ =
-                make_buffer((flag_counters + std::size_t{changes_capacity} + pairs_ + n_) * 4,
+                make_buffer(flag_words() * 4,
                             wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, "fuail flags");
         }
         loop_iterations_ = -1; // the loop slots are rewritten on the next step
@@ -759,6 +772,10 @@ public:
         detail::face_pieces(cloth_, mesh_, local_x(), body);
         faced_ = true;
         sides_known_ = false;
+        write_facing();
+    }
+
+    void write_facing() {
         const std::uint32_t first = packed_.tb4[1];
         for (std::uint32_t f = 0; f < mesh_.triangles.size(); ++f) {
             packed_.words[first + 4 * f] = triangle_flags(mesh_, cloth_, f);
@@ -769,7 +786,13 @@ public:
 
     void step(float dt, const StepSettings& settings) override {
         const auto start = std::chrono::steady_clock::now();
-        const int substeps = std::max(1, settings.substeps);
+        const bool moving = !body_.empty() && body_.moving();
+        const int substeps =
+            moving ? detail::contact_substeps(std::max(1, settings.substeps), settings.iterations,
+                                              std::max(1, settings.body_steps), body_.now,
+                                              body_.target, local_x())
+                   : std::max(1, settings.substeps);
+        substeps_ = substeps;
         const int iterations = std::max(0, settings.iterations);
         if (iterations > static_cast<int>(changes_capacity)) {
             throw std::invalid_argument("sim: too many iterations for the GPU solver");
@@ -821,15 +844,18 @@ public:
         queue_.WriteBuffer(flags_, std::uint64_t{f_overflow} * 4, &zero, 4); // overflow this step
         queue_.WriteBuffer(flags_, std::uint64_t{f_detections} * 4, &zero,
                            4); // detections this step
-        const bool moving = !body_.empty() && body_.moving();
-        if (moving) {
-            upload_moving_body(substeps);
-        } else if (body_region_moving_) {
+        if (!moving && body_region_moving_) {
             upload_colliders(); // the body has stopped: its region at rest
+        }
+        device_.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
+        device_.PushErrorScope(wgpu::ErrorFilter::Validation);
+        int batch_end = moving ? std::min(substeps, staged_substeps()) : substeps;
+        if (moving) {
+            upload_moving_body(0, batch_end, substeps);
         }
 
         const std::uint32_t vgroups = groups(n_);
-        const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
+        wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
         if (times_ != nullptr) {
             timing_encoder_ = encoder;
             timed_.clear();
@@ -844,9 +870,23 @@ public:
             if (moving) {
                 // The body at this substep's start and end.
                 pass.End();
-                encoder.CopyBufferToBuffer(body_stage_,
-                                           static_cast<std::uint64_t>(sub) * body_region_bytes_,
-                                           colliders_buffer_, body_offset, body_region_bytes_);
+                if (sub == batch_end) {
+                    const wgpu::CommandBuffer so_far = encoder.Finish();
+                    queue_.Submit(1, &so_far);
+                    batch_end = std::min(substeps, sub + staged_substeps());
+                    upload_moving_body(sub, batch_end, substeps);
+                    encoder = device_.CreateCommandEncoder();
+                    if (times_ != nullptr) {
+                        timing_encoder_ = encoder;
+                    }
+                }
+                const auto staged = static_cast<std::uint64_t>(sub % staged_substeps());
+                encoder.CopyBufferToBuffer(body_stage_, staged * body_region_bytes(),
+                                           colliders_buffer_, body_offset, body_region_bytes());
+                if (carries_pins()) {
+                    encoder.CopyBufferToBuffer(pin_stage_, staged * pin_bytes(), topo_,
+                                               std::uint64_t{packed_.tb1[0]} * 4, pin_bytes());
+                }
                 pass = encoder.BeginComputePass();
             }
             if (contact) {
@@ -903,6 +943,15 @@ public:
         }
         const wgpu::CommandBuffer commands = encoder.Finish();
         queue_.Submit(1, &commands);
+        // Refused work leaves the cloth where it was without a word: it must not pass for a step.
+        std::string refused = scope_error();
+        const std::string no_memory = scope_error();
+        if (refused.empty()) {
+            refused = no_memory;
+        }
+        if (!refused.empty()) {
+            throw std::runtime_error("sim: the GPU refused the step: " + refused);
+        }
         map_read(counters_readback_, counter_bytes, counters_.data());
         if (times_ != nullptr) {
             add_times();
@@ -968,6 +1017,61 @@ public:
         sides_known_ = false;
     }
 
+    [[nodiscard]] std::vector<std::uint8_t> saveState() const override {
+        detail::StateWriter out;
+        out.put(read_words(state_, state_words()));
+        out.put(read_words(flags_, flag_words()));
+        out.put(cloth_.facing);
+        out.put_one<std::uint8_t>(sides_known_ ? 1 : 0);
+        out.put_one<std::uint8_t>(any_astray_ ? 1 : 0);
+        out.put_one<std::uint8_t>(faced_ ? 1 : 0);
+        out.put_one(simulated_);
+        return out.take();
+    }
+
+    void restoreState(std::span<const std::uint8_t> state) override {
+        std::vector<std::uint32_t> words(state_words());
+        std::vector<std::uint32_t> flags(flag_words());
+        detail::StateReader in(state, (words.size() + flags.size()) * 4 + cloth_.facing.size() + 3 +
+                                          sizeof(double));
+        in.get(words);
+        in.get(flags);
+        in.get(cloth_.facing);
+        std::array<std::uint8_t, 3> known{};
+        in.get_one(known);
+        in.get_one(simulated_);
+        sides_known_ = known[0] != 0;
+        any_astray_ = known[1] != 0;
+        faced_ = known[2] != 0;
+        queue_.WriteBuffer(state_, 0, words.data(), words.size() * 4);
+        queue_.WriteBuffer(flags_, 0, flags.data(), flags.size() * 4);
+        write_facing();
+        // The body stands where it was set, whatever way it had been going.
+        body_.now = body_.target;
+        upload_colliders();
+    }
+
+    [[nodiscard]] std::size_t state_words() const { return state_arrays * std::size_t{n_} * 4; }
+    [[nodiscard]] std::size_t flag_words() const {
+        return flag_counters + std::size_t{changes_capacity} + pairs_ + n_;
+    }
+
+    [[nodiscard]] std::vector<std::uint32_t> read_words(const wgpu::Buffer& from,
+                                                        std::size_t count) const {
+        std::vector<std::uint32_t> words(count);
+        if (count > 0) {
+            const std::size_t bytes = count * 4;
+            const wgpu::Buffer copy =
+                make_buffer(bytes, wgpu::BufferUsage::MapRead, "fuail state readback");
+            const wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
+            encoder.CopyBufferToBuffer(from, 0, copy, 0, bytes);
+            const wgpu::CommandBuffer commands = encoder.Finish();
+            queue_.Submit(1, &commands);
+            map_read(copy, bytes, words.data());
+        }
+        return words;
+    }
+
     // Garment-local positions, m.
     [[nodiscard]] std::vector<detail::Vd> local_x() const {
         const std::vector<Vec4> x = read_x();
@@ -995,6 +1099,7 @@ public:
         s.body_vertex_pairs = counters_[f_pairs + 3];
         s.detections = counters_[f_detections];
         s.pair_overflow = counters_[f_overflow];
+        s.substeps = substeps_;
         return s;
     }
 
@@ -1017,6 +1122,21 @@ private:
             wgpu::WaitStatus::Success) {
             throw std::runtime_error("sim: waiting for the GPU failed");
         }
+    }
+
+    // Ends the innermost error scope: the first error in it, or empty.
+    [[nodiscard]] std::string scope_error() const {
+        std::string error;
+        wait(device_.PopErrorScope(wgpu::CallbackMode::WaitAnyOnly,
+                                   [&error](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type,
+                                            wgpu::StringView message) {
+                                       if (status != wgpu::PopErrorScopeStatus::Success) {
+                                           error = "the device was lost";
+                                       } else if (type != wgpu::ErrorType::NoError) {
+                                           error = to_string(message);
+                                       }
+                                   }));
+        return error;
     }
 
     // Maps `buffer` (submitted copies done) and copies its first `bytes` to `out`.
@@ -1104,7 +1224,7 @@ private:
         }
         const BodyMesh& mesh = *colliders_.body;
         const Vec3d& o = mesh_.origin;
-        std::vector<Vec3d> local(mesh.positions.size());
+        std::vector<detail::Vd> local(mesh.positions.size());
         for (std::size_t k = 0; k < local.size(); ++k) {
             const Vec3f& p = mesh.positions[k];
             local[k] = {p.x - o.x, p.y - o.y, p.z - o.z};
@@ -1131,8 +1251,8 @@ private:
         body_.target = std::move(local);
         double sum = 0.0;
         for (const auto& t : mesh.triangles) {
-            const Vec3d& a = body_.target[t[0]];
-            const Vec3d& b = body_.target[t[1]];
+            const detail::Vd& a = body_.target[t[0]];
+            const detail::Vd& b = body_.target[t[1]];
             sum += std::hypot(b.x - a.x, b.y - a.y, b.z - a.z);
         }
         body_.mean_edge =
@@ -1146,8 +1266,8 @@ private:
         o.start.resize(body_.target.size());
         o.end.resize(body_.target.size());
         for (std::size_t k = 0; k < body_.target.size(); ++k) {
-            const Vec3d& now = body_.now[k];
-            const Vec3d& to = body_.target[k];
+            const detail::Vd& now = body_.now[k];
+            const detail::Vd& to = body_.target[k];
             const detail::Vd from{now.x, now.y, now.z};
             const detail::Vd d{to.x - now.x, to.y - now.y, to.z - now.z};
             o.start[k] = from + a * d;
@@ -1156,15 +1276,60 @@ private:
         o.update_normals();
     }
 
-    // Each substep's body region, staged for step() to copy in before the substep.
-    void upload_moving_body(int substeps) {
+    // The tacks to the body where it now is (cpu_vbd.cpp, carry_pins).
+    void carry_pins() {
+        for (std::size_t k = 0; k < constraints_.pins.size(); ++k) {
+            const BodyHold& carried = constraints_.pins[k].carried;
+            if (carried.triangle < body_.obstacle.triangles.size()) {
+                topo_cpu_.springs[k].target = detail::carried_to(carried, body_.obstacle);
+            }
+        }
+    }
+    [[nodiscard]] bool carries_pins() const {
+        return std::any_of(constraints_.pins.begin(), constraints_.pins.end(),
+                           [](const Pin& pin) { return pin.carried.triangle != no_index; });
+    }
+    // The pins are the first springs (topology.cpp).
+    [[nodiscard]] std::uint64_t pin_bytes() const {
+        return std::uint64_t{constraints_.pins.size()} * spring_words * 4;
+    }
+
+    // The body region put_body writes.
+    [[nodiscard]] std::uint64_t body_region_bytes() const {
+        return std::uint64_t{4} * (body_.target.size() + body_.obstacle.triangles.size()) *
+               sizeof(Vec4);
+    }
+    // How many substeps' body regions are staged at once. A fast move takes hundreds, and those of
+    // them all would pass the largest buffer a device allows.
+    [[nodiscard]] int staged_substeps() const {
+        constexpr std::uint64_t most = 16;
+        return static_cast<int>(
+            std::clamp<std::uint64_t>(limits_.maxBufferSize / body_region_bytes(), 1, most));
+    }
+
+    // The body regions of substeps first to end - 1 of a step of `substeps`, staged for step() to
+    // copy each in before its substep.
+    void upload_moving_body(int first_substep, int end_substep, int substeps) {
         std::vector<Vec4> regions;
-        for (int sub = 0; sub < substeps; ++sub) {
+        std::vector<std::uint32_t> pins;
+        for (int sub = first_substep; sub < end_substep; ++sub) {
             place_body(static_cast<double>(sub) / substeps,
                        static_cast<double>(sub + 1) / substeps);
             put_body(regions, body_.obstacle);
+            carry_pins();
+            const std::size_t first = pins.size();
+            pins.resize(first + constraints_.pins.size() * spring_words);
+            for (std::size_t k = 0; k < constraints_.pins.size(); ++k) {
+                put_spring(&pins[first + k * spring_words], topo_cpu_.springs[k]);
+            }
         }
-        body_region_bytes_ = regions.size() / static_cast<std::size_t>(substeps) * sizeof(Vec4);
+        if (carries_pins()) {
+            if (!pin_stage_ || pin_stage_.GetSize() < pins.size() * 4) {
+                pin_stage_ =
+                    make_buffer(pins.size() * 4, wgpu::BufferUsage::CopySrc, "fuail pin stage");
+            }
+            queue_.WriteBuffer(pin_stage_, 0, pins.data(), pins.size() * 4);
+        }
         if (!body_stage_ || body_stage_.GetSize() < regions.size() * sizeof(Vec4)) {
             body_stage_ = make_buffer(regions.size() * sizeof(Vec4), wgpu::BufferUsage::CopySrc,
                                       "fuail body stage");
@@ -1190,6 +1355,15 @@ private:
         if (!body_.empty()) {
             place_body(1.0, 1.0);
             put_body(c, body_.obstacle);
+            if (topo_ && carries_pins()) {
+                carry_pins();
+                const std::uint32_t first = packed_.tb1[0];
+                for (std::size_t k = 0; k < constraints_.pins.size(); ++k) {
+                    put_spring(&packed_.words[first + k * spring_words], topo_cpu_.springs[k]);
+                }
+                queue_.WriteBuffer(topo_, std::uint64_t{first} * 4, &packed_.words[first],
+                                   pin_bytes());
+            }
         }
         body_region_moving_ = false;
         if (c.size() * sizeof(Vec4) > limits_.maxStorageBufferBindingSize) {
@@ -1455,7 +1629,7 @@ private:
     Pipelines pipelines_;
     wgpu::Buffer globals_buffer_, loop_, state_, topo_, colliders_buffer_, contact_atomics_, work_,
         flags_, contact_work_, records_;
-    wgpu::Buffer positions_readback_, counters_readback_, body_stage_;
+    wgpu::Buffer positions_readback_, counters_readback_, body_stage_, pin_stage_;
     wgpu::BindGroup bind_group_;
     // Timing (make_timed_gpu_solver): each pipeline's entry point, and while a step is encoded
     // its encoder and each timed dispatch's entry, by index into pipelines_.entry_names.
@@ -1474,7 +1648,6 @@ private:
     bool sides_known_ = false; // F holds the starting sides of these positions
     bool any_astray_ = false;  // some vertex starts on the wrong side of another layer
     BodyState body_;
-    std::size_t body_region_bytes_ = 0;
     bool body_region_moving_ = false; // the colliders hold a moving step's last substep
     detail::Topology topo_cpu_;
     Packed packed_;
@@ -1486,6 +1659,7 @@ private:
     std::uint32_t colour_slots_ = 0;             // loop slots of the colours' passes
     std::vector<std::uint32_t> colour_slot_{};   // colour c's pass p is slot colour_slot_[c] + p
     std::vector<std::uint32_t> colour_passes_{}; // its passes are 0 (or 1) to colour_passes_[c]
+    int substeps_ = 0;                           // of the last step
     int loop_iterations_ = -1;
     float loop_rho_ = 0.0F;
     double mean_edge_ = 0.0; // of the cloth at rest, m

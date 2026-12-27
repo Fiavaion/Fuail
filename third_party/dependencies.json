@@ -141,6 +141,17 @@
       "linkage": "none",
       "modified": true,
       "path": "assets/avatar"
+    },
+    {
+      "name": "100style",
+      "version": "zenodo 8127870",
+      "source": "https://doi.org/10.5281/zenodo.8127870",
+      "license": "CC-BY-4.0",
+      "kind": "asset",
+      "use": "runtime",
+      "linkage": "none",
+      "modified": true,
+      "path": "assets/motion"
     }
   ]
 }

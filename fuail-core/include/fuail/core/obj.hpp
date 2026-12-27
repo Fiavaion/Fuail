@@ -3,6 +3,7 @@
 // static body mesh to drape on (FR-SIM-03).
 #pragma once
 
+#include <fuail/core/export_frame.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
@@ -17,9 +18,6 @@
 
 namespace fuail::io {
 
-// The length unit of the file's vertex positions.
-enum class ObjUnits : std::uint8_t { mm, cm, m };
-
 // What the positions are: the pattern laid flat (pattern x and y, z along its normal), or the
 // draped garment in the world frame of ADR 0005 (+Y up, +Z the body's front, +X its left).
 enum class ObjAxes : std::uint8_t { pattern, world };
@@ -32,7 +30,8 @@ struct ObjOptions {
     // two surfaces with walls along the open edges, so each piece (or the welded garment) is a
     // closed shell.
     bool thick = false;
-    ObjAxes axes = ObjAxes::pattern; // written in the header; the positions are not changed
+    ObjAxes axes = ObjAxes::pattern; // what the positions given are; the header says so
+    UpAxis up = UpAxis::y;           // which way ObjAxes::world stands in the file
 };
 
 // Each piece's mesh laid flat as the student arranged it: pattern x and y, z = 0, mm.

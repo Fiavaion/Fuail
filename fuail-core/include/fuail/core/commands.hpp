@@ -86,6 +86,7 @@ private:
         std::vector<PropertyMap> maps; // these share their texels
         std::vector<Interfacing> interfacing;
         std::vector<Print> prints;
+        Movement motion;
     };
     // The project after each command; the project before command k is entry k - 1's, or base_
     // (ADR 0002: undo restores a snapshot).

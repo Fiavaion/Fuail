@@ -3,16 +3,15 @@
 // layer 2), built together into one model on the built-in body, whose arms move.
 //
 // Timeline, in frames of 1/30 s:
-// - the shirt alone drapes for 5 s on the still body (A pose), as it is put on first: the jacket's
-//   arranged start hugs the body, inside the shirt's;
-// - then the jacket joins it from its own arranged start, opened out 30 mm front and back to clear
-//   the shirt, and both drape for 5 s;
-// - then the criterion's 10 s: from 0 to 3 s both arms rise 40 degrees at the shoulders
-//   (abduction, about the body's front-to-back axis), from 3 to 6 s they come back down, and
-//   from 6 to 10 s the body holds still in the A pose. The angle follows a half cosine each way,
+// - the shirt alone drapes for 5 s on the still body, in the T pose both samples are arranged for;
+// - then the jacket joins it as the sample.add command puts it on (FR-APP-06, M6 C18), from its own
+//   arranged start, and both drape for 5 s;
+// - then the criterion's 10 s: from 0 to 3 s both arms come down 40 degrees at the shoulders
+//   (about the body's front-to-back axis), from 3 to 6 s they rise again, and from 6 to 10 s the
+//   body holds still in the T pose. The angle follows a half cosine each way,
 //   so the arms start and stop without a jump in speed.
-// The body is kinematic (ADR 0008): each frame the built-in body is posed by skinning and handed
-// to the solver, which carries it from where it was over the frame.
+// The body is kinematic (ADR 0008): each frame the built-in body is posed by skinning, and the
+// garments are taken along with it as a walk takes them (motion::Carrier).
 //
 // At the end: no cloth vertex inside the body (exact signed distance below zero) and no cloth edge
 // crossing a cloth triangle, within or between the garments (scene::crossings, as C8, with the two
@@ -24,9 +23,10 @@
 #include "scene_support.hpp"
 
 #include <fuail/core/avatar.hpp>
+#include <fuail/core/commands.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/core/pattern.hpp>
-#include <fuail/core/project_json.hpp>
+#include <fuail/core/runway.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <doctest/doctest.h>
@@ -35,9 +35,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -52,61 +49,10 @@ using namespace fuail;
 
 constexpr float frame_s = 1.0F / 30.0F;
 constexpr int drape_frames = 150; // 5 s
-constexpr int raise_frames = 90;  // 3 s
 constexpr int lower_frames = 90;  // 3 s
+constexpr int raise_frames = 90;  // 3 s
 constexpr int hold_frames = 120;  // 4 s
-constexpr double raise_deg = 40.0;
-
-pattern::Project load_sample(const std::string& name) {
-    const std::filesystem::path path =
-        std::filesystem::path(FUAIL_SAMPLES_DIR) / name / "project.json";
-    std::ifstream in(path, std::ios::binary);
-    REQUIRE_MESSAGE(in.good(), path.string());
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    Message error;
-    std::optional<pattern::Project> project = pattern::from_json(text, error);
-    REQUIRE_MESSAGE(project.has_value(), error.key);
-    return std::move(*project);
-}
-
-// Both garments in one project: `outer`'s pieces, seams, fabrics, assignments and placements
-// added to `inner`'s. Their identities are distinct (each sample derives its own).
-pattern::Project dressed(pattern::Project inner, pattern::Project outer) {
-    REQUIRE(inner.scene.body == outer.scene.body);
-    const auto append = [](auto& to, auto& from) {
-        to.insert(to.end(), std::make_move_iterator(from.begin()),
-                  std::make_move_iterator(from.end()));
-    };
-    append(inner.pieces, outer.pieces);
-    append(inner.seams, outer.seams);
-    append(inner.fabrics, outer.fabrics);
-    append(inner.pins, outer.pins);
-    append(inner.tacks, outer.tacks);
-    append(inner.elastics, outer.elastics);
-    append(inner.scene.placements, outer.scene.placements);
-    inner.assignments.merge(outer.assignments);
-    REQUIRE(outer.assignments.empty());
-    return inner;
-}
-
-// Moves the jacket's fronts forwards and its backs backwards, shell and lining: its arrangement
-// hugs the bare body, and a shirt already worn reaches up to 18 mm beyond it there. Its sleeves
-// start 60 mm further up the arms, round the shirt's cuffs: started below them, their rims caught
-// on the cuffs and the armholes stayed 90 mm open.
-void open_out(pattern::Project& jacket) {
-    for (pattern::Placement& placement : jacket.scene.placements) {
-        const auto piece = std::ranges::find(jacket.pieces, placement.piece, &pattern::Piece::id);
-        REQUIRE(piece != jacket.pieces.end());
-        if (piece->name.ends_with("sleeve")) {
-            const double side = piece->name.starts_with("Left") ? 1.0 : -1.0;
-            placement.position_mm.x -= side * 42.0;
-            placement.position_mm.y += 41.0;
-            placement.position_mm.z -= 11.0;
-        } else {
-            placement.position_mm.z += piece->name.ends_with("front") ? 30.0 : -30.0;
-        }
-    }
-}
+constexpr double lower_deg = 40.0;
 
 avatar::Mat3 multiply(const avatar::Mat3& a, const avatar::Mat3& b) {
     avatar::Mat3 out;
@@ -133,7 +79,7 @@ avatar::Mat3 transpose(const avatar::Mat3& a) {
     return out;
 }
 
-// The built-in body at its default shape, posed with both upper arms raised by an angle.
+// The built-in body at its default shape in the T pose, both upper arms lowered by an angle.
 class Arms {
 public:
     Arms() {
@@ -147,6 +93,9 @@ public:
         std::optional<std::vector<avatar::Mat3>> frames = model_.rest_frames(shape_);
         REQUIRE(frames.has_value());
         frames_ = std::move(*frames);
+        std::optional<std::vector<avatar::Mat3>> t_pose = model_.pose_rotations("t");
+        REQUIRE(t_pose.has_value());
+        t_pose_ = std::move(*t_pose);
         for (const char* name : {"upperarm01.L", "upperarm01.R"}) {
             const std::optional<std::size_t> joint = model_.find_joint(name);
             REQUIRE_MESSAGE(joint.has_value(), name);
@@ -154,23 +103,13 @@ public:
         }
     }
 
-    // The body with the left arm turned `degrees` about +Z and the right one about -Z, each at
-    // its shoulder joint: both rise away from the sides.
+    // The body with the left arm turned `degrees` about -Z and the right one about +Z, each at
+    // its shoulder joint: both come down towards the sides.
     [[nodiscard]] sim::BodyMesh at(double degrees) const {
-        std::vector<avatar::Mat3> rotations(model_.joints().size());
-        const auto radians = static_cast<float>(degrees * std::numbers::pi / 180.0);
-        for (std::size_t side = 0; side < joints_.size(); ++side) {
-            const std::size_t j = joints_[side];
-            const avatar::Mat3 world =
-                avatar::axis_angle({0.0F, 0.0F, side == 0 ? 1.0F : -1.0F}, radians);
-            // pose() takes each rotation in its bone's rest frame F: F^T R F.
-            rotations[j] = multiply(transpose(frames_[j]), multiply(world, frames_[j]));
-        }
-        const std::optional<avatar::Posed> posed = model_.pose(shape_, rotations);
-        REQUIRE(posed.has_value());
+        const avatar::Posed posed = lowered(degrees);
         sim::BodyMesh mesh;
-        mesh.positions.reserve(posed->vertices.size());
-        for (const avatar::Vec3& v : posed->vertices) {
+        mesh.positions.reserve(posed.vertices.size());
+        for (const avatar::Vec3& v : posed.vertices) {
             mesh.positions.push_back({v.x, v.y, v.z});
         }
         mesh.triangles.assign(model_.triangles().begin(), model_.triangles().end());
@@ -179,34 +118,43 @@ public:
 
     // The height of the left elbow's joint, m, to show that the arm moved.
     [[nodiscard]] float elbow_height(double degrees) const {
-        std::vector<avatar::Mat3> rotations(model_.joints().size());
-        const auto radians = static_cast<float>(degrees * std::numbers::pi / 180.0);
-        const std::size_t j = joints_[0];
-        rotations[j] =
-            multiply(transpose(frames_[j]),
-                     multiply(avatar::axis_angle({0.0F, 0.0F, 1.0F}, radians), frames_[j]));
-        const std::optional<avatar::Posed> posed = model_.pose(shape_, rotations);
-        REQUIRE(posed.has_value());
         const std::optional<std::size_t> elbow = model_.find_joint("lowerarm01.L");
         REQUIRE(elbow.has_value());
-        return posed->heads[*elbow].y;
+        return lowered(degrees).heads[*elbow].y;
     }
 
 private:
+    [[nodiscard]] avatar::Posed lowered(double degrees) const {
+        std::vector<avatar::Mat3> rotations = t_pose_;
+        const auto radians = static_cast<float>(degrees * std::numbers::pi / 180.0);
+        for (std::size_t side = 0; side < joints_.size(); ++side) {
+            const std::size_t j = joints_[side];
+            const avatar::Mat3 world =
+                avatar::axis_angle({0.0F, 0.0F, side == 0 ? -1.0F : 1.0F}, radians);
+            // pose() takes each rotation in its bone's rest frame F: F^T R F.
+            rotations[j] =
+                multiply(multiply(transpose(frames_[j]), multiply(world, frames_[j])), t_pose_[j]);
+        }
+        const std::optional<avatar::Posed> posed = model_.pose(shape_, rotations);
+        REQUIRE(posed.has_value());
+        return *posed;
+    }
+
     avatar::BodyModel model_;
     avatar::Shape shape_;
     std::vector<avatar::Mat3> frames_;
+    std::vector<avatar::Mat3> t_pose_;
     std::vector<std::size_t> joints_;
 };
 
 // The arms' angle at frame f of the criterion's 10 s, degrees.
 double arm_angle(int f) {
     const auto ease = [](double t) { return 0.5 * (1.0 - std::cos(std::numbers::pi * t)); };
-    if (f <= raise_frames) {
-        return raise_deg * ease(static_cast<double>(f) / raise_frames);
+    if (f <= lower_frames) {
+        return lower_deg * ease(static_cast<double>(f) / lower_frames);
     }
     if (f <= raise_frames + lower_frames) {
-        return raise_deg * ease(1.0 - static_cast<double>(f - raise_frames) / lower_frames);
+        return lower_deg * ease(1.0 - static_cast<double>(f - lower_frames) / raise_frames);
     }
     return 0.0;
 }
@@ -223,21 +171,20 @@ std::size_t inside(const std::vector<sim::Vec3f>& x, const sim::BodyDistance& bo
 } // namespace
 
 TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of the body and "
-          "uncrossed while the arms rise 40 degrees and come down again (M3 C9)") {
+          "uncrossed while the arms come down 40 degrees and rise again (M3 C9, M6 C18)") {
     const auto started = std::chrono::steady_clock::now();
     const sim::QualityPreset preset = sim::quality_preset(pattern::Quality::draft);
-    const sim::ColliderSet& rest = scene::default_body();
-    scene::Scene shirt = scene::make_scene(load_sample("shirt"), preset.particle_distance_mm, 0);
+    pattern::Document wardrobe(scene::load_sample("shirt"));
+    const sim::ColliderSet rest = scene::body_of(wardrobe.project());
+    scene::Scene shirt = scene::make_scene(wardrobe.project(), preset.particle_distance_mm, 0);
     shirt.solver->setColliders(rest);
     for (int f = 0; f < drape_frames; ++f) {
         shirt.solver->step(frame_s, preset.step);
     }
     const std::vector<sim::Vec3f> worn = shirt.positions();
 
-    pattern::Project jacket = load_sample("lined_jacket");
-    open_out(jacket);
-    pattern::Project project = dressed(load_sample("shirt"), std::move(jacket));
-    scene::Scene s = scene::make_scene(std::move(project), preset.particle_distance_mm, 0);
+    REQUIRE_FALSE(wardrobe.run("sample.add", R"({"sample":"lined_jacket"})"));
+    scene::Scene s = scene::make_scene(wardrobe.project(), preset.particle_distance_mm, 0);
     // The shirt's pieces come first, meshed as they were alone.
     const std::size_t shirt_pieces = shirt.project.pieces.size();
     REQUIRE(s.sim.mesh.piece_vertex_offset[shirt_pieces] == worn.size());
@@ -248,9 +195,9 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
     s.solver->writePositions(start);
     const Arms arms;
     std::printf("layer test: %zu vertices (shirt and jacket) on %u threads at Draft; the left "
-                "elbow rises from %.0f mm to %.0f mm\n",
+                "elbow comes down from %.0f mm to %.0f mm\n",
                 s.sim.mesh.positions.size(), s.solver->stats().threads,
-                1e3 * arms.elbow_height(0.0), 1e3 * arms.elbow_height(raise_deg));
+                1e3 * arms.elbow_height(0.0), 1e3 * arms.elbow_height(lower_deg));
     REQUIRE(scene::crossings(s.sim.mesh, s.positions(), s.sim.constraints.sewing) == 0U);
 
     const auto report = [&](const char* when, const sim::BodyMesh& body) {
@@ -267,17 +214,15 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: the shirt under the lined jacket stays out of t
     }
     report("draped, 5 s", *rest.body);
 
-    sim::BodyMesh body;
+    sim::BodyMesh body = *rest.body;
+    motion::Carrier carrier(*s.solver, s.sim.mesh.positions.size());
     for (int f = 1; f <= raise_frames + lower_frames + hold_frames; ++f) {
-        body = arms.at(arm_angle(f));
-        sim::ColliderSet colliders;
-        colliders.body = std::make_shared<const sim::BodyMesh>(body);
-        s.solver->setColliders(colliders);
-        s.solver->step(frame_s, preset.step);
-        if (f == raise_frames) {
-            report("arms raised 40 degrees, 3 s", body);
+        const sim::BodyMesh before = std::exchange(body, arms.at(arm_angle(f)));
+        carrier.step(before, body, frame_s, preset.step);
+        if (f == lower_frames) {
+            report("arms lowered 40 degrees, 3 s", body);
         } else if (f == raise_frames + lower_frames) {
-            report("arms lowered, 6 s", body);
+            report("arms raised again, 6 s", body);
         }
     }
     const auto x = s.positions();

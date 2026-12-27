@@ -21,6 +21,7 @@ struct FileDialog {
     std::string type_name; // such as "Fabric files"; with `extension`, filters the files shown
     std::string extension; // without the dot; also added to a saved name that has none
     std::vector<std::string> more_extensions{}; // also shown by the filter, without the dot
+    std::string folder{};                       // where to begin when nothing is typed yet
 };
 
 // Whether this platform has native file dialogs.

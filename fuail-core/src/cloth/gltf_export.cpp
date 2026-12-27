@@ -1,4 +1,6 @@
 // The garment as .glb (FR-EXP-02): see fuail/core/cloth.hpp and docs/formats/gltf-export.md.
+#include "shell.hpp"
+
 #include <fuail/core/cloth.hpp>
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/print.hpp>
@@ -32,24 +34,6 @@ constexpr int array_buffer = 34962;
 constexpr int element_array_buffer = 34963;
 constexpr int type_float = 5126;
 constexpr int type_uint = 5125;
-
-Vec3f operator+(Vec3f a, Vec3f b) {
-    return {a.x + b.x, a.y + b.y, a.z + b.z};
-}
-Vec3f operator-(Vec3f a, Vec3f b) {
-    return {a.x - b.x, a.y - b.y, a.z - b.z};
-}
-Vec3f operator*(float s, Vec3f a) {
-    return {s * a.x, s * a.y, s * a.z};
-}
-Vec3f cross(Vec3f a, Vec3f b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-// glTF asks for unit normals, so one without a direction points up.
-Vec3f unit(Vec3f a) {
-    const float n = std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
-    return n > 0.0F ? (1.0F / n) * a : Vec3f{0.0F, 1.0F, 0.0F};
-}
 
 double linear(double srgb) {
     return srgb <= 0.04045 ? srgb / 12.92 : std::pow((srgb + 0.055) / 1.055, 2.4);
@@ -307,40 +291,7 @@ export_glb(const pattern::Project& project, const sim::Model& model,
     }
     const Surface cloth = surface(project, model);
 
-    // Vertices sewn together meet at their mean and share a normal and half the mean thickness, so
-    // a seam leaves no crack.
-    const std::size_t count = positions.size();
-    std::vector<Vec3f> x(count);
-    std::vector<Vec3f> normal(count);
-    std::vector<float> half(count, 0.0F);
-    std::vector<float> members(count, 0.0F);
-    for (std::size_t v = 0; v < count; ++v) {
-        const std::uint32_t j = cloth.joined[v];
-        x[j] = x[j] + positions[v];
-        half[j] += 0.5F * cloth.thickness[v];
-        members[j] += 1.0F;
-    }
-    for (std::size_t v = 0; v < count; ++v) {
-        const std::uint32_t j = cloth.joined[v]; // the first of its group, so already divided
-        if (j == v) {
-            x[v] = (1.0F / members[v]) * x[v];
-            half[v] /= members[v];
-        } else {
-            x[v] = x[j];
-            half[v] = half[j];
-        }
-    }
-    for (const Triangle& t : mesh.triangles) {
-        const Vec3f n = cross(x[t[1]] - x[t[0]], x[t[2]] - x[t[0]]);
-        for (const std::uint32_t v : t) {
-            normal[cloth.joined[v]] = normal[cloth.joined[v]] + n;
-        }
-    }
-    for (std::size_t v = 0; v < count; ++v) {
-        const std::uint32_t j = cloth.joined[v];
-        normal[v] = j == v ? unit(normal[v]) : normal[j];
-        half[v] = thick ? half[v] : 0.0F;
-    }
+    const detail::Shell shell = detail::shell(cloth, mesh, positions, thick);
 
     Writer writer(!thick);
     std::size_t next_edge = 0; // the free edges come piece by piece
@@ -370,8 +321,8 @@ export_glb(const pattern::Project& project, const sim::Model& model,
             }
             Primitive p;
             for (std::uint32_t v = begin; v < end; ++v) {
-                p.positions.push_back(x[v] + (side * half[v]) * normal[v]);
-                p.normals.push_back(side * normal[v]);
+                p.positions.push_back(shell.point(v, side));
+                p.normals.push_back(detail::times(side, shell.normals[v]));
                 p.uv.push_back(uv(v));
             }
             for (std::uint32_t t = mesh.piece_triangle_offset[i];
@@ -391,10 +342,12 @@ export_glb(const pattern::Project& project, const sim::Model& model,
                 continue;
             }
             const auto first = static_cast<std::uint32_t>(rim.positions.size());
-            const Vec3f out = unit(cross(x[e.b] - x[e.a], normal[e.a] + normal[e.b]));
+            const Vec3f out = detail::unit(
+                detail::cross(detail::minus(shell.positions[e.b], shell.positions[e.a]),
+                              detail::plus(shell.normals[e.a], shell.normals[e.b])));
             for (const std::uint32_t v : {e.a, e.b}) {
                 for (const float side : {1.0F, -1.0F}) {
-                    rim.positions.push_back(x[v] + (side * half[v]) * normal[v]);
+                    rim.positions.push_back(shell.point(v, side));
                     rim.normals.push_back(out);
                     rim.uv.push_back(uv(v));
                 }

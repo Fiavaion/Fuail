@@ -16,6 +16,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
@@ -259,6 +260,112 @@ PartedSeam part_seam(const Scene& s, sim::ISolver& solver) {
     return r;
 }
 
+double resumed_run_gap(sim::ISolver& first, sim::ISolver& second) {
+    Scene s = two_sheets(12.0, 1);
+    s.sim.mesh.layers = {1, 0};
+    constexpr int saved = 20;
+    constexpr int stops = 30;
+    constexpr int frames = 40;
+    const sim::BodyMesh ball = ball_body(0.15);
+    const auto body = [&](int frame) {
+        sim::BodyMesh moved = ball;
+        for (sim::Vec3f& p : moved.positions) {
+            p.x += 0.01F * static_cast<float>(std::min(frame, stops));
+        }
+        sim::ColliderSet out;
+        out.body = std::make_shared<const sim::BodyMesh>(std::move(moved));
+        return out;
+    };
+    const sim::StepSettings draft = sim::quality_preset(pattern::Quality::draft).step;
+    using Positions = std::vector<sim::Vec3f>;
+    const auto go_on = [&](sim::ISolver& solver, int from) {
+        std::vector<Positions> out;
+        for (int f = from + 1; f <= frames; ++f) {
+            solver.setColliders(body(f));
+            solver.step(1.0F / 30.0F, draft);
+            solver.readPositions(out.emplace_back(s.sim.mesh.positions.size()));
+        }
+        return out;
+    };
+    for (sim::ISolver* solver : {&first, &second}) {
+        solver->build(s.sim.mesh, s.sim.params, s.sim.constraints);
+        solver->setColliders(body(0));
+    }
+    for (int f = 1; f <= saved; ++f) {
+        first.setColliders(body(f));
+        first.step(1.0F / 30.0F, draft);
+    }
+    const std::vector<std::uint8_t> state = first.saveState();
+    const std::vector<Positions> whole = go_on(first, saved);
+    double worst = 0.0;
+    for (sim::ISolver* solver : {&second, &first}) {
+        solver->setColliders(body(saved));
+        solver->restoreState(state);
+        const std::vector<Positions> again = go_on(*solver, saved);
+        for (std::size_t f = 0; f < whole.size(); ++f) {
+            for (std::size_t v = 0; v < whole[f].size(); ++v) {
+                worst = std::max(worst, std::hypot(double{whole[f][v].x} - again[f][v].x,
+                                                   double{whole[f][v].y} - again[f][v].y,
+                                                   double{whole[f][v].z} - again[f][v].z));
+            }
+        }
+    }
+    return worst;
+}
+
+double carried_strip_gap(sim::ISolver& solver) {
+    // The board is upright, 400 mm square, its face to +Z; its tacks are on it, 2 mm out.
+    const auto board = [](double t) {
+        const double turn = 0.5 * std::numbers::pi * t;
+        const auto place = [&](double x, double y, double z) {
+            return sim::Vec3f{static_cast<float>(t + x * std::cos(turn) + z * std::sin(turn)),
+                              static_cast<float>(1.0 + y),
+                              static_cast<float>(z * std::cos(turn) - x * std::sin(turn))};
+        };
+        sim::ColliderSet out;
+        out.body = std::make_shared<const sim::BodyMesh>(
+            sim::BodyMesh{{place(-0.2, -0.2, 0.0), place(0.2, -0.2, 0.0), place(0.2, 0.2, 0.0),
+                           place(-0.2, 0.2, 0.0)},
+                          {{0, 1, 2}, {0, 2, 3}}});
+        return std::pair{out, std::array{place(-0.04, 0.1, 0.002), place(0.04, 0.1, 0.002)}};
+    };
+    UuidSource ids(47);
+    pattern::Project project;
+    project.pieces.push_back(rectangle(ids, "Strip", 0.0, 0.0, 100.0, 150.0));
+    place(project, project.pieces[0].id, {0.0, 1030.0, 2.0});
+    for (const double x : {-40.0, 40.0}) {
+        project.tacks.push_back({ids.next(),
+                                 {project.pieces[0].id, {50.0 + x, 145.0}},
+                                 pattern::BodyPoint{{x, 1100.0, 2.0}}});
+    }
+    Scene s = make_scene(project, 10.0, 1);
+    const auto [start, unused] = board(0.0);
+    sim::hold_to_body(s.sim.constraints, *start.body);
+    solver.build(s.sim.mesh, s.sim.params, s.sim.constraints);
+    solver.setColliders(start);
+    const sim::StepSettings normal = sim::quality_preset(pattern::Quality::normal).step;
+    std::vector<sim::Vec3f> x(s.sim.mesh.positions.size());
+    double worst = 0.0;
+    for (int f = 1; f <= 30; ++f) {
+        const auto [body, tacks] = board(f / 30.0);
+        solver.setColliders(body);
+        solver.step(1.0F / 30.0F, normal);
+        solver.readPositions(x);
+        for (std::size_t k = 0; k < tacks.size(); ++k) {
+            const sim::BaryPoint& at = s.sim.constraints.pins[k].at;
+            std::array<double, 3> p{-double{tacks[k].x}, -double{tacks[k].y}, -double{tacks[k].z}};
+            for (std::size_t j = 0; j < 3; ++j) {
+                const sim::Vec3f& q = x[s.sim.mesh.triangles[at.triangle][j]];
+                p[0] += double{at.weights[j]} * q.x;
+                p[1] += double{at.weights[j]} * q.y;
+                p[2] += double{at.weights[j]} * q.z;
+            }
+            worst = std::max(worst, std::hypot(p[0], p[1], p[2]));
+        }
+    }
+    return worst;
+}
+
 const sim::BodyDistance& body_distance(const sim::BodyMesh& body) {
     // Tests run on one thread; a body is measured often, so its hierarchy is built once per
     // distinct mesh (compared by value: a freed mesh's address can be reused).
@@ -402,6 +509,13 @@ std::size_t crossings(const sim::SimMesh& mesh, const std::vector<sim::Vec3f>& x
         }
     }
     return count;
+}
+
+sim::ColliderSet body_of(const pattern::Project& project) {
+    Message error;
+    std::optional<sim::ColliderSet> body = sim::scene_colliders(project.scene.body, {}, error);
+    REQUIRE_MESSAGE(body.has_value(), error.key);
+    return std::move(*body);
 }
 
 pattern::Project load_sample(const std::string& name) {

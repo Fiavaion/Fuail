@@ -526,13 +526,14 @@ TEST_CASE("FR-PNT-03, D13: maps travel in the container as 16-bit PNG, byte for 
 TEST_CASE("ADR 0009: a schema 4 project reads with no maps or interfacing") {
     const Document doc = rectangle();
     json file = json::parse(to_json(doc.project()));
-    CHECK(file["schema"] == 5);
+    CHECK(file["schema"] == 6);
     file["schema"] = 4;
     Message error;
     CHECK_FALSE(from_json(file.dump(), error).has_value()); // schema 4 had no such keys
     file.erase("maps");
     file.erase("interfacing");
     file.erase("prints");
+    file.erase("motion");
     const auto read = from_json(file.dump(), error);
     REQUIRE_MESSAGE(read.has_value(), error.key);
     CHECK(*read == doc.project());

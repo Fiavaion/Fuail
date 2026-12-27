@@ -6,6 +6,7 @@
 
 #include "view.hpp"
 
+#include <fuail/core/alterations.hpp>
 #include <fuail/core/assist.hpp>
 #include <fuail/core/blocks.hpp>
 #include <fuail/core/body_file.hpp>
@@ -160,6 +161,8 @@ struct SnapOptions {
     bool grid = false;
     bool angle = false; // from the previous point, in 15 degree steps
     double grid_mm = 10.0;
+
+    friend bool operator==(const SnapOptions&, const SnapOptions&) = default;
 };
 
 // A tape-measure reading (FR-PAT-07).
@@ -218,6 +221,7 @@ enum class DragKind : std::uint8_t {
     background,
 };
 
+// NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
 class Editor {
 public:
     Editor();
@@ -237,6 +241,12 @@ public:
     void new_project();
     std::optional<Message> open(const std::string& path);
     std::optional<Message> save(const std::string& path);
+    // What save() writes.
+    [[nodiscard]] pattern::ProjectFile contents() const;
+    // Opens work that was never saved (FR-PAT-11), which `project` was opened from, if anything:
+    // unsaved still, and Save puts it there.
+    std::optional<Message> recover(const std::string& file,
+                                   const std::optional<std::string>& project);
     // "Piece {number}" in the current language, for new pieces.
     void set_piece_name_format(std::string format) { piece_name_format_ = std::move(format); }
 
@@ -255,6 +265,8 @@ public:
     [[nodiscard]] double hit_radius_mm() const { return hit_radius_px_ / view_.scale(); }
     // Shows every piece; applied on the next call to fit_if_pending() if the canvas is unknown.
     void fit_all();
+    // Fits again too when the canvas has another width and the view is still as the last fit left
+    // it, so that no piece is cut off by a narrower panel.
     void fit_if_pending();
 
     // --- input ----------------------------------------------------------------------------
@@ -298,6 +310,11 @@ public:
     // Adds a starter block for the body as it is now (FR-PAT-10), to the right of the pieces
     // already here, sewn up and placed. `kind` is the block.add command's.
     bool add_block(std::string_view kind, const pattern::BlockNames& names);
+    // A sample garment (FR-APP-06) as a new project, not saved yet; `id` is one of sample_ids().
+    void open_sample(std::string_view id);
+    // Adds a sample garment to this project, over what is worn already, as one step. The status
+    // says so when the body stands in another pose than the garment is arranged for.
+    bool add_sample(std::string_view id);
     // Adds pieces traced over a picture, and the picture behind them, as one step. The pieces'
     // coordinates are from the picture's lower left corner. `name` is the file it came from.
     bool add_traced(std::vector<pattern::Piece> pieces, const std::string& name,
@@ -438,8 +455,30 @@ public:
     bool import_body(const std::string& path, double obj_scale);
     bool set_body_transform(const pattern::BodyTransform& transform); // body.set_transform
 
+    // --- the fit (FR-AI-02) ------------------------------------------------------------------
+    // Makes an alteration worked out for this pattern, as one step.
+    bool alter(const fit::Alteration& alteration);
+
+    // --- the walk (FR-MOT-01 to 04; docs/formats/motion.md; logic in movement.cpp) -----------
+    // Each is one undoable command. In place of the steps there are: walk out, turn, pose, walk
+    // back, in one of the library's characters.
+    bool set_runway(std::string_view character);
+    bool add_step(std::string_view clip); // of the library, by its id
+    bool add_step(const Uuid& recording, double seconds);
+    bool set_step(const pattern::MotionStep& step); // its times, by its id
+    bool move_step(const Uuid& step, std::size_t to);
+    bool delete_step(const Uuid& step);
+    bool set_movement(double fade_s, int fps);
+    // Adds a BVH or FBX file to the project container as "motion/<name>", its bones matched to the
+    // body's when the names are known ones.
+    bool import_recording(const std::string& path);
+    bool set_recording_bones(const Uuid& recording,
+                             const std::map<std::string, std::string>& bones);
+    bool delete_recording(const Uuid& recording); // with the steps that play it
+
     // --- feedback -------------------------------------------------------------------------
-    // The last refusal or failure, cleared by the next successful edit or tool change.
+    // The last refusal or failure, cleared by the next successful edit or tool change. A key that
+    // begins with "app.note." tells of something to know about an edit that was made.
     [[nodiscard]] const std::optional<Message>& status() const { return status_; }
     // The string-table key of what the active tool wants next.
     [[nodiscard]] const char* hint() const;
@@ -516,6 +555,12 @@ private:
     View view_;
     double hit_radius_px_ = 12.0;
     bool fit_pending_ = false;
+    struct Fitted {
+        double width;
+        double scale;
+        Vec2 centre;
+    };
+    std::optional<Fitted> fitted_;
 
     Selection selection_;
     Drag drag_;

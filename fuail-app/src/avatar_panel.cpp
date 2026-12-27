@@ -73,12 +73,12 @@ std::string text(const i18n::Translator& tr, const std::string& key) {
 }
 
 bool button(const i18n::Translator& tr, const char* key, const char* id) {
-    return ImGui::Button((text(tr, key) + id).c_str());
+    return wrapping_button(text(tr, key) + id);
 }
 
 bool section(const i18n::Translator& tr, const char* key, const char* id, bool open) {
-    return ImGui::CollapsingHeader((text(tr, key) + id).c_str(),
-                                   open ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None);
+    return fold_out(text(tr, key) + id,
+                    open ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None);
 }
 
 void copy_to(std::span<char> buffer, std::string_view value) {
@@ -573,7 +573,8 @@ void AvatarPanel::presets(editor::Editor& editor, const i18n::Translator& tr) {
                {.kind = Browse::open_file,
                 .title = text(tr, "app.body.preset_open_title"),
                 .type_name = text(tr, "app.body.file_type"),
-                .extension = "fubody"});
+                .extension = "fubody",
+                .folder = shared_});
     if (button(tr, "app.body.preset_open", "###open") && preset_open_path_.front() != '\0') {
         Message error;
         if (const std::optional<pattern::BodyPreset> preset =
@@ -604,7 +605,8 @@ void AvatarPanel::size_chart(const editor::Editor& editor, const i18n::Translato
                {.kind = Browse::open_file,
                 .title = text(tr, "app.body.size_chart_title"),
                 .type_name = text(tr, "app.body.size_chart_type"),
-                .extension = "csv"});
+                .extension = "csv",
+                .folder = shared_});
     if (button(tr, "app.body.size_chart_read", "###read") && chart_path_.front() != '\0') {
         Message error;
         chart_ = editor::read_size_chart_file(chart_path_.data(), error);
@@ -751,7 +753,7 @@ void AvatarPanel::placement(editor::Editor& editor, const i18n::Translator& tr) 
             flow(button_width(label));
         }
         first = false;
-        if (ImGui::Button(label.c_str())) {
+        if (wrapping_button(label)) {
             apply(nudged);
             nudge = true;
         }
@@ -781,14 +783,14 @@ void AvatarPanel::own_tape(const editor::Editor& editor, const i18n::Translator&
         if (i > 0) {
             flow(button_width(label));
         }
-        if (ImGui::Button(label.c_str())) {
+        if (wrapping_button(label)) {
             picking_end_ = i;
         }
     }
     if (tape_ends_[0] || tape_ends_[1]) {
         const std::string label = text(tr, "app.body.own_tape_clear") + "###clear";
         flow(button_width(label));
-        if (ImGui::Button(label.c_str())) {
+        if (wrapping_button(label)) {
             tape_ends_ = {};
             picking_end_.reset();
         }

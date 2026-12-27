@@ -12,7 +12,8 @@ happens to a seam that ran along the edge where they went in, and how the cloth 
 ## Decision
 
 **A tool leaves ordinary pattern geometry behind.** A pleat is two or four fold lines with a rest angle
-of 180 degrees either way, and a short seam at each fold that holds its layers together at the top. A
+of 180 degrees either way, and at each fold two short seams that sew both layers under it to the cloth
+on top, as the stitching of a waistband catches all three. A
 tuck's seam runs along its stitching line. There is no pleat object: the lines and seams can be edited
 or deleted like any others, the file format is unchanged, and one undo removes the lot.
 
@@ -27,7 +28,7 @@ opening. After a plain slash it is not: there the extra length is meant to be se
 lengthening the other side.
 
 **Two seams may sew the same stretch.** Under the band lie the cloth on top of a pleat, which the band's
-seam holds, and the folds behind it, which the pleat's own seam holds to that same cloth. The mesher
+seam holds, and the folds behind it, which the pleat's own seams hold to that same cloth. The mesher
 lays the vertices of such seams in their order in the project, and a later one takes over the vertices
 it finds. This lifts the limit of ADR 0003's mesher that refused it.
 
@@ -49,7 +50,6 @@ another, or have any other angle act through their rest angle alone, as before.
   vertices with three pleats searches in every iteration and takes 1 to 3 s a frame on three threads. It
   settles within a second of simulated time. Making this cheaper belongs with the motion bounds
   (notes/TODOs.md).
-- Projects saved before this with a 180 degree fold line across a piece start differently. No sample
-  has one: the pleated skirt's folds are seams between panels.
+- Projects saved before this with a 180 degree fold line across a piece start differently.
 - A tuck is pressed to one side.
 - A linked partner's pleats mirror the piece's, with seams of their own.

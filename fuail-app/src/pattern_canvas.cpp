@@ -307,6 +307,26 @@ public:
         }
     }
 
+    // The pieces as an alteration would leave them, dashed over the pattern as it is.
+    void altered(const CanvasOverlay& overlay) const {
+        if (overlay.altered == nullptr) {
+            return;
+        }
+        for (const Piece& p : *overlay.altered) {
+            const std::vector<ImVec2> outline =
+                to_screen(view_, pattern::flatten_loop(p.outline, tolerance_));
+            stroke(dl_, outline, true, paper_colour, 5.0F * k_);
+            stroke(dl_, outline, true, snap_colour, 3.0F * k_, dash_short);
+            const Piece* now = pattern::find_piece(e_.display(), p.id);
+            if (p.grainline && (now == nullptr || now->grainline != p.grainline)) {
+                const std::vector<ImVec2> grain =
+                    to_screen(view_, {p.grainline->start, p.grainline->end});
+                stroke(dl_, grain, false, paper_colour, 5.0F * k_);
+                stroke(dl_, grain, false, snap_colour, 3.0F * k_, dash_short);
+            }
+        }
+    }
+
     // The brush where it would paint, and where its mirror image would.
     void brush(bool hovered) const {
         const editor::PaintOptions& o = e_.options().paint;
@@ -941,6 +961,7 @@ void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState
     }
     painter.seams(placed, overlay.values != nullptr);
     painter.mark(overlay);
+    painter.altered(overlay);
     painter.selection();
     painter.sew_draft();
     painter.tool_feedback(hovered);

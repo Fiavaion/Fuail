@@ -32,6 +32,8 @@ struct CanvasOverlay {
     // mesh, which was made from `pieces` too; nullptr for none.
     const std::vector<std::uint32_t>* marked = nullptr;
     const sim::SimMesh* mesh = nullptr;
+    // Pieces as an alteration would leave them, drawn over the pattern; nullptr for none.
+    const std::vector<pattern::Piece>* altered = nullptr;
 };
 
 // The pattern paper's colour, behind everything.

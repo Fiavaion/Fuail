@@ -302,13 +302,14 @@ std::optional<SeamMeasure> measure_seam(const Project& project, const Seam& seam
     }
     SeamMeasure m{a->length, b->length, a->length - b->length, false};
     constexpr double overlap = 1e-9; // in normalised arc length
+    const bool pressed = std::abs(seam.fold_angle_deg.value_or(0.0)) >= 179.9;
     double ua = 0.0;
     for (std::size_t i = 0; i < a->cloth.size(); ++i) {
         const double ua1 = ua + a->run_length[i] / a->length;
         double ub = 0.0;
         for (std::size_t k = 0; k < b->cloth.size(); ++k) {
             const double ub1 = ub + b->run_length[k] / b->length;
-            if (a->cloth[i] != 0 && b->cloth[k] != 0 && a->layer[i] == b->layer[k] &&
+            if (!pressed && a->cloth[i] != 0 && b->cloth[k] != 0 && a->layer[i] == b->layer[k] &&
                 std::min(ua1, ub1) - std::max(ua, ub) > overlap) {
                 m.twisted = m.twisted || crossed_when_folded(project, seam.a[i], seam.b[k])
                                              .value_or(a->cloth[i] == b->cloth[k]);

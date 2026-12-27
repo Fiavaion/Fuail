@@ -11,7 +11,7 @@
 
 namespace fuail::pattern {
 
-inline constexpr int project_schema = 5;
+inline constexpr int project_schema = 6;
 
 // How far, in mm, the lowest vertex of the built-in body at its default parameters lay below the
 // body's origin before schema 4 (Spike C's frame, origin near the crotch). Schema 4 puts the

@@ -4,8 +4,11 @@
 #include "screenshot.hpp"
 #include "shell.hpp"
 #include "surface.hpp"
+#include "theme.hpp"
 
+#include <fuail/core/machine_config.hpp>
 #include <fuail/core/message.hpp>
+#include <fuail/core/paths.hpp>
 #include <fuail/core/product.hpp>
 #include <fuail/render/gpu.hpp>
 #include <fuail/render/target.hpp>
@@ -13,6 +16,7 @@
 #include <GLFW/glfw3.h>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_wgpu.h>
@@ -29,8 +33,6 @@ namespace fuail::app {
 
 namespace {
 
-// Font size at 100% scale. Every other UI size follows from it and the scale (NFR-UX-03).
-constexpr float base_font_size = 16.0F;
 // Initial window size in screen units at 100%; GLFW scales it to the monitor.
 constexpr int window_width = 1280;
 constexpr int window_height = 800;
@@ -82,7 +84,8 @@ private:
     ExitCode loop();
     // Empty on success, otherwise the string-table key of the error to report.
     std::string_view configure_surface(std::uint32_t width, std::uint32_t height);
-    void apply_scale(float content_scale) const;
+    void apply_look(); // the settings' theme and scale, on this monitor
+    void set_up_shell();
     void render_frame(const wgpu::Texture& texture) const;
     ExitCode save_screenshot(const wgpu::Texture& texture, const std::string& path);
     ExitCode fail(ExitCode code, std::string_view key, std::initializer_list<i18n::Arg> args) const;
@@ -101,6 +104,8 @@ private:
     bool imgui_wgpu_ = false;
     Shell shell_;
     float content_scale_ = 0.0F;
+    editor::Theme shown_theme_ = editor::Theme::dark;
+    double shown_scale_ = 1.0;
 };
 
 Application::~Application() {
@@ -181,8 +186,8 @@ ExitCode Application::start() {
     // ImGui's flag type is a plain int, so the bitwise OR is on signed values by design.
     // NOLINTNEXTLINE(bugprone-signed-bitwise)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
-    // The layout is not saved yet (FR-APP-04 will put settings in the user profile), so nothing
-    // is written to the working directory.
+    // The layouts are in the user's settings (FR-APP-02); nothing is written to the working
+    // directory.
     io.IniFilename = nullptr;
 
     ImFontConfig font_config;
@@ -190,12 +195,13 @@ ExitCode Application::start() {
     const std::string_view font = detail::noto_sans_regular();
     // ImGui takes a non-const pointer but only reads font data it does not own.
     if (io.Fonts->AddFontFromMemoryTTF(const_cast<char*>(font.data()),
-                                       static_cast<int>(font.size()), base_font_size,
+                                       static_cast<int>(font.size()), 0.0F,
                                        &font_config) == nullptr) {
         return fail(ExitCode::failed, "app.error.font", {});
     }
     content_scale_ = ImGui_ImplGlfw_GetContentScaleForWindow(window_);
-    apply_scale(content_scale_);
+    set_up_shell();
+    apply_look();
 
     imgui_glfw_ = ImGui_ImplGlfw_InitForOther(window_, true);
     ImGui_ImplWGPU_InitInfo init_info;
@@ -218,6 +224,29 @@ ExitCode Application::start() {
         shell_.play_on_start();
     }
     return ExitCode::ok;
+}
+
+void Application::set_up_shell() {
+    Message problem;
+    const std::optional<std::filesystem::path> machine_file =
+        options_.machine_config ? std::optional(to_path(*options_.machine_config))
+                                : find_machine_config(program_folder());
+    const MachineConfig machine = read_machine_config(machine_file, problem);
+    std::filesystem::path folder;
+    if (options_.profile) {
+        folder = to_path(*options_.profile);
+    } else if (!options_.smoke_test && !options_.screenshot) {
+        folder = editor::user_folder();
+    }
+    shell_.set_up(
+        {.machine = machine,
+         .machine_file = machine_file ? std::optional(path_text(*machine_file)) : std::nullopt,
+         .machine_problem = problem,
+         .folder = folder,
+         .keep_language = options_.language_given});
+    if (!problem.empty()) {
+        std::cerr << tr_.format(problem) << '\n';
+    }
 }
 
 std::string_view Application::configure_surface(std::uint32_t width, std::uint32_t height) {
@@ -258,28 +287,11 @@ std::string_view Application::configure_surface(std::uint32_t width, std::uint32
     return {};
 }
 
-void Application::apply_scale(float content_scale) const {
-    ImGuiStyle style;
-    ImGui::StyleColorsDark(&style);
-    style.Colors[ImGuiCol_PopupBg].w = 1.0F; // text behind a menu must not show through it
-    // Dear ImGui's own are too light under white text; these give 5.4:1 and 7:1.
-    for (const ImGuiCol c : {ImGuiCol_ButtonHovered, ImGuiCol_HeaderHovered, ImGuiCol_TabHovered}) {
-        style.Colors[c] = ImVec4(0.18F, 0.42F, 0.72F, 1.0F);
-    }
-    for (const ImGuiCol c : {ImGuiCol_ButtonActive, ImGuiCol_HeaderActive}) {
-        style.Colors[c] = ImVec4(0.15F, 0.35F, 0.60F, 1.0F);
-    }
-    // An empty box or circle is the colour of its panel: its border, at 5:1, shows it.
-    style.Colors[ImGuiCol_Border] = ImVec4(0.55F, 0.55F, 0.55F, 1.0F);
-    const auto ui_scale = static_cast<float>(options_.ui_scale);
-    style.FrameBorderSize = 1.0F;
-    // Buttons and fields at least 24 px tall at 100% (16 px text plus 4 px above and below).
-    style.FramePadding = ImVec2(6.0F, 4.0F);
-    style.FontSizeBase = base_font_size;
-    style.FontScaleMain = ui_scale;
-    style.FontScaleDpi = content_scale;
-    style.ScaleAllSizes(content_scale * ui_scale);
-    ImGui::GetStyle() = style;
+void Application::apply_look() {
+    const editor::Settings& settings = shell_.settings();
+    shown_theme_ = settings.theme;
+    shown_scale_ = options_.ui_scale.value_or(settings.ui_scale);
+    apply_style(shown_theme_, shown_scale_, content_scale_);
 }
 
 void Application::render_frame(const wgpu::Texture& texture) const {
@@ -352,9 +364,10 @@ ExitCode Application::loop() {
             continue;
         }
         if (const float scale = ImGui_ImplGlfw_GetContentScaleForWindow(window_);
-            scale != content_scale_) {
+            scale != content_scale_ || shell_.settings().theme != shown_theme_ ||
+            options_.ui_scale.value_or(shell_.settings().ui_scale) != shown_scale_) {
             content_scale_ = scale;
-            apply_scale(scale);
+            apply_look();
         }
         const auto surface_width = static_cast<std::uint32_t>(width);
         const auto surface_height = static_cast<std::uint32_t>(height);
@@ -390,6 +403,7 @@ ExitCode Application::loop() {
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(static_cast<float>(surface_width) / io.DisplayFramebufferScale.x,
                                 static_cast<float>(surface_height) / io.DisplayFramebufferScale.y);
+        shell_.before_frame();
         ImGui::NewFrame();
         if (options_.smoke_test && frame == smoke_test_frames / 2) {
             // As drawn in the previous frame, before the switch.
@@ -433,6 +447,7 @@ ExitCode Application::loop() {
         }
         std::cout << tr_.format("app.smoke_test.passed", {{"frames", frames}}) << '\n';
     }
+    shell_.leave();
     return ExitCode::ok;
 }
 

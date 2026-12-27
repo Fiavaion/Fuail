@@ -1,0 +1,6 @@
+The built-in body is made from the MakeHuman base mesh, its rig, weights and targets
+(https://github.com/makehumancommunity/mpfb2), by the MakeHuman community. They gave these files
+to the public domain under CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Changed: baked into one file that holds only the shapes, joints and measurements this program uses.

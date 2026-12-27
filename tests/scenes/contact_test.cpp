@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -202,6 +203,49 @@ TEST_CASE("FR-SEW-09: a tack to the body holds its cloth point within 1 mm of th
     CHECK(end.seconds > 0.0);
     CHECK(gap < 1e-3);
     CHECK(end.least_m >= 0.0);
+}
+
+TEST_CASE("FR-SEW-09, FR-MOT-06: tacks to the body go where the body goes") {
+    const std::unique_ptr<sim::ISolver> cpu = sim::make_cpu_solver({.threads = 4});
+    const double gap = scene::carried_strip_gap(*cpu);
+    std::printf("strip on a moving board: tacks at most %.3f mm out\n", gap * 1e3);
+    CHECK(gap < 1e-3);
+}
+
+TEST_CASE("FR-MOT-06, NFR-QUAL-03: a run gone on with from a saved state repeats the first run "
+          "exactly (M6 C8)") {
+    const std::unique_ptr<sim::ISolver> first = sim::make_cpu_solver({.threads = 4});
+    const std::unique_ptr<sim::ISolver> second = sim::make_cpu_solver({.threads = 4});
+    CHECK(scene::resumed_run_gap(*first, *second) == 0.0);
+    CHECK_THROWS_AS(first->restoreState(std::vector<std::uint8_t>(7)), std::invalid_argument);
+}
+
+TEST_CASE("FR-MOT-06, FR-SIM-03: a body that moves fast near the cloth is given more substeps") {
+    UuidSource ids(53);
+    pattern::Project project;
+    project.pieces.push_back(scene::rectangle(ids, "Strip", 0.0, 0.0, 100.0, 100.0));
+    scene::place(project, project.pieces[0].id, {0.0, 1000.0, 0.0});
+    const auto board = [](float x, float z) {
+        sim::ColliderSet out;
+        out.body = std::make_shared<const sim::BodyMesh>(
+            sim::BodyMesh{{{x - 0.1F, 0.9F, z}, {x + 0.1F, 0.9F, z}, {x, 1.1F, z}}, {{0, 1, 2}}});
+        return out;
+    };
+    const auto substeps = [&](float x, float move, int iterations) {
+        const scene::Scene s = scene::make_scene(project, 20.0, 1);
+        s.solver->setColliders(board(x, -0.05F));
+        s.solver->setColliders(board(x, -0.05F - move));
+        sim::StepSettings settings = normal_step();
+        settings.iterations = iterations;
+        s.solver->step(1.0F / 30.0F, settings);
+        return s.solver->stats().substeps;
+    };
+    const int asked = normal_step().substeps;
+    CHECK(substeps(0.0F, 0.0F, 10) == asked);
+    CHECK(substeps(0.0F, 0.00149F * static_cast<float>(asked), 10) == asked);
+    CHECK(substeps(0.0F, 0.0299F, 10) == 20);    // 0.15 mm for each iteration at most
+    CHECK(substeps(0.0F, 0.1995F, 100) == 20);   // and 10 mm in each substep at most
+    CHECK(substeps(1.0F, 0.1995F, 10) == asked); // far from the cloth it does not matter
 }
 
 TEST_CASE("NFR-QUAL-03: the sphere drape hashes the same on two runs of four threads") {

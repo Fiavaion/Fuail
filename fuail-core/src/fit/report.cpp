@@ -258,6 +258,16 @@ private:
         f.severity = severity;
         f.text = std::move(text);
         locate(f, at);
+        double least = std::numeric_limits<double>::infinity();
+        for (const std::uint32_t t : triangles) {
+            if (const double d = length(middle(t) - at); d < least) {
+                least = d;
+                const auto& tri = mesh_.triangles[t];
+                f.at_piece = mesh_.pieces[piece_of_[t]];
+                f.at_mm = (1.0 / 3.0) * (mesh_.pattern_mm[tri[0]] + mesh_.pattern_mm[tri[1]] +
+                                         mesh_.pattern_mm[tri[2]]);
+            }
+        }
         std::set<std::uint32_t> pieces;
         for (const std::uint32_t t : triangles) {
             pieces.insert(piece_of_[t]);
@@ -422,6 +432,18 @@ private:
                 Finding& f = report_.findings.back();
                 f.place = "fit.place." + tape.name;
                 f.side = tape.side == 0 ? "" : tape.side > 0 ? "fit.side.left" : "fit.side.right";
+                f.amount = lacking;
+                std::map<std::uint32_t, std::pair<pattern::Vec2, double>> middles;
+                for (const std::uint32_t t : tightest->triangles) {
+                    auto& [sum, count] = middles[piece_of_[t]];
+                    for (const std::uint32_t v : mesh_.triangles[t]) {
+                        sum = sum + mesh_.pattern_mm[v];
+                        count += 1.0;
+                    }
+                }
+                for (const auto& [p, m] : middles) {
+                    f.round.push_back({mesh_.pieces[p], (1.0 / m.second) * m.first});
+                }
                 tight_.push_back(&tape);
             }
             report_.ease.push_back(std::move(e));
@@ -572,6 +594,22 @@ private:
         });
         regions(value, FindingKind::extra_length,
                 [](double) { return Message{"fit.finding.extra_length", {}}; });
+        for (Finding& f : report_.findings) {
+            if (f.kind != FindingKind::extra_length) {
+                continue;
+            }
+            // The share folded away, over the height of the patch along the grain.
+            double low = std::numeric_limits<double>::infinity();
+            double high = -low;
+            double share = 0.0;
+            for (const std::uint32_t t : f.triangles) {
+                const pattern::Vec2 g = grain(t);
+                low = std::min(low, flat[t].x * g.x + flat[t].y * g.y);
+                high = std::max(high, flat[t].x * g.x + flat[t].y * g.y);
+                share += slack_share * value[t] / static_cast<double>(f.triangles.size());
+            }
+            f.amount = share * (high - low);
+        }
     }
 
     // ---- Folds ----------------------------------------------------------------------------------
@@ -794,6 +832,11 @@ private:
             if (std::abs(yx / yy) > 0.6) {
                 continue; // under an arm
             }
+            const std::uint32_t half = pairs[pairs.size() / 2]->a;
+            const auto next = std::ranges::upper_bound(mesh_.piece_vertex_offset, half);
+            const auto piece = std::distance(mesh_.piece_vertex_offset.begin(), next) - 1;
+            report_.side_seams.push_back(
+                {mesh_.pieces[static_cast<std::size_t>(piece)], mesh_.pattern_mm[half]});
             const double lean = -degrees * std::atan(yz / yy); // forwards as it goes down
             const double severity = std::abs(lean) / seam_lean_deg;
             if (severity > 1.0) {
@@ -806,9 +849,23 @@ private:
                      {{"degrees", whole(std::abs(lean))}}},
                     c, round(touched));
                 report_.findings.back().place = "fit.place.side_seam";
+                report_.findings.back().amount = lean;
+                front_first(report_.findings.back());
                 report_.findings.back().side = c.x > axis_.x ? "fit.side.left" : "fit.side.right";
             }
         }
+    }
+
+    void front_first(Finding& f) const {
+        std::map<Uuid, std::pair<double, int>> depth;
+        for (const std::uint32_t t : f.triangles) {
+            auto& [sum, count] = depth[mesh_.pieces[piece_of_[t]]];
+            sum += middle(t).z;
+            ++count;
+        }
+        const auto mean = [&](const Uuid& id) { return depth.at(id).first / depth.at(id).second; };
+        std::ranges::sort(f.pieces,
+                          [&](const Uuid& a, const Uuid& b) { return mean(a) > mean(b); });
     }
 
     // The triangles with a corner at one of these joined vertices.
@@ -828,13 +885,15 @@ private:
             std::vector<std::uint32_t> on;
             V sum{};
             V at{};
+            pattern::Vec2 upright{};
             double size = 0.0;
             for (std::uint32_t t = 0; t < mesh_.triangles.size(); ++t) {
                 const V m = middle(t);
                 if (std::abs(m.x - axis_.x) > 0.04 || front * (m.z - axis_.z) < 0.02) {
                     continue;
                 }
-                V warp = yarns(t).first;
+                const auto [along, weft] = yarns(t);
+                V warp = along;
                 warp = (warp.y < 0.0 ? -1.0 : 1.0) * warp;
                 if (warp.y < 0.87 * length(warp)) {
                     continue; // cut on the bias, or lying across
@@ -842,6 +901,9 @@ private:
                 on.push_back(t);
                 size += area(t);
                 sum = sum + area(t) * warp;
+                // Up, as the pattern sees it: how much the cloth climbs along each of its threads.
+                const pattern::Vec2 g = grain(t);
+                upright = upright + area(t) * (along.y * g + weft.y * pattern::Vec2{-g.y, g.x});
                 at = at + area(t) * m;
             }
             if (size < 100e-4) {
@@ -854,6 +916,7 @@ private:
                     {"fit.finding.plumb", {{"degrees", whole(std::abs(lean))}}}, (1.0 / size) * at,
                     std::move(on));
                 report_.findings.back().place = "fit.place.centre";
+                report_.findings.back().plumb = (1.0 / std::hypot(upright.x, upright.y)) * upright;
             }
         }
     }
@@ -1000,6 +1063,7 @@ private:
             report_.findings.back().side =
                 side.empty() ? facing(at.x - centre.x, at.z - centre.z) : side;
             report_.findings.back().place = "fit.place.hem";
+            report_.findings.back().amount = tilt;
         }
     }
 
@@ -1068,6 +1132,7 @@ private:
             if (severity > 1.0) {
                 add(FindingKind::collapse, severity,
                     {"fit.finding.collapse", {{"mm", whole(drop)}}}, at, round(fallen));
+                report_.findings.back().amount = drop;
             }
         }
     }

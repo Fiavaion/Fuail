@@ -37,6 +37,10 @@ public:
     void pan(double right, double up);
     // Moves towards the target (factor < 1) or away from it (factor > 1).
     void zoom(double factor);
+    // Stands at `eye` and looks at `target`.
+    void look_from(Vec3d eye, Vec3d target);
+    // Moves the eye and the target by the same way, m.
+    void move(Vec3d by);
 
     [[nodiscard]] Vec3d target() const { return target_; }
     [[nodiscard]] Vec3d eye() const;

@@ -38,6 +38,9 @@ void FitReader::update(const Drape& drape, const pattern::Body& body, bool wante
         clear();
         revision_ = drape.revision();
     }
+    if (drape.elsewhere()) { // a frame of a walk: the report stays that of the drape
+        return;
+    }
     if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         fit::Report done = job_.get();
         if (job_revision_ == revision_ && drape.stats()) {
@@ -75,8 +78,10 @@ void FitReader::update(const Drape& drape, const pattern::Body& body, bool wante
         body_revision_ = drape.body_revision();
     }
     std::vector<fit::BodyTape> tapes;
+    body_.clear();
     for (const MeasurementRow& row : measures_.update(body)) {
         tapes.push_back({std::string(row.name), row.tape.points, row.tape.closed, row.achieved_mm});
+        body_.push_back({std::string(row.name), row.achieved_mm});
     }
     read_cloth_s_ = cloth_s;
     read_now_s_ = now_s;

@@ -1,9 +1,10 @@
-// The garment as cloth to look at (ADR 0011) and as .glb (FR-EXP-02). cgltf, which knows nothing of
-// the writer, checks and reads back what it wrote.
+// The garment as cloth to look at (ADR 0011), as .glb (FR-EXP-02) and as .usda (FR-EXP-03). cgltf,
+// which knows nothing of the writer, checks and reads back the .glb it wrote.
 #include <fuail/core/cloth.hpp>
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/mesh.hpp>
 #include <fuail/core/print.hpp>
+#include <fuail/core/usd.hpp>
 
 #include <doctest/doctest.h>
 
@@ -17,6 +18,7 @@
 #include <optional>
 #include <ostream> // doctest only forward-declares it; printing std::string needs the definition.
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -249,4 +251,153 @@ TEST_CASE("FR-EXP-02: a .glb that cannot be made says why") {
             fuail::cloth::export_glb(g.project, g.model, g.positions, g.files, true, error));
         CHECK(error.key == "gltf.export.not_finite");
     }
+}
+
+namespace {
+
+// The numbers of the list that follows `key` in the part of a .usda that begins with `prim`.
+std::vector<double> numbers(const std::string& usda, const std::string& prim,
+                            const std::string& key) {
+    const std::size_t at = usda.find(key, usda.find(prim));
+    REQUIRE_MESSAGE(at != std::string::npos, prim << " " << key);
+    const std::size_t begin = usda.find('[', at + key.size());
+    std::string list = usda.substr(begin, usda.find(']', begin) - begin);
+    std::ranges::replace_if(
+        list, [](char c) { return c == '[' || c == '(' || c == ')' || c == ','; }, ' ');
+    std::istringstream in(list);
+    std::vector<double> out;
+    for (double v = 0.0; in >> v;) {
+        out.push_back(v);
+    }
+    return out;
+}
+
+// The garment moving 1 m to its left in each frame, over a body of one triangle that stays.
+fuail::cloth::UsdMotion moving(const Garment& g, std::size_t frames) {
+    return {.frames = frames,
+            .frames_per_second = 24.0,
+            .garment =
+                [&g](std::size_t f, std::vector<fuail::sim::Vec3f>& x) {
+                    x = g.positions;
+                    for (fuail::sim::Vec3f& p : x) {
+                        p.x += static_cast<float>(f);
+                    }
+                    return true;
+                },
+            .body =
+                [](std::size_t, fuail::sim::BodyMesh& body) {
+                    body.positions = {{0, 1, 2}, {1, 1, 2}, {0, 2, 2}};
+                    body.triangles = {{0, 1, 2}};
+                    return true;
+                }};
+}
+
+std::string usda(const Garment& g, const fuail::cloth::UsdMotion& motion,
+                 const fuail::cloth::UsdOptions& options) {
+    std::string out;
+    Message error;
+    REQUIRE_MESSAGE(fuail::cloth::export_usda(
+                        g.project, g.model, motion, options, g.files,
+                        [&out](std::string_view text) {
+                            out += text;
+                            return true;
+                        },
+                        {}, error),
+                    error.key);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("FR-EXP-03, FR-EXP-07: a .usda holds the pieces, the body and their movement (M6 C12, "
+          "C14)") {
+    const Garment g = garment();
+    // For Maya: centimetres, +Y up.
+    const std::string text =
+        usda(g, moving(g, 3),
+             {.frame = fuail::io::usd_frame(fuail::io::ExportTarget::maya), .image_path = "pics/"});
+    CHECK(text.starts_with("#usda 1.0\n"));
+    for (const char* const line :
+         {"metersPerUnit = 0.01\n", "upAxis = \"Y\"\n", "startTimeCode = 1\n", "endTimeCode = 3\n",
+          "timeCodesPerSecond = 24\n", "asset inputs:file = @pics/print.png@",
+          "custom string fuail:name = \"Lower\"", "def Material \"Printed\""}) {
+        CHECK_MESSAGE(text.find(line) != std::string::npos, line);
+    }
+    CHECK(std::ranges::count(text, '{') == std::ranges::count(text, '}'));
+    const fuail::sim::SimMesh& mesh = g.model.mesh;
+    const std::uint32_t lower = mesh.piece_vertex_offset[1];
+    for (const int frame : {1, 2, 3}) {
+        const std::string samples = "\n                " + std::to_string(frame) + ": ";
+        const std::size_t points = text.find("points.timeSamples", text.find("Mesh \"Lower\""));
+        const std::vector<double> x = numbers(text.substr(points), "", samples);
+        REQUIRE(x.size() == 3 * lower);
+        for (std::uint32_t v = 0; v < lower; ++v) {
+            // To 0.01 mm.
+            CHECK(std::abs(x[3 * v] - 0.1 * mesh.pattern_mm[v].x - 100.0 * (frame - 1)) < 1e-3);
+            CHECK(std::abs(x[3 * v + 1] - 0.1 * mesh.pattern_mm[v].y) < 1e-3);
+        }
+    }
+    CHECK(numbers(text, "Mesh \"Lower\"", "faceVertexIndices").size() ==
+          3 * mesh.piece_triangle_offset[1]);
+    // The pattern's own millimetres, and which points the seam joins.
+    const std::vector<double> flat = numbers(text, "Mesh \"Lower\"", "primvars:pattern =");
+    CHECK(flat[4] == doctest::Approx(mesh.pattern_mm[2].x));
+    CHECK(
+        text.find("custom rel fuail:meshes = [</Garment/Pieces/Lower>, </Garment/Pieces/Upper>]") !=
+        std::string::npos);
+    const std::vector<double> a = numbers(text, "Seam_1", "pointA");
+    const std::vector<double> b = numbers(text, "Seam_1", "pointB");
+    REQUIRE(a.size() == g.model.constraints.sewing.size());
+    for (std::size_t k = 0; k < a.size(); ++k) {
+        const Vec2 p = mesh.pattern_mm[static_cast<std::size_t>(a[k])];
+        const Vec2 q = mesh.pattern_mm[lower + static_cast<std::size_t>(b[k])];
+        CHECK(p.x == doctest::Approx(q.x));
+        CHECK(p.y == doctest::Approx(q.y));
+    }
+    CHECK(fuail::cloth::usd_images(g.project, g.model).front().file == "images/print.png");
+}
+
+TEST_CASE("FR-EXP-07: a known corner lands where each program expects it (M6 C14)") {
+    using fuail::io::ExportTarget;
+    const Garment g = garment();
+    // The body's third corner, 2 m up and 2 m in front.
+    const std::vector<std::pair<ExportTarget, std::vector<double>>> expected{
+        {ExportTarget::blender, {0, -2, 2}},
+        {ExportTarget::maya, {0, 200, 200}},
+        {ExportTarget::unreal, {0, -200, 200}},
+        {ExportTarget::unity, {0, 2, 2}}};
+    for (const auto& [target, corner] : expected) {
+        const auto frame = fuail::io::usd_frame(target);
+        const std::string text = usda(g, moving(g, 1), {.frame = frame, .thick = true});
+        const std::vector<double> x = numbers(text, "Mesh \"Body\"", "points");
+        CHECK(std::vector<double>(x.begin() + 6, x.end()) == corner);
+        // The box round it, its lowest corner first.
+        const std::vector<double> box = numbers(text, "Mesh \"Body\"", "extent");
+        for (std::size_t k = 0; k < 3; ++k) {
+            CHECK(box[k] <= box[k + 3]);
+        }
+        CHECK((text.find("upAxis = \"Z\"") != std::string::npos) ==
+              (frame.up == fuail::io::UpAxis::z));
+        CHECK(text.find("def GeomSubset \"WrongSide\"") != std::string::npos);
+    }
+}
+
+TEST_CASE("FR-EXP-03: a .usda that cannot be made says why") {
+    const Garment g = garment();
+    Message error;
+    const auto keep = [](std::string_view) { return true; };
+    fuail::cloth::UsdMotion motion = moving(g, 2);
+    CHECK_FALSE(fuail::cloth::export_usda(g.project, g.model, motion, {}, {}, keep, {}, error));
+    CHECK(error.key == "usd.error.image");
+    CHECK_FALSE(fuail::cloth::export_usda(
+        g.project, g.model, motion, {}, g.files, keep, [](double) { return false; }, error));
+    CHECK(error.key == "usd.error.stopped");
+    motion.garment = [](std::size_t, std::vector<fuail::sim::Vec3f>&) { return false; };
+    CHECK_FALSE(
+        fuail::cloth::export_usda(g.project, g.model, motion, {}, g.files, keep, {}, error));
+    CHECK(error.key == "usd.error.frame");
+    motion.frames = 0;
+    CHECK_FALSE(
+        fuail::cloth::export_usda(g.project, g.model, motion, {}, g.files, keep, {}, error));
+    CHECK(error.key == "usd.error.empty");
 }

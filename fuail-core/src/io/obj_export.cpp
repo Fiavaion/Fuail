@@ -53,18 +53,6 @@ std::string num(double v) {
     return {buffer.data(), result.ptr};
 }
 
-double mm_per_unit(ObjUnits units) {
-    switch (units) {
-    case ObjUnits::cm:
-        return 10.0;
-    case ObjUnits::m:
-        return 1000.0;
-    case ObjUnits::mm:
-        break;
-    }
-    return 1.0;
-}
-
 std::string_view unit_name(ObjUnits units) {
     switch (units) {
     case ObjUnits::cm:
@@ -359,7 +347,11 @@ std::optional<std::string> export_obj(const pattern::Project& project,
 
     const double divisor = mm_per_unit(options.units);
     std::string out;
-    const auto vertex_line = [&out, divisor](Vec3 p) {
+    const bool z_up = options.axes == ObjAxes::world && options.up == UpAxis::z;
+    const auto vertex_line = [&out, divisor, z_up](Vec3 p) {
+        if (z_up) {
+            p = {p.x, -p.z, p.y};
+        }
         out +=
             "v " + num(p.x / divisor) + ' ' + num(p.y / divisor) + ' ' + num(p.z / divisor) + '\n';
     };
@@ -378,7 +370,8 @@ std::optional<std::string> export_obj(const pattern::Project& project,
     out += "# units: " + std::string(unit_name(options.units)) + " (1 unit = " + num(divisor) +
            " mm)\n";
     out += options.axes == ObjAxes::world
-               ? "# axes: world; y up, z the body's front, x the body's left\n"
+               ? (z_up ? "# axes: world; z up, -y the body's front, x the body's left\n"
+                       : "# axes: world; y up, z the body's front, x the body's left\n")
                : "# axes: x and y are the pattern's x and y; z is along the pattern's normal\n";
     out += std::string("# seams: ") + (options.welded ? "welded" : "unwelded") + '\n';
     out += std::string("# shell: ") + (options.thick ? "thick" : "thin") + '\n';

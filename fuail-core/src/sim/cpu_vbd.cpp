@@ -34,6 +34,7 @@
 // of the substep), stays within the vertex's conservative bound, so no two cloth primitives cross.
 #include "collision.hpp"
 #include "elements.hpp"
+#include "state_bytes.hpp"
 #include "topology.hpp"
 
 #include <fuail/core/sim.hpp>
@@ -347,6 +348,7 @@ public:
         }
         latch_closed();
         rebuild_topology();
+        carry_pins();
     }
 
     void setColliders(const ColliderSet& colliders) override {
@@ -433,7 +435,10 @@ public:
 
     void step(float dt, const StepSettings& settings) override {
         const auto start = std::chrono::steady_clock::now();
-        const int substeps = std::max(1, settings.substeps);
+        const int substeps = detail::contact_substeps(
+            std::max(1, settings.substeps), settings.iterations, std::max(1, settings.body_steps),
+            obstacle_now_, obstacle_target_, x_);
+        substeps_ = substeps;
         const double h = dt / static_cast<double>(substeps);
         const V g = to_v(settings.gravity);
         const double keep = 1.0 / (1.0 + settings.global_damping * h);
@@ -656,6 +661,55 @@ public:
         sides_known_ = false;
     }
 
+    [[nodiscard]] std::vector<std::uint8_t> saveState() const override {
+        detail::StateWriter out;
+        out.put(x_);
+        out.put(v_);
+        out.put(mu_lambda_);
+        out.put(friction_normal_);
+        out.put(closed_);
+        out.put(cloth_topo_.facing);
+        out.put(sides_known_ ? detector_.astray() : std::vector<std::uint8_t>(x_.size(), 0));
+        out.put_one<std::uint8_t>(sides_known_ ? 1 : 0);
+        out.put_one<std::uint8_t>(faced_ ? 1 : 0);
+        out.put_one(simulated_);
+        return out.take();
+    }
+
+    void restoreState(std::span<const std::uint8_t> state) override {
+        const std::size_t n = x_.size();
+        detail::StateReader in(state, n * (3 * sizeof(V) + sizeof(double) + 1) + closed_.size() +
+                                          cloth_topo_.facing.size() + 2 + sizeof(double));
+        in.get(x_);
+        in.get(v_);
+        in.get(mu_lambda_);
+        in.get(friction_normal_);
+        in.get(closed_);
+        in.get(cloth_topo_.facing);
+        std::vector<std::uint8_t> astray(n, 0);
+        in.get(astray);
+        std::uint8_t known = 0;
+        std::uint8_t faced = 0;
+        in.get_one(known);
+        in.get_one(faced);
+        in.get_one(simulated_);
+        sides_known_ = known != 0;
+        faced_ = faced != 0;
+        detector_.start_sides(std::move(astray));
+        x_prev_ = x_;
+        xc_ = x_;
+        x_detect_ = x_;
+        clear_proximity();
+        // The body stands where it was set, whatever way it had been going.
+        obstacle_now_ = obstacle_target_;
+        obstacle_.start = obstacle_target_;
+        obstacle_.end = obstacle_target_;
+        obstacle_.update_normals();
+        obstacle_swept_ = false;
+        obstacle_moved_ = true;
+        carry_pins();
+    }
+
     // The force the colliders must supply at each vertex for the cloth to rest where it is:
     // minus gravity and every elastic force there (static_support in sim.hpp). Seams already
     // within the closing distance count as closed, as a drape that brought them there would.
@@ -691,6 +745,7 @@ public:
         s.vertex_body_pairs = proximity_.vb;
         s.body_vertex_pairs = proximity_.bf;
         s.detections = detections_;
+        s.substeps = substeps_;
         return s;
     }
 
@@ -751,6 +806,7 @@ private:
             obstacle_.start = local;
             obstacle_.end = local;
             obstacle_.update_normals();
+            carry_pins();
         } else {
             obstacle_now_ = obstacle_target_;
         }
@@ -776,7 +832,18 @@ private:
             obstacle_.end[k] = obstacle_now_[k] + b * d;
         }
         obstacle_.update_normals();
+        carry_pins();
         obstacle_moved_ = true;
+    }
+
+    // Takes the tacks to the body where it now is. The pins are the first springs (topology.cpp).
+    void carry_pins() {
+        for (std::size_t k = 0; k < constraints_.pins.size(); ++k) {
+            const BodyHold& carried = constraints_.pins[k].carried;
+            if (carried.triangle < obstacle_.triangles.size()) {
+                topo_.springs[k].target = detail::carried_to(carried, obstacle_);
+            }
+        }
     }
 
     [[nodiscard]] bool obstacle_moving() const {
@@ -1628,6 +1695,7 @@ private:
     double simulated_ = 0.0;
     double last_step_ms_ = 0.0;
     double max_speed_ = 0.0;
+    int substeps_ = 0; // of the last step
 };
 
 } // namespace

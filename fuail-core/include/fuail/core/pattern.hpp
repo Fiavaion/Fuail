@@ -517,6 +517,49 @@ struct Print {
     friend bool operator==(const Print&, const Print&) = default;
 };
 
+// Movement (FR-MOT-01 to 04, 07): what the body walks in, step after step.
+// A recording brought into the project, held in its container under `file`, with the bone that
+// moves each part of the body (motion::part_name() to the recording's own name). It may still lack
+// some; then it cannot be played yet.
+struct Recording {
+    Uuid id;
+    std::string name;
+    std::string file;
+    std::map<std::string, std::string> bones;
+
+    friend bool operator==(const Recording&, const Recording&) = default;
+};
+
+// One step: a clip of the library by its id (motion::library()), or one of the recordings.
+struct MotionStep {
+    Uuid id;
+    std::string clip; // empty for a recording
+    std::optional<Uuid> recording{};
+    double seconds = 0.0;
+    double from_s = 0.0;  // recordings only: where in it to begin
+    bool repeats = false; // recordings only: its last frame is its first, further on
+
+    friend bool operator==(const MotionStep&, const MotionStep&) = default;
+};
+
+struct Movement {
+    std::vector<Recording> recordings{};
+    std::vector<MotionStep> steps{};
+    double fade_s = 0.4; // from one step to the next
+    int fps = 30;        // one of frame_rates
+
+    friend bool operator==(const Movement&, const Movement&) = default;
+};
+
+inline constexpr std::array<int, 4> frame_rates{24, 25, 30, 60};
+inline constexpr double max_fade_s = 2.0;
+inline constexpr double min_step_s = 0.1;
+inline constexpr double max_step_s = 600.0;
+inline constexpr double max_from_s = 36'000.0;
+inline constexpr std::size_t max_motion_steps = 100;
+// Compared ignoring case.
+inline constexpr std::array<std::string_view, 2> recording_extensions{".bvh", ".fbx"};
+
 inline constexpr double min_print_scale = 0.01;
 inline constexpr double max_print_scale = 100.0;
 
@@ -535,6 +578,7 @@ struct Project {
     std::vector<PropertyMap> maps{}; // at most one per piece and channel
     std::vector<Interfacing> interfacing{};
     std::vector<Print> prints{}; // at most one per piece; none is the print as it starts
+    Movement motion{};
 
     friend bool operator==(const Project&, const Project&) = default;
 };

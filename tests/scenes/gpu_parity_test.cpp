@@ -1,15 +1,15 @@
 // NFR-QUAL-04 (M2 criterion C5): the GPU solver agrees with the CPU reference. Each scene is built
 // once, run to rest on both solvers side by side, and the settled positions compared: mean and
 // largest vertex distance, each against the scene's stated tolerance (docs/formats/simulation.md).
-// Without a WebGPU adapter every case prints "SKIP:", which CTest reports as skipped; on a
-// software adapter so do the drape and poncho, naming it.
+// Without a WebGPU adapter, or with only a software one, every case prints "SKIP:", which CTest
+// reports as skipped.
+#include "gpu_support.hpp"
 #include "scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
 #include <fuail/core/uuid.hpp>
-#include <fuail/render/gpu.hpp>
 #include <fuail/sim/gpu_solver.hpp>
 
 #include <doctest/doctest.h>
@@ -33,55 +33,7 @@
 namespace {
 
 using namespace fuail;
-
-// The first adapter Dawn offers; a software adapter (WARP, SwiftShader) is accepted, so CI runners
-// without a GPU still run the small scenes. Every test prints the adapter, its backend and whether
-// it is software, so a CI log shows what ran. No device when there is none.
-struct Adapter {
-    const wgpu::Device* device = nullptr;
-    bool software = false;
-    std::string name{};
-};
-
-const Adapter& adapter() {
-    static render::Gpu gpu;
-    static const Adapter found = [] {
-        Adapter out;
-        std::string error;
-        render::GpuOptions options;
-        options.allow_fallback_adapter = true;
-        options.shader_cache = render::user_shader_cache();
-        if (gpu.init(options, error) != render::GpuStatus::ok) {
-            std::printf("SKIP: no WebGPU adapter: %s\n", error.c_str());
-            return out;
-        }
-        wgpu::AdapterInfo info;
-        out.software = gpu.adapter().GetInfo(&info) == wgpu::Status::Success &&
-                       info.adapterType == wgpu::AdapterType::CPU;
-        out.device = &gpu.device();
-        out.name = gpu.adapter_name();
-        std::printf("GPU solver on %s, a %s adapter\n", out.name.c_str(),
-                    out.software ? "software" : "hardware");
-        return out;
-    }();
-    return found;
-}
-
-const wgpu::Device* device() {
-    return adapter().device;
-}
-
-// The drape and poncho scenes run hundreds of frames to rest, too slow on a software adapter:
-// there they are skipped, naming it.
-bool software_skip() {
-    if (!adapter().software) {
-        return false;
-    }
-    std::printf("SKIP: %s is a software adapter; this parity scene needs a hardware GPU to finish "
-                "in reasonable time\n",
-                adapter().name.c_str());
-    return true;
-}
+using scene::device;
 
 // Settled: no vertex faster than rest_speed for 10 frames running (M2 criterion C10). The time
 // taken, or -1 when it did not settle; overflow is the most contact pairs lost in any step.
@@ -290,7 +242,7 @@ void lay_flat(pattern::Project& project, pattern::Point3 centre_mm) {
 } // namespace
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a sheet draped over a sphere") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // As contact_test.cpp: 400 x 400 mm of calico 30 mm above a sphere of radius 150 mm.
@@ -353,7 +305,7 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a calico strip held at its strain l
 }
 
 TEST_CASE("NFR-QUAL-04: GPU and CPU agree on a poncho draped on the built-in body") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // As contact_test.cpp: 700 x 500 mm of calico with a neck hole, dropped round the neck.
@@ -583,7 +535,7 @@ TEST_CASE("NFR-QUAL-04: GPU and CPU agree on the friction slope at the default c
 
 TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a satin strip folded onto itself (M3 C8, "
           "C16)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     scene::Scene s = scene::satin_strip();
@@ -613,7 +565,7 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a satin strip folded ont
 
 TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on two sheets dropped on a ball (M3 C8, "
           "C16)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     scene::Scene s = scene::two_sheets(30.0, 1);
@@ -628,7 +580,7 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on two sheets dropped on a 
 
 TEST_CASE("NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on a higher layer pushed out over a lower one "
           "(M3 C13, C16)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // Piece 0 is layer 1 and starts 6 mm below piece 1, layer 0. Crossings are expected while the
@@ -665,7 +617,7 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on a higher layer pushed ou
 
 TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a lower layer placed wrong side out on a "
           "body, as a pleat's under layer is (ADR 0008)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     // As collision_test.cpp: the lower sheet turned over, its right side towards the ball, which
@@ -715,7 +667,7 @@ TEST_CASE("NFR-QUAL-04, FR-SIM-04: GPU and CPU agree on a lower layer placed wro
 
 TEST_CASE("FR-SEW-05, FR-SIM-07: on the GPU too, a welded seam whose piece is moved away is sewn "
           "shut again") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     const scene::Cantilever c = scene::make_cantilever(fabric::default_fabric().parameters, false,
@@ -731,7 +683,7 @@ TEST_CASE("FR-SEW-05, FR-SIM-07: on the GPU too, a welded seam whose piece is mo
 TEST_CASE(
     "NFR-QUAL-04, FR-SIM-05: GPU and CPU agree on two halves that start through each other at "
     "their seam (ADR 0008)") {
-    if (device() == nullptr || software_skip()) {
+    if (device() == nullptr) {
         return;
     }
     scene::Scene s = scene::crossed_seam(30.0, 10.0, 1);
@@ -743,4 +695,67 @@ TEST_CASE(
     CHECK(scene::crossings(s.sim.mesh, s.positions(), sewing) == 0U);
     CHECK(r.overflow == 0U);
     CHECK(r.mean_m < 0.04);
+}
+
+TEST_CASE("NFR-QUAL-04, FR-MOT-06: on the GPU too, tacks to the body go where the body goes") {
+    if (device() == nullptr) {
+        return;
+    }
+    const std::unique_ptr<sim::ISolver> gpu = sim::make_gpu_solver(*device());
+    const double gap = scene::carried_strip_gap(*gpu);
+    std::printf("strip on a moving board, GPU: tacks at most %.3f mm out\n", gap * 1e3);
+    CHECK(gap < 1e-3);
+}
+
+TEST_CASE("FR-MOT-06: a leap of the body that takes more substeps than fit one buffer is walked on "
+          "the GPU whole") {
+    if (device() == nullptr) {
+        return;
+    }
+    // A strip of calico tacked to the built-in body's chest, which goes 400 mm in one frame.
+    UuidSource ids(53);
+    pattern::Project project;
+    project.pieces.push_back(scene::rectangle(ids, "Strip", 0.0, 0.0, 100.0, 150.0));
+    scene::place(project, project.pieces[0].id, {0.0, 1300.0, 200.0});
+    for (const double x : {10.0, 90.0}) {
+        project.tacks.push_back({ids.next(),
+                                 {project.pieces[0].id, {x, 145.0}},
+                                 pattern::BodyPoint{{x - 50.0, 1370.0, 200.0}}});
+    }
+    scene::Scene s = scene::make_scene(project, draft_h());
+    const sim::ColliderSet& body = scene::default_body();
+    sim::hold_to_body(s.sim.constraints, *body.body);
+    sim::BodyMesh leapt = *body.body;
+    for (sim::Vec3f& p : leapt.positions) {
+        p.x += 0.4F;
+    }
+    sim::ColliderSet there;
+    there.body = std::make_shared<const sim::BodyMesh>(std::move(leapt));
+
+    const std::unique_ptr<sim::ISolver> gpu = sim::make_gpu_solver(*device());
+    gpu->build(s.sim.mesh, s.sim.params, s.sim.constraints);
+    gpu->setColliders(body);
+    gpu->setColliders(there);
+    gpu->step(1.0F / 30.0F, sim::quality_preset(pattern::Quality::draft).step);
+    std::vector<sim::Vec3f> x(s.sim.mesh.positions.size());
+    gpu->readPositions(x);
+    double least = 1.0;
+    for (std::size_t v = 0; v < x.size(); ++v) {
+        least = std::min(least, double{x[v].x} - s.sim.mesh.positions[v].x);
+    }
+    std::printf("leap, GPU: %d substeps, every vertex at least %.0f mm on\n", gpu->stats().substeps,
+                least * 1e3);
+    CHECK(gpu->stats().substeps > 150);
+    CHECK(least > 0.2);
+}
+
+TEST_CASE("FR-MOT-06: on the GPU too, a run goes on from a saved state") {
+    if (device() == nullptr) {
+        return;
+    }
+    const std::unique_ptr<sim::ISolver> first = sim::make_gpu_solver(*device());
+    const std::unique_ptr<sim::ISolver> second = sim::make_gpu_solver(*device());
+    const double gap = scene::resumed_run_gap(*first, *second);
+    std::printf("resumed run, GPU: at most %.4f mm from the first\n", gap * 1e3);
+    CHECK(gap < 1e-3);
 }

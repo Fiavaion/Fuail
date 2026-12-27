@@ -244,6 +244,7 @@ struct ContactPair {
     // vf between layers: +1 when the vertex belongs on the side the triangle's normal points to,
     // -1 behind it; 0 unsigned.
     std::int8_t side = 0;
+    bool layers = false; // vf, ee: between cloth of two layers
     std::array<std::uint32_t, 4> v{no_index, no_index, no_index, no_index};
     std::uint32_t obstacle = no_index;
     std::uint32_t triangle = no_index; // vf: the cloth triangle
@@ -275,6 +276,44 @@ struct Obstacle {
     void update_normals();
     [[nodiscard]] bool empty() const { return triangles.empty(); }
 };
+
+// Where a triangle's first edge, the square to it in the plane, and the normal point: unit vectors.
+struct SurfaceFrame {
+    Vd along{};
+    Vd across{};
+    Vd normal{};
+};
+[[nodiscard]] inline SurfaceFrame surface_frame(Vd a, Vd b, Vd c) {
+    const auto unit = [](Vd v) {
+        const double len = length(v);
+        return len > 0.0 ? (1.0 / len) * v : Vd{};
+    };
+    const Vd along = unit(b - a);
+    const Vd normal = unit(cross(b - a, c - a));
+    return {along, cross(normal, along), normal};
+}
+
+// Where the obstacle carries a point (hold_to_body) at the end of the substep.
+[[nodiscard]] inline Vd carried_to(const BodyHold& p, const Obstacle& o) {
+    const auto& t = o.triangles[p.triangle];
+    const Vd a = o.end[t[0]];
+    const Vd b = o.end[t[1]];
+    const Vd c = o.end[t[2]];
+    const SurfaceFrame f = surface_frame(a, b, c);
+    return p.weights[0] * a + p.weights[1] * b + p.weights[2] * c + p.offset.x * f.along +
+           p.offset.y * f.across + p.offset.z * f.normal;
+}
+
+// How many substeps a step needs for contact to keep hold of a body that moves (ADR 0008): as many
+// as asked for, or more, until no part of the body that is near the cloth moves further in one than
+// `move_per_substep`, or than `move_per_iteration` for each iteration. A body that moves further
+// than contact reaches into it passes the cloth by; one that outruns the iterations goes through
+// folds, where the motion bounds let the cloth give way only by a part of the gap ahead of it in
+// each. `finer` divides both moves.
+inline constexpr double move_per_substep = 0.01;     // m, half ProximitySettings::depth_obstacle
+inline constexpr double move_per_iteration = 1.5e-4; // m
+[[nodiscard]] int contact_substeps(int asked, int iterations, int finer, std::span<const Vd> now,
+                                   std::span<const Vd> to, std::span<const Vd> cloth);
 
 // A pair's geometry at the current positions.
 struct PairGeometry {
@@ -410,6 +449,10 @@ struct PairLaw {
     double stiffness = 0.0;
 };
 
+// Cloth against cloth of another layer is this much stiffer than other contact: layers the body
+// presses together keep a gap in which each may still move before the next detection (ADR 0008).
+inline constexpr double layer_stiffness = 3.0;
+
 // 0.5 k (r - d)² while active. Between cloth and cloth, from half the contact distance inwards, the
 // force grows as 1/d instead (Offset Geometric Contact, Chen et al. 2025), and on in a straight
 // line below a hundredth of r: cloth pressed harder than k r would otherwise close to no gap at
@@ -423,8 +466,13 @@ struct PairLaw {
     if (p.drawn) {
         return {k * p.radius * depth, k * p.radius, 0.0};
     }
-    if (p.kind == PairKind::vb || p.kind == PairKind::bf || g.distance < 0.0 ||
-        g.distance >= half) {
+    if (p.kind == PairKind::vb || p.kind == PairKind::bf) {
+        return {0.5 * k * depth * depth, k * depth, k};
+    }
+    if (p.layers) {
+        k *= layer_stiffness;
+    }
+    if (g.distance < 0.0 || g.distance >= half) {
         return {0.5 * k * depth * depth, k * depth, k};
     }
     const double d = std::max(g.distance, 0.01 * p.radius);
@@ -521,6 +569,7 @@ public:
         any_astray_ =
             std::any_of(astray_.begin(), astray_.end(), [](std::uint8_t a) { return a != 0; });
     }
+    [[nodiscard]] const std::vector<std::uint8_t>& astray() const { return astray_; }
 
 private:
     struct Record {

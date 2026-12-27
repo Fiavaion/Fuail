@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <unordered_set>
 #include <utility>
 
 namespace fuail::sim::detail {
@@ -917,7 +918,8 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                                              settings.min_contact);
                     r.pair.mu = 0.5 * (data.friction_cloth[i] + mean(data.friction_cloth, t));
                     if (data.layer[i] != data.layer[t[0]]) {
-                        // Between layers: one-sided for the nearest of them only (below).
+                        r.pair.layers = true;
+                        // One-sided for the nearest of them only (below).
                         r.pair.side = data.layer[i] > data.layer[t[0]] ? 1 : -1;
                         r.pair.depth = settings.depth_layer;
                         hit.border = on_border(topo, tris, f, c.feature);
@@ -1113,6 +1115,7 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
                         Record& r = hit.record;
                         r.distance = d;
                         r.pair.kind = PairKind::ee;
+                        r.pair.layers = data.layer[a[0]] != data.layer[b[0]];
                         r.pair.v = {a[0], a[1], b[0], b[1]};
                         r.keep = sp.s > 0.0 && sp.s < 1.0 && sp.t > 0.0 && sp.t < 1.0;
                         const double ta = 0.5 * (data.thickness[a[0]] + data.thickness[a[1]]);
@@ -1139,43 +1142,60 @@ void Detector::detect(std::span<const Vd> x, const std::vector<std::array<std::u
             for (std::size_t qi = m * w / count; qi < m * (w + 1) / count; ++qi) {
                 const Vd q = obstacle.end[qi];
                 const Vd normal = obstacle.vertex_normal[qi];
-                double best = infinity;
-                std::uint32_t best_f = no_index;
-                double best_signed = 0.0;
-                // The nearest triangle within the query (its depth plus the triangle's query
-                // radius, as the grid's boxes are), the lowest-numbered of equally near ones, in
-                // any order: what a query finds beyond that never wins.
-                const auto consider = [&](std::uint32_t f) {
-                    const auto& t = tris[f];
-                    const TrianglePoint c = closest_on_triangle(q, x[t[0]], x[t[1]], x[t[2]]);
-                    const Vd on = c.w[0] * x[t[0]] + c.w[1] * x[t[1]] + c.w[2] * x[t[2]];
-                    const double d = length(on - q);
-                    if (d < settings.depth_obstacle_face + triangle_query_[f] &&
-                        (d < best || (d == best && f < best_f))) {
-                        best = d;
-                        best_f = f;
-                        best_signed = dot(on - q, normal) >= 0.0 ? d : -d;
+                const std::span<const std::uint64_t> found =
+                    triangles_.query(box_of({q}, settings.depth_obstacle_face), s.cloth);
+                // One pair for each layer of cloth on it, lowest layer first.
+                constexpr int none = std::numeric_limits<std::uint8_t>::max() + 1;
+                for (int layer = -1;;) {
+                    int next = none;
+                    for (const std::uint64_t key : found) {
+                        const int of = data.layer[tris[static_cast<std::uint32_t>(key)][0]];
+                        if (of > layer && of < next) {
+                            next = of;
+                        }
                     }
-                };
-                nearest_first(
-                    triangles_,
-                    triangles_.query(box_of({q}, settings.depth_obstacle_face), s.cloth), q,
-                    s.nearest, [&] { return best; }, consider);
-                if (best_f == no_index || !(best_signed > -settings.depth_obstacle_face) ||
-                    !(best_signed < triangle_query_[best_f])) {
-                    continue;
+                    if (next == none) {
+                        break;
+                    }
+                    layer = next;
+                    double best = infinity;
+                    std::uint32_t best_f = no_index;
+                    double best_signed = 0.0;
+                    // The layer's nearest triangle within the query (its depth plus the triangle's
+                    // query radius, as the grid's boxes are), the lowest-numbered of equally near
+                    // ones, in any order: what a query finds beyond that never wins.
+                    const auto consider = [&](std::uint32_t f) {
+                        const auto& t = tris[f];
+                        if (data.layer[t[0]] != layer) {
+                            return;
+                        }
+                        const TrianglePoint c = closest_on_triangle(q, x[t[0]], x[t[1]], x[t[2]]);
+                        const Vd on = c.w[0] * x[t[0]] + c.w[1] * x[t[1]] + c.w[2] * x[t[2]];
+                        const double d = length(on - q);
+                        if (d < settings.depth_obstacle_face + triangle_query_[f] &&
+                            (d < best || (d == best && f < best_f))) {
+                            best = d;
+                            best_f = f;
+                            best_signed = dot(on - q, normal) >= 0.0 ? d : -d;
+                        }
+                    };
+                    nearest_first(triangles_, found, q, s.nearest, [&] { return best; }, consider);
+                    if (best_f == no_index || !(best_signed > -settings.depth_obstacle_face) ||
+                        !(best_signed < triangle_query_[best_f])) {
+                        continue;
+                    }
+                    const auto& t = tris[best_f];
+                    Record r;
+                    r.pair.kind = PairKind::bf;
+                    r.pair.v = {t[0], t[1], t[2], no_index};
+                    r.pair.obstacle = static_cast<std::uint32_t>(qi);
+                    r.pair.radius = std::max(mean(data.thickness, t), settings.min_contact);
+                    r.pair.depth = settings.depth_obstacle_face;
+                    r.pair.mu = mean(data.friction_body, t);
+                    r.distance = infinity;
+                    r.keep = true;
+                    s.records[2].push_back(r);
                 }
-                const auto& t = tris[best_f];
-                Record r;
-                r.pair.kind = PairKind::bf;
-                r.pair.v = {t[0], t[1], t[2], no_index};
-                r.pair.obstacle = static_cast<std::uint32_t>(qi);
-                r.pair.radius = std::max(mean(data.thickness, t), settings.min_contact);
-                r.pair.depth = settings.depth_obstacle_face;
-                r.pair.mu = mean(data.friction_body, t);
-                r.distance = infinity;
-                r.keep = true;
-                s.records[2].push_back(r);
             }
         }
     }
@@ -1394,6 +1414,44 @@ void Detector::finish(std::size_t n, const ClothVertexData& data, const Proximit
         }
     }
     sync();
+}
+
+int contact_substeps(int asked, int iterations, int finer, std::span<const Vd> now,
+                     std::span<const Vd> to, std::span<const Vd> cloth) {
+    // Near is in the same coarse cell as some cloth, or in one next to it.
+    constexpr double cell = 0.1; // m
+    const auto key = [](Vd p, int dx, int dy, int dz) {
+        const auto at = [](double v, int d) {
+            return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(v / cell)) + d +
+                                              std::int64_t{1048576}) & // 2^20
+                   0x1FFFFFU;
+        };
+        return at(p.x, dx) << 42U | at(p.y, dy) << 21U | at(p.z, dz);
+    };
+    std::unordered_set<std::uint64_t> covered;
+    for (const Vd& p : cloth) {
+        covered.insert(key(p, 0, 0, 0));
+    }
+    std::unordered_set<std::uint64_t> near;
+    for (const Vd& p : cloth) {
+        if (covered.erase(key(p, 0, 0, 0)) == 0) {
+            continue; // its cell is done
+        }
+        for (int k = 0; k < 27; ++k) {
+            near.insert(key(p, k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1));
+        }
+    }
+    double most = 0.0;
+    for (std::size_t j = 0; j < now.size(); ++j) {
+        if (const double move = length(to[j] - now[j]);
+            move > most &&
+            (near.contains(key(now[j], 0, 0, 0)) || near.contains(key(to[j], 0, 0, 0)))) {
+            most = move;
+        }
+    }
+    const double step =
+        std::min(move_per_substep, move_per_iteration * std::max(1, iterations)) / finer;
+    return std::max(asked, static_cast<int>(std::ceil(most / step)));
 }
 
 } // namespace fuail::sim::detail

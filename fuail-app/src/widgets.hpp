@@ -35,6 +35,62 @@ inline void wrapped(const std::string& line) {
     ImGui::TextWrapped("%s", line.c_str());
 }
 
+// What a number field holds: beside the field, or under it where the room beside it is too narrow
+// to read a word in (a narrow panel at 200%).
+inline void beside(const std::string& line) {
+    constexpr float least_in_lines = 8.0F;
+    const float line_end = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float room = line_end - ImGui::GetItemRectMax().x - ImGui::GetStyle().ItemSpacing.x;
+    if (room >=
+        std::min(ImGui::CalcTextSize(line.c_str()).x, least_in_lines * ImGui::GetFontSize())) {
+        ImGui::SameLine();
+    }
+    wrapped(line);
+}
+
+// A label, "words###id", with its words broken into lines that fit `room`.
+inline std::string in_lines(const std::string& label, float room) {
+    const std::size_t id = label.find("###");
+    const std::string words = label.substr(0, id);
+    if (id == std::string::npos || room <= ImGui::GetFontSize() ||
+        ImGui::CalcTextSize(words.c_str()).x <= room) {
+        return label;
+    }
+    std::string lines;
+    const char* at = words.c_str();
+    const char* const end = at + words.size();
+    while (at != end) {
+        const char* const stop = std::max(
+            ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(), at, end, room), at + 1);
+        lines.append(at, stop);
+        at = stop;
+        while (at != end && *at == ' ') {
+            ++at;
+        }
+        if (at != end) {
+            lines += '\n';
+        }
+    }
+    return lines + label.substr(id);
+}
+
+// A button whose words go on to a second line where the panel is narrower than they are. The
+// label is "words###id".
+inline bool wrapping_button(const std::string& label) {
+    return ImGui::Button(
+        in_lines(label, ImGui::GetContentRegionAvail().x - 2.0F * ImGui::GetStyle().FramePadding.x)
+            .c_str());
+}
+
+// Likewise a heading that folds out what is under it. Returns whether it is open.
+inline bool fold_out(const std::string& label, ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_None) {
+    const float arrow = ImGui::GetFontSize() + 3.0F * ImGui::GetStyle().FramePadding.x;
+    return ImGui::CollapsingHeader(
+        in_lines(label, ImGui::GetContentRegionAvail().x - arrow - ImGui::GetStyle().FramePadding.x)
+            .c_str(),
+        flags);
+}
+
 inline void heading(const std::string& title) {
     ImGui::Spacing();
     wrapped(title);
@@ -86,10 +142,10 @@ inline std::optional<double> parse_number(const char* typed) {
     return value;
 }
 
-// A path field filling the width, with a Browse button beside it where the platform has file
-// dialogs; the field stays for typing and scripts (NFR-UX-03). `browse_label` is the button's
-// text. A path chosen in the dialog replaces the field's text (if it fits, which every real path
-// does). Returns what InputText returns.
+// A path field filling the width, with a Browse button beside it, or under it in a narrow panel,
+// where the platform has file dialogs; the field stays for typing and scripts (NFR-UX-03).
+// `browse_label` is the button's text. A path chosen in the dialog replaces the field's text (if it
+// fits, which every real path does). Returns what InputText returns.
 inline bool path_input(const char* id, std::span<char> buffer, const std::string& browse_label,
                        const FileDialog& dialog,
                        ImGuiInputTextFlags flags = ImGuiInputTextFlags_None) {
@@ -98,13 +154,17 @@ inline bool path_input(const char* id, std::span<char> buffer, const std::string
     const float button = browsing ? ImGui::CalcTextSize(browse_label.c_str()).x +
                                         2.0F * style.FramePadding.x + style.ItemSpacing.x
                                   : 0.0F;
-    ImGui::SetNextItemWidth(
-        std::max(ImGui::GetContentRegionAvail().x - button, 4.0F * ImGui::GetFontSize()));
+    const float room = ImGui::GetContentRegionAvail().x - button;
+    const bool beside = browsing && room >= 5.0F * ImGui::GetFontSize();
+    ImGui::SetNextItemWidth(beside ? room : -FLT_MIN);
     const bool result = ImGui::InputText(id, buffer.data(), buffer.size(), flags);
     if (browsing) {
-        ImGui::SameLine();
+        if (beside) {
+            ImGui::SameLine();
+        }
         if (ImGui::Button((browse_label + id + "_browse").c_str())) {
-            if (const std::optional<std::string> chosen = browse(dialog, buffer.data());
+            if (const std::optional<std::string> chosen = browse(
+                    dialog, buffer.front() != '\0' ? std::string(buffer.data()) : dialog.folder);
                 chosen && chosen->size() < buffer.size()) {
                 std::memcpy(buffer.data(), chosen->data(), chosen->size());
                 buffer[chosen->size()] = '\0';

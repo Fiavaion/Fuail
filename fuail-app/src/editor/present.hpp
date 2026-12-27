@@ -61,10 +61,10 @@ struct Turntable {
 ffmpeg_arguments(const std::string& folder, int frames_per_second, const std::string& video);
 
 // Exports the garment as it hangs now (FR-EXP-01, FR-EXP-02): a .glb with its materials, or an
-// OBJ in world axes. Returns the reason when it was not written.
+// OBJ in the units and axes of `frame`. Returns the reason when it was not written.
 [[nodiscard]] std::optional<Message> save_glb(const Drape& drape, const Files& files, bool thick,
                                               const std::string& path);
-[[nodiscard]] std::optional<Message> save_obj(const Drape& drape, bool thick, io::ObjUnits units,
+[[nodiscard]] std::optional<Message> save_obj(const Drape& drape, bool thick, io::ExportFrame frame,
                                               const std::string& path);
 
 } // namespace fuail::app::editor

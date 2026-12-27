@@ -855,7 +855,7 @@ std::optional<Model> build_simulation(const pattern::Project& project,
         // A body point is in the body's own frame, the world frame of the static rest-pose body.
         if (const auto* body = std::get_if<pattern::BodyPoint>(&tack.b)) {
             const pattern::Point3& p = body->body_mm;
-            constraints.pins.push_back({*a, {p.x * mm, p.y * mm, p.z * mm}});
+            constraints.pins.push_back({*a, {p.x * mm, p.y * mm, p.z * mm}, true});
             continue;
         }
         const auto b = bind_point(std::get<pattern::ClothPoint>(tack.b));

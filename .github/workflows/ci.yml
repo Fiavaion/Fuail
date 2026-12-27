@@ -32,8 +32,15 @@ jobs:
       - name: Show CMake version
         run: cmake --version
 
-      - name: Configure, build and test (preset ${{ matrix.preset }})
-        run: cmake --workflow --preset ${{ matrix.preset }}
+      - name: Configure (preset ${{ matrix.preset }})
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build (preset ${{ matrix.preset }})
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      # The whole garments drape for hours: nightly.yml runs them.
+      - name: Test, without the garment scenes (preset ${{ matrix.preset }})
+        run: ctest --preset ${{ matrix.preset }} -LE garment
 
       - name: Keep the app screenshot for review
         if: always()

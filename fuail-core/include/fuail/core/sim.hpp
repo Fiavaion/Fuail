@@ -162,10 +162,23 @@ struct BaryPoint {
     friend bool operator==(const BaryPoint&, const BaryPoint&) = default;
 };
 
+// A point carried by a body mesh, however the body moves: a point of one of its triangles, and an
+// offset from it along the triangle's first edge, square to that in its plane, and off its face.
+struct BodyHold {
+    std::uint32_t triangle = no_index;
+    std::array<double, 3> weights{};
+    Vec3d offset{}; // m
+
+    friend bool operator==(const BodyHold&, const BodyHold&) = default;
+};
+
 // Holds a cloth point to a world point: a pin, or a tack to the body (FR-SEW-09).
 struct Pin {
     BaryPoint at{};
-    Vec3d target{}; // world, m
+    Vec3d target{};       // world, m
+    bool to_body = false; // a tack to the body
+    // Set by hold_to_body: the solver then holds the cloth here on its body, not at `target`.
+    BodyHold carried{};
 
     friend bool operator==(const Pin&, const Pin&) = default;
 };
@@ -307,11 +320,20 @@ public:
 
     [[nodiscard]] double signed_distance(Vec3d world) const; // m
     [[nodiscard]] Vec3d closest_point(Vec3d world) const;
+    // Whether a point inside could be outside: just beyond the nearest skin there is room. There
+    // is none where the body is folded on itself, as an arm hanging against the chest is at the
+    // armpit: the skins overlap there, and cloth held between them is inside whichever way it goes.
+    [[nodiscard]] bool has_way_out(Vec3d inside) const;
 
 private:
     struct Impl;
     std::unique_ptr<const Impl> impl_;
 };
+
+// Fixes every tack to the body to the nearest point of `body`, the body the garment was made for,
+// so that it goes where that body then moves (FR-MOT-06). A body with other triangles must not
+// follow.
+void hold_to_body(ConstraintSet& constraints, const BodyMesh& body);
 
 // The built-in body (D11) at its default parameters in its rest pose. The body's own frame is the
 // world frame. Empty (refused by build_distance_grid) if the model cannot shape its defaults.
@@ -343,7 +365,8 @@ scene_colliders(const pattern::Body& body,
 // `iterations` Gauss-Seidel sweeps over the vertex colouring, started from where the velocity
 // carries the cloth, with Chebyshev acceleration (Spike A2) when chebyshev_rho > 0.
 struct StepSettings {
-    int substeps = 10;
+    int substeps = 10;  // at least: a body that moves fast near the cloth takes more (ADR 0008)
+    int body_steps = 1; // and then this many times as many again, for cloth it still goes through
     int iterations = 20;
     float chebyshev_rho = 0.9F;
     Vec3f gravity{0.0F, -9.81F, 0.0F}; // m/s², world (+Y up)
@@ -395,6 +418,7 @@ struct SolverStats {
     // Contact pairs of the last step that found no room in the GPU solver's fixed-capacity lists
     // (ADR 0008); always 0 on the CPU solver.
     std::uint32_t pair_overflow = 0;
+    int substeps = 0; // of the last step: more than asked for where the body moved fast
 };
 
 // The solver interface of PRD §6.3. Positions passed in and out are world positions, m.
@@ -413,6 +437,12 @@ public:
     // Drag, state transfer. A welded pair written more than parted_distance_m apart is open again
     // and has to close anew.
     virtual void writePositions(std::span<const Vec3f> positions) = 0;
+    // Everything a run carries from one step to the next except the body and the parameters: a
+    // solver of the same kind, built from the same mesh and seams, goes on from it as this one
+    // does (FR-MOT-06). To go on, set the body as it was at the save, restore, and then set the
+    // next step's body. restoreState() throws std::invalid_argument for a state that does not fit.
+    [[nodiscard]] virtual std::vector<std::uint8_t> saveState() const = 0;
+    virtual void restoreState(std::span<const std::uint8_t> state) = 0;
     [[nodiscard]] virtual SolverStats stats() const = 0;
     virtual ~ISolver() = default;
 };
@@ -445,7 +475,7 @@ struct Model {
 // fabric onto the triangles and hinges (the property sampler), sews every seam and dart vertex
 // pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles. A tack
 // to a body point holds its cloth point to that point like a pin (FR-SEW-09): the body's own
-// frame is the world frame and the body is static.
+// frame is the world frame. For a body that will move, see hold_to_body.
 //
 // Construction (ADR 0007): each piece's layer comes from its placement (FR-SEW-10). A seam's
 // stiffness multiplies the membrane and strain-limit stiffness of every triangle, and the bending

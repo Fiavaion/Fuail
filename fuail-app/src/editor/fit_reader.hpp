@@ -9,6 +9,7 @@
 #include <fuail/core/fit.hpp>
 #include <fuail/core/pattern.hpp>
 #include <fuail/core/sim.hpp>
+#include <fuail/core/tutor.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +32,8 @@ public:
 
     // The latest reading; nullptr before the first.
     [[nodiscard]] const fit::Report* report() const { return report_ ? &*report_ : nullptr; }
+    // The body's measurements when it was read; empty for an imported body.
+    [[nodiscard]] const std::vector<tutor::BodyLength>& body() const { return body_; }
     // The garment mesh's it was read on (Drape::revision()).
     [[nodiscard]] std::uint32_t revision() const { return revision_; }
     // Whether the cloth has come to rest.
@@ -53,6 +56,7 @@ private:
     std::uint32_t body_revision_ = 0; // of distance_
     std::uint32_t revision_ = 0;      // the garment mesh's, of everything below
     std::optional<fit::Report> report_{};
+    std::vector<tutor::BodyLength> body_{};
     bool at_rest_ = false;
     std::optional<std::size_t> chosen_{};
     std::vector<sim::Vec3f> seen_{}; // the positions last looked at, to tell how fast they move

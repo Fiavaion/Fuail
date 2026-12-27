@@ -1,6 +1,7 @@
 # The fit report
 
-What the Fit panel says about a draped garment (FR-AI-02 stage 1), and the numbers behind it. It is
+What the Fit panel says about a draped garment (FR-AI-02 stage 1), and the numbers behind it. The
+second stage, which explains it with a language model, is in [fit-tutor.md](fit-tutor.md). This one is
 geometry only: no model is involved, and the same positions always give the same report. The code is
 `fuail-core/src/fit/report.cpp`; its interface is `fuail/core/fit.hpp`.
 

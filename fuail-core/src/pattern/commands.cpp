@@ -12,8 +12,10 @@
 #include <fuail/core/fabric_tests.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/motion.hpp>
 #include <fuail/core/project_json.hpp>
 #include <fuail/core/property_maps.hpp>
+#include <fuail/core/samples.hpp>
 #include <fuail/core/sewing.hpp>
 
 #include <nlohmann/json.hpp>
@@ -63,6 +65,8 @@ enum class Type : std::uint8_t {
     edge_point,  // {edge, fraction}: a place on an outline, the fraction below 1
     objects,     // [{...}, ...], at least `min_items`; read by the command
     numbers,     // {name: number, ...}: names from `choices`; minimum and maximum apply to each
+    texts,       // {name: text, ...}: names from `choices`
+    steps,       // [{command, arguments}, ...]: other commands, run in turn
 };
 
 using Count = std::size_t (*)(const json& args);
@@ -81,6 +85,7 @@ struct Arg {
 
 constexpr std::size_t max_points = 100'000;
 constexpr std::size_t max_runs = 1'000; // per seam side
+constexpr std::size_t max_steps = 1'000;
 
 // The arguments of one call, already checked against the command's specification, so reads
 // cannot fail.
@@ -152,6 +157,13 @@ struct Call {
         std::map<std::string, double> out;
         for (const auto& [name, value] : args.at(f).items()) {
             out[name] = value.get<double>();
+        }
+        return out;
+    }
+    [[nodiscard]] std::map<std::string, std::string> texts(const char* f) const {
+        std::map<std::string, std::string> out;
+        for (const auto& [name, value] : args.at(f).items()) {
+            out[name] = value.get<std::string>();
         }
         return out;
     }
@@ -1910,6 +1922,245 @@ std::vector<Command> body_commands() {
     };
 }
 
+// --- movement (FR-MOT-01 to 04, 07; docs/formats/motion.md) ---------------------------------
+
+constexpr double walk_out_s = 4.0;
+constexpr double hold_pose_s = 2.0;
+
+const motion::LibraryClip* library_entry(const std::string& id) {
+    const auto it = std::ranges::find(motion::library(), id, &motion::LibraryClip::id);
+    return it == motion::library().end() ? nullptr : &*it;
+}
+
+// How long a clip of the library plays unless asked: a turn to its end.
+double usual_seconds(const motion::LibraryClip& clip) {
+    switch (clip.kind) {
+    case motion::ClipKind::walk:
+        return walk_out_s;
+    case motion::ClipKind::stand:
+        return hold_pose_s;
+    case motion::ClipKind::turn:
+        break;
+    }
+    const std::optional<motion::Clip> read = motion::library_clip(clip.id);
+    return read ? read->length() : walk_out_s;
+}
+
+// Walk out, half a turn, a pose, and the walk back, in place of the steps there are (FR-MOT-04).
+std::optional<Message> set_runway(const Call& c) {
+    const std::string character = c.text("character");
+    const std::string walk = "walk_" + character;
+    const std::array clips{walk, "turn_" + character,
+                           c.has("pose") ? c.text("pose") : std::string("stand_hands_on_hips"),
+                           walk};
+    const std::vector<Uuid> ids = c.ids("step_ids");
+    std::vector<MotionStep> steps;
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+        const motion::LibraryClip* clip = library_entry(clips.at(i));
+        if (clip == nullptr) {
+            return c.fail("command.error.not_found", "character");
+        }
+        steps.push_back({.id = ids.at(i), .clip = clip->id, .seconds = usual_seconds(*clip)});
+    }
+    c.project.motion.steps = std::move(steps);
+    return std::nullopt;
+}
+
+std::optional<Message> add_step(const Call& c) {
+    if (c.has("clip") == c.has("recording")) {
+        return c.fail(c.has("clip") ? "command.error.bad_value" : "command.error.missing", "clip");
+    }
+    MotionStep step{.id = c.id("id"), .clip = {}};
+    if (c.has("clip")) {
+        const motion::LibraryClip* clip = library_entry(c.text("clip"));
+        if (clip == nullptr) {
+            return c.fail("command.error.not_found", "clip");
+        }
+        step.clip = clip->id;
+        step.seconds = c.has("seconds") ? c.number("seconds") : usual_seconds(*clip);
+    } else {
+        // How long it is stands in its file, which commands do not read.
+        if (!c.has("seconds")) {
+            return c.fail("command.error.missing", "seconds");
+        }
+        step.recording = c.id("recording");
+        step.seconds = c.number("seconds");
+    }
+    std::vector<MotionStep>& steps = c.project.motion.steps;
+    const std::size_t at =
+        c.has("position") ? static_cast<std::size_t>(c.integer("position")) : steps.size();
+    if (at > steps.size()) {
+        return c.fail("command.error.bad_value", "position");
+    }
+    steps.insert(steps.begin() + static_cast<std::ptrdiff_t>(at), std::move(step));
+    return std::nullopt;
+}
+
+std::optional<Message> set_step(const Call& c) {
+    std::vector<MotionStep>& steps = c.project.motion.steps;
+    const auto it = find_by_id(steps, c.id("step"));
+    if (it == steps.end()) {
+        return c.fail("command.error.not_found", "step");
+    }
+    for (const char* own : {"from_s", "repeats"}) { // a clip of the library knows its own
+        if (c.has(own) && !it->recording) {
+            return c.fail("command.error.bad_value", own);
+        }
+    }
+    it->seconds = c.optional_number("seconds").value_or(it->seconds);
+    it->from_s = c.optional_number("from_s").value_or(it->from_s);
+    if (c.has("repeats")) {
+        it->repeats = c.boolean("repeats");
+    }
+    if (c.has("position")) {
+        const auto to = static_cast<std::size_t>(c.integer("position"));
+        if (to >= steps.size()) {
+            return c.fail("command.error.bad_value", "position");
+        }
+        MotionStep moved = std::move(*it);
+        steps.erase(it);
+        steps.insert(steps.begin() + static_cast<std::ptrdiff_t>(to), std::move(moved));
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> delete_step(const Call& c) {
+    std::vector<MotionStep>& steps = c.project.motion.steps;
+    const auto it = find_by_id(steps, c.id("step"));
+    if (it == steps.end()) {
+        return c.fail("command.error.not_found", "step");
+    }
+    steps.erase(it);
+    return std::nullopt;
+}
+
+std::optional<Message> set_motion(const Call& c) {
+    Movement& motion = c.project.motion;
+    motion.fade_s = c.optional_number("fade_s").value_or(motion.fade_s);
+    if (c.has("fps")) {
+        motion.fps = c.integer("fps");
+    }
+    return std::nullopt;
+}
+
+// The recording's bytes are added to the container by the caller, as an imported body's are.
+std::optional<Message> import_recording(const Call& c) {
+    c.project.motion.recordings.push_back(
+        {c.id("id"), c.text("name"), c.text("file"),
+         c.has("bones") ? c.texts("bones") : std::map<std::string, std::string>{}});
+    return std::nullopt;
+}
+
+std::optional<Message> set_recording(const Call& c) {
+    std::vector<Recording>& recordings = c.project.motion.recordings;
+    const auto it = find_by_id(recordings, c.id("recording"));
+    if (it == recordings.end()) {
+        return c.fail("command.error.not_found", "recording");
+    }
+    if (c.has("name")) {
+        it->name = c.text("name");
+    }
+    if (c.has("bones")) {
+        it->bones = c.texts("bones");
+    }
+    return std::nullopt;
+}
+
+// With the steps that play it.
+std::optional<Message> delete_recording(const Call& c) {
+    Movement& motion = c.project.motion;
+    const auto it = find_by_id(motion.recordings, c.id("recording"));
+    if (it == motion.recordings.end()) {
+        return c.fail("command.error.not_found", "recording");
+    }
+    std::erase_if(motion.steps, [&](const MotionStep& s) { return s.recording == it->id; });
+    motion.recordings.erase(it);
+    return std::nullopt;
+}
+
+std::vector<Command> motion_commands() {
+    // The names live as long as the program: the library's, and string literals.
+    std::vector<const char*> clips;
+    std::vector<const char*> characters;
+    std::vector<const char*> poses_held;
+    for (const motion::LibraryClip& clip : motion::library()) {
+        clips.push_back(clip.id.c_str());
+        if (clip.kind == motion::ClipKind::walk) {
+            characters.push_back(clip.character.c_str());
+        } else if (clip.kind == motion::ClipKind::stand) {
+            poses_held.push_back(clip.id.c_str());
+        }
+    }
+    std::vector<const char*> parts;
+    parts.reserve(motion::part_count);
+    for (std::size_t k = 0; k < motion::part_count; ++k) {
+        parts.push_back(motion::part_name(static_cast<motion::Part>(k)).data());
+    }
+    const Arg seconds{.name = "seconds",
+                      .type = Type::number,
+                      .required = false,
+                      .minimum = min_step_s,
+                      .maximum = max_step_s};
+    const Arg position{.name = "position",
+                       .type = Type::integer,
+                       .required = false,
+                       .minimum = 0.0,
+                       .maximum = static_cast<double>(max_motion_steps)};
+    const Arg bones{.name = "bones", .type = Type::texts, .required = false, .choices = parts};
+    return {
+        {"motion.add_step",
+         {{.name = "id", .type = Type::new_uuid},
+          {.name = "clip", .type = Type::choice, .required = false, .choices = clips},
+          {.name = "recording", .type = Type::uuid, .required = false},
+          seconds,
+          position},
+         add_step},
+        {"motion.delete_recording", {{.name = "recording", .type = Type::uuid}}, delete_recording},
+        {"motion.delete_step", {{.name = "step", .type = Type::uuid}}, delete_step},
+        {"motion.import",
+         {{.name = "id", .type = Type::new_uuid},
+          {.name = "name", .type = Type::text},
+          {.name = "file", .type = Type::text},
+          bones},
+         import_recording},
+        {"motion.set",
+         {{.name = "fade_s",
+           .type = Type::number,
+           .required = false,
+           .minimum = 0.0,
+           .maximum = max_fade_s},
+          {.name = "fps",
+           .type = Type::integer,
+           .required = false,
+           .minimum = frame_rates.front(),
+           .maximum = frame_rates.back()}},
+         set_motion},
+        {"motion.set_recording",
+         {{.name = "recording", .type = Type::uuid},
+          {.name = "name", .type = Type::text, .required = false},
+          bones},
+         set_recording},
+        {"motion.set_runway",
+         {{.name = "character", .type = Type::choice, .choices = characters},
+          {.name = "pose", .type = Type::choice, .required = false, .choices = poses_held},
+          {.name = "step_ids",
+           .type = Type::new_uuids,
+           .count = [](const json&) -> std::size_t { return 4; }}},
+         set_runway},
+        {"motion.set_step",
+         {{.name = "step", .type = Type::uuid},
+          seconds,
+          {.name = "from_s",
+           .type = Type::number,
+           .required = false,
+           .minimum = 0.0,
+           .maximum = max_from_s},
+          {.name = "repeats", .type = Type::boolean, .required = false},
+          position},
+         set_step},
+    };
+}
+
 // --- construction (FR-SEW-07, 08; ADR 0007) -------------------------------------------------
 
 // A fold line's rest angle and strength, replaced as a whole (FR-SEW-07).
@@ -1984,21 +2235,26 @@ constexpr Choice<BlockKind> block_kinds[] = {{BlockKind::bodice, "bodice"},
                                              {BlockKind::skirt, "skirt"},
                                              {BlockKind::trousers, "trousers"}};
 
-// Beside the pieces already here, level with their foot.
+// Where the lower left corner of a garment added to these pieces goes: beside them, level with
+// their foot.
+Vec2 beside(const std::vector<Piece>& pieces) {
+    constexpr double gap = 60.0;
+    if (pieces.empty()) {
+        return {};
+    }
+    Vec2 corner{-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    for (const Piece& p : pieces) {
+        const Extent box = outline_bounds(p);
+        corner = {std::max(corner.x, box.high.x + gap), std::min(corner.y, box.low.y)};
+    }
+    return corner;
+}
+
 std::optional<Message> add_block(const Call& c) {
     if (c.project.scene.body.source != BodySource::builtin) {
         return c.fail("command.error.builtin_body", "kind");
     }
-    constexpr double gap = 60.0;
-    Vec2 corner{};
-    if (!c.project.pieces.empty()) {
-        corner = {-std::numeric_limits<double>::infinity(),
-                  std::numeric_limits<double>::infinity()};
-        for (const Piece& p : c.project.pieces) {
-            const Extent box = outline_bounds(p);
-            corner = {std::max(corner.x, box.high.x + gap), std::min(corner.y, box.low.y)};
-        }
-    }
+    const Vec2 corner = beside(c.project.pieces);
     BlockNames called;
     for (const auto& [field, name] :
          {std::pair{"front", &called.front}, std::pair{"back", &called.back},
@@ -2016,6 +2272,36 @@ std::optional<Message> add_block(const Call& c) {
     std::ranges::move(block->seams, std::back_inserter(c.project.seams));
     std::ranges::move(block->elastics, std::back_inserter(c.project.elastics));
     std::ranges::move(block->placements, std::back_inserter(c.project.scene.placements));
+    return std::nullopt;
+}
+
+// --- sample garments (FR-APP-06) ---------------------------------------------------------------
+
+// The whole garment, placed as it is in its own project, so that one can go on over another. The
+// body stays as it is, except that the first garment brings the pose it is arranged for.
+std::optional<Message> add_sample(const Call& c) {
+    Project garment = with_new_ids(sample(c.text("sample")), c.id("id"));
+    if (c.project.pieces.empty() && c.project.scene.body.source == BodySource::builtin) {
+        c.project.scene.body.pose = garment.scene.body.pose;
+    }
+    Vec2 low{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    for (const Piece& p : garment.pieces) {
+        const Extent box = outline_bounds(p);
+        low = {std::min(low.x, box.low.x), std::min(low.y, box.low.y)};
+    }
+    const Vec2 shift = beside(c.project.pieces) - low;
+    for (Piece& p : garment.pieces) {
+        move_rigidly(garment, p, [shift](Vec2 v) { return v + shift; });
+    }
+    std::ranges::move(garment.pieces, std::back_inserter(c.project.pieces));
+    std::ranges::move(garment.seams, std::back_inserter(c.project.seams));
+    std::ranges::move(garment.fabrics, std::back_inserter(c.project.fabrics));
+    c.project.assignments.merge(garment.assignments);
+    std::ranges::move(garment.pins, std::back_inserter(c.project.pins));
+    std::ranges::move(garment.tacks, std::back_inserter(c.project.tacks));
+    std::ranges::move(garment.elastics, std::back_inserter(c.project.elastics));
+    std::ranges::move(garment.interfacing, std::back_inserter(c.project.interfacing));
+    std::ranges::move(garment.scene.placements, std::back_inserter(c.project.scene.placements));
     return std::nullopt;
 }
 
@@ -2532,6 +2818,10 @@ std::vector<Command> scene_commands() {
     };
 }
 
+// --- several commands as one -----------------------------------------------------------------
+
+std::optional<Message> run_steps(const Call& c);
+
 // --- the registry ----------------------------------------------------------------------------
 
 std::size_t three(const json& /*args*/) {
@@ -2791,6 +3081,13 @@ const std::vector<Command>& registry() {
               {.name = "point", .type = Type::uuid},
               {.name = "position", .type = Type::point}},
              move_point},
+            {"pattern.steps", {{.name = "steps", .type = Type::steps}}, run_steps},
+            {"sample.add",
+             {new_id(),
+              {.name = "sample",
+               .type = Type::choice,
+               .choices = {sample_ids().begin(), sample_ids().end()}}},
+             add_sample},
             {"segment.set_handles",
              {piece_arg(),
               {.name = "node", .type = Type::uuid},
@@ -2810,6 +3107,9 @@ const std::vector<Command>& registry() {
             list.push_back(std::move(c));
         }
         for (Command& c : body_commands()) {
+            list.push_back(std::move(c));
+        }
+        for (Command& c : motion_commands()) {
             list.push_back(std::move(c));
         }
         for (Command& c : construction_commands()) {
@@ -2836,6 +3136,24 @@ const Command* find_command(std::string_view name) {
         }
     }
     return nullptr;
+}
+
+// Leaves the project as if the steps were run one by one; the first that fails ends it.
+std::optional<Message> run_steps(const Call& c) {
+    for (const json& step : c.args.at("steps")) {
+        const Command& inner = *find_command(step.at("command").get<std::string>());
+        const Call call{inner.name, step.at("arguments"), c.project, c.before};
+        if (std::optional<Message> failed = inner.run(call)) {
+            return failed;
+        }
+        sync_symmetry(c.before, c.project);
+        prune_references(c.before, c.project);
+        if (std::optional<Message> invalid = validate(c.project)) {
+            return invalid;
+        }
+        c.before = c.project;
+    }
+    return std::nullopt;
 }
 
 // --- argument checking and schemas -----------------------------------------------------------
@@ -3026,12 +3344,54 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
             }
         }
         return "";
+    case Type::texts:
+        if (!v.is_object()) {
+            return "command.error.wrong_type";
+        }
+        for (const auto& [name, value] : v.items()) {
+            if (!value.is_string()) {
+                return "command.error.wrong_type";
+            }
+            if (std::ranges::none_of(a.choices, [&name](const char* c) { return name == c; })) {
+                return "command.error.bad_value";
+            }
+        }
+        return "";
+    case Type::steps: // check_steps()
+        break;
     }
     return "command.error.wrong_type";
 }
 
 // Checks `args` against the command and fills in UUIDs for new objects. New-UUID lists come
 // last, because their length depends on the other arguments.
+std::optional<Message> check_args(const Command& cmd, json& args, UuidSource& ids);
+
+// Each step is a command like any other, except one that runs steps itself. Its arguments are
+// checked, and its new UUIDs filled in, as if it was run alone.
+std::optional<Message> check_steps(const Command& cmd, const Arg& arg, json& steps,
+                                   UuidSource& ids) {
+    Message malformed{"command.error.wrong_type", {{"command", cmd.name}, {"field", arg.name}}};
+    if (!steps.is_array() || steps.empty() || steps.size() > max_steps) {
+        return malformed;
+    }
+    for (json& step : steps) {
+        if (!step.is_object() || step.size() != 2 || !step.contains("command") ||
+            !step["command"].is_string() || !step.contains("arguments")) {
+            return malformed;
+        }
+        const std::string name = step["command"].get<std::string>();
+        const Command* const inner = find_command(name);
+        if (inner == nullptr || inner == &cmd) {
+            return Message{"command.error.unknown", {{"command", name}}};
+        }
+        if (std::optional<Message> bad = check_args(*inner, step["arguments"], ids)) {
+            return bad;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<Message> check_args(const Command& cmd, json& args, UuidSource& ids) {
     const auto fail = [&cmd](const char* key, std::string_view field) {
         return Message{key, {{"command", cmd.name}, {"field", std::string(field)}}};
@@ -3061,6 +3421,12 @@ std::optional<Message> check_args(const Command& cmd, json& args, UuidSource& id
                     args[a.name] = std::move(list);
                 } else if (a.required) {
                     return fail("command.error.missing", a.name);
+                }
+                continue;
+            }
+            if (a.type == Type::steps) {
+                if (std::optional<Message> bad = check_steps(cmd, a, args[a.name], ids)) {
+                    return bad;
                 }
                 continue;
             }
@@ -3262,6 +3628,23 @@ json arg_schema(const Arg& a) {
              {"additionalProperties", std::move(value)}};
         break;
     }
+    case Type::steps:
+        s = {{"type", "array"},
+             {"items",
+              {{"type", "object"},
+               {"properties",
+                {{"command", {{"type", "string"}}}, {"arguments", {{"type", "object"}}}}},
+               {"required", {"command", "arguments"}},
+               {"additionalProperties", false}}},
+             {"minItems", 1},
+             {"maxItems", max_steps},
+             {"description", "Commands run in turn, as one step of the history."}};
+        break;
+    case Type::texts:
+        s = {{"type", "object"},
+             {"propertyNames", {{"enum", a.choices}}},
+             {"additionalProperties", {{"type", "string"}, {"minLength", 1}}}};
+        break;
     case Type::tack_end:
         s = {{"oneOf",
               {cloth_point_schema(),
@@ -3314,7 +3697,10 @@ std::size_t footprint_rest(const Project& p) {
              (body.parameters.size() + body.measurements.size()) * 64 +
              p.scene.frozen.size() * sizeof(Uuid) + p.elastics.size() * sizeof(Elastic) +
              p.maps.size() * sizeof(PropertyMap) + p.interfacing.size() * sizeof(Interfacing) +
-             p.prints.size() * sizeof(Print);
+             p.prints.size() * sizeof(Print) + p.motion.steps.size() * sizeof(MotionStep);
+    for (const Recording& r : p.motion.recordings) {
+        bytes += sizeof(Recording) + r.bones.size() * 128;
+    }
     return bytes;
 }
 
@@ -3352,6 +3738,7 @@ Document::Snapshot Document::share(const Project& project, const Snapshot& previ
     out.maps = project.maps;
     out.interfacing = project.interfacing;
     out.prints = project.prints;
+    out.motion = project.motion;
     added += footprint_rest(project);
     for (const PropertyMap& map : project.maps) {
         const bool held = std::any_of(
@@ -3391,6 +3778,7 @@ Project Document::restore(const Snapshot& snapshot) {
     p.maps = snapshot.maps;
     p.interfacing = snapshot.interfacing;
     p.prints = snapshot.prints;
+    p.motion = snapshot.motion;
     return p;
 }
 

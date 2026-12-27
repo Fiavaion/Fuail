@@ -27,7 +27,7 @@ std::string preset_name_key(std::string_view id) {
 }
 
 bool button(const i18n::Translator& tr, const char* key, const char* id) {
-    return ImGui::Button((text(tr, key) + id).c_str());
+    return wrapping_button(text(tr, key) + id);
 }
 
 void copy_to(std::span<char> buffer, std::string_view value) {
@@ -168,9 +168,8 @@ void FabricPanel::selected_piece(editor::Editor& editor, const i18n::Translator&
     const pattern::ProjectFabric* chosen =
         selected_ ? editor::find_fabric(editor.project(), *selected_) : nullptr;
     if (chosen != nullptr && chosen != current) {
-        if (ImGui::Button(tr.format("app.fabric.assign", {{"name", chosen->fabric.name}})
-                              .append("###assign")
-                              .c_str())) {
+        if (wrapping_button(tr.format("app.fabric.assign", {{"name", chosen->fabric.name}}) +
+                            "###assign")) {
             result(editor, editor.assign_fabric(chosen->id), "piece");
         }
     }
@@ -340,7 +339,7 @@ void FabricPanel::fabric_editor(editor::Editor& editor, const i18n::Translator& 
 
 void FabricPanel::look(editor::Editor& editor, const i18n::Translator& tr,
                        const pattern::ProjectFabric& pf) {
-    if (!ImGui::CollapsingHeader((text(tr, "app.fabric.look.heading") + "###look").c_str())) {
+    if (!fold_out(text(tr, "app.fabric.look.heading") + "###look")) {
         return;
     }
     // A command replaces the project's fabrics, so each control reads the fabric afresh.
@@ -451,8 +450,8 @@ void FabricPanel::look_picture(editor::Editor& editor, const i18n::Translator& t
 
 void FabricPanel::print_placement(editor::Editor& editor, const i18n::Translator& tr,
                                   const pattern::Piece& piece) {
-    if (!ImGui::CollapsingHeader((text(tr, "app.fabric.print.heading") + "###print").c_str(),
-                                 ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (!fold_out(text(tr, "app.fabric.print.heading") + "###print",
+                  ImGuiTreeNodeFlags_DefaultOpen)) {
         return;
     }
     const std::vector<pattern::Print>& prints = editor.project().prints;

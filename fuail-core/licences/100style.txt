@@ -1,0 +1,7 @@
+The walks, turns and standing poses are made from The 100STYLE Dataset by Ian Mason
+(https://doi.org/10.5281/zenodo.8127870), used under the Creative Commons Attribution 4.0
+International licence:
+https://creativecommons.org/licenses/by/4.0/
+
+Changed: trimmed, straightened, made to repeat and sampled at 30 frames a second. Each clip's
+original style is named in assets/motion/library.json. The author does not endorse this program.

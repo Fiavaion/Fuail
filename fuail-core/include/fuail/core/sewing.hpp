@@ -56,8 +56,10 @@ struct SeamMeasure {
     // some paired stretches of outline or hole have the cloth on the same side of their sewing
     // directions, joining the outside of one piece to the inside of the other. Internal lines
     // have cloth on both sides and are never twisted, nor are seams between layers: the same side
-    // there lays one piece over the other, as a lining on its shell. In a piece with folds pressed
-    // flat, two runs of its own are judged by where the folds bring them (ADR 0014).
+    // there lays one piece over the other, as a lining on its shell. Nor are seams pressed flat
+    // (180 degrees), where the two sides lie one on the other: a collar's fall on its stand may
+    // show its own right side or carry the stand's round. In a piece with folds pressed flat, two
+    // runs of its own are judged by where the folds bring them (ADR 0014).
     bool twisted = false;
 };
 

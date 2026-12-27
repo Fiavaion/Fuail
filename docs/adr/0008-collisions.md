@@ -27,7 +27,7 @@ a per-vertex displacement bound that stands in for continuous collision detectio
 - **VF:** a cloth vertex against a cloth triangle.
 - **EE:** a cloth edge against a cloth edge.
 - **VB:** a cloth vertex against a body triangle.
-- **BF:** a body vertex against a cloth triangle.
+- **BF:** a body vertex against a cloth triangle, one pair for each layer of cloth on it.
 
 Planes and spheres stay analytic. The body distance grid leaves the solver: the body is a
 kinematic triangle mesh whose positions the caller may update every frame.
@@ -102,10 +102,24 @@ squeezed between body and jacket stood still in space while the arm rose 14 mm t
 half second, and up to 235 vertices ended inside the body. With the barrier none does. Body pairs
 keep the quadratic: they are signed, have no bound, and must push from the inside too.
 
+Cloth against cloth of another layer takes `3 k_c`, in both laws. The bounds let a squeezed layer
+move 0.4 of its gap at a time, so the gap that a given pressure leaves decides how fast layers can
+follow the body. A ball pressed down into three stacked sheets sank 50 mm through them at `k_c`, and
+stays within 1 mm of the surface at 3, 5 and 10 times it; under a jacket, shirt sleeves still sank
+into a moving arm at twice. Within a layer it stays `k_c`: at three times it, two halves that start
+100 mm through each other could no longer close their seam.
+
 **Signed and one-sided pairs:**
 - **VB** uses the signed distance to the nearest body feature, with the sign taken from its
   angle-weighted pseudo-normal (Bærentzen and Aanæs 2005). The query reaches
   `depth_body = 20 mm` inside, so a vertex pushed in by a moving limb comes back out.
+- **BF** makes a pair with the nearest cloth triangle of each layer within reach. Taking the nearest
+  of all held up one layer: once the inner of two gave a little, the outer was the nearer, every
+  body vertex went over to it, and the inner sank in with only its own vertices (VB) to hold it.
+  The shirt's sleeves went 34 mm into the arms under the jacket that way. Taking the innermost
+  alone made it carry the outer layers' load, which closed the gaps between them. Taking every
+  triangle that faces the vertex gripped one layer several times over, and trousers settled with
+  creases the fit report names.
 - **BF** pushes the cloth triangle out along the body vertex's normal. It acts only while the
   body vertex's closest point lies inside the triangle: near a cloth edge the direction to the
   closest point turns sideways and pushed a draped poncho slowly off the shoulders. Contact at
@@ -208,6 +222,38 @@ keep the quadratic: they are signed, have no bound, and must push from the insid
   colour: they are solved at once, each as if the others stood still, and would otherwise
   together overshoot the gap.
 
+**A body that walks (FR-MOT-06, added in M6).** A leg or a hand passes the cloth at up to 7 m/s, 80 mm in one
+of Draft's three substeps, while VB reaches 20 mm into the body. Whatever the body overtook by more was let go inside it
+and stayed there: on the walking circle skirt 140 vertices of 2584, up to 92 mm deep. Five changes, none of
+them to the contact itself:
+- A step takes more substeps than asked for when the body is fast: as many as keep every part of it that
+  is near the cloth, before or after the step, from moving more than 10 mm in one, half VB's reach. Near is in the same or
+  the next cell of a 100 mm grid. `SolverStats::substeps` reports it. A step in which the body is still, or
+  fast only far from the cloth, is as before.
+- Nor may it move more than 0.15 mm in one iteration of a substep, 1.2 mm in Draft's eight. A leg that swings into
+  folds has to move all of them, and the motion bounds let each give way in an iteration only by a part of the
+  gap to the next. The body outran them, and once 20 mm of it were through, contact no longer saw them: a dress to
+  the knee was up to 90 mm deep in the thighs for seconds on every walk, while without self-collision it never was. At
+  0.3 mm it was still up to 31 mm deep for a few frames, at 0.2 mm 4 mm for one, at 0.15 mm nowhere. More
+  iterations do as well as more substeps, stiffer contact and a faster solver do not. A frame of the walk takes
+  about half as long again.
+- A frame in which cloth still goes in is taken again. A loose fold caught between a thigh and the taut skirt
+  round it is several layers at once, all of which have to move before the leg can, and in the confident walk's
+  turn 124 vertices were up to 70 mm deep for 18 frames. Reaching deeper than 20 mm did not help: the fold was
+  pushed out against the cloth closed over it, and stayed. So `motion::Carrier` looks for vertices that a frame
+  has put more than 1 mm into the body, sets the solver back to the frame before, and takes the frame once more
+  with the body's moves four times smaller (`StepSettings::body_steps`), and if that does not help, sixteen
+  times. At twice smaller from the same frame up to 11 vertices still went in for four frames; at four times none
+  did, but the angry walk needed sixteen. Only the frames that need it cost more. The shirt under the jacket needs
+  it too: as the arms came down, its sleeve went up to 36 mm into the forearm, and with smaller steps it stayed
+  out.
+- Tacks to the body are carried by it: `hold_to_body` fixes each to the nearest point of the body the garment
+  was made for, and both solvers move it with the body in every substep. Held at a point in the room, the skirt's
+  waist was left behind and pulled 65 mm into the back.
+- The body must leave room for cloth where its parts meet, which is for whoever moves it: retargeting swings
+  the arms clear of the trunk (docs/formats/motion.md). Where a body overlaps itself no place is outside
+  it, and cloth caught there stayed 10 to 50 mm deep whatever the substeps.
+
 **Determinism (NFR-QUAL-03).**
 - Contact couples vertices that the mesh colouring treats as independent.
 - Within a colour, every vertex reads the positions committed before the colour started, and
@@ -253,7 +299,8 @@ vertex keeps a fixed-capacity pair list, and overflow is counted and reported in
   by the largest item half-size of its kind.
 - Candidate pairs go to a record buffer of at most one storage binding (128 MB), up to 1024 per
   vertex; the folded strip and the two sheets peak at about 160 per vertex. Each vertex lists at
-  most 64 kept pairs, not 32: two sheets in contact gave some vertices more than 32.
+  most 96 kept pairs: two sheets in contact gave some vertices more than 32, and a lined jacket
+  closing over a draped shirt more than 64, which left up to 611 pairs of a frame out.
 - Atomics append in an arbitrary order, so each vertex's list is sorted by pair content before it
   is used, and the result does not depend on thread timing.
 - Records are appended as they are found, so a vertex's one-sided pair is known only once its

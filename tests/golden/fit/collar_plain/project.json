@@ -31,6 +31,12 @@
   ],
   "interfacing": [],
   "maps": [],
+  "motion": {
+    "fade_s": 0.4,
+    "fps": 30,
+    "recordings": [],
+    "steps": []
+  },
   "pieces": [
     {
       "darts": [
@@ -597,7 +603,7 @@
       "solver": "auto"
     }
   },
-  "schema": 5,
+  "schema": 6,
   "seams": [
     {
       "a": [
@@ -810,13 +816,13 @@
         {
           "from": {
             "edge": "8c6f7c35-141b-4bd6-8321-7303ca297f7c",
-            "fraction": 0.5613516204015061
+            "fraction": 0.0
           },
           "piece": "84ef5a91-c13a-44dd-a021-ce608dd302bb",
           "reversed": true,
           "to": {
             "edge": "8c6f7c35-141b-4bd6-8321-7303ca297f7c",
-            "fraction": 1.0
+            "fraction": 0.4386483795984939
           }
         },
         {
@@ -834,13 +840,13 @@
         {
           "from": {
             "edge": "8c6f7c35-141b-4bd6-8321-7303ca297f7c",
-            "fraction": 0.0
+            "fraction": 0.5613516204015061
           },
           "piece": "84ef5a91-c13a-44dd-a021-ce608dd302bb",
           "reversed": true,
           "to": {
             "edge": "8c6f7c35-141b-4bd6-8321-7303ca297f7c",
-            "fraction": 0.4386483795984939
+            "fraction": 1.0
           }
         }
       ],

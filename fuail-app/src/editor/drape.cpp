@@ -51,6 +51,7 @@ void Drape::sync(const pattern::Project& project, const Files& files) {
     if (seen_ && *seen_ == project) {
         return;
     }
+    show_drape();
     seen_ = project;
     const pattern::Body& body = project.scene.body;
     if (std::vector<std::uint8_t> bytes = body_bytes(body, files);
@@ -66,6 +67,7 @@ void Drape::sync(const pattern::Project& project, const Files& files) {
             body_error_ = error;
         }
         ++body_revision_;
+        ++moment_;
         if (solver_) {
             colliders_dirty_ = true;
         } else {
@@ -79,6 +81,31 @@ void Drape::sync(const pattern::Project& project, const Files& files) {
     project_dirty_ = true;
     if (!in_flight()) {
         apply_edits();
+    }
+}
+
+void Drape::show(std::vector<sim::Vec3f> garment, std::vector<sim::Vec3f> body) {
+    pause();
+    wait();
+    if (garment.size() != positions_.size() || body.size() != body_.positions.size()) {
+        return;
+    }
+    if (drape_) {
+        positions_ = std::move(garment);
+        body_.positions = std::move(body);
+    } else {
+        drape_ = Aside{std::exchange(positions_, std::move(garment)),
+                       std::exchange(body_.positions, std::move(body))};
+    }
+    ++moment_;
+}
+
+void Drape::show_drape() {
+    if (drape_) {
+        positions_ = std::move(drape_->garment);
+        body_.positions = std::move(drape_->body);
+        drape_.reset();
+        ++moment_;
     }
 }
 
@@ -113,6 +140,7 @@ void Drape::rebuild(const pattern::Project& project) {
     model_ = {};
     positions_.clear();
     ++revision_;
+    ++moment_;
     if (project.pieces.empty()) {
         return;
     }
@@ -130,6 +158,7 @@ void Drape::rebuild(const pattern::Project& project) {
 }
 
 bool Drape::play(const SolverFactory& make) {
+    show_drape();
     if (state_ == DrapeState::paused) {
         state_ = DrapeState::playing;
         return true;
@@ -163,6 +192,7 @@ bool Drape::play(const SolverFactory& make) {
         sim::pull_out_of_body(sim::BodyDistance(*colliders_->body), model_,
                               preset_.step.min_contact_distance, positions_) > 0) {
         solver_->writePositions(positions_);
+        ++moment_;
     }
     apply_holds();
     error_.reset();
@@ -195,6 +225,7 @@ void Drape::pause() {
 }
 
 void Drape::reset() {
+    show_drape();
     wait();
     solver_.reset();
     make_ = nullptr;
@@ -227,6 +258,7 @@ void Drape::advance() {
             try {
                 solver_->step(frame_s, preset_.step);
                 solver_->readPositions(positions_);
+                ++moment_;
                 take_stats();
             } catch (const std::exception&) {
                 solver_failed();
@@ -268,6 +300,7 @@ void Drape::collect() {
         return;
     }
     positions_.swap(stepped_);
+    ++moment_;
     take_stats();
 }
 
@@ -356,6 +389,7 @@ void Drape::apply_project(const pattern::Project& project) {
         if (moved) {
             positions_ = std::move(positions);
             solver_->writePositions(positions_);
+            ++moment_;
         }
         return;
     }
@@ -368,6 +402,7 @@ void Drape::apply_project(const pattern::Project& project) {
     solver_->writePositions(positions);
     positions_ = std::move(positions);
     ++revision_;
+    ++moment_;
     apply_constraints();
     apply_holds();
 }
@@ -434,7 +469,8 @@ bool Drape::grab(const ClothHit& hit) {
     if (!solver_) {
         return false;
     }
-    grab_ = Grab{hit.at, hit.world};
+    show_drape();
+    grab_ = Grab{hit.at, point(hit.at)};
     apply_constraints();
     return true;
 }
@@ -456,6 +492,7 @@ void Drape::release_grab() {
 void Drape::hold(const Uuid& piece, const PieceHold& hold) {
     PieceHold& now = holds_[piece];
     now = hold;
+    show_drape();
     if (!solver_) {
         now.solid.reset();
         return;

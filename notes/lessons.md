@@ -184,3 +184,38 @@ Entry format:
 **Fix:** Limit 1 m/s (0.6 to 0.7 with the fix); the older drag is half the limit.
 **Prevention:** Run a regression test once with its fix removed, and put the limit between the two readings.
 **Location:** `tests/scenes/analytic/weld_test.cpp` · **Impact:** low
+
+#### LESSON-BUG-004: The GPU refused a step and the cloth silently stood still
+**Problem:** In fast walks the body went straight through a garment that had stopped moving. No error was shown.
+**Root cause:** The moving body was staged for all substeps in one buffer. Past 104 substeps that is over the device's largest buffer; the device refused that step and every later one, and nobody read the refusal.
+**Fix:** The body is staged 16 substeps at a time, and a refused step is an error.
+**Prevention:** Check device errors after submitted work, and size buffers for the worst case, not the usual one. When GPU cloth stands still, look for refused work before blaming contact.
+**Location:** `fuail-core/src/sim/gpu_vbd/gpu_solver.cpp` · **Impact:** high
+
+#### LESSON-TEST-006: A sanity limit refused real recordings
+**Problem:** A new limit on joint speed refused CMU walks. Its tests on made-up movement passed.
+**Root cause:** CMU files begin with a single T-pose frame, so the first step is a jump. No made-up file had one.
+**Fix:** A lone T-pose frame at the start is skipped before the limit is applied.
+**Prevention:** Run every new input check over unmodified real files of each supported kind before keeping it.
+**Location:** `fuail-core/src/motion/retarget.cpp` · **Impact:** medium
+
+#### LESSON-BUILD-012: An expected red job hid a real failure
+**Problem:** Lint had been failing on the M4 and M5 pull requests unnoticed.
+**Root cause:** The macOS job is red on purpose (TD-002), so a red pull request was taken as normal.
+**Fix:** The findings were fixed on the M5 and M6 branches.
+**Prevention:** While a job is parked, read the result of every other job by name after each push; never judge by the overall colour.
+**Location:** `.github/workflows/`, TECHNICAL_DEBT TD-002 · **Impact:** medium
+
+#### LESSON-API-002: Windows calls its software renderer an ordinary graphics card
+**Problem:** The GPU scenes crashed on the Windows CI runner from M3 on, and a PC without a graphics driver would have done the same in the app.
+**Root cause:** With no driver installed, Windows lists "Microsoft Basic Render Driver" without its software flag, so the check for a software adapter let it through and the GPU solver ran on it.
+**Fix:** The adapter is known by its ids as well (`render::is_software`), and the solver gets no device there (`Gpu::solver_device`).
+**Prevention:** The CI log had said "Basic Render Driver, a hardware adapter" all along. Read the adapter line whenever a GPU job fails.
+**Location:** `fuail-render/src/gpu.cpp` · **Impact:** high
+
+#### LESSON-TEST-007: The tests used another quality than the app starts with
+**Problem:** A starter bodice slid off the shoulders in the app while all its scenes passed.
+**Root cause:** The scenes drape at Draft to be quick; the app starts at Normal, where the finer mesh slid before its seams had closed.
+**Fix:** A start that rests on the shoulders, and one scene at Normal.
+**Prevention:** Anything a student can start from gets at least one scene at the app's own defaults, and is looked at in the app.
+**Location:** `fuail-core/src/avatar/blocks.cpp`, `tests/scenes/blocks_test.cpp` · **Impact:** high

@@ -34,6 +34,12 @@ struct GpuOptions {
 // none.
 [[nodiscard]] std::filesystem::path user_shader_cache();
 
+// Whether an adapter (wgpu::AdapterInfo's type and ids) draws on the processor. Without a graphics
+// driver Windows offers its own software adapter as an ordinary one, so that one is known by its
+// ids.
+[[nodiscard]] bool is_software(wgpu::AdapterType type, std::uint32_t vendor_id,
+                               std::uint32_t device_id);
+
 class ShaderCache;
 
 // Owns the instance, adapter and device. Neither copyable nor movable: device callbacks hold
@@ -54,6 +60,9 @@ public:
     [[nodiscard]] const wgpu::Instance& instance() const { return instance_; }
     [[nodiscard]] const wgpu::Adapter& adapter() const { return adapter_; }
     [[nodiscard]] const wgpu::Device& device() const { return device_; }
+    // The device for the cloth solver (FR-SIM-11): none on a software adapter, which takes minutes
+    // to compile the solver; the one of a Windows build server crashed on it.
+    [[nodiscard]] wgpu::Device solver_device() const { return software_ ? nullptr : device_; }
     [[nodiscard]] const wgpu::Queue& queue() const { return queue_; }
     // For logs, e.g. "NVIDIA GeForce RTX 3080 Laptop GPU (D3D12)".
     [[nodiscard]] const std::string& adapter_name() const { return adapter_name_; }
@@ -72,6 +81,7 @@ private:
     wgpu::Device device_;
     wgpu::Queue queue_;
     std::string adapter_name_;
+    bool software_ = false;
 };
 
 } // namespace fuail::render

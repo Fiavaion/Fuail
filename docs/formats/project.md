@@ -1,4 +1,4 @@
-# Project file (`project.json`), schema 5
+# Project file (`project.json`), schema 6
 
 A Fuáil project's pattern, seams, fabrics, construction and drape set-up (PRD D13, §6.4; ADRs
 0002, 0003, 0005, 0007 and 0009). In a saved project it sits
@@ -26,7 +26,7 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 
 | Key | Type | Notes |
 |---|---|---|
-| `schema` | integer | `5` |
+| `schema` | integer | `6` |
 | `units` | string | always `"mm"` |
 | `pieces` | array of piece | |
 | `backgrounds` | array of background | raster layers for tracing (FR-IMP-07) |
@@ -40,12 +40,15 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 | `interfacing` | array of interfacing | FR-PNT-05 |
 | `prints` | array of prints | FR-VIS-02 |
 | `scene` | scene | where pieces start, the body, the simulation settings and frozen pieces |
+| `motion` | motion | what the body walks in, FR-MOT-01 to 07 |
 
-PRD §6.4 lists further top-level keys (avatar, motion and others). The milestones that need
+PRD §6.4 lists further top-level keys (`export_presets`). The milestones that need
 them add them, with a schema bump and a migration in the reader.
 
-Older schemas still load, and save as schema 5:
+Older schemas still load, and save as schema 6:
 
+- **Schema 5** (ADR 0009) had no `motion`. It reads with no recordings or steps, a fade of 0.4 s and 30
+  frames a second.
 - **Schema 4** (ADR 0007) had no `maps` or `interfacing`, and its fabrics one `provenance` each in
   place of `measured` (see [fabric.md](fabric.md)). It reads with neither maps nor interfacing.
 - **Schema 3** (ADR 0005) also had no `elastics`, no seam `stiffness` or fold, no fold angle or
@@ -339,6 +342,35 @@ its piece by its `origin`, `rotation_degrees` and `mirrored`, without resampling
 changes a map: a piece that outgrows it takes the nearest edge value, and the next brush stroke
 extends it.
 
+## Motion
+
+| Key | Type | Notes |
+|---|---|---|
+| `recordings` | array of recording | motion files brought into the project (FR-MOT-01) |
+| `steps` | array of step | what the body does, in order; at most 100. None: it stands still |
+| `fade_s` | number | 0 to 2: how long one step takes to pass into the next, s |
+| `fps` | integer | 24, 25, 30 or 60: simulated frames a second (FR-MOT-07) |
+
+A **recording** is a file in the container and whose bone is whose in it:
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | UUID | |
+| `name` | string | shown to the user |
+| `file` | string | its entry in the container, ending in `.bvh` or `.fbx` |
+| `bones` | object | part of the body → the recording's name for the bone, as in a `.fubones` file ([motion.md](motion.md)). Needed parts may be missing; until they are given, a step that plays the recording cannot be simulated |
+
+A **step** plays a clip of the walk library, or a recording:
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | UUID | |
+| `seconds` | number | 0.1 to 600: how long |
+| `clip` | string | the library clip's id, `walk_neutral` for one. Not with `recording` |
+| `recording` | UUID | one of `recordings`, in place of `clip` |
+| `from_s` | number | with `recording` only: where in it to begin, 0 to 36,000 s |
+| `repeats` | boolean | with `recording` only: its last frame is its first, further on, so it can go round |
+
 ## Errors
 
 Every rejection names a string-table key from `fuail-core/i18n/*.json`. Placeholders are filled
@@ -370,13 +402,15 @@ A saved project is a zip archive (D13), read and written by `read_container` and
 - Entry names are relative paths of 1 to 255 bytes in UTF-8, with `/` between segments. No
   segment is empty, `.` or `..`, and names contain no `\`, `:` or control characters. Folder
   entries are ignored when reading.
-- Every background's `image`, and the body's `file` when the body is a mesh, must name an entry.
+- Every background's `image`, every recording's `file`, and the body's `file` when the body is a
+  mesh, must name an entry.
   Entries nobody refers to are kept as they are.
 - Each map's image is written from the project and must be there on reading.
 - Limits: 4096 entries, 256 MiB per entry, 1 GiB in all, and no entry may claim to inflate to
   more than 1032 times its compressed size (deflate's maximum). Encrypted entries and
   compression methods other than stored and deflate are refused.
-- Simulation caches live beside the project, not inside it (D13).
+- Simulation caches live beside the project, not inside it (D13): the frames of a walk in a
+  `.fucache` file of the same name ([motion.md](motion.md)).
 
 | Key | Meaning |
 |---|---|
@@ -384,7 +418,7 @@ A saved project is a zip archive (D13), read and written by `read_container` and
 | `container.error.no_project` | a zip with no `project.json` |
 | `container.error.bad_name` | an entry name that breaks the rules above (`{name}`) |
 | `container.error.duplicate` | two entries with the same name (`{name}`) |
-| `container.error.missing_file` | a background image or body mesh that is not in the archive (`{name}`) |
+| `container.error.missing_file` | a background image, recording or body mesh that is not in the archive (`{name}`) |
 | `container.error.map_image` | a map's image is damaged or not a 16-bit greyscale PNG (`{name}`) |
 | `container.error.too_large` | a limit exceeded, or a size that cannot be true |
 | `container.error.unsupported` | an encrypted entry or an unknown compression method (`{name}`) |

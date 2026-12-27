@@ -103,4 +103,12 @@ ProgramResult run_program(const std::string& program, const std::vector<std::str
     return result;
 }
 
+std::uint64_t this_process() {
+    return static_cast<std::uint64_t>(getpid());
+}
+
+bool is_running(std::uint64_t process) {
+    return kill(static_cast<pid_t>(process), 0) == 0;
+}
+
 } // namespace fuail::app::editor

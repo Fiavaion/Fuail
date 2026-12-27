@@ -465,9 +465,10 @@ fn contact_energy(i: u32, p: Pos) -> f32 {
 const BIG: f32 = 3.0e38;
 const DEPTH_BODY: f32 = 0.02;  // m (ProximitySettings::depth_obstacle)
 const DEPTH_FACE: f32 = 0.005; // m (depth_obstacle_face)
+const LAYER_STIFFNESS: f32 = 3.0; // collision.hpp, layer_stiffness
 const DEPTH_LAYER: f32 = 0.01; // m (depth_layer)
 const GAMMA: f32 = 0.4;        // the bound's share of the nearest distance
-const LIST: u32 = 64u;         // list entries per vertex
+const LIST: u32 = 96u;         // list entries per vertex
 const SPREAD_PASSES: u32 = 4u;
 // Pair kinds (collision.hpp, PairKind).
 const VF: u32 = 0u;
@@ -1051,7 +1052,7 @@ fn pair_law(r: u32, g: PairGeo) -> vec3<f32> {
     if (!g.near) {
         return vec3<f32>();
     }
-    let kc = G.misc.y;
+    var kc = G.misc.y;
     let radius = pair_radius(r);
     let depth = radius - g.d;
     let near_half = 0.5 * radius;
@@ -1059,7 +1060,11 @@ fn pair_law(r: u32, g: PairGeo) -> vec3<f32> {
         return vec3<f32>(kc * radius * depth, kc * radius, 0.0);
     }
     let kind = rec_kind(r);
-    if (kind == VB || kind == BF || g.d < 0.0 || g.d >= near_half) {
+    let body = kind == VB || kind == BF;
+    if (!body && layer_of(rec_v(r, 0u)) != layer_of(rec_v(r, 3u))) {
+        kc *= LAYER_STIFFNESS;
+    }
+    if (body || g.d < 0.0 || g.d >= near_half) {
         return vec3<f32>(0.5 * kc * depth * depth, kc * depth, kc);
     }
     let d = max(g.d, 0.01 * radius);
@@ -3185,14 +3190,16 @@ fn near_body(i: u32) {
     }
 }
 
-// Body vertex j through the nearest cloth triangle within the query (its depth plus the triangle's
-// query radius); a farther one in the cells visited never wins.
-fn near_face(j: u32) {
+// Body vertex j through the nearest cloth triangle of a layer within the query (its depth plus the
+// triangle's query radius); a farther one in the cells visited never wins. Returns the next layer
+// in those cells, or NONE.
+fn near_face(j: u32, layer: u32) -> u32 {
     let q0 = body_end(j);
     let p = rounded(q0);
     let normal = body_vnormal(j);
     let lo = cells_lo(p, DEPTH_FACE, 0u);
     let hi = cells_hi(p, DEPTH_FACE, 0u);
+    var next = NONE;
     var best = BIG;
     var best_f = NONE;
     var best_signed = 0.0;
@@ -3207,6 +3214,11 @@ fn near_face(j: u32) {
                         continue;
                     }
                     let t = tri_v(f);
+                    let of_t = layer_of(t.x);
+                    if (of_t != layer) {
+                        next = select(next, min(next, of_t), of_t > layer);
+                        continue;
+                    }
                     let a = diff(xp(t.x), q0);
                     let bb = diff(xp(t.y), q0);
                     let cc = diff(xp(t.z), q0);
@@ -3224,13 +3236,14 @@ fn near_face(j: u32) {
         }
     }
     if (best_f == NONE) {
-        return;
+        return next;
     }
     let t = tri_v(best_f);
     let tq = max(predq(t.x).w, max(predq(t.y).w, predq(t.z).w));
     if (best_signed > -DEPTH_FACE && best_signed < tq) {
         put_record(BF, 0u, true, BIG, vec4<u32>(t.x, t.y, t.z, j), 0u);
     }
+    return next;
 }
 
 // Vertex-triangle and vertex-body pairs per cloth vertex, then body vertex-triangle pairs.
@@ -3242,7 +3255,10 @@ fn near(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
     }
     for (var t = id.x; t < nv() + nbv(); t += groups.x * WG) {
         if (t >= nv()) {
-            near_face(t - nv());
+            // One pair for each layer of cloth on it (collision.cpp, detect).
+            for (var layer = 0u; layer != NONE;) {
+                layer = near_face(t - nv(), layer);
+            }
             continue;
         }
         if (G.cf.y != 0u) {

@@ -74,8 +74,9 @@ M2 (from the spikes):
       clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
-- [ ] Body tacks are pins (1e4 N/m) to a fixed world point, right for the static M2 body. When
-      the body moves (posing, M6 motion) they must follow the body point each step
+- [x] Body tacks are pins (1e4 N/m) to a fixed world point, right for the static M2 body. When
+      the body moves (posing, M6 motion) they must follow the body point each step (2026-12-25:
+      they go with the body's skin in a walk)
 - [ ] Twist bones or dual-quaternion skinning for forearm twist
 - [ ] File-size budget for exposed parameters; closed collider proxy; floor placement
 
@@ -103,10 +104,24 @@ M3 (found while building, 2026-12-10):
 
 Later:
 - [ ] Fluent review of `fuail-core/i18n/ga.json`, including the `app.error.*` keys (PRD M6)
-- [ ] Credits screen (FR-APP-07) carries the OFL text for Noto Sans, the Apache-2.0 notices for
+- [x] Credits screen (FR-APP-07) carries the OFL text for Noto Sans, the Apache-2.0 notices for
       abseil and SPIRV-Tools, and the Khronos and webgpu-headers notices (`THIRD_PARTY.md`)
 - [ ] Move CI off `windows-2025-vs2026` when VS 2027 replaces it (ADR 0001)
 
+M6 (`docs/milestones/m6-motion-release.md`):
+- [x] Shirt sample: the collar settles even, outside the shirt and turned down at the back (2026-12-26:
+      front and back start bent over the shoulders; widest seam gap 0.7 mm)
+- [x] Clang build errors and clang-tidy findings of the open slices
+- [x] Angry walk: no more than 10 frames with cloth 2 mm inside the body
+- [x] All ten walks again on the GPU solver on the final code
+- [x] Seam gaps against C18's limits: T-shirt 0.003 mm, circle skirt 0, shirt 0.7 (1 mm); pleated
+      skirt 1.17, jacket 1.67 (2 mm)
+- [x] Walk and Fit panels and a starter block looked at in the app
+- [ ] Put only the stretch of a recording that plays on the body, not all of it (review, medium)
+- [x] Timings on an idle laptop: start-up 1.7 to 2.8 s, fit report 0.15 s, GPU frame time in
+      `CURRENT_STATUS.md`
+- [x] Commit the open slices, lint on Linux, gate, PR
+- [ ] The layer test takes up to 3.5 h on a busy laptop now that it takes frames again (2 h before)
 M6 preparation (found while building M4):
 - [ ] Contact motion bounds distort cloth that moves at a moderate speed. A solidified shallow
       dome carried at 0.18 m/s changes shape by 7 mm with self-collision on and 1.2 mm with it

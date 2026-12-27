@@ -57,6 +57,19 @@ void OrbitCamera::zoom(double factor) {
     distance_ = std::clamp(distance_ * factor, min_distance_m, max_distance_m);
 }
 
+void OrbitCamera::look_from(Vec3d eye, Vec3d target) {
+    const Vec3d back = eye - target;
+    target_ = target;
+    distance_ = std::clamp(std::sqrt(dot(back, back)), min_distance_m, max_distance_m);
+    yaw_ = std::atan2(back.x, back.z);
+    pitch_ = std::clamp(std::asin(std::clamp(back.y / distance_, -1.0, 1.0)), -max_pitch_rad,
+                        max_pitch_rad);
+}
+
+void OrbitCamera::move(Vec3d by) {
+    target_ = target_ + by;
+}
+
 Vec3d OrbitCamera::eye() const {
     const Vec3d back{std::cos(pitch_) * std::sin(yaw_), std::sin(pitch_),
                      std::cos(pitch_) * std::cos(yaw_)};

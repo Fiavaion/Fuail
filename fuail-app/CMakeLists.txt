@@ -42,16 +42,24 @@ add_library(fuail-editor STATIC
     src/editor/drape.cpp
     src/editor/editor.cpp
     src/editor/fabrics.cpp
+    src/editor/first_garment.cpp
     src/editor/fit_reader.cpp
+    src/editor/keys.cpp
+    src/editor/movement.cpp
     src/editor/overlay.cpp
     src/editor/paint.cpp
     src/editor/pattern_files.cpp
     src/editor/present.cpp
     src/editor/project_file.cpp
+    src/editor/recovery.cpp
     src/editor/seams.cpp
+    src/editor/settings.cpp
     src/editor/swatches.cpp
-    src/editor/turntable.cpp
+    src/editor/tutor.cpp
+    src/editor/pictures_job.cpp
     src/editor/view.cpp
+    src/editor/usd_job.cpp
+    src/editor/walk.cpp
     src/screenshot.cpp)
 if(WIN32)
     target_sources(fuail-editor PRIVATE src/editor/program_windows.cpp)
@@ -72,8 +80,10 @@ add_executable(fuail-app
     src/fabric_panel.cpp
     src/fabric_photo_dialog.cpp
     src/fabric_tests_section.cpp
+    src/first_garment_window.cpp
     src/fit_panel.cpp
     src/garment_panel.cpp
+    src/key_input.cpp
     src/legend.cpp
     src/pattern_canvas.cpp
     src/pattern_dialogs.cpp
@@ -81,9 +91,12 @@ add_executable(fuail-app
     src/photo_dialogs.cpp
     src/properties_panel.cpp
     src/present_panel.cpp
+    src/settings_dialog.cpp
     src/shell.cpp
     src/solver.cpp
     src/surface.cpp
+    src/theme.cpp
+    src/walk_panel.cpp
     ${font_cpp})
 target_include_directories(fuail-app PRIVATE src)
 target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::sim_gpu fuail::render imgui
@@ -91,8 +104,17 @@ target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::sim_gpu 
 # Native file dialogs (src/file_dialog.hpp): Windows and macOS only; Linux is built for CI lint
 # alone (D19) and has none.
 if(WIN32)
+    # The name comes from the one file that holds it.
+    file(STRINGS ${PROJECT_SOURCE_DIR}/fuail-core/include/fuail/core/product.hpp display_name
+         REGEX "display_name = " ENCODING UTF-8)
+    string(REGEX REPLACE ".*\"(.*)\".*" "\\1" display_name "${display_name}")
+    configure_file(windows/fuail-app.rc.in ${CMAKE_CURRENT_BINARY_DIR}/generated/fuail-app.rc @ONLY)
     target_sources(fuail-app PRIVATE src/file_dialog_windows.cpp
-                                              src/image_import_windows.cpp)
+                                              src/image_import_windows.cpp
+                                              ${CMAKE_CURRENT_BINARY_DIR}/generated/fuail-app.rc)
+    # No console window beside the program's own; main() still writes to one it was started from.
+    set_target_properties(fuail-app PROPERTIES WIN32_EXECUTABLE ON)
+    target_link_options(fuail-app PRIVATE /ENTRY:mainCRTStartup)
     target_compile_definitions(fuail-app PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(fuail-app PRIVATE ole32 shell32 uuid windowscodecs)
 elseif(APPLE)

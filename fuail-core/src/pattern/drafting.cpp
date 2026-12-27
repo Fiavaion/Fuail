@@ -462,25 +462,31 @@ std::optional<EdgePoint> along_outline(const Piece& piece, const Uuid& edge, dou
     return std::nullopt;
 }
 
-// The sewing that holds two creases `depth` apart: the cloth before the first onto the cloth after
-// the second. What lies between them is held by its two ends.
-std::optional<Seam> hold(const Piece& piece, const Uuid& gap, double crease, double depth,
-                         const Uuid& id) {
-    const auto run = [&](double from) -> std::optional<SeamRun> {
+// The sewing that holds two creases `depth` apart: both layers under the cloth before the first
+// crease onto it, first what lies between the two and then what follows the second. The stitching
+// of a waistband catches all three. (Left out, the layer between was caught across the sewn edges
+// of the other two.)
+std::optional<std::array<Seam, 2>> hold(const Piece& piece, const Uuid& gap, double crease,
+                                        double depth, std::span<const Uuid> ids) {
+    const auto run = [&](double from, bool reversed) -> std::optional<SeamRun> {
         const auto a = along_outline(piece, gap, from, true);
         const auto b = along_outline(piece, gap, from + depth, false);
-        return a && b ? std::optional<SeamRun>({piece.id, *a, *b, false}) : std::nullopt;
+        return a && b ? std::optional<SeamRun>({piece.id, *a, *b, reversed}) : std::nullopt;
     };
-    const auto before = run(crease - depth);
-    const auto after = run(crease + depth);
-    if (!before || !after) {
+    const auto before = run(crease - depth, false);
+    const auto between = run(crease, true);
+    const auto after = run(crease + depth, false);
+    if (!before || !between || !after) {
         return std::nullopt;
     }
-    Seam seam;
-    seam.id = id;
-    seam.a = {*before};
-    seam.b = {*after};
-    return seam;
+    std::array<Seam, 2> seams;
+    seams[0].id = ids[0];
+    seams[0].a = {*before};
+    seams[0].b = {*between};
+    seams[1].id = ids[1];
+    seams[1].a = {*before};
+    seams[1].b = {*after};
+    return seams;
 }
 
 // The edge of a linked partner that is the image of an edge of `piece`: its outline runs the
@@ -557,13 +563,14 @@ std::size_t ids_per_pleat(PleatKind kind) {
     // The cut, three for each line drawn, and the seams.
     switch (kind) {
     case PleatKind::knife:
+        return 4 + 3 * 3 + 2;
     case PleatKind::tuck:
         return 4 + 3 * 3 + 1;
     case PleatKind::box:
     case PleatKind::inverted:
         break;
     }
-    return 4 + 3 * 4 + 2;
+    return 4 + 3 * 4 + 4;
 }
 
 DraftFault add_pleats(Project& before, Project& project, const Uuid& id, const Pleats& pleats,
@@ -687,13 +694,16 @@ DraftFault add_pleats(Project& before, Project& project, const Uuid& id, const P
     for (const Sewn& s : openings) {
         const std::vector<Crease> folds = creases(pleats.kind, pleats.turned);
         for (std::size_t k = 0; 2 * k < folds.size(); ++k) {
-            const std::optional<Seam> seam =
-                hold(done, s.gap, folds[2 * k].at * pleats.depth_mm, pleats.depth_mm, s.ids[k]);
-            if (!seam) {
+            const std::optional<std::array<Seam, 2>> seams =
+                hold(done, s.gap, folds[2 * k].at * pleats.depth_mm, pleats.depth_mm,
+                     s.ids.subspan(2 * k, 2));
+            if (!seams) {
                 return DraftFault::width; // no cloth beside the pleat for it to lie on
             }
-            added.push_back(seam->id);
-            project.seams.push_back(*seam);
+            for (const Seam& seam : *seams) {
+                added.push_back(seam.id);
+                project.seams.push_back(seam);
+            }
         }
     }
     if (mask) {

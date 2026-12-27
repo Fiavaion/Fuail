@@ -7,6 +7,7 @@
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/project_json.hpp>
+#include <fuail/core/samples.hpp>
 #include <fuail/core/sewing.hpp>
 #include <fuail/core/svg.hpp>
 
@@ -213,6 +214,10 @@ Message refusal(const Message& error) {
 
 } // namespace
 
+bool Editor::alter(const fit::Alteration& alteration) {
+    return run("pattern.steps", fit::steps_json(alteration));
+}
+
 bool Editor::run(std::string_view name, const std::string& args_json) {
     if (const std::optional<Message> error = doc_.run(name, args_json)) {
         status_ = refusal(*error);
@@ -323,9 +328,24 @@ std::optional<Message> Editor::open(const std::string& path) {
     return std::nullopt;
 }
 
-std::optional<Message> Editor::save(const std::string& path) {
-    // An avatar mesh the body no longer uses, or a picture no fabric or background shows, stays in
-    // memory, for undo, but is not written.
+std::optional<Message> Editor::recover(const std::string& file,
+                                       const std::optional<std::string>& project) {
+    if (std::optional<Message> error = open(file)) {
+        return error;
+    }
+    // Compared with what is on the disk, as after an open or a save.
+    std::optional<pattern::ProjectFile> on_disk;
+    if (Message unreadable; project) {
+        on_disk = load_project_file(*project, unreadable);
+    }
+    saved_ = on_disk ? on_disk->project : pattern::Project();
+    path_ = project;
+    return std::nullopt;
+}
+
+pattern::ProjectFile Editor::contents() const {
+    // An avatar mesh the body no longer uses, a picture no fabric or background shows, or a
+    // recording no longer in the project stays in memory, for undo, but is not written.
     std::map<std::string, std::vector<std::uint8_t>> written = files_;
     std::set<std::string> used = body_entries(doc_.project().scene.body, files_);
     for (const pattern::ProjectFabric& f : doc_.project().fabrics) {
@@ -336,13 +356,20 @@ std::optional<Message> Editor::save(const std::string& path) {
     for (const pattern::Background& b : doc_.project().backgrounds) {
         used.insert(b.image);
     }
+    for (const pattern::Recording& r : doc_.project().motion.recordings) {
+        used.insert(r.file);
+    }
     std::erase_if(written, [&](const auto& entry) {
-        return (entry.first.starts_with("bodies/") || entry.first.starts_with("images/")) &&
+        return (entry.first.starts_with("bodies/") || entry.first.starts_with("images/") ||
+                entry.first.starts_with("motion/")) &&
                !used.contains(entry.first);
     });
+    return {doc_.project(), std::move(written)};
+}
+
+std::optional<Message> Editor::save(const std::string& path) {
     Message error;
-    const pattern::ProjectFile file{doc_.project(), std::move(written)};
-    if (!save_project_file(path, file, error)) {
+    if (!save_project_file(path, contents(), error)) {
         return error;
     }
     saved_ = doc_.project();
@@ -406,6 +433,26 @@ bool Editor::add_block(std::string_view kind, const pattern::BlockNames& names) 
     return true;
 }
 
+void Editor::open_sample(std::string_view id) {
+    new_project();
+    doc_ = pattern::Document(pattern::sample(id));
+    saved_ = doc_.project();
+    fit_all();
+}
+
+bool Editor::add_sample(std::string_view id) {
+    if (!run("sample.add", json{{"sample", id}}.dump())) {
+        return false;
+    }
+    fit_all();
+    const pattern::Body& body = doc_.project().scene.body;
+    if (body.source != pattern::BodySource::builtin ||
+        body.pose != pattern::sample(id).scene.body.pose) {
+        status_ = Message{"app.note.sample_pose", {}};
+    }
+    return true;
+}
+
 std::string Editor::new_piece_name() const {
     const std::string number = std::to_string(doc_.project().pieces.size() + 1);
     return i18n::substitute(piece_name_format_, {{"number", number}});
@@ -437,7 +484,10 @@ void Editor::fit_all() {
 }
 
 void Editor::fit_if_pending() {
-    if (!fit_pending_) {
+    const double width = view_.canvas_size().x;
+    const bool resized = fitted_ && fitted_->width != width && fitted_->scale == view_.scale() &&
+                         fitted_->centre == view_.centre();
+    if (!fit_pending_ && !resized) {
         return;
     }
     fit_pending_ = false;
@@ -464,6 +514,7 @@ void Editor::fit_if_pending() {
     }
     if (any) {
         view_.fit(lo, hi, fit_margin_radii * hit_radius_px_);
+        fitted_ = Fitted{.width = width, .scale = view_.scale(), .centre = view_.centre()};
     }
 }
 

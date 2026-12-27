@@ -29,6 +29,8 @@ A whole front and a whole back, to the waist.
   takes that out again. A body whose back is the longer gets none, and panels of equal length.
 - **Waist**: 60 of ease. The side seam takes up to 25 of the shaping and one dart the rest, up to 45.
 - **Armhole**: from the shoulder point to 25 below the armpit (35 with sleeves).
+- **Start**: front and back are bent over the shoulders, so that the shoulder seams close before the cloth
+  can slide down.
 - **Sleeves** are set in, a linked pair, and end above the elbow. The cap's height is solved so that the
   cap is 3% longer than the armhole. Longer sleeves need a start that bends with the arm (TD-004).
 

@@ -558,6 +558,14 @@ Vec3d BodyDistance::closest_point(Vec3d world) const {
     return {q.x, q.y, q.z};
 }
 
+bool BodyDistance::has_way_out(Vec3d inside) const {
+    constexpr double beyond = 0.001; // m
+    const Vec3d skin = closest_point(inside);
+    const double k = beyond / std::abs(signed_distance(inside));
+    return signed_distance({skin.x + k * (skin.x - inside.x), skin.y + k * (skin.y - inside.y),
+                            skin.z + k * (skin.z - inside.z)}) > 0.5 * beyond;
+}
+
 namespace {
 
 // The pull-out pass repeats until no vertex is more than this short of its offset (m), at most
@@ -871,6 +879,36 @@ scene_colliders(const pattern::Body& body,
         return std::nullopt;
     }
     return body_colliders(*mesh, error);
+}
+
+void hold_to_body(ConstraintSet& constraints, const BodyMesh& body) {
+    const auto at = [&](std::uint32_t k) {
+        const Vec3f& p = body.positions[k];
+        return detail::Vd{p.x, p.y, p.z};
+    };
+    for (Pin& pin : constraints.pins) {
+        if (!pin.to_body) {
+            continue;
+        }
+        const detail::Vd p{pin.target.x, pin.target.y, pin.target.z};
+        double nearest = std::numeric_limits<double>::infinity();
+        for (std::uint32_t k = 0; k < body.triangles.size(); ++k) {
+            const auto& t = body.triangles[k];
+            const detail::Vd a = at(t[0]);
+            const detail::Vd b = at(t[1]);
+            const detail::Vd c = at(t[2]);
+            const detail::TrianglePoint on = detail::closest_on_triangle(p, a, b, c);
+            const detail::Vd off = p - (on.w[0] * a + on.w[1] * b + on.w[2] * c);
+            if (const double far = detail::length(off); far < nearest) {
+                nearest = far;
+                const detail::SurfaceFrame f = detail::surface_frame(a, b, c);
+                pin.carried = {k,
+                               on.w,
+                               {detail::dot(off, f.along), detail::dot(off, f.across),
+                                detail::dot(off, f.normal)}};
+            }
+        }
+    }
 }
 
 } // namespace fuail::sim

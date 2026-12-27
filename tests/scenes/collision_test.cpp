@@ -409,10 +409,54 @@ TEST_CASE("FR-SIM-03: a ball swept through a hanging sheet pushes it aside and s
     CHECK(worst == 0U);
 }
 
+// The body's vertices hold up the innermost sheet, not only whichever is nearest: once the inner
+// one gave a little, they held the outer sheet alone and the ball sank 12 mm through the inner.
+TEST_CASE("FR-SIM-03, FR-SIM-04: a ball pressed down into stacked sheets stays out of each") {
+    UuidSource ids(75);
+    pattern::Project project;
+    for (int k = 0; k < 3; ++k) {
+        project.pieces.push_back(piece(ids, "Sheet", 400.0, 400.0));
+        lay_flat(project, project.pieces.size() - 1, {0.0, 1000.0 - 2.0 * k, 0.0});
+        project.scene.placements.back().layer = k; // the ball's side is the wearer's
+        for (const double u : {5.0, 200.0, 395.0}) {
+            for (const double v : {5.0, 200.0, 395.0}) {
+                if (u != 200.0 || v != 200.0) {
+                    project.pins.push_back(
+                        {ids.next(), {project.pieces.back().id, {u, v}}, std::nullopt});
+                }
+            }
+        }
+    }
+    scene::Scene s = scene::make_scene(project, draft_h());
+    const sim::BodyMesh rest = scene::ball_body(0.06);
+    const sim::StepSettings draft = sim::quality_preset(pattern::Quality::draft).step;
+    double least = std::numeric_limits<double>::infinity();
+    std::size_t worst = 0;
+    // Down 180 mm in 2 s, from just above the sheets, until they are stretched tight.
+    for (int f = 0; f <= 60; ++f) {
+        sim::BodyMesh moved = rest;
+        for (sim::Vec3f& p : moved.positions) {
+            p.y += 1.065F - 0.003F * static_cast<float>(f);
+        }
+        const sim::BodyDistance distance(moved);
+        s.solver->setColliders(with_body(std::move(moved)));
+        s.solver->step(frame, draft);
+        const auto x = s.positions();
+        for (const sim::Vec3f& p : x) {
+            least = std::min(least, distance.signed_distance({p.x, p.y, p.z}));
+        }
+        worst = std::max(worst, scene::crossings(s.sim.mesh, x));
+    }
+    std::printf("ball into stacked sheets: least signed distance %.2f mm, worst crossings %zu\n",
+                1e3 * least, worst);
+    CHECK(least > -0.001); // no vertex more than 1 mm into the ball
+    CHECK(worst == 0U);
+}
+
 TEST_CASE("FR-SIM-03: a body that stops moving stops dragging the cloth on it") {
-    // A sheet draped over a ball, which slides 30 mm sideways in half a second and stops. The sheet
-    // stays where it comes to rest; friction against the last motion would carry it off the ball
-    // at 60 mm/s.
+    // A sheet draped over a ball, which slides 30 mm sideways in half a second and stops. The
+    // sheet stays where it comes to rest; friction against the last motion would carry it off
+    // the ball at 60 mm/s.
     UuidSource ids(83);
     pattern::Project project;
     project.pieces.push_back(piece(ids, "Sheet", 300.0, 300.0));
@@ -453,8 +497,8 @@ TEST_CASE("FR-SIM-03: a body that stops moving stops dragging the cloth on it") 
 
 TEST_CASE("FR-SIM-05, FR-SEW-10: pull out of the body keeps layers in order: two layered sheets "
           "pushed through the body come out with the higher layer outside, uncrossed (M3 C14)") {
-    // Two calico sheets laid flat through the top of a ball of radius 150 mm: the lower (layer 0)
-    // 30 mm below its top, the upper (layer 1) 5 mm above the lower.
+    // Two calico sheets laid flat through the top of a ball of radius 150 mm: the lower (layer
+    // 0) 30 mm below its top, the upper (layer 1) 5 mm above the lower.
     UuidSource ids(79);
     pattern::Project project;
     project.pieces.push_back(piece(ids, "Lower", 400.0, 400.0));
@@ -477,8 +521,8 @@ TEST_CASE("FR-SIM-05, FR-SEW-10: pull out of the body keeps layers in order: two
     const double min_contact = normal_step().min_contact_distance;
     const std::size_t moved = sim::pull_out_of_body(body, s.sim, min_contact, x);
     // Each vertex's offset is its cloth-body contact distance r (calico's thickness or the
-    // floor), plus for the upper sheet the layer gap of 2 r. The two sheets are meshed alike, so
-    // vertex i of one lies over vertex i of the other.
+    // floor), plus for the upper sheet the layer gap of 2 r. The two sheets are meshed alike,
+    // so vertex i of one lies over vertex i of the other.
     const double r = std::max(static_cast<double>(s.sim.params.vertices[0].thickness), min_contact);
     const std::uint32_t n = s.sim.mesh.piece_vertex_offset[1];
     REQUIRE(2 * n == x.size());
@@ -505,8 +549,8 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: a lined panel whose shell and lining are each s
     // The shell (layer 1) and the lining (layer 0) are each two 150 x 300 mm calico halves sewn
     // edge to edge down the middle, the shell laid 5 mm over the lining with the two middle
     // seams one over the other, and the shell's hem sewn to the lining's. Draped over a ball of
-    // radius 150 mm, the shell's middle seam lies on the lining's: the two seams are joined only
-    // through the hem, 150 mm away along the cloth, so they collide like any other cloth.
+    // radius 150 mm, the shell's middle seam lies on the lining's: the two seams are joined
+    // only through the hem, 150 mm away along the cloth, so they collide like any other cloth.
     UuidSource ids(83);
     pattern::Project project;
     for (const char* name : {"Shell left", "Shell right", "Lining left", "Lining right"}) {
@@ -535,8 +579,8 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: a lined panel whose shell and lining are each s
         s.solver->step(frame, normal_step());
         worst = std::max(worst, scene::crossings(s.sim.mesh, s.positions(), sewing));
     }
-    // Over the top of the ball, where the cloth is nearly level, every shell vertex rests on the
-    // lining, more than 0.2 mm above it (the contact distance is 0.5 mm).
+    // Over the top of the ball, where the cloth is nearly level, every shell vertex rests on
+    // the lining, more than 0.2 mm above it (the contact distance is 0.5 mm).
     const auto x = s.positions();
     const std::uint32_t lining = s.sim.mesh.piece_vertex_offset[2];
     std::size_t under = 0;
@@ -563,8 +607,8 @@ TEST_CASE("FR-SIM-04, FR-SEW-10: a lined panel whose shell and lining are each s
 
 TEST_CASE("FR-SIM-04, FR-SIM-05: two halves that start through each other at their seam come apart "
           "and close it (ADR 0008)") {
-    // Without the pull that shortens the line where they cross, every one of these stays hooked,
-    // its seam 0.3 mm to 3 mm open.
+    // Without the pull that shortens the line where they cross, every one of these stays
+    // hooked, its seam 0.3 mm to 3 mm open.
     struct Run {
         double overlap_mm = 0.0;
         double tilt_deg = 0.0;

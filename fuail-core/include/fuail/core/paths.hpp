@@ -22,6 +22,9 @@ namespace fuail {
 // argc and argv are not used; elsewhere argv is already UTF-8 and is returned as it is.
 [[nodiscard]] std::vector<std::string> utf8_arguments(int argc, const char* const* argv);
 
+// The folder of the running program; empty when the system does not say.
+[[nodiscard]] std::filesystem::path program_folder();
+
 #ifdef _WIN32
 // The arguments after the program name in a UTF-16 command line, split as Windows splits it, as
 // UTF-8. What utf8_arguments() uses, given the process's own command line.

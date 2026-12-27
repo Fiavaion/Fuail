@@ -275,6 +275,23 @@ int main() {
     const float y = -0.3F * l.y / l.z;
     check(shaded.at(x, y).g < open.at(x, y).g - 25 && shaded.at(-x, -y).g >= open.at(-x, -y).g - 2,
           "the key light's shadow " + text(shaded.at(x, y)) + " against " + text(open.at(x, y)));
+
+    // The floor takes the same shadow, just as sharp however far the floor goes, and casts none.
+    renderer.set_materials(gpu, Layer::floor, std::array{body});
+    renderer.set_mesh(gpu, Layer::body, {});
+    const Square ground(40.0F, -0.3F, true);
+    renderer.set_mesh(gpu, Layer::floor, ground.data());
+    const Picture stood = draw(gpu, renderer, view);
+    const float edge_of_shadow = x + 0.15F;
+    check(stood.at(x, y).g < stood.at(-x, -y).g - 25 &&
+              stood.at(edge_of_shadow - 0.05F, y).g < stood.at(edge_of_shadow + 0.05F, y).g - 20,
+          "the shadow on the floor " + text(stood.at(x, y)) + " against " + text(stood.at(-x, -y)));
+    renderer.set_mesh(gpu, Layer::garment, {});
+    renderer.set_mesh(gpu, Layer::body, wall.data());
+    renderer.set_mesh(gpu, Layer::floor, patch.data());
+    const Pixel below = draw(gpu, renderer, view).at(x, y);
+    check(std::abs(below.g - open.at(x, y).g) <= 2, "no shadow from the floor " + text(below));
+    renderer.set_mesh(gpu, Layer::floor, {});
     renderer.set_mesh(gpu, Layer::body, {});
 
     // A print: 4 texels across the image, each its own colour, the image twice as wide as high.
