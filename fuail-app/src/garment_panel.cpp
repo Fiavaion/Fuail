@@ -283,7 +283,7 @@ void GarmentPanel::choose_tool(editor::Editor& editor, MouseTool tool) {
 }
 
 void GarmentPanel::prepare_shaders(const render::Gpu& gpu) {
-    if (const wgpu::Device device = gpu.solver_device(); device && shaders_ == nullptr) {
+    if (const wgpu::Device& device = gpu.solver_device(); device && shaders_ == nullptr) {
         shaders_ = sim::compile_gpu_shaders(device);
     }
 }
