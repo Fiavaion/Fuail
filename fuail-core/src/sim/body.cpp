@@ -12,14 +12,18 @@
 // does not depend on the thread count.
 #include "body.hpp"
 
+#include "collision.hpp"
 #include "elements.hpp"
 
 #include <fuail/core/avatar.hpp>
+#include <fuail/core/geometry.hpp>
+#include <fuail/core/mesh_import.hpp>
 #include <fuail/core/obj.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +31,8 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -212,6 +218,41 @@ public:
             }
         }
         return omega / (4.0 * std::numbers::pi);
+    }
+
+    // The point of the mesh closest to p.
+    [[nodiscard]] V closest(V p) const {
+        double best = std::numeric_limits<double>::infinity();
+        V best_point = p;
+        std::array<std::uint32_t, 128> stack{};
+        std::size_t top = 0;
+        stack[top++] = 0;
+        while (top > 0) {
+            const Node& n = nodes_[stack[--top]];
+            const V outside{std::max({n.lo.x - p.x, 0.0, p.x - n.hi.x}),
+                            std::max({n.lo.y - p.y, 0.0, p.y - n.hi.y}),
+                            std::max({n.lo.z - p.z, 0.0, p.z - n.hi.z})};
+            if (dot(outside, outside) >= best) {
+                continue;
+            }
+            if (n.count > 0) {
+                for (std::uint32_t k = n.first; k < n.first + n.count; ++k) {
+                    const Triangle& tri = triangles_[order_[k]];
+                    const detail::TrianglePoint c =
+                        detail::closest_on_triangle(p, tri.p[0], tri.p[1], tri.p[2]);
+                    const V q = c.w[0] * tri.p[0] + c.w[1] * tri.p[1] + c.w[2] * tri.p[2];
+                    const double d2 = dot(q - p, q - p);
+                    if (d2 < best) {
+                        best = d2;
+                        best_point = q;
+                    }
+                }
+            } else {
+                stack[top++] = n.first;
+                stack[top++] = n.first + 1;
+            }
+        }
+        return best_point;
     }
 
 private:
@@ -461,27 +502,327 @@ double signed_distance(const DistanceGrid& grid, Vec3d world) {
 }
 
 std::optional<ColliderSet> body_colliders(const BodyMesh& body, Message& error) {
-    auto grid = build_distance_grid(body, error);
-    if (!grid) {
+    if (body.triangles.empty()) {
+        error = {"sim.error.body_empty", {}};
         return std::nullopt;
     }
+    for (const auto& t : body.triangles) {
+        for (const std::uint32_t v : t) {
+            if (v >= body.positions.size()) {
+                error = {"sim.error.body_invalid", {}};
+                return std::nullopt;
+            }
+        }
+    }
+    for (const Vec3f& p : body.positions) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            error = {"sim.error.body_invalid", {}};
+            return std::nullopt;
+        }
+    }
     ColliderSet colliders;
-    colliders.body = std::make_shared<const DistanceGrid>(std::move(*grid));
+    colliders.body = std::make_shared<const BodyMesh>(body);
     return colliders;
 }
 
-BodyMesh rest_body_mesh(const avatar::BodyModel& model) {
+struct BodyDistance::Impl {
+    explicit Impl(const BodyMesh& body) : hierarchy(triangles_of(body)) {}
+
+    static std::vector<Triangle> triangles_of(const BodyMesh& body) {
+        std::vector<Triangle> out;
+        out.reserve(body.triangles.size());
+        for (const auto& t : body.triangles) {
+            out.push_back({{to_v(body.positions.at(t[0])), to_v(body.positions.at(t[1])),
+                            to_v(body.positions.at(t[2]))}});
+        }
+        return out;
+    }
+
+    Hierarchy hierarchy;
+};
+
+BodyDistance::BodyDistance(const BodyMesh& body) : impl_(std::make_unique<const Impl>(body)) {
+}
+BodyDistance::BodyDistance(BodyDistance&&) noexcept = default;
+BodyDistance& BodyDistance::operator=(BodyDistance&&) noexcept = default;
+BodyDistance::~BodyDistance() = default;
+
+double BodyDistance::signed_distance(Vec3d world) const {
+    const V p{world.x, world.y, world.z};
+    const double d = length(impl_->hierarchy.closest(p) - p);
+    return std::abs(impl_->hierarchy.winding(p)) >= 0.5 ? -d : d;
+}
+
+Vec3d BodyDistance::closest_point(Vec3d world) const {
+    const V q = impl_->hierarchy.closest({world.x, world.y, world.z});
+    return {q.x, q.y, q.z};
+}
+
+namespace {
+
+// The pull-out pass repeats until no vertex is more than this short of its offset (m), at most
+// this many times.
+constexpr double pull_out_tolerance_m = 1e-6;
+constexpr int pull_out_passes = 32;
+// Each pass averages the lifts over a ball of this many times the deepest shortfall.
+constexpr double pull_out_spread = 8.0;
+
+// Points grouped by cubic cells of one size, to find those within a cell's size of a point.
+class Cells {
+public:
+    Cells(std::span<const V> x, double size) : x_(x), size_(size), sorted_(x.size()) {
+        for (std::uint32_t v = 0; v < x.size(); ++v) {
+            sorted_[v] = {key(cell(x[v].x), cell(x[v].y), cell(x[v].z)), v};
+        }
+        std::sort(sorted_.begin(), sorted_.end());
+    }
+
+    // Calls f(j, r²) for every point j within the cell size of p, r its distance over the size,
+    // in the order of the points.
+    template <class F>
+    void near(V p, const F& f) const {
+        const std::int64_t ci = cell(p.x);
+        const std::int64_t cj = cell(p.y);
+        const std::int64_t ck = cell(p.z);
+        for (std::int64_t i = ci - 1; i <= ci + 1; ++i) {
+            for (std::int64_t j = cj - 1; j <= cj + 1; ++j) {
+                for (std::int64_t k = ck - 1; k <= ck + 1; ++k) {
+                    const std::int64_t wanted = key(i, j, k);
+                    auto it = std::lower_bound(sorted_.begin(), sorted_.end(),
+                                               std::pair{wanted, std::uint32_t{0}});
+                    for (; it != sorted_.end() && it->first == wanted; ++it) {
+                        const V d = x_[it->second] - p;
+                        const double r2 = dot(d, d) / (size_ * size_);
+                        if (r2 < 1.0) {
+                            f(it->second, r2);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+private:
+    [[nodiscard]] std::int64_t cell(double c) const {
+        return static_cast<std::int64_t>(std::floor(c / size_));
+    }
+
+    static std::int64_t key(std::int64_t i, std::int64_t j, std::int64_t k) {
+        constexpr std::int64_t span = std::int64_t{1} << 20;
+        return ((i & (span - 1)) << 40) | ((j & (span - 1)) << 20) | (k & (span - 1));
+    }
+
+    std::span<const V> x_;
+    double size_;
+    std::vector<std::pair<std::int64_t, std::uint32_t>> sorted_;
+};
+
+} // namespace
+
+std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, double min_contact_m,
+                             std::span<Vec3f> points) {
+    const SimMesh& mesh = model.mesh;
+    if (points.size() != mesh.positions.size() ||
+        model.params.vertices.size() != mesh.positions.size()) {
+        throw std::invalid_argument(
+            "pull_out_of_body: one point and one vertex parameter per vertex");
+    }
+    const auto contact = [&](std::size_t v) {
+        return std::max(static_cast<double>(model.params.vertices.at(v).thickness), min_contact_m);
+    };
+    const std::size_t n = points.size();
+    double gap = 0.0;
+    for (std::size_t v = 0; v < n; ++v) {
+        gap = std::max(gap, 2.0 * contact(v));
+    }
+    std::vector<double> offset(n);
+    for (std::size_t piece = 0; piece + 1 < mesh.piece_vertex_offset.size(); ++piece) {
+        const double layer = mesh.layers.empty() ? 0.0 : mesh.layers.at(piece);
+        for (std::uint32_t v = mesh.piece_vertex_offset[piece];
+             v < mesh.piece_vertex_offset[piece + 1]; ++v) {
+            offset[v] = contact(v) + layer * gap;
+        }
+    }
+    std::vector<V> x(n);
+    for (std::size_t v = 0; v < n; ++v) {
+        x[v] = {points[v].x, points[v].y, points[v].z};
+    }
+    std::vector<V> lift(n);
+    std::vector<std::uint8_t> moved(n, 0);
+    for (int pass = 0; pass < pull_out_passes; ++pass) {
+        // Each vertex's height h above its offset and the deepest shortfall D. Heights in
+        // [-D, D] are squeezed into [0, D]: a vertex's own lift is (D - h) / 2 along its outward
+        // direction, from its nearest surface point towards it outside, away from it inside.
+        std::vector<double> height(n);
+        double depth = 0.0;
+        for (std::size_t v = 0; v < n; ++v) {
+            height[v] = body.signed_distance({x[v].x, x[v].y, x[v].z}) - offset[v];
+            depth = std::max(depth, -height[v]);
+        }
+        if (!(depth > pull_out_tolerance_m)) {
+            break;
+        }
+        for (std::size_t v = 0; v < n; ++v) {
+            lift[v] = V{};
+            if (!(height[v] < depth)) {
+                continue;
+            }
+            const Vec3d q = body.closest_point({x[v].x, x[v].y, x[v].z});
+            const V d = x[v] - V{q.x, q.y, q.z};
+            const double len = length(d);
+            if (len > 0.0) {
+                const double sign = height[v] + offset[v] < 0.0 ? -1.0 : 1.0;
+                lift[v] = (sign * 0.5 * (depth - height[v]) / len) * d;
+            }
+        }
+        // Every vertex moves by the lifts averaged over a ball of radius 8 D round it. Cloth
+        // started close to other cloth (the layers of a fold, pieces overlapping at a corner,
+        // fractions of a millimetre apart) only stays uncrossed if neighbouring points move
+        // almost alike: the averaged field changes slowly enough over a triangle that the flat
+        // triangles between the moved vertices keep their order, layer over layer and piece over
+        // piece. The lifts themselves change direction wherever the nearest surface point jumps
+        // and size wherever the cloth meets the body at an angle, and moved the knife-pleated
+        // skirt's stacked faces through each other. Averaging lifts the deepest vertices short of
+        // their offsets; the next pass, with a smaller D, carries on.
+        const Cells cells(x, pull_out_spread * depth);
+        std::vector<V> step(n);
+        for (std::size_t v = 0; v < n; ++v) {
+            V sum{};
+            double weight = 0.0;
+            cells.near(x[v], [&](std::uint32_t j, double r2) {
+                const double w = (1.0 - r2) * (1.0 - r2);
+                sum = sum + w * lift[j];
+                weight += w;
+            });
+            step[v] = (1.0 / weight) * sum;
+        }
+        for (std::size_t v = 0; v < n; ++v) {
+            if (length(step[v]) > 0.0) {
+                x[v] = x[v] + step[v];
+                moved[v] = 1;
+            }
+        }
+    }
+    for (std::size_t v = 0; v < n; ++v) {
+        if (moved[v] != 0) {
+            points[v] = {static_cast<float>(x[v].x), static_cast<float>(x[v].y),
+                         static_cast<float>(x[v].z)};
+        }
+    }
+    return static_cast<std::size_t>(std::count(moved.begin(), moved.end(), std::uint8_t{1}));
+}
+
+namespace detail {
+
+std::vector<float> builtin_values(const avatar::BodyModel& model, const pattern::Body& body) {
+    std::vector<float> values = model.default_values();
+    for (const auto& [name, value] : body.parameters) {
+        if (const std::optional<std::size_t> i = model.find_parameter(name)) {
+            values[*i] = static_cast<float>(value);
+        }
+    }
+    return values;
+}
+
+std::optional<std::vector<avatar::Mat3>> pose_rotations(const avatar::BodyModel& model,
+                                                        pattern::Pose pose) {
+    switch (pose) {
+    case pattern::Pose::a:
+        return std::vector<avatar::Mat3>{};
+    case pattern::Pose::t:
+        return model.pose_rotations("t");
+    case pattern::Pose::relaxed:
+        return model.pose_rotations("relaxed");
+    }
+    return std::nullopt;
+}
+
+std::optional<std::map<Uuid, avatar::ArrangementFrame>>
+arrangement_frames(const pattern::Scene& scene, Message& error) {
+    std::map<Uuid, avatar::ArrangementFrame> frames;
+    std::optional<avatar::BodyModel> model;
+    std::optional<avatar::Shape> shape;
+    std::optional<std::vector<avatar::Mat3>> pose;
+    for (const pattern::Placement& placement : scene.placements) {
+        if (!placement.arrangement) {
+            continue;
+        }
+        if (!model) {
+            std::string reason;
+            model = avatar::BodyModel::builtin(reason);
+            if (model) {
+                shape = model->shape(builtin_values(*model, scene.body));
+                pose = pose_rotations(*model, scene.body.pose);
+            }
+        }
+        const std::optional<avatar::ArrangementFrame> frame =
+            model && shape && pose
+                ? avatar::arrangement_frame(*model, *shape, *placement.arrangement, *pose)
+                : std::nullopt;
+        if (!frame) {
+            error = Message{"sim.error.body_builtin", {}};
+            return std::nullopt;
+        }
+        frames[placement.piece] = *frame;
+    }
+    return frames;
+}
+
+} // namespace detail
+
+namespace {
+
+// The built-in body shaped by `values` (one per parameter) and posed (FR-AVA-05); empty if the
+// model cannot shape or pose it. The A pose is the model's rest pose.
+BodyMesh shaped_body_mesh(const avatar::BodyModel& model, std::span<const float> values,
+                          pattern::Pose pose = pattern::Pose::a) {
     BodyMesh mesh;
-    const std::vector<float> values = model.default_values();
     const std::optional<avatar::Shape> shape = model.shape(values);
     if (!shape) {
         return mesh; // empty: build_distance_grid refuses it with sim.error.body_empty
     }
-    for (const avatar::Vec3& v : shape->vertices) {
+    std::vector<avatar::Vec3> vertices = shape->vertices;
+    const auto rotations = detail::pose_rotations(model, pose);
+    if (!rotations) {
+        return mesh;
+    }
+    if (!rotations->empty()) {
+        const auto posed = model.pose(*shape, *rotations);
+        if (!posed) {
+            return mesh;
+        }
+        vertices = posed->vertices;
+    }
+    for (const avatar::Vec3& v : vertices) {
         mesh.positions.push_back({v.x, v.y, v.z});
     }
     mesh.triangles.assign(model.triangles().begin(), model.triangles().end());
     return mesh;
+}
+
+// An imported avatar placed by its gizmo transform (FR-AVA-07): scaled, rotated, then moved.
+void place_body(BodyMesh& mesh, const pattern::BodyTransform& t) {
+    constexpr double m_per_mm = 0.001;
+    for (Vec3f& p : mesh.positions) {
+        const pattern::Point3 r =
+            pattern::rotate_xyz({t.scale * p.x, t.scale * p.y, t.scale * p.z}, t.rotation_deg);
+        p = {static_cast<float>(r.x + t.position_mm.x * m_per_mm),
+             static_cast<float>(r.y + t.position_mm.y * m_per_mm),
+             static_cast<float>(r.z + t.position_mm.z * m_per_mm)};
+    }
+}
+
+bool has_extension(std::string_view file, std::string_view ext) {
+    return file.size() > ext.size() &&
+           std::equal(ext.begin(), ext.end(), file.end() - ext.size(), [](char a, char b) {
+               return a == std::tolower(static_cast<unsigned char>(b));
+           });
+}
+
+} // namespace
+
+BodyMesh rest_body_mesh(const avatar::BodyModel& model) {
+    return shaped_body_mesh(model, model.default_values());
 }
 
 std::optional<BodyMesh>
@@ -494,7 +835,7 @@ scene_body_mesh(const pattern::Body& body,
             error = Message{"sim.error.body_builtin", {}};
             return std::nullopt;
         }
-        return rest_body_mesh(*model);
+        return shaped_body_mesh(*model, detail::builtin_values(*model, body), body.pose);
     }
     const auto found = files.find(body.file);
     if (found == files.end()) {
@@ -502,8 +843,22 @@ scene_body_mesh(const pattern::Body& body,
         return std::nullopt;
     }
     const std::vector<std::uint8_t>& bytes = found->second;
-    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    return io::import_obj_mesh(text, body.scale, error);
+    std::optional<BodyMesh> mesh;
+    if (has_extension(body.file, ".obj")) {
+        const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        mesh = io::import_obj_mesh(text, body.scale, error);
+    } else if (has_extension(body.file, ".gltf") || has_extension(body.file, ".glb")) {
+        mesh = io::import_gltf_mesh(bytes, body.file, files, body.scale, error);
+    } else if (has_extension(body.file, ".fbx")) {
+        mesh = io::import_fbx_mesh(bytes, body.scale, error);
+    } else {
+        error = Message{"sim.error.body_format", {{"name", body.file}}};
+        return std::nullopt;
+    }
+    if (mesh && body.transform) {
+        place_body(*mesh, *body.transform);
+    }
+    return mesh;
 }
 
 std::optional<ColliderSet>

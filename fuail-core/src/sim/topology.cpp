@@ -41,6 +41,12 @@ Topology build_topology(const SimMesh& mesh, const ConstraintSet& constraints,
         add_terms(tack.a, 1.0);
         add_terms(tack.b, -1.0);
     }
+    for (const ElasticLink& link : constraints.elastics) {
+        topo.springs.push_back({static_cast<std::uint32_t>(topo.terms.size()), 2, link.stiffness,
+                                V3<double>{}, link.rest_length});
+        topo.terms.push_back({link.a, 1.0});
+        topo.terms.push_back({link.b, -1.0});
+    }
 
     // Incidence lists.
     std::vector<std::vector<Incidence>> lists(n);

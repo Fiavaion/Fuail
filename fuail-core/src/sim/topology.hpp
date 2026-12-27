@@ -21,7 +21,8 @@ struct Incidence {
     Kind kind = Kind::triangle;
 };
 
-// A pin or a tack: 0.5 k |sum_j c_j x_j - target|² over its terms.
+// A pin, a tack or an elastic link: 0.5 k (|sum_j c_j x_j - target| - rest_length)² over its
+// terms (spring_energy).
 struct Term {
     std::uint32_t vertex = 0;
     double coefficient = 0.0;
@@ -30,7 +31,8 @@ struct PointSpring {
     std::uint32_t first = 0;
     std::uint32_t count = 0;
     double stiffness = 0.0;
-    V3<double> target{}; // garment-local, m
+    V3<double> target{};      // garment-local, m
+    double rest_length = 0.0; // m; 0 for pins and tacks
 };
 
 // A connected piece of cloth: its vertices and the elements whose energy it carries.

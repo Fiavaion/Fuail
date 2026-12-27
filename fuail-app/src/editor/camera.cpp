@@ -111,6 +111,33 @@ Ray OrbitCamera::ray(double x, double y, double aspect) const {
     return {eye(), unit(forward() + (x * t * aspect) * right() + (y * t) * up())};
 }
 
+std::optional<RayHit> ray_triangle(const Ray& ray, Vec3d p0, Vec3d p1, Vec3d p2) {
+    // Möller-Trumbore.
+    const Vec3d e1 = p1 - p0;
+    const Vec3d e2 = p2 - p0;
+    const Vec3d h = cross(ray.direction, e2);
+    const double det = dot(e1, h);
+    if (std::abs(det) < 1e-14) {
+        return std::nullopt;
+    }
+    const double inv = 1.0 / det;
+    const Vec3d s = ray.origin - p0;
+    const double u = inv * dot(s, h);
+    if (u < 0.0 || u > 1.0) {
+        return std::nullopt;
+    }
+    const Vec3d q = cross(s, e1);
+    const double v = inv * dot(ray.direction, q);
+    if (v < 0.0 || u + v > 1.0) {
+        return std::nullopt;
+    }
+    const double distance = inv * dot(e2, q);
+    if (distance <= 0.0) {
+        return std::nullopt;
+    }
+    return RayHit{distance, {1.0 - u - v, u, v}};
+}
+
 std::optional<std::array<double, 2>> OrbitCamera::project(Vec3d p, double aspect) const {
     const Vec3d d = p - eye();
     const double depth = dot(d, forward());

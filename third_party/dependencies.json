@@ -102,6 +102,26 @@
       "modified": false
     },
     {
+      "name": "cgltf",
+      "version": "1.15",
+      "source": "https://github.com/jkuhlmann/cgltf",
+      "license": "MIT",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "static",
+      "modified": false
+    },
+    {
+      "name": "ufbx",
+      "version": "0.24.0",
+      "source": "https://github.com/ufbx/ufbx",
+      "license": "MIT OR Unlicense",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "static",
+      "modified": false
+    },
+    {
       "name": "noto_sans",
       "version": "NotoSans-v2.015",
       "source": "https://github.com/notofonts/notofonts.github.io",

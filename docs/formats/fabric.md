@@ -75,9 +75,11 @@ Fabrics inside `project.json` report the same problems with the `project.error.*
 The built-in fabrics (FR-FAB-03) are the files in `fuail-core/fabrics/`, compiled into the
 program so they load from a read-only install: `fuail::fabric::presets()`. Each has a stable id,
 which is also its file name; its display name is the string `fabric.preset.<id>`. They are, in
-PRD §4.5.1 order: `calico`, `poplin`, `denim`, `wool_suiting`, `satin`, `cotton_jersey`. Weight,
-thickness and bending come from PRD §4.5.1, the rest from the class defaults in
-`docs/milestones/m2-prep.md`; all are `provisional`.
+PRD §4.5.1 order: `calico`, `poplin`, `denim`, `wool_suiting`, `satin`, `viscose_lining`,
+`cotton_jersey`. Weight, thickness and bending come from PRD §4.5.1, the rest from the class
+defaults in `docs/milestones/m2-prep.md`; all are `provisional`. Viscose lining is a firm woven
+with satin's low friction (0.2 against the body, 0.15 against cloth): it is the slippery inner
+layer of a lined garment.
 
 **Compression ratio, per class** (provisional, M2 round 4). Real woven and knit cloth gives
 almost nothing in compression: the yarns crimp and the sheet buckles. The rule is that a yarn in
@@ -89,7 +91,7 @@ converge the hanging sheet in 500 iterations, so satin, whose shear rule gives 0
 
 | Class | Fabrics | Compression ratio | Compressed warp / weft N/m |
 |---|---|---|---|
-| Firm woven | calico, poplin, denim | 0.01 | 50 / 40 |
+| Firm woven | calico, poplin, denim, viscose lining | 0.01 | 50 / 40 |
 | Slight-give woven | wool suiting | 0.015 | 37.5 / 30 |
 | Firm on grain, mobile on the bias | satin | 0.01 (floor) | 40 / 35 |
 | Knit | cotton jersey | 0.03 | 18 / 4.5 |

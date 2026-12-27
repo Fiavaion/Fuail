@@ -36,7 +36,9 @@ mesher must put matching vertices on the two sides of every seam so that sewing 
   two faces of an edge in a consistently oriented surface. When the cloth is on the same side,
   the seam is twisted: it would join the outside of one piece to the inside of the other. This
   is reported, not refused, and "reverse seam direction" (FR-SEW-04) fixes it. Internal lines
-  have cloth on both sides and are never twisted.
+  have cloth on both sides and are never twisted. Nor is a seam between pieces on different
+  layers (FR-SEW-10): with the cloth on the same side it lays one piece over the other, as a
+  lining or a facing on its shell.
 - **Edits keep seams on their stretch.** Runs are stored against pattern geometry, never mesh
   vertices (D8). After every command, a run whose end lies on a segment that was split or merged
   is re-anchored on the same place of the curve; a run whose piece, hole or path was deleted is

@@ -1,21 +1,15 @@
 #include "drape.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <exception>
 #include <utility>
 
 namespace fuail::app::editor {
 
 namespace {
-
-// Pins, tacks and frozen pieces reach a running solver through updateConstraints(); anything
-// else needs a new build.
-bool only_constraints_differ(const pattern::Project& built, pattern::Project now) {
-    now.pins = built.pins;
-    now.tacks = built.tacks;
-    now.scene.frozen = built.scene.frozen;
-    return now == built;
-}
 
 // The bytes a body is read from: the container entry of a mesh body.
 std::vector<std::uint8_t> body_bytes(const pattern::Body& body, const Files& files) {
@@ -26,7 +20,32 @@ std::vector<std::uint8_t> body_bytes(const pattern::Body& body, const Files& fil
     return found == files.end() ? std::vector<std::uint8_t>{} : found->second;
 }
 
+// The placement of a piece, less its layer (a layer is not a place).
+std::optional<pattern::Placement> place_of(const pattern::Project& project, const Uuid& piece) {
+    for (pattern::Placement p : project.scene.placements) {
+        if (p.piece == piece) {
+            p.layer = 0;
+            return p;
+        }
+    }
+    return std::nullopt;
+}
+
+// World start positions of `model`'s vertices.
+sim::Vec3f start_of(const sim::Model& model, std::size_t v) {
+    const sim::Vec3d o = model.mesh.origin;
+    const sim::Vec3f& p = model.mesh.positions[v];
+    return {static_cast<float>(o.x + p.x), static_cast<float>(o.y + p.y),
+            static_cast<float>(o.z + p.z)};
+}
+
 } // namespace
+
+Drape::~Drape() {
+    if (in_flight()) {
+        frame_.wait();
+    }
+}
 
 void Drape::sync(const pattern::Project& project, const Files& files) {
     if (seen_ && *seen_ == project) {
@@ -38,7 +57,6 @@ void Drape::sync(const pattern::Project& project, const Files& files) {
         !body_source_ || *body_source_ != body || bytes != body_file_) {
         body_source_ = body;
         body_file_ = std::move(bytes);
-        colliders_.reset();
         Message error;
         if (std::optional<sim::BodyMesh> mesh = sim::scene_body_mesh(body, files, error)) {
             body_ = std::move(*mesh);
@@ -48,28 +66,26 @@ void Drape::sync(const pattern::Project& project, const Files& files) {
             body_error_ = error;
         }
         ++body_revision_;
+        if (solver_) {
+            colliders_dirty_ = true;
+        } else {
+            colliders_.reset();
+        }
     }
     if (state_ == DrapeState::stopped) {
         rebuild(project);
         return;
     }
-    if (mesh_ && only_constraints_differ(built_, project)) {
-        Message error;
-        if (std::optional<sim::Model> model = sim::build_simulation(project, *mesh_, error)) {
-            model_.constraints = std::move(model->constraints);
-            built_ = project;
-            apply_constraints();
-        }
+    project_dirty_ = true;
+    if (!in_flight()) {
+        apply_edits();
     }
-    stale_ = !(built_ == project);
 }
 
 void Drape::rebuild(const pattern::Project& project) {
     built_ = project;
-    stale_ = false;
-    error_.reset();
+    error_ = body_error_;
     preset_ = sim::simulation_settings(project.scene.simulation);
-    mesh_.reset();
     model_ = {};
     positions_.clear();
     ++revision_;
@@ -79,22 +95,18 @@ void Drape::rebuild(const pattern::Project& project) {
     mesh::MeshSettings settings;
     settings.particle_distance_mm = preset_.particle_distance_mm;
     Message error;
-    mesh_ = mesh::mesh_project(project, settings, error);
     std::optional<sim::Model> model;
-    if (mesh_) {
-        model = sim::build_simulation(project, *mesh_, error);
+    if (std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error)) {
+        model = sim::build_simulation(project, *mesh, error);
     }
     if (!model) {
-        mesh_.reset();
         error_ = error;
         return;
     }
     model_ = std::move(*model);
-    const sim::Vec3d o = model_.mesh.origin;
     positions_.reserve(model_.mesh.positions.size());
-    for (const sim::Vec3f& p : model_.mesh.positions) {
-        positions_.push_back({static_cast<float>(o.x + p.x), static_cast<float>(o.y + p.y),
-                              static_cast<float>(o.z + p.z)});
+    for (std::size_t v = 0; v < model_.mesh.positions.size(); ++v) {
+        positions_.push_back(start_of(model_, v));
     }
 }
 
@@ -124,14 +136,32 @@ bool Drape::play(const SolverFactory& make) {
             return false;
         }
     }
-    ActiveSolver active = make(built_, model_);
-    solver_ = std::move(active.solver);
-    solver_name_key_ = active.name_key;
-    solver_note_ = std::move(active.note);
-    solver_->setColliders(*colliders_);
+    make_ = make;
+    use_solver(make_(built_, model_));
+    // A fresh start (FR-SIM-05, ADR 0008): the garment is first pulled out of the body, in
+    // order, layer over layer. Not on a live update, which keeps the garment's state.
+    const sim::BodyDistance distance(*colliders_->body);
+    if (sim::pull_out_of_body(distance, model_, preset_.step.min_contact_distance, positions_) >
+        0) {
+        solver_->writePositions(positions_);
+    }
     error_.reset();
     state_ = DrapeState::playing;
     return true;
+}
+
+void Drape::use_solver(ActiveSolver active) {
+    solver_ = std::move(active.solver);
+    on_worker_ = !active.gpu;
+    solver_name_key_ = active.name_key;
+    solver_note_ = std::move(active.note);
+    solver_->setColliders(*colliders_);
+    take_stats();
+}
+
+void Drape::take_stats() {
+    stats_ = solver_->stats();
+    stats_->simulated_s += carried_s_;
 }
 
 void Drape::pause() {
@@ -141,10 +171,18 @@ void Drape::pause() {
 }
 
 void Drape::reset() {
+    wait();
     solver_.reset();
+    make_ = nullptr;
+    stats_.reset();
+    carried_s_ = 0.0;
     solver_name_key_ = nullptr;
     solver_note_.reset();
     grab_.reset();
+    project_dirty_ = false;
+    colliders_dirty_ = false;
+    constraints_dirty_ = false;
+    colliders_.reset();
     state_ = DrapeState::stopped;
     if (seen_) {
         rebuild(*seen_);
@@ -152,57 +190,176 @@ void Drape::reset() {
 }
 
 void Drape::advance() {
-    if (state_ != DrapeState::playing) {
+    if (!solver_) {
         return;
     }
-    solver_->step(frame_s, preset_.step);
-    solver_->readPositions(positions_);
+    if (!on_worker_) {
+        if (state_ == DrapeState::playing) {
+            try {
+                solver_->step(frame_s, preset_.step);
+                solver_->readPositions(positions_);
+                take_stats();
+            } catch (const std::exception&) {
+                solver_failed();
+            }
+        }
+        return;
+    }
+    if (in_flight()) {
+        if (frame_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        collect();
+    }
+    apply_edits();
+    if (!solver_ || state_ != DrapeState::playing) {
+        return;
+    }
+    stepped_.resize(positions_.size());
+    // The worker owns the solver and stepped_ until collect(); the step settings are copied.
+    frame_ = std::async(std::launch::async,
+                        [solver = solver_.get(), out = &stepped_, step = preset_.step] {
+                            solver->step(frame_s, step);
+                            solver->readPositions(*out);
+                        });
 }
 
-std::optional<sim::SolverStats> Drape::stats() const {
-    if (!solver_) {
-        return std::nullopt;
+void Drape::wait() {
+    if (in_flight()) {
+        frame_.wait();
+        collect();
     }
-    return solver_->stats();
+}
+
+void Drape::collect() {
+    try {
+        frame_.get(); // rethrows what the step threw
+    } catch (const std::exception&) {
+        solver_failed();
+        return;
+    }
+    positions_.swap(stepped_);
+    take_stats();
+}
+
+// The solver threw, as a GPU solver does when the graphics card is reset or taken away: the drape
+// goes back to its start with a message, and the pattern is untouched.
+void Drape::solver_failed() {
+    reset();
+    error_ = Message{"app.drape.error.solver_failed", {}};
+}
+
+void Drape::apply_edits() {
+    if (!solver_) {
+        return;
+    }
+    if (colliders_dirty_) {
+        colliders_dirty_ = false;
+        Message error;
+        std::optional<sim::ColliderSet> colliders;
+        if (!body_error_) {
+            colliders = sim::body_colliders(body_, error);
+        }
+        if (colliders) {
+            colliders_ = std::move(colliders);
+            solver_->setColliders(*colliders_);
+        } else if (!body_error_) {
+            body_error_ = error;
+        }
+        error_ = body_error_;
+    }
+    if (project_dirty_) {
+        project_dirty_ = false;
+        apply_project(*seen_);
+    }
+    if (constraints_dirty_) {
+        apply_constraints();
+    }
+}
+
+void Drape::apply_project(const pattern::Project& project) {
+    const pattern::Project before = std::exchange(built_, project);
+    preset_ = sim::simulation_settings(project.scene.simulation);
+    if (project.pieces.empty()) {
+        reset();
+        return;
+    }
+    mesh::MeshSettings settings;
+    settings.particle_distance_mm = preset_.particle_distance_mm;
+    Message error;
+    std::optional<sim::Model> model;
+    if (std::optional<mesh::ProjectMesh> mesh = mesh::mesh_project(project, settings, error)) {
+        model = sim::build_simulation(project, *mesh, error);
+    }
+    if (!model) {
+        error_ = error; // the drape carries on as it was until an edit builds again
+        return;
+    }
+    error_ = body_error_; // the body's problem is still there
+    const bool same = sim::same_topology(model_, *model) &&
+                      project.scene.simulation.solver == before.scene.simulation.solver;
+    std::vector<sim::Vec3f> positions =
+        same ? positions_ : sim::transfer_positions(model_.mesh, positions_, model->mesh);
+    // A piece placed anew starts again at its new place.
+    bool moved = false;
+    for (std::size_t p = 0; p < model->mesh.pieces.size(); ++p) {
+        const Uuid& id = model->mesh.pieces[p];
+        if (place_of(before, id) == place_of(project, id)) {
+            continue;
+        }
+        moved = true;
+        for (std::uint32_t v = model->mesh.piece_vertex_offset[p];
+             v < model->mesh.piece_vertex_offset[p + 1]; ++v) {
+            positions[v] = start_of(*model, v);
+        }
+    }
+    if (same) {
+        const std::vector<sim::ElementParamPatch> patches =
+            sim::param_patches(model_.params, model->params);
+        model_ = std::move(*model);
+        if (!patches.empty()) {
+            solver_->updateParams(patches);
+        }
+        apply_constraints();
+        if (moved) {
+            positions_ = std::move(positions);
+            solver_->writePositions(positions_);
+        }
+        return;
+    }
+    // A new mesh: a new solver, carrying on from the garment's state.
+    model_ = std::move(*model);
+    grab_.reset();
+    carried_s_ = stats_ ? stats_->simulated_s : carried_s_;
+    solver_.reset();
+    use_solver(make_(built_, model_));
+    solver_->writePositions(positions);
+    positions_ = std::move(positions);
+    ++revision_;
+    apply_constraints();
 }
 
 std::optional<ClothHit> Drape::pick(const Ray& ray) const {
-    // Möller-Trumbore, nearest hit in front of the eye.
     std::optional<ClothHit> best;
     const auto& tris = model_.mesh.triangles;
-    const Vec3d o = ray.origin;
-    const Vec3d d = ray.direction;
+    const auto corner = [&](std::uint32_t v) {
+        const sim::Vec3f& p = positions_[v];
+        return Vec3d{p.x, p.y, p.z};
+    };
     for (std::uint32_t t = 0; t < tris.size(); ++t) {
-        const sim::Vec3f& p0 = positions_[tris[t][0]];
-        const sim::Vec3f& p1 = positions_[tris[t][1]];
-        const sim::Vec3f& p2 = positions_[tris[t][2]];
-        const Vec3d e1{double{p1.x} - p0.x, double{p1.y} - p0.y, double{p1.z} - p0.z};
-        const Vec3d e2{double{p2.x} - p0.x, double{p2.y} - p0.y, double{p2.z} - p0.z};
-        const Vec3d h{d.y * e2.z - d.z * e2.y, d.z * e2.x - d.x * e2.z, d.x * e2.y - d.y * e2.x};
-        const double det = e1.x * h.x + e1.y * h.y + e1.z * h.z;
-        if (std::abs(det) < 1e-14) {
-            continue;
-        }
-        const double inv = 1.0 / det;
-        const Vec3d s{o.x - p0.x, o.y - p0.y, o.z - p0.z};
-        const double u = inv * (s.x * h.x + s.y * h.y + s.z * h.z);
-        if (u < 0.0 || u > 1.0) {
-            continue;
-        }
-        const Vec3d q{s.y * e1.z - s.z * e1.y, s.z * e1.x - s.x * e1.z, s.x * e1.y - s.y * e1.x};
-        const double v = inv * (d.x * q.x + d.y * q.y + d.z * q.z);
-        if (v < 0.0 || u + v > 1.0) {
-            continue;
-        }
-        const double distance = inv * (e2.x * q.x + e2.y * q.y + e2.z * q.z);
-        if (distance <= 0.0 || (best && distance >= best->distance)) {
+        const std::optional<RayHit> found =
+            ray_triangle(ray, corner(tris[t][0]), corner(tris[t][1]), corner(tris[t][2]));
+        if (!found || (best && found->distance >= best->distance)) {
             continue;
         }
         ClothHit hit;
         hit.at = {t,
-                  {static_cast<float>(1.0 - u - v), static_cast<float>(u), static_cast<float>(v)}};
-        hit.distance = distance;
-        hit.world = {o.x + distance * d.x, o.y + distance * d.y, o.z + distance * d.z};
+                  {static_cast<float>(found->weights[0]), static_cast<float>(found->weights[1]),
+                   static_cast<float>(found->weights[2])}};
+        hit.distance = found->distance;
+        hit.world = {ray.origin.x + found->distance * ray.direction.x,
+                     ray.origin.y + found->distance * ray.direction.y,
+                     ray.origin.z + found->distance * ray.direction.z};
         best = hit;
     }
     if (best) {
@@ -275,6 +432,11 @@ void Drape::apply_constraints() {
     if (!solver_) {
         return;
     }
+    if (in_flight()) {
+        constraints_dirty_ = true;
+        return;
+    }
+    constraints_dirty_ = false;
     sim::ConstraintSet constraints = model_.constraints;
     if (grab_) {
         constraints.pins.push_back({grab_->at, grab_->target});

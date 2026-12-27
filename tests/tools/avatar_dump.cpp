@@ -1,4 +1,5 @@
-// Dev tool (M0 Spike C): writes OBJs of the baked body for visual checks and times evaluation.
+// Dev tool: writes OBJs of the baked body for visual checks, a landmark file, and times
+// evaluation.
 // Usage: fuail-avatar-dump <body.fuavatar> <output directory>
 #include <fuail/core/avatar.hpp>
 
@@ -7,9 +8,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -22,7 +25,7 @@ using fuail::avatar::Vec3;
 bool write_obj(const std::filesystem::path& path, const BodyModel& body,
                const std::vector<Vec3>& vertices) {
     std::ofstream out(path);
-    out << "# Fuail avatar spike output, metres, +Y up\n";
+    out << "# Fuail avatar, metres, +Y up, +Z front\n";
     for (const Vec3& v : vertices) {
         out << "v " << v.x << ' ' << v.y << ' ' << v.z << '\n';
     }
@@ -32,10 +35,26 @@ bool write_obj(const std::filesystem::path& path, const BodyModel& body,
     return static_cast<bool>(out);
 }
 
-Shape shape_with(const BodyModel& body, const char* parameter, float value) {
+// One "name x y z" line per landmark, metres.
+bool write_landmarks(const std::filesystem::path& path, const BodyModel& body, const Shape& shape) {
+    std::ofstream out(path);
+    for (const auto& landmark : body.landmarks()) {
+        const Vec3 v = shape.vertices[landmark.vertex];
+        out << landmark.name << ' ' << v.x << ' ' << v.y << ' ' << v.z << '\n';
+    }
+    return static_cast<bool>(out);
+}
+
+Shape shape_with(const BodyModel& body, std::initializer_list<std::pair<const char*, float>> set) {
     std::vector<float> values = body.default_values();
-    values[body.find_parameter(parameter).value()] = value;
+    for (const auto& [parameter, value] : set) {
+        values[body.find_parameter(parameter).value()] = value;
+    }
     return body.shape(values).value();
+}
+
+std::vector<Vec3> posed(const BodyModel& body, const Shape& shape, const char* pose) {
+    return body.pose(shape, body.pose_rotations(pose).value()).value().vertices;
 }
 
 // Mean wall-clock milliseconds of `runs` calls to `f`.
@@ -68,48 +87,35 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(dir);
 
     const Shape rest = body.shape(body.default_values()).value();
-    const Shape tall = shape_with(body, "height", 1.0F);
-    const Shape short_body = shape_with(body, "height", 0.0F);
-    const Shape heavy = shape_with(body, "weight", 1.0F);
-
-    // Arms lowered 35 degrees from the rest A-pose, right elbow bent 80 degrees forward, left
-    // knee bent 30 degrees.
-    std::vector<Mat3> rotations(body.joints().size());
-    rotations[body.find_joint("upperarm01.L").value()] =
-        fuail::avatar::axis_angle({0.0F, 0.0F, 1.0F}, -0.61F);
-    rotations[body.find_joint("upperarm01.R").value()] =
-        fuail::avatar::axis_angle({0.0F, 0.0F, 1.0F}, 0.61F);
-    rotations[body.find_joint("lowerarm01.R").value()] =
-        fuail::avatar::axis_angle({1.0F, 0.0F, 0.0F}, -1.40F);
-    rotations[body.find_joint("lowerleg01.L").value()] =
-        fuail::avatar::axis_angle({1.0F, 0.0F, 0.0F}, 0.52F);
-    const std::vector<Vec3> posed = body.pose(rest, rotations).value();
-
-    // Left forearm twisted 90 degrees about its own axis (elbow to wrist), all on one joint:
-    // the worst case for linear blend skinning's candy-wrapper collapse.
-    std::vector<Mat3> twist(body.joints().size());
-    const std::size_t elbow = body.find_joint("lowerarm01.L").value();
-    const Vec3 a = rest.joints[elbow];
-    const Vec3 b = rest.joints[body.find_joint("wrist.L").value()];
-    twist[elbow] = fuail::avatar::axis_angle({b.x - a.x, b.y - a.y, b.z - a.z}, 1.57F);
-    const std::vector<Vec3> twisted = body.pose(rest, twist).value();
-
-    const bool ok = write_obj(dir / "rest.obj", body, rest.vertices) &&
-                    write_obj(dir / "tall.obj", body, tall.vertices) &&
-                    write_obj(dir / "short.obj", body, short_body.vertices) &&
-                    write_obj(dir / "heavy.obj", body, heavy.vertices) &&
-                    write_obj(dir / "posed.obj", body, posed) &&
-                    write_obj(dir / "twisted.obj", body, twisted);
+    const std::vector<std::pair<const char*, std::vector<Vec3>>> meshes{
+        {"default", rest.vertices},
+        {"short", shape_with(body, {{"height", 0.0F}}).vertices},
+        {"tall", shape_with(body, {{"height", 1.0F}}).vertices},
+        {"heavy", shape_with(body, {{"weight", 1.0F}}).vertices},
+        {"male", shape_with(body, {{"gender", 1.0F}}).vertices},
+        {"old", shape_with(body, {{"age", 1.0F}}).vertices},
+        {"muscular", shape_with(body, {{"muscle", 1.0F}}).vertices},
+        {"waist", shape_with(body, {{"measure-waist-circ", 1.0F}}).vertices},
+        {"t", posed(body, rest, "t")},
+        {"relaxed", posed(body, rest, "relaxed")},
+    };
+    bool ok = write_landmarks(dir / "landmarks.txt", body, rest);
+    for (const auto& [name, vertices] : meshes) {
+        ok = ok && write_obj(dir / (std::string(name) + ".obj"), body, vertices);
+    }
     if (!ok) {
-        std::fprintf(stderr, "cannot write OBJs to %s\n", dir.string().c_str());
+        std::fprintf(stderr, "cannot write to %s\n", dir.string().c_str());
         return 1;
     }
 
     const std::vector<float> values = body.default_values();
-    const double shape_ms = time_ms(200, [&] { (void)body.shape(values); });
-    const double pose_ms = time_ms(200, [&] { (void)body.pose(rest, rotations); });
-    std::printf("vertices %zu, triangles %zu, joints %zu, parameters %zu\n", body.vertex_count(),
-                body.triangles().size(), body.joints().size(), body.parameters().size());
-    std::printf("shape %.3f ms, pose %.3f ms (mean of 200, one thread)\n", shape_ms, pose_ms);
+    const std::vector<Mat3> t_pose = body.pose_rotations("t").value();
+    const double shape_ms = time_ms(100, [&] { (void)body.shape(values); });
+    const double pose_ms = time_ms(100, [&] { (void)body.pose(rest, t_pose); });
+    std::printf("vertices %zu, triangles %zu, joints %zu, parameters %zu, landmarks %zu\n",
+                body.vertex_count(), body.triangles().size(), body.joints().size(),
+                body.parameters().size(), body.landmarks().size());
+    std::printf("default body raised %.3f mm onto the floor\n", 1000.0 * rest.lift);
+    std::printf("shape %.3f ms, pose %.3f ms (mean of 100, one thread)\n", shape_ms, pose_ms);
     return 0;
 }

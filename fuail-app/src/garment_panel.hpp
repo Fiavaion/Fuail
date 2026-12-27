@@ -1,20 +1,28 @@
 // The Garment panel: the lit 3D view of the garment on the body (PRD §2, FR-VIS-01 basic), with
 // play, pause and reset, the quality preset and solver (FR-SIM-08, FR-SIM-11), and grab, pin and
 // freeze on the cloth (FR-SIM-06), each from the mouse, the keyboard and the Drape menu
-// (NFR-UX-03).
+// (NFR-UX-03), and the stretch and pressure overlays with their legend and a readout of the value
+// at the aimed point (FR-VIS-03), and handles that move and turn an imported body (FR-AVA-07).
 #pragma once
 
+#include "editor/body.hpp"
 #include "editor/camera.hpp"
 #include "editor/drape.hpp"
 #include "editor/editor.hpp"
+#include "editor/overlay.hpp"
 
 #include <fuail/core/i18n.hpp>
 #include <fuail/render/gpu.hpp>
 #include <fuail/render/scene.hpp>
 #include <fuail/render/target.hpp>
+#include <fuail/sim/gpu_solver.hpp>
 
+#include <array>
 #include <cstdint>
+#include <future>
+#include <memory>
 #include <optional>
+#include <utility>
 
 namespace fuail::app {
 
@@ -40,11 +48,48 @@ public:
     // The panel is behind another tab this frame.
     void hidden() { focused_ = false; }
 
+    // For overlays that other panels draw over the 3D view as last drawn (FR-AVA-03 tapes):
+    // where a world point (m) appears on screen, nullopt behind the eye; the eye, world; and the
+    // view's rectangle on screen (x, y, width, height).
+    [[nodiscard]] std::optional<std::array<float, 2>> to_screen(editor::Vec3d p) const;
+    [[nodiscard]] editor::Vec3d eye() const { return camera_.eye(); }
+    [[nodiscard]] std::array<float, 4> view_rect() const {
+        return {view_x_, view_y_, view_w_, view_h_};
+    }
+
+    // Picking a point of the body for another panel (FR-AVA-03): while on, a left click in the
+    // view, or Enter with the view focused, takes the ray under the pointer (in the middle of the
+    // view when the pointer is elsewhere) instead of doing what the mouse tool does; Escape turns
+    // it off.
+    void set_picking(bool on) { picking_ = on; }
+    [[nodiscard]] bool picking() const { return picking_; }
+    [[nodiscard]] std::optional<editor::Ray> take_pick() {
+        return std::exchange(picked_, std::nullopt);
+    }
+
 private:
+    // Starts compiling the GPU solver's shaders, once.
+    void prepare_shaders(const render::Gpu& gpu);
     void sync_renderer(const render::Gpu& gpu);
+    // Recomputes the overlay's values when the garment, its time or the choice has changed, and
+    // gives the renderer its colours.
+    void sync_overlay(const render::Gpu& gpu);
+    void overlay_choice(const i18n::Translator& tr);
+    void legend(const i18n::Translator& tr) const;
+    // The handles of an imported body, shown while the drape is stopped: where they meet (world,
+    // m) and the length of the arrows (m).
+    [[nodiscard]] std::optional<std::pair<editor::Vec3d, double>> handles() const;
+    [[nodiscard]] static std::vector<editor::Vec3d>
+    handle_points(editor::BodyHandle handle, editor::Vec3d origin, double length);
+    // The handle within reach of a screen point, if any.
+    [[nodiscard]] std::optional<editor::BodyHandle> handle_at(float x, float y, float aspect) const;
+    void drag_body(editor::Editor& editor, float aspect);
+    void draw_handles(const i18n::Translator& tr, float aspect) const;
     void view_input(editor::Editor& editor, float aspect);
     void keys(editor::Editor& editor, const render::Gpu& gpu);
     void overlay(const i18n::Translator& tr, float aspect) const;
+    [[nodiscard]] std::optional<std::array<float, 2>> to_screen(editor::Vec3d p,
+                                                                float aspect) const;
     void status(const editor::Editor& editor, const i18n::Translator& tr) const;
     void advanced(editor::Editor& editor, const i18n::Translator& tr) const;
     // Where the keys act: the cloth under the pointer when it is over the view, otherwise the
@@ -64,11 +109,17 @@ private:
     std::uint32_t garment_revision_ = 0;
     std::uint32_t body_revision_ = 0;
     bool framed_ = false;
+    std::shared_ptr<sim::GpuShaders> shaders_{}; // compiling from the first frame
     MouseTool tool_ = MouseTool::grab;
     bool focused_ = false;
     bool hovered_ = false;
     bool orbiting_ = false;
-    double frame_rate_ = 0.0; // drape frames a second, smoothed
+    bool picking_ = false;
+    std::optional<editor::Ray> picked_{};
+    double frame_rate_ = 0.0;   // drape frames a second, measured over the last second
+    double rate_seconds_ = 0.0; // wall time and cloth time counted towards the next measurement
+    double rate_cloth_s_ = 0.0;
+    double last_cloth_s_ = 0.0; // cloth time at the last window frame
     // The view's rectangle on screen, as of the last frame drawn.
     float view_x_ = 0.0F;
     float view_y_ = 0.0F;
@@ -76,6 +127,34 @@ private:
     float view_h_ = 0.0F;
     double mouse_x_ = 0.0; // the pointer, -1 to 1 across the view
     double mouse_y_ = 0.0;
+    // The overlay (FR-VIS-03): the choice, its values as of the garment revision and cloth time
+    // noted, and the exact body distance the pressure reads, built once per body. Pressure is
+    // computed off the window's thread (it assembles the garment's forces and measures every
+    // vertex against the body), on copies, and shown when it is ready.
+    editor::OverlayKind overlay_kind_ = editor::OverlayKind::none;
+    editor::OverlayMap overlay_map_{};
+    bool overlay_drawn_ = false; // the renderer holds per-vertex colours
+    std::uint32_t overlay_revision_ = 0;
+    double overlay_cloth_s_ = -1.0;
+    double overlay_wall_s_ = 0.0;
+    std::shared_ptr<const sim::BodyDistance> body_distance_{};
+    std::future<editor::OverlayMap> pressure_job_{};
+    std::uint32_t job_revision_ = 0;
+    double job_cloth_s_ = 0.0;
+    std::uint32_t distance_revision_ = 0;
+    // The imported body's placement as of the last update, and a handle drag in progress: the
+    // body is previewed at `now` and the placement is set once, on release (one undo).
+    struct BodyDrag {
+        editor::BodyHandle handle = editor::BodyHandle::left_right;
+        pattern::BodyTransform start{};
+        pattern::BodyTransform now{};
+        double amount = 0.0; // mm, or degrees for the turn
+        float mouse_x = 0.0F;
+        float mouse_y = 0.0F;
+    };
+    std::optional<pattern::BodyTransform> placed_body_{};
+    std::optional<BodyDrag> body_drag_{};
+    std::optional<editor::BodyHandle> body_hover_{};
 };
 
 } // namespace fuail::app

@@ -6,6 +6,7 @@
 
 #include "view.hpp"
 
+#include <fuail/core/body_file.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
 #include <fuail/core/container.hpp>
@@ -291,6 +292,28 @@ public:
     // The quality preset and the solver, keeping the advanced overrides (scene.set_simulation).
     bool set_simulation(pattern::Quality quality, pattern::SolverChoice solver);
 
+    // --- the body (FR-AVA-01 to 07; ADR 0007; logic in body.cpp) -----------------------------
+    // Each is one undoable command.
+    bool set_body_parameter(const std::string& name, double value); // body.set_parameters
+    // body.fit; `parameters` held at their values (all of them: a fit found beforehand, applied
+    // at once).
+    bool fit_body(const std::map<std::string, double>& measurements_mm,
+                  const std::map<std::string, double>& parameters = {});
+    bool set_body_pose(pattern::Pose pose); // body.set_pose
+    // Counts the projects started or opened, so work begun for one is not given to another.
+    [[nodiscard]] std::uint32_t project_number() const { return project_number_; }
+
+    // Drapes on the built-in body again, as it was before the import.
+    bool use_builtin_body();
+    // The preset's shape and measurements (body.fit holding every parameter), then its pose.
+    bool load_body_preset(const pattern::BodyPreset& preset);
+    // Adds the file to the project container as "bodies/<name>" and drapes on it (body.import);
+    // `obj_scale` takes an OBJ file's units to metres; glTF and FBX files declare theirs. A glTF
+    // file's own data files come with it. A file that cannot be read or holds no usable mesh
+    // changes nothing and sets status().
+    bool import_body(const std::string& path, double obj_scale);
+    bool set_body_transform(const pattern::BodyTransform& transform); // body.set_transform
+
     // --- feedback -------------------------------------------------------------------------
     // The last refusal or failure, cleared by the next successful edit or tool change.
     [[nodiscard]] const std::optional<Message>& status() const { return status_; }
@@ -342,6 +365,7 @@ private:
     std::map<std::string, std::vector<std::uint8_t>> files_; // other container entries
     pattern::Project saved_;
     std::optional<std::string> path_;
+    std::uint32_t project_number_ = 0;
     UuidSource ids_;
     std::string piece_name_format_ = "{number}";
 

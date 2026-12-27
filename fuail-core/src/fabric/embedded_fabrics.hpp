@@ -10,6 +10,7 @@ std::string_view preset_poplin();
 std::string_view preset_denim();
 std::string_view preset_wool_suiting();
 std::string_view preset_satin();
+std::string_view preset_viscose_lining();
 std::string_view preset_cotton_jersey();
 
 } // namespace fuail::fabric::detail

@@ -480,5 +480,14 @@ TEST_CASE("FR-SEW-03, FR-SEW-04 (P4): seam lengths, mismatch and twist against a
         CHECK(r.length_b == doctest::Approx(m.length_b).epsilon(1e-12));
         const bool internal = std::string(c.name) == "an internal line";
         CHECK(r.twisted == (!c.twisted && !internal));
+        // Between layers one piece lies over the other, so neither way is twisted.
+        ok(sewn, "piece.place",
+           {{"piece", b.id.to_string()},
+            {"position_mm", json::array({0, 0, 0})},
+            {"rotation_deg", json::array({0, 0, 0})},
+            {"layer", 1}});
+        CHECK_FALSE(measured(sewn).twisted);
+        ok(sewn, "seam.reverse", {{"seam", sewn.project().seams[0].id.to_string()}});
+        CHECK_FALSE(measured(sewn).twisted);
     }
 }

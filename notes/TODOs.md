@@ -74,23 +74,33 @@ M2 (from the spikes):
       clear of them
 
 M3 (from Spike C, `docs/spikes/spike-c-avatar.md`):
-- [ ] The app steps the solver on the UI thread (Draft: 15–38 fps at about 900 points). Move
-      stepping to a worker with a position hand-off before FR-SIM-07 live editing, which needs
-      the same hand-off
-- [ ] Body contact is checked at cloth vertices only, so at 20 mm the body can cut through a
-      triangle between them (skin shows near the shoulders in the M2 poncho render). Add
-      edge/face–body contact or a finer contact sampling with FR-SIM-04's edge–edge work
-      (2026-12-10: the viewport now draws the garment 2 mm nearer the eye, which hides it on
-      screen; exports and the physics still have it)
-- [ ] The 5 mm body grid cannot resolve fingers: the circle skirt's hem rests on the hands with
-      15 vertices up to 0.26 mm inside the body mesh while the grid reads them 0.14 mm outside
-      (2026-12-10). Finer sampling near thin features, or contact against the triangles there
 - [ ] Body tacks are pins (1e4 N/m) to a fixed world point, right for the static M2 body. When
       the body moves (posing, M6 motion) they must follow the body point each step
-- [ ] Measurement-to-parameter solve (the height parameter is not in mm)
-- [ ] Bone frames (head, tail, roll) in the avatar file for retargeting
 - [ ] Twist bones or dual-quaternion skinning for forearm twist
 - [ ] File-size budget for exposed parameters; closed collider proxy; floor placement
+
+M3 (found while building, 2026-12-10):
+- [ ] The pressure overlay takes about 1.8 s for the 8,513-vertex T-shirt (exact body distance
+      per vertex plus a fresh force assembly). It runs off the window thread, so the view stays
+      smooth, but the M4 fit report must refresh in under 1 s (NFR-PERF-07): reuse the solver's
+      assembly and the body grid instead of rebuilding them.
+- [ ] A remesh during a drape restarts the new solver at rest: `ISolver` cannot read or write
+      velocities (both solvers would need it). Fine at rest; a small hitch while moving.
+- [ ] CPU drape speed with the body: the T-shirt at Normal measured 30-57 s a frame while builds
+      ran on the same machine (1.7 s when idle). Profile with collisions on before C17.
+- [ ] The T-shirt placed by arrangement points alone starts clear of the body (C6) but drapes
+      badly: after 1 s the front neckline folds down over the chest, one vertex is 12.7 mm inside
+      the body, and a CPU frame takes 17 s (1.7 s from the hand-made placement). The bodice
+      frames put the piece's centre at bust height, about 55 mm above the hand placement, and
+      their flat wraps (466 and 639 mm) leave the side seams about 270 mm apart. Try a common
+      wrap axis for front and back and an origin at the middle of the span; judge by the drape
+- [ ] The CPU size-chart fit takes 1.1 to 2.3 s depending on load (C1 asks for under 2 s on
+      the laptop, read from the test's timing line on an idle machine)
+- [ ] Imported avatars: the skinned import's skeleton is discarded (ADR 0007 keeps it for M6),
+      and no exporter writes the body (C7 "export": the body travels in the `.fuail` container;
+      a body exporter belongs with FR-EXP-03 USD in M6)
+- [ ] The shader cache in the user's profile is never pruned: each shader or driver change leaves
+      the old entries behind (M3 review, low)
 
 Later:
 - [ ] Fluent review of `fuail-core/i18n/ga.json`, including the `app.error.*` keys (PRD M6)

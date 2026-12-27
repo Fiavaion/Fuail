@@ -64,14 +64,22 @@ void reverse_loop(std::vector<Node>& nodes);
 // handles. The origin of the piece's own frame (ADR 0005).
 [[nodiscard]] Vec2 outline_centre(const Piece& piece);
 
+// `v` rotated by `degrees` as extrinsic rotations about the world X, then Y, then Z axes (the
+// matrix Rz * Ry * Rx, each angle anticlockwise looking down its positive axis), as placements and
+// imported avatars are turned (ADRs 0005, 0007).
+[[nodiscard]] Point3 rotate_xyz(Point3 v, Point3 degrees);
+
 // Where pattern-space point p of a piece starts in 3D, mm (ADR 0005). With `centre` the piece's
 // outline_centre(), the local point (x, y) = p - centre is placed at (x, y, 0), the right side of
 // the cloth facing +Z. With a wrap radius R it is bent onto a vertical cylinder first:
 // x' = R sin(x / R), z' = R cos(x / R) - R, so the centre stays at the origin and the sides curve
-// back towards -Z (round a body behind the piece), keeping lengths along x. It is then rotated
-// by rotation_deg as extrinsic rotations about the world X, then Y, then Z axes (the matrix
-// Rz * Ry * Rx, each angle anticlockwise looking down its positive axis), then translated by
-// position_mm.
+// back towards -Z (round a body behind the piece), keeping lengths along x. With a bend {h, R}
+// the part above local height h then turns back over a horizontal axis: for y > h, with
+// s = y - h, y' = h + R sin(s / R) and z' = z - R (1 - cos(s / R)), so it is continuous at h,
+// curves towards -Z (over the top of a body behind the piece) and keeps lengths along y; a point
+// pi R / 2 above h lies R above h and R behind. It is then rotated by rotation_deg as extrinsic
+// rotations about the world X, then Y, then Z axes (the matrix Rz * Ry * Rx, each angle
+// anticlockwise looking down its positive axis), then translated by position_mm.
 [[nodiscard]] Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p);
 // The same, finding the piece's centre (once per call: pass the centre for many points).
 [[nodiscard]] Point3 place_point(const Piece& piece, const Placement& placement, Vec2 p);

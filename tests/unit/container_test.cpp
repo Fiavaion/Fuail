@@ -99,7 +99,8 @@ TEST_CASE("FR-APP-01: the writer refuses what the reader would reject") {
 
 TEST_CASE("FR-SIM-03, ADR 0005: a mesh body is an entry of the container") {
     ProjectFile file = sample();
-    file.project.scene.body = {BodySource::mesh, "bodies/form.obj", 0.001};
+    file.project.scene.body.source = BodySource::mesh;
+    file.project.scene.body.file = "bodies/form.obj";
     Message error;
     CHECK_FALSE(write_container(file, error).has_value());
     CHECK(error.key == "container.error.missing_file");

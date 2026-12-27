@@ -70,6 +70,9 @@ struct SimMesh {
     std::vector<std::uint32_t> piece_vertex_offset{};   // piece i owns [offset[i], offset[i + 1])
     std::vector<std::uint32_t> piece_triangle_offset{}; // likewise for triangles
     std::vector<pattern::Vec2> pattern_mm{};            // each vertex's place in its pattern piece
+    // Per piece, its layer (FR-SEW-10): a higher layer stays outside a lower one (ADR 0008).
+    // Empty: every piece on layer 0.
+    std::vector<std::uint8_t> layers{};
 };
 
 // One triangle's material (D6), in SI. `rest` holds the rows of the inverse rest-shape matrix in
@@ -106,6 +109,7 @@ struct VertexParams {
     float mass = 0.0F;      // lumped mass, kg
     float thickness = 0.0F; // collision offset, m
     float friction = 0.0F;  // Coulomb friction against the colliders, µ (the fabric's cloth-body)
+    float friction_cloth = 0.0F; // Coulomb friction against cloth, µ (the fabric's cloth-cloth)
 
     friend bool operator==(const VertexParams&, const VertexParams&) = default;
 };
@@ -135,16 +139,20 @@ struct VertexPatch {
 using ElementParamPatch = std::variant<TrianglePatch, HingePatch, VertexPatch>;
 
 // Two vertices sewn together by a zero-rest-length spring (FR-SEW-05). A welded pair stiffens
-// once it has closed to within closed_distance_m, and stays stiff.
+// once it has closed to within closed_distance_m, and stays stiff. `seam` numbers the seam or dart
+// that made the pair: the cloth along one seam does not collide with itself (ADR 0008).
 struct SewingPair {
     std::uint32_t a = 0;
     std::uint32_t b = 0;
     bool welded = false;
+    std::uint32_t seam = 0;
 
     friend bool operator==(const SewingPair&, const SewingPair&) = default;
 };
 
 inline constexpr float closed_distance_m = 1e-4F;
+// A closed pair is only ever this far apart when it has been put there (writePositions).
+inline constexpr float parted_distance_m = 1e-3F;
 
 // A point of the cloth: barycentric weights in one triangle.
 struct BaryPoint {
@@ -170,14 +178,30 @@ struct Tack {
     friend bool operator==(const Tack&, const Tack&) = default;
 };
 
+// A stretch of elastic between two vertices along its run (FR-SEW-08): energy
+// 0.5 stiffness (|x_a - x_b| - rest_length)².
+struct ElasticLink {
+    std::uint32_t a = 0;
+    std::uint32_t b = 0;
+    float rest_length = 0.0F; // m
+    float stiffness = 0.0F;   // N/m
+
+    friend bool operator==(const ElasticLink&, const ElasticLink&) = default;
+};
+
 struct ConstraintSet {
     // Changing the order of `sewing` needs a rebuild: welded hinges name their pairs by index.
     std::vector<SewingPair> sewing{};
     std::vector<Pin> pins{};
     std::vector<Tack> tacks{};
+    std::vector<ElasticLink> elastics{};
     std::vector<std::uint8_t> frozen{}; // per vertex, 1 = held still (FR-SIM-06); empty = none
-    float sewing_stiffness = 1e3F;      // N/m, while draping
-    float closed_stiffness = 1e5F;      // N/m, a welded pair once closed
+    float sewing_stiffness = 1e4F;      // N/m, while draping
+    // N, the most an open sewing pair pulls: past sewing_force / sewing_stiffness the spring pulls
+    // no harder, so cloth contact (k_c r, 5 N at r = 0.5 mm) always holds against it. Uncapped,
+    // a seam 120 mm open pulled 120 N and pressed the cloth between to zero gap (ADR 0008).
+    float sewing_force = 3.0F;
+    float closed_stiffness = 1e5F; // N/m, a welded pair once closed
     // N/m. At 1e5 a pin outweighed a vertex's inertia over a Normal step so far that ten
     // Gauss-Seidel iterations could not settle the cloth next to it (constraints_test.cpp).
     float pin_stiffness = 1e4F;
@@ -203,11 +227,13 @@ struct Sphere {
     friend bool operator==(const Sphere&, const Sphere&) = default;
 };
 
-// A static triangle mesh in the world frame, m: a body to drape on (FR-SIM-03). It need not be
-// closed.
+// A triangle mesh in the world frame, m: a body to drape on (FR-SIM-03). It need not be closed;
+// its triangles wind anticlockwise seen from outside.
 struct BodyMesh {
     std::vector<Vec3f> positions{};
     std::vector<std::array<std::uint32_t, 3>> triangles{};
+
+    friend bool operator==(const BodyMesh&, const BodyMesh&) = default;
 };
 
 // The signed distance to a body, sampled on a regular grid in the world frame: negative inside.
@@ -241,33 +267,58 @@ build_distance_grid(const BodyMesh& body, Message& error,
 // value at the nearest point of the grid plus the distance to it.
 [[nodiscard]] double signed_distance(const DistanceGrid& grid, Vec3d world);
 
-// What the cloth collides with. Each vertex closer to a collider than its thickness t takes the
-// penalty energy 0.5 k_c (t - phi)², phi the collider's signed distance, and Coulomb friction
-// (StepSettings; docs/formats/simulation.md). The grid is shared, not copied.
+// What the cloth collides with. Each vertex closer to a plane or sphere than its thickness t takes
+// the penalty energy 0.5 k_c (t - phi)², phi the collider's signed distance, and Coulomb friction
+// (StepSettings; docs/formats/simulation.md). The body is a kinematic triangle mesh (ADR 0008):
+// cloth vertices against its triangles and its vertices against cloth triangles. Setting a body
+// with the same triangles again moves it: the solver carries it from where it was to the new
+// positions over the next step, so the cloth feels its velocity. The body is shared, not copied.
 struct ColliderSet {
     std::vector<Plane> planes{};
     std::vector<Sphere> spheres{};
-    std::shared_ptr<const DistanceGrid> body{};
+    std::shared_ptr<const BodyMesh> body{};
 
     friend bool operator==(const ColliderSet&, const ColliderSet&) = default;
 };
 
-// The colliders for draping on `body`: its distance grid at the default spacing. On failure,
-// as build_distance_grid.
+// The colliders for draping on `body`. On failure (no triangles, an index past the positions, a
+// point that is not finite) returns nullopt and sets `error` to a "sim.error.body_*" key.
 [[nodiscard]] std::optional<ColliderSet> body_colliders(const BodyMesh& body, Message& error);
+
+// Exact distances to a body mesh (FR-SIM-05, ADR 0008): the distance to its nearest triangle,
+// negative inside, where its generalised winding number is at least 1/2, so holes and open seams
+// do not turn the inside out. The mesh must be valid as body_colliders requires.
+class BodyDistance {
+public:
+    explicit BodyDistance(const BodyMesh& body);
+    BodyDistance(BodyDistance&&) noexcept;
+    BodyDistance& operator=(BodyDistance&&) noexcept;
+    ~BodyDistance();
+
+    [[nodiscard]] double signed_distance(Vec3d world) const; // m
+    [[nodiscard]] Vec3d closest_point(Vec3d world) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<const Impl> impl_;
+};
 
 // The built-in body (D11) at its default parameters in its rest pose. The body's own frame is the
 // world frame. Empty (refused by build_distance_grid) if the model cannot shape its defaults.
 [[nodiscard]] BodyMesh rest_body_mesh(const avatar::BodyModel& model);
 
-// A project's body (scene.body, ADR 0005) as a mesh, the one place the CLI and the app read it:
-// for BodySource::builtin the built-in body compiled into the library
-// (avatar::BodyModel::builtin) in its rest pose; for BodySource::mesh the container entry named by
-// body.file, read as OBJ (io::import_obj_mesh) and scaled by body.scale. `files` are the
+// A project's body (scene.body, ADRs 0005 and 0007) as a mesh, the one place the CLI and the app
+// read it: for BodySource::builtin the built-in body compiled into the library
+// (avatar::BodyModel::builtin) shaped by body.parameters and posed by body.pose (FR-AVA-05; the A
+// pose is its rest pose); for BodySource::mesh the container entry named by body.file, read by its
+// extension (any case) as OBJ (io::import_obj_mesh), glTF (.gltf or .glb, io::import_gltf_mesh,
+// whose external buffers are other entries) or FBX (io::import_fbx_mesh), a skinned mesh in its
+// bind pose (FR-AVA-07), scaled by body.scale and placed by body.transform. `files` are the
 // container's other entries (pattern::ProjectFile::files). The body's own frame is the world
 // frame. On failure returns nullopt and sets `error`: "sim.error.body_builtin" if the built-in
-// body cannot be read, "container.error.missing_file" if the entry is absent, or an "obj.error.*"
-// key from the import.
+// body cannot be read, "container.error.missing_file" if the entry is absent,
+// "sim.error.body_format" for any other extension, or an "obj.error.*", "gltf.error.*" or
+// "fbx.error.*" key from the import.
 [[nodiscard]] std::optional<BodyMesh>
 scene_body_mesh(const pattern::Body& body,
                 const std::map<std::string, std::vector<std::uint8_t>>& files, Message& error);
@@ -291,6 +342,12 @@ struct StepSettings {
     float contact_stiffness = 1e4F;    // k_c of the collider contact, N/m per vertex
     // eps_v: below this sliding speed friction is smoothed from rest to its full value, m/s.
     float friction_speed = 1e-4F;
+    // Cloth-cloth and self-collision (FR-SIM-04, ADR 0008).
+    bool self_collision = true;
+    // Iterations between contact detections within a substep; 0 detects once per substep.
+    int collision_period = 0;
+    // The smallest contact distance between cloth and cloth or body, m (ADR 0008).
+    float min_contact_distance = 5e-4F;
 
     friend bool operator==(const StepSettings&, const StepSettings&) = default;
 };
@@ -318,6 +375,16 @@ struct SolverStats {
     double last_step_ms = 0.0;  // wall time of the last step()
     float max_speed_m_s = 0.0F; // fastest free vertex at the end of the last step
     double simulated_s = 0.0;   // simulated time since build()
+    // Contact pairs of the last detection (ADR 0008): cloth vertex-triangle, edge-edge, cloth
+    // vertex-body triangle and body vertex-cloth triangle.
+    std::uint32_t vertex_triangle_pairs = 0;
+    std::uint32_t edge_edge_pairs = 0;
+    std::uint32_t vertex_body_pairs = 0;
+    std::uint32_t body_vertex_pairs = 0;
+    std::uint32_t detections = 0; // contact detections in the last step
+    // Contact pairs of the last step that found no room in the GPU solver's fixed-capacity lists
+    // (ADR 0008); always 0 on the CPU solver.
+    std::uint32_t pair_overflow = 0;
 };
 
 // The solver interface of PRD §6.3. Positions passed in and out are world positions, m.
@@ -333,7 +400,9 @@ public:
     virtual void setColliders(const ColliderSet& colliders) = 0;
     virtual void step(float dt, const StepSettings& settings) = 0; // one frame of dt seconds
     virtual void readPositions(std::span<Vec3f> out) = 0;
-    virtual void writePositions(std::span<const Vec3f> positions) = 0; // drag, state transfer
+    // Drag, state transfer. A welded pair written more than parted_distance_m apart is open again
+    // and has to close anew.
+    virtual void writePositions(std::span<const Vec3f> positions) = 0;
     [[nodiscard]] virtual SolverStats stats() const = 0;
     virtual ~ISolver() = default;
 };
@@ -359,12 +428,26 @@ struct Model {
 // Turns a project and its mesh (mesh_project's, for this project) into solver input. Everything
 // comes from the project (ADR 0005): each piece's fabric through the assignments (the default
 // fabric when it has none), its warp from its grainline (pattern +x without one), where it starts
-// from its placement (flat at the origin without one; pattern::place_point), and the frozen
+// from its placement (flat at the origin without one; pattern::place_point; with an arrangement
+// point, an offset in that point's frame on the scene's built-in body, avatar::arrangement_frame,
+// whose wrap radius applies when the placement gives none: FR-AVA-06), and the frozen
 // pieces, welded seams, pins and tacks. It places every piece, converts to SI, samples each
 // fabric onto the triangles and hinges (the property sampler), sews every seam and dart vertex
 // pair, adds hinges across welded seams and darts, and binds pins and tacks to triangles. A tack
 // to a body point holds its cloth point to that point like a pin (FR-SEW-09): the body's own
-// frame is the world frame and the body is static in its rest pose.
+// frame is the world frame and the body is static.
+//
+// Construction (ADR 0007): each piece's layer comes from its placement (FR-SEW-10). A seam's
+// stiffness multiplies the membrane and strain-limit stiffness of every triangle, and the bending
+// of every hinge, with a vertex on its seam line; where seams meet, the multiplier that changes
+// the stiffness more applies (FR-SEW-06). A welded seam's fold angle and strength set the rest
+// angle and multiply the bending of the hinges across it, flat being one piece continuing the
+// other's plane; a fold path's do the same for the hinges along it (FR-SEW-07). A fold angle
+// above 0 turns the cloth towards its wrong side (the pattern's -z side; the right side faces +z
+// as the pattern is drawn). An elastic becomes a link between each two consecutive mesh vertices
+// along its run, of rest length ratio times their pattern distance and stiffness
+// strength_n / rest length, so the whole elastic pulls with strength_n at 100% stretch
+// (FR-SEW-08).
 //
 // Bending: each hinge of edge e between triangles of rest areas A1 and A2 gets
 // k = 3 |e|² / (A1 + A2) * beta(psi), where psi is the angle from the warp of the edge's in-plane
@@ -385,5 +468,64 @@ struct Model {
 // On failure returns nullopt and sets `error` to a "sim.error.*" string-table key with its values.
 [[nodiscard]] std::optional<Model> build_simulation(const pattern::Project& project,
                                                     const mesh::ProjectMesh& mesh, Message& error);
+
+// The force (N, world axes) the colliders must supply at each vertex for the cloth of `model` to
+// rest at `positions` (world, m): minus gravity and every elastic force there (membrane, strain
+// limit, bending, seams, pins, tacks and elastics), as the CPU solver computes them; seams already
+// within the solver's closing distance count as closed. Zero at frozen vertices. Whatever holds
+// the cloth (penalty or the contact bounds of ADR 0008), this is its reaction once the cloth is at
+// rest; while it moves, inertia and damping are left out. The pressure overlay reads it
+// (FR-VIS-03).
+[[nodiscard]] std::vector<Vec3d>
+static_support(const Model& model, std::span<const Vec3f> positions, const StepSettings& step);
+
+// Pull out of the body (FR-SIM-05, ADR 0008), run when a simulation starts, not on a live update
+// that keeps the garment's state. `points` are the world positions (m) of the vertices of `model`.
+// Each vertex has an offset from the body: its cloth-body contact distance, max(thickness,
+// `min_contact_m`), plus its piece's layer (FR-SEW-10) times a layer gap of twice the garment's
+// largest contact distance. Its height h is its signed distance from the body less its offset,
+// and D is the largest of -h. While D > 0, in passes: every vertex with h < D has a lift of
+// (D - h) / 2 along the direction from its nearest surface point (outwards), which squeezes
+// heights from -D to D into 0 to D, and every vertex moves by the lifts averaged over a ball of
+// radius 8 D round it. The averaged move changes slowly over the cloth, so the cloth keeps its
+// order, a higher layer over a lower one and a piece over another of its layer. The passes end
+// when every vertex is within 1 um of its offset or above it, or after 32. Returns how many
+// moved. Throws
+// std::invalid_argument when `points` does not match the model.
+std::size_t pull_out_of_body(const BodyDistance& body, const Model& model, double min_contact_m,
+                             std::span<Vec3f> points);
+
+// Live update (FR-SIM-07, D8). An edit made while the simulation runs is rebuilt into a new Model.
+// When the two models have the same topology, the running solver takes the new one as it is:
+// param_patches() through ISolver::updateParams and the new constraints through
+// ISolver::updateConstraints, so welded pairs that have closed stay closed. Otherwise the solver
+// is built anew from the new model and transfer_positions() carries the garment's state across.
+
+// True when a solver built from `a` can take `b` through updateParams and updateConstraints: the
+// same pieces, vertices (with the same pattern points), triangles, hinges, layers and sewing pairs
+// in the same order. Start positions, element parameters, pins, tacks, elastics and frozen
+// vertices may differ.
+[[nodiscard]] bool same_topology(const Model& a, const Model& b);
+
+// The patches that turn `from` into `to`: one for each triangle, hinge and vertex whose parameters
+// differ, in that order and by index. Throws std::invalid_argument when the two have different
+// numbers of triangles, hinges or vertices.
+[[nodiscard]] std::vector<ElementParamPatch> param_patches(const ElementParams& from,
+                                                           const ElementParams& to);
+
+// Carries a garment's state across a remesh through pattern coordinates (D8). `positions` are the
+// current world positions (m) of the vertices of `from`; the result holds world positions for the
+// vertices of `to`, piece by piece, the pieces matched by UUID:
+// - a piece whose vertices have the same pattern points as before, in the same order, keeps its
+//   positions exactly;
+// - otherwise each vertex takes the position of its pattern point in the old mesh of the same
+//   piece: barycentric in the old triangle that contains it or, for a point outside the old piece
+//   (a dart made narrower, an outline moved out), the position of the nearest point of the old
+//   piece. Not extrapolated: the legs of a narrower dart would cross over each other, past its
+//   closed seam, and contact would then hold them crossed;
+// - a piece that is new takes its start position in `to`.
+// Throws std::invalid_argument when `positions` does not match `from`.
+[[nodiscard]] std::vector<Vec3f>
+transfer_positions(const SimMesh& from, std::span<const Vec3f> positions, const SimMesh& to);
 
 } // namespace fuail::sim

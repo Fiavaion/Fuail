@@ -338,9 +338,18 @@ T hinge_angle(const std::array<V3<T>, 4>& p, std::array<V3<T>, 4>* gradient) {
     return theta;
 }
 
+// The hinge's turn from its rest angle, in [-pi, pi]: the angle wraps at +-pi, so a fold pressed
+// near 180 degrees that turns past it is a small turn, not nearly a full one.
+template <typename T>
+T hinge_turn(T theta, double rest_angle) {
+    constexpr T two_pi = T(6.283185307179586);
+    const T d = theta - T(rest_angle);
+    return d - two_pi * std::round(d / two_pi);
+}
+
 template <typename T>
 double hinge_energy(const HingeParams& h, const std::array<V3<T>, 4>& x) {
-    const double d = static_cast<double>(hinge_angle<T>(x, nullptr)) - h.rest_angle;
+    const double d = static_cast<double>(hinge_turn<T>(hinge_angle<T>(x, nullptr), h.rest_angle));
     return 0.5 * h.stiffness * (d * d + 0.5 * h.stiffening * d * d * d * d);
 }
 
@@ -351,7 +360,7 @@ void hinge_block(const HingeParams& h, const std::array<V3<T>, 4>& x, std::uint3
                  Block<T>& out, const std::array<V3<T>, 4>* dx = nullptr, T beta_over_h = T(0),
                  Block<T>* damping = nullptr) {
     std::array<V3<T>, 4> g;
-    const T d = hinge_angle(x, &g) - T(h.rest_angle);
+    const T d = hinge_turn(hinge_angle(x, &g), h.rest_angle);
     const T k = scale * T(h.stiffness);
     const T s = h.stiffening;
     const T tangent = k * (T(1) + T(3) * s * d * d);
@@ -370,18 +379,68 @@ void hinge_block(const HingeParams& h, const std::array<V3<T>, 4>& x, std::uint3
 
 // ---- Springs -----------------------------------------------------------------------------------
 //
-// 0.5 k |sum_j c_j x_j - target|²: a sewing pair (c = 1, -1), a pin (barycentric weights, a world
-// target) or a tack (the weights of one point, minus those of the other).
+// 0.5 k (|R| - L)² with R = sum_j c_j x_j - target: a sewing pair (c = 1, -1), a pin (barycentric
+// weights, a world target) or a tack (the weights of one point, minus those of the other), all
+// with rest length L = 0; or an elastic link (c = 1, -1) with its rest length (FR-SEW-08).
 
 template <typename T>
-double spring_energy(T k, V3<T> residual) {
-    return 0.5 * static_cast<double>(k) * static_cast<double>(dot(residual, residual));
+double spring_energy(T k, V3<T> residual, T rest = T(0)) {
+    if (rest == T(0)) {
+        return 0.5 * static_cast<double>(k) * static_cast<double>(dot(residual, residual));
+    }
+    const double stretch = static_cast<double>(length(residual)) - static_cast<double>(rest);
+    return 0.5 * static_cast<double>(k) * stretch * stretch;
+}
+
+// The Hessian in R of 0.5 k (|R| - L)² is k (1 - L/|R|) I + k (L/|R|) n n^T, n = R/|R|; the
+// first part goes negative while the link is slack (|R| < L), so it is clamped at 0 to keep the
+// block positive semi-definite.
+template <typename T>
+void spring_block(T k, T coefficient, V3<T> residual, Block<T>& out, T rest = T(0)) {
+    if (rest == T(0)) {
+        out.gradient = out.gradient + (k * coefficient) * residual;
+        add_diagonal(out.hessian, k * coefficient * coefficient);
+        return;
+    }
+    const T len = length(residual);
+    if (!(len > T(0))) {
+        return;
+    }
+    const V3<T> n = (T(1) / len) * residual;
+    const T c2 = coefficient * coefficient;
+    out.gradient = out.gradient + (k * coefficient * (len - rest)) * n;
+    const T iso = k * std::max(T(1) - rest / len, T(0));
+    add_diagonal(out.hessian, c2 * iso);
+    add_outer(out.hessian, c2 * (k - iso), n);
+}
+
+// An open sewing pair: 0.5 k |R|² up to the reach g = f / k, then k g (|R| - g/2), pulling with at
+// most the force f. Past the reach the Hessian is k (g/|R|) (I - n n^T), n = R/|R|: positive
+// semi-definite, nothing along n. A closed pair passes f = infinity.
+template <typename T>
+double sewing_energy(T k, T f, V3<T> residual) {
+    const double len2 = static_cast<double>(dot(residual, residual));
+    const double reach = static_cast<double>(f) / static_cast<double>(k);
+    if (len2 <= reach * reach) {
+        return 0.5 * static_cast<double>(k) * len2;
+    }
+    return static_cast<double>(f) * (std::sqrt(len2) - 0.5 * reach);
 }
 
 template <typename T>
-void spring_block(T k, T coefficient, V3<T> residual, Block<T>& out) {
-    out.gradient = out.gradient + (k * coefficient) * residual;
-    add_diagonal(out.hessian, k * coefficient * coefficient);
+void sewing_block(T k, T f, T coefficient, V3<T> residual, Block<T>& out) {
+    const T len = length(residual);
+    const T reach = f / k;
+    if (len <= reach) {
+        spring_block(k, coefficient, residual, out);
+        return;
+    }
+    const V3<T> n = (T(1) / len) * residual;
+    const T c2 = coefficient * coefficient;
+    out.gradient = out.gradient + (f * coefficient) * n;
+    const T iso = f / len;
+    add_diagonal(out.hessian, c2 * iso);
+    add_outer(out.hessian, -c2 * iso, n);
 }
 
 // ---- Contact with a collider -------------------------------------------------------------------

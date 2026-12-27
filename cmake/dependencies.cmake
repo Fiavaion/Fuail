@@ -80,6 +80,20 @@ FetchContent_Declare(CDT
     SOURCE_SUBDIR CDT
     SYSTEM)
 
+# cgltf: glTF 2.0 reader for imported avatars (FR-AVA-07). A single header; its implementation
+# is built by fuail-core from that header, unmodified.
+FetchContent_Declare(cgltf
+    URL https://github.com/jkuhlmann/cgltf/archive/refs/tags/v1.15.tar.gz
+    URL_HASH SHA256=84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a
+    SYSTEM)
+
+# ufbx: FBX reader for imported avatars (FR-AVA-07). The archive's ufbx.c and ufbx.h are built
+# unmodified by fuail-core; nothing else in the archive is used.
+FetchContent_Declare(ufbx
+    URL https://github.com/ufbx/ufbx/archive/refs/tags/v0.24.0.tar.gz
+    URL_HASH SHA256=88905580adc06bac03540c5b9bb0320227983ae8314278578d27651cd83999f6
+    SYSTEM)
+
 # Noto Sans Regular (NotoSans-v2.015) from the notofonts release site; covers Irish orthography
 # (NFR-UX-04). A single file, so it is not extracted.
 FetchContent_Declare(noto_sans
@@ -97,7 +111,7 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 # Linux builds only for the lint job (D19 targets Windows and macOS); X11 alone is enough there.
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(nlohmann_json miniz pugixml fast_float doctest Dawn glfw imgui stb noto_sans CDT)
+FetchContent_MakeAvailable(nlohmann_json miniz pugixml fast_float doctest Dawn glfw imgui stb noto_sans CDT cgltf ufbx)
 
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)

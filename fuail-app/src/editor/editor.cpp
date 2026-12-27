@@ -1,5 +1,6 @@
 #include "editor.hpp"
 
+#include "body.hpp"
 #include "project_file.hpp"
 #include "seams.hpp"
 
@@ -14,6 +15,7 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -279,6 +281,7 @@ bool Editor::redo() {
 
 void Editor::new_project() {
     doc_ = pattern::Document();
+    ++project_number_;
     files_.clear();
     saved_ = {};
     path_.reset();
@@ -295,6 +298,7 @@ std::optional<Message> Editor::open(const std::string& path) {
         return error;
     }
     doc_ = pattern::Document(file->project);
+    ++project_number_;
     files_ = std::move(file->files);
     saved_ = doc_.project();
     path_ = path;
@@ -306,8 +310,14 @@ std::optional<Message> Editor::open(const std::string& path) {
 }
 
 std::optional<Message> Editor::save(const std::string& path) {
+    // An avatar mesh the body no longer uses stays in memory, for undo, but is not written.
+    std::map<std::string, std::vector<std::uint8_t>> written = files_;
+    const std::set<std::string> used = body_entries(doc_.project().scene.body, files_);
+    std::erase_if(written, [&](const auto& entry) {
+        return entry.first.starts_with("bodies/") && !used.contains(entry.first);
+    });
     Message error;
-    const pattern::ProjectFile file{doc_.project(), files_};
+    const pattern::ProjectFile file{doc_.project(), std::move(written)};
     if (!save_project_file(path, file, error)) {
         return error;
     }
@@ -1459,6 +1469,14 @@ bool Editor::place_piece(const pattern::Placement& placement) {
     if (placement.wrap_radius_mm) {
         args["wrap_radius_mm"] = *placement.wrap_radius_mm;
     }
+    if (placement.bend) {
+        args["bend_height_mm"] = placement.bend->height_mm;
+        args["bend_radius_mm"] = placement.bend->radius_mm;
+    }
+    if (placement.arrangement) {
+        args["arrangement"] = *placement.arrangement;
+    }
+    args["layer"] = placement.layer;
     return run("piece.place", args.dump());
 }
 

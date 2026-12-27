@@ -1,12 +1,14 @@
-add_executable(fuail-unit-tests avatar_test.cpp commands_test.cpp construction_test.cpp
-    body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
-    fabric_test.cpp i18n_test.cpp mesh_test.cpp pattern_test.cpp sewing_test.cpp sim_test.cpp svg_test.cpp)
+add_executable(fuail-unit-tests avatar_import_test.cpp avatar_test.cpp commands_test.cpp construction_test.cpp
+    body_data_test.cpp body_test.cpp container_test.cpp dxf_test.cpp obj_import_test.cpp obj_test.cpp
+    fabric_test.cpp i18n_test.cpp live_test.cpp measure_test.cpp mesh_test.cpp pattern_test.cpp
+    sewing_test.cpp sim_test.cpp svg_test.cpp)
 target_link_libraries(fuail-unit-tests PRIVATE fuail::core doctest::doctest_with_main
     nlohmann_json::nlohmann_json miniz)
 # sim_test.cpp checks the solver's element energies, which are internal to fuail-core.
 target_include_directories(fuail-unit-tests PRIVATE ${PROJECT_SOURCE_DIR}/fuail-core/src/sim)
 target_compile_definitions(fuail-unit-tests PRIVATE
     FUAIL_AVATAR_FILE="${PROJECT_SOURCE_DIR}/assets/avatar/body.fuavatar"
+    FUAIL_AVATAR_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/avatars"
     FUAIL_FABRIC_DIR="${PROJECT_SOURCE_DIR}/fuail-core/fabrics"
     FUAIL_DXF_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/dxf"
     FUAIL_SVG_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/corpus/svg")
@@ -27,6 +29,13 @@ set_tests_properties(FR-VIS-05.render_clear_readback PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 60
     LABELS gpu)
+
+# fuail-render: the folder of compiled shaders. shader_cache.hpp is internal to fuail-render.
+add_executable(fuail-shader-cache-test shader_cache_test.cpp)
+target_link_libraries(fuail-shader-cache-test PRIVATE fuail::render)
+target_include_directories(fuail-shader-cache-test PRIVATE ${PROJECT_SOURCE_DIR}/fuail-render/src)
+fuail_first_party_options(fuail-shader-cache-test)
+add_test(NAME FR-SIM-11.shader_cache COMMAND fuail-shader-cache-test)
 
 # fuail-render: the lit, double-sided scene pass, offscreen (FR-VIS-01, M2 criterion C13).
 add_executable(fuail-render-scene-test render_scene_test.cpp)
