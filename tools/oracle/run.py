@@ -27,7 +27,7 @@ import scenes
 wp.config.quiet = True
 
 FORMAT = "fuail-oracle-result"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # docs/formats/oracle-result.md; version 2 only adds keys and a choice of frame
 
 
 @wp.kernel

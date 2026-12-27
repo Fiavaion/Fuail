@@ -36,6 +36,8 @@ add_custom_command(
 
 # The pattern window's editing logic: no ImGui, GLFW or Dawn, so tests/app can drive it headless.
 add_library(fuail-editor STATIC
+    src/editor/camera.cpp
+    src/editor/drape.cpp
     src/editor/editor.cpp
     src/editor/fabrics.cpp
     src/editor/project_file.cpp
@@ -49,16 +51,29 @@ add_executable(fuail-app
     src/main.cpp
     src/application.cpp
     src/fabric_panel.cpp
+    src/garment_panel.cpp
     src/pattern_canvas.cpp
     src/properties_panel.cpp
     src/shell.cpp
     src/screenshot.cpp
+    src/solver.cpp
     src/surface.cpp
     ${font_cpp})
 target_include_directories(fuail-app PRIVATE src)
 target_include_directories(fuail-app SYSTEM PRIVATE ${stb_SOURCE_DIR})
-target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::render imgui glfw)
+target_link_libraries(fuail-app PRIVATE fuail-editor fuail::core fuail::sim_gpu fuail::render imgui
+                                        glfw)
+# Native file dialogs (src/file_dialog.hpp): Windows and macOS only; Linux is built for CI lint
+# alone (D19) and has none.
 if(WIN32)
+    target_sources(fuail-app PRIVATE src/file_dialog_windows.cpp)
     target_compile_definitions(fuail-app PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(fuail-app PRIVATE ole32 shell32 uuid)
+elseif(APPLE)
+    # Objective-C++, which Clang takes from the .mm extension.
+    target_sources(fuail-app PRIVATE src/file_dialog_macos.mm)
+    target_link_libraries(fuail-app PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers")
+else()
+    target_sources(fuail-app PRIVATE src/file_dialog_none.cpp)
 endif()
 fuail_first_party_options(fuail-app)

@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <limits>
+#include <numbers>
+#include <span>
+#include <vector>
 
 namespace fuail::pattern {
 
@@ -244,6 +249,108 @@ std::vector<Vec2> flatten_path(std::span<const Node> nodes, double tolerance) {
         out.push_back(nodes.back().position);
     }
     return out;
+}
+
+namespace {
+
+// Even-odd test against a closed polyline.
+bool inside_polygon(const std::vector<Vec2>& polygon, Vec2 p) {
+    bool inside = false;
+    if (polygon.empty()) {
+        return inside;
+    }
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const Vec2 a = polygon[i];
+        const Vec2 b = polygon[j];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+bool near_loop(std::span<const Node> nodes, Vec2 p, double tolerance) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nearest_point(loop_segment(nodes, i), nodes[i].segment, p).distance <= tolerance) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+bool piece_contains(const Piece& piece, Vec2 p, double tolerance) {
+    // Flattened ten times finer than the tolerance, the polygons classify every point farther
+    // than the tolerance from the curves correctly; nearer points are inside anyway.
+    const double flatness = 0.1 * tolerance;
+    bool inside = inside_polygon(flatten_loop(piece.outline, flatness), p);
+    for (const Hole& h : piece.holes) {
+        if (inside && inside_polygon(flatten_loop(h.nodes, flatness), p)) {
+            inside = false;
+        }
+    }
+    return inside || near_loop(piece.outline, p, tolerance) ||
+           std::any_of(piece.holes.begin(), piece.holes.end(),
+                       [&](const Hole& h) { return near_loop(h.nodes, p, tolerance); });
+}
+
+Vec2 outline_centre(const Piece& piece) {
+    Vec2 low{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    Vec2 high = -1.0 * low;
+    const auto include = [&](Vec2 v) {
+        low = {std::min(low.x, v.x), std::min(low.y, v.y)};
+        high = {std::max(high.x, v.x), std::max(high.y, v.y)};
+    };
+    for (std::size_t i = 0; i < piece.outline.size(); ++i) {
+        const Cubic c = loop_segment(piece.outline, i);
+        include(c.p0);
+        // Interior extremes per axis: the roots in (0, 1) of the derivative a t^2 + b t + k.
+        const auto extremes = [&](double p0, double p1, double p2, double p3) {
+            const double a = -p0 + 3.0 * p1 - 3.0 * p2 + p3;
+            const double b = 2.0 * (p0 - 2.0 * p1 + p2);
+            const double k = p1 - p0;
+            std::array<double, 2> roots{-1.0, -1.0};
+            if (std::abs(a) < 1e-12 * (std::abs(b) + std::abs(k) + 1e-300)) {
+                if (b != 0.0) {
+                    roots[0] = -k / b;
+                }
+            } else if (const double d = b * b - 4.0 * a * k; d >= 0.0) {
+                roots = {(-b + std::sqrt(d)) / (2.0 * a), (-b - std::sqrt(d)) / (2.0 * a)};
+            }
+            for (const double t : roots) {
+                if (t > 0.0 && t < 1.0) {
+                    include(point_at(c, t));
+                }
+            }
+        };
+        extremes(c.p0.x, c.p1.x, c.p2.x, c.p3.x);
+        extremes(c.p0.y, c.p1.y, c.p2.y, c.p3.y);
+    }
+    return 0.5 * (low + high);
+}
+
+Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p) {
+    const Vec2 local = p - centre;
+    Point3 v{local.x, local.y, 0.0};
+    if (placement.wrap_radius_mm) {
+        const double r = *placement.wrap_radius_mm;
+        v.x = r * std::sin(local.x / r);
+        v.z = r * std::cos(local.x / r) - r;
+    }
+    const double to_radians = std::numbers::pi / 180.0;
+    const Point3 a{placement.rotation_deg.x * to_radians, placement.rotation_deg.y * to_radians,
+                   placement.rotation_deg.z * to_radians};
+    v = {v.x, std::cos(a.x) * v.y - std::sin(a.x) * v.z, std::sin(a.x) * v.y + std::cos(a.x) * v.z};
+    v = {std::cos(a.y) * v.x + std::sin(a.y) * v.z, v.y,
+         -std::sin(a.y) * v.x + std::cos(a.y) * v.z};
+    v = {std::cos(a.z) * v.x - std::sin(a.z) * v.y, std::sin(a.z) * v.x + std::cos(a.z) * v.y, v.z};
+    const Point3& t = placement.position_mm;
+    return {v.x + t.x, v.y + t.y, v.z + t.z};
+}
+
+Point3 place_point(const Piece& piece, const Placement& placement, Vec2 p) {
+    return place_point(placement, outline_centre(piece), p);
 }
 
 } // namespace fuail::pattern

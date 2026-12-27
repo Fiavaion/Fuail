@@ -5,7 +5,7 @@
     "bend_stiffening": 0.0,
     "bending_warp_un_m": 120.0,
     "bending_weft_un_m": 70.0,
-    "compression_ratio": 0.1,
+    "compression_ratio": 0.01,
     "damping": 0.1,
     "density_g_m2": 400.0,
     "friction_body": 0.4,

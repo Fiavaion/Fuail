@@ -1,7 +1,9 @@
 // fuail-cli: headless command-line runner (FR-APP-09). It opens and saves project files, lists
 // the edit commands with their schemas and runs scripts of them (FR-APP-10), and lists and checks
-// fabrics (FR-FAB-03, FR-FAB-06), and exports the garment mesh as OBJ (FR-EXP-01). Every message
-// comes from the string tables (D17); --lang switches them (FR-APP-03).
+// fabrics (FR-FAB-03, FR-FAB-06), exports the garment mesh as OBJ (FR-EXP-01), and drapes a project
+// on the GPU solver or the CPU one (FR-SIM-02, FR-SIM-08, FR-SIM-11). Every message comes from the
+// string tables (D17);
+// --lang switches them (FR-APP-03).
 #include <fuail/core/commands.hpp>
 #include <fuail/core/container.hpp>
 #include <fuail/core/dxf.hpp>
@@ -13,14 +15,18 @@
 #include <fuail/core/paths.hpp>
 #include <fuail/core/product.hpp>
 #include <fuail/core/sewing.hpp>
+#include <fuail/core/sim.hpp>
 #include <fuail/core/svg.hpp>
 #include <fuail/core/uuid.hpp>
+#include <fuail/render/gpu.hpp>
+#include <fuail/sim/gpu_solver.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -30,6 +36,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
+#include <memory>
 #include <new>
 #include <numbers>
 #include <optional>
@@ -41,8 +49,6 @@
 
 #ifdef _WIN32
 #include <windows.h>
-// After windows.h, which it needs.
-#include <shellapi.h>
 #endif
 
 namespace {
@@ -72,7 +78,16 @@ struct Options {
     std::optional<std::string_view> distance;
     std::optional<std::string_view> scale;
     std::optional<std::string_view> units;
+    std::optional<std::string_view> frames;
+    std::optional<std::string_view> quality;
+    std::optional<std::string_view> solver;
+    std::optional<std::string_view> export_obj;
 };
+
+// simulate: frames of 1/30 s, 90 (3 s) unless --frames says otherwise.
+constexpr int default_frames = 90;
+constexpr int max_frames = 1'000'000;
+constexpr float frame_s = 1.0F / 30.0F;
 
 void print_help(const Translator& tr, std::string_view program) {
     const auto row = [&tr](std::string_view left, std::string_view key) {
@@ -99,10 +114,20 @@ void print_help(const Translator& tr, std::string_view program) {
     row("export-obj " + project + " --out " + obj +
             " [--distance <mm>] [--units mm|cm|m] [--weld] [--thick]",
         "cli.command.export_obj");
+    row("simulate " + project +
+            " [--frames <N>] [--quality draft|normal|fine] [--solver auto|cpu]" +
+            " [--export-obj " + obj + " [--units mm|cm|m] [--weld] [--thick]]",
+        "cli.command.simulate");
     row("fabrics", "cli.command.fabrics");
     row("fabric-check " + fabric, "cli.command.fabric_check");
     std::cout << '\n' << tr.get("cli.options") << '\n';
     row("--distance <mm>", "cli.option.distance");
+    row("--export-obj " + obj, "cli.option.export_obj");
+    std::cout << "  --frames <N>" << std::string(22, ' ')
+              << tr.format("cli.option.frames", {{"default", std::to_string(default_frames)}})
+              << '\n';
+    row("--quality draft|normal|fine", "cli.option.quality");
+    row("--solver auto|cpu", "cli.option.solver");
     row("--force", "cli.option.force");
     row("--scale <factor>", "cli.option.scale");
     row("--units mm|cm|m", "cli.option.units");
@@ -514,29 +539,131 @@ public:
         if (!meshed) {
             return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
         }
-        const std::optional<std::string> obj = fuail::io::export_obj(
-            file->project, *meshed, fuail::io::flat_positions(*meshed), options, error);
-        if (!obj) {
+        return write_obj(path, out, file->project, *meshed, fuail::io::flat_positions(*meshed),
+                         options);
+    }
+
+    // Drapes the project (FR-APP-09): meshes it at its quality's particle distance, or the
+    // project's override, builds it (ADR 0005) and steps `frames` frames of 1/30 s on the
+    // project's body (FR-SIM-03), with its simulation settings (FR-SIM-02, FR-SIM-08);
+    // `quality` and `solver_choice` replace the project's own. Reports progress once per
+    // simulated second, a summary and the garment's least distance to the body, and writes the
+    // draped garment to `export_path` as OBJ in world axes (FR-EXP-01).
+    int simulate(const std::string& path, int frames, std::optional<pattern::Quality> quality,
+                 std::optional<pattern::SolverChoice> solver_choice,
+                 const std::optional<std::string>& export_path, fuail::io::ObjOptions options,
+                 bool force) const {
+        if (export_path && !may_write(*export_path, std::nullopt, force)) {
+            return 1;
+        }
+        int status = 0;
+        const std::optional<pattern::ProjectFile> file = open(path, status);
+        if (!file) {
+            return status;
+        }
+        const pattern::Project& project = file->project;
+        pattern::Simulation settings = project.scene.simulation;
+        if (quality) {
+            settings.quality = *quality;
+        }
+        if (solver_choice) {
+            settings.solver = *solver_choice;
+        }
+        const fuail::sim::QualityPreset preset = fuail::sim::simulation_settings(settings);
+        fuail::mesh::MeshSettings mesh_settings;
+        mesh_settings.particle_distance_mm = preset.particle_distance_mm;
+        Message error;
+        const auto meshed = fuail::mesh::mesh_project(project, mesh_settings, error);
+        if (!meshed) {
             return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
         }
-        if (!write_file(out, std::vector<std::uint8_t>(obj->begin(), obj->end()))) {
-            return fail("cli.error.write", {{"path", out}});
+        const auto model = fuail::sim::build_simulation(project, *meshed, error);
+        if (!model) {
+            return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
         }
-        const auto lines = [&obj](std::string_view tag) {
-            std::size_t n = 0;
-            for (std::size_t at = obj->find(tag); at != std::string::npos;
-                 at = obj->find(tag, at + 1)) {
-                ++n;
+        // The body to drape on (FR-SIM-03): the built-in one or the project's mesh.
+        const auto body = fuail::sim::scene_colliders(project.scene.body, file->files, error);
+        if (!body) {
+            return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+        }
+        // auto drapes on a hardware adapter's GPU solver when one starts, otherwise on the CPU
+        // solver with the reason (FR-SIM-11). The device outlives the solver.
+        fuail::render::Gpu gpu;
+        wgpu::Device device;
+        if (settings.solver == pattern::SolverChoice::automatic) {
+            std::string unused;
+            if (gpu.init({}, unused) == fuail::render::GpuStatus::ok) {
+                device = gpu.device();
             }
-            return std::to_string(n);
-        };
-        std::cout << tr_.format("cli.exported_obj",
-                                {{"path", out},
+        }
+        const fuail::sim::SolverSelection selection =
+            fuail::sim::select_solver(settings.solver, device, *model);
+        const std::unique_ptr<fuail::sim::ISolver>& solver = selection.solver;
+        if (!selection.notice.empty()) {
+            std::cout << tr_.format(selection.notice) << '\n';
+        }
+        solver->setColliders(*body);
+        const std::string quality_name(
+            tr_.get(std::string("cli.simulate.quality.") +
+                    (settings.quality == pattern::Quality::draft
+                         ? "draft"
+                         : (settings.quality == pattern::Quality::fine ? "fine" : "normal"))));
+        std::cout << tr_.format(selection.gpu ? "cli.simulate.start_gpu" : "cli.simulate.start",
+                                {{"path", path},
                                  {"pieces", std::to_string(meshed->pieces.size())},
-                                 {"vertices", lines("\nv ")},
-                                 {"faces", lines("\nf ")}})
+                                 {"vertices", std::to_string(model->mesh.positions.size())},
+                                 {"distance", fixed(preset.particle_distance_mm)},
+                                 {"quality", quality_name},
+                                 {"threads", std::to_string(solver->stats().threads)},
+                                 {"adapter", gpu.adapter_name()}})
                   << '\n';
-        return 0;
+        const auto started = std::chrono::steady_clock::now();
+        for (int f = 1; f <= frames; ++f) {
+            solver->step(frame_s, preset.step);
+            if (f % 30 == 0 || f == frames) {
+                const fuail::sim::SolverStats stats = solver->stats();
+                std::cout << tr_.format("cli.simulate.progress",
+                                        {{"frame", std::to_string(f)},
+                                         {"frames", std::to_string(frames)},
+                                         {"seconds", fixed(stats.simulated_s, 2)},
+                                         {"speed", fixed(stats.max_speed_m_s * 1e3)}})
+                          << '\n';
+            }
+        }
+        const std::chrono::duration<double> wall = std::chrono::steady_clock::now() - started;
+        const fuail::sim::SolverStats stats = solver->stats();
+        std::cout << tr_.format("cli.simulate.summary",
+                                {{"frames", std::to_string(frames)},
+                                 {"seconds", fixed(stats.simulated_s, 2)},
+                                 {"wall", fixed(wall.count(), 2)},
+                                 {"speed", fixed(stats.max_speed_m_s * 1e3)}})
+                  << '\n';
+        // The draped positions, world metres, and how close they come to the body: below 0, a
+        // point is inside it.
+        std::vector<fuail::sim::Vec3f> x(model->mesh.positions.size());
+        solver->readPositions(x);
+        double clearance = std::numeric_limits<double>::infinity();
+        for (const fuail::sim::Vec3f& p : x) {
+            clearance =
+                std::min(clearance, fuail::sim::signed_distance(*body->body, {p.x, p.y, p.z}));
+        }
+        std::cout << tr_.format("cli.simulate.clearance", {{"distance", fixed(clearance * 1e3, 2)}})
+                  << '\n';
+        if (!export_path) {
+            return 0;
+        }
+        // Piece by piece, to millimetres for the exporter.
+        std::vector<std::vector<fuail::mesh::Vec3>> draped(meshed->pieces.size());
+        for (std::size_t i = 0; i < draped.size(); ++i) {
+            for (auto v = model->mesh.piece_vertex_offset[i];
+                 v < model->mesh.piece_vertex_offset[i + 1]; ++v) {
+                draped[i].push_back({1e3 * static_cast<double>(x[v].x),
+                                     1e3 * static_cast<double>(x[v].y),
+                                     1e3 * static_cast<double>(x[v].z)});
+            }
+        }
+        options.axes = fuail::io::ObjAxes::world;
+        return write_obj(path, *export_path, project, *meshed, draped, options);
     }
 
     // The built-in fabrics (FR-FAB-03).
@@ -594,6 +721,37 @@ public:
 private:
     const Translator& tr_;
 
+    // Writes the garment at `positions` (mm, piece by piece) to `out` as OBJ and reports it.
+    int write_obj(const std::string& path, const std::string& out, const pattern::Project& project,
+                  const fuail::mesh::ProjectMesh& meshed,
+                  std::span<const std::vector<fuail::mesh::Vec3>> positions,
+                  const fuail::io::ObjOptions& options) const {
+        Message error;
+        const std::optional<std::string> obj =
+            fuail::io::export_obj(project, meshed, positions, options, error);
+        if (!obj) {
+            return fail("cli.error.file", {{"path", path}, {"reason", tr_.format(error)}});
+        }
+        if (!write_file(out, std::vector<std::uint8_t>(obj->begin(), obj->end()))) {
+            return fail("cli.error.write", {{"path", out}});
+        }
+        const auto lines = [&obj](std::string_view tag) {
+            std::size_t n = 0;
+            for (std::size_t at = obj->find(tag); at != std::string::npos;
+                 at = obj->find(tag, at + 1)) {
+                ++n;
+            }
+            return std::to_string(n);
+        };
+        std::cout << tr_.format("cli.exported_obj",
+                                {{"path", out},
+                                 {"pieces", std::to_string(meshed.pieces.size())},
+                                 {"vertices", lines("\nv ")},
+                                 {"faces", lines("\nf ")}})
+                  << '\n';
+        return 0;
+    }
+
     int saved(const std::string& path, int status, std::size_t commands) const {
         if (status == 0) {
             std::cout << tr_.format("cli.saved",
@@ -620,9 +778,9 @@ private:
         return std::min({angle(a, b, c), angle(b, c, a), angle(c, a, b)});
     }
 
-    static std::string fixed(double value) {
+    static std::string fixed(double value, int places = 1) {
         std::array<char, 64> buffer{};
-        std::snprintf(buffer.data(), buffer.size(), "%.1f", value);
+        std::snprintf(buffer.data(), buffer.size(), "%.*f", places, value);
         return buffer.data();
     }
 };
@@ -657,6 +815,35 @@ std::optional<fuail::io::ObjUnits> parse_units(std::optional<std::string_view> t
     return std::nullopt;
 }
 
+// The --frames value: a whole number from 1 to max_frames, default_frames when absent; nullopt
+// otherwise.
+std::optional<int> parse_frames(std::optional<std::string_view> text) {
+    if (!text) {
+        return default_frames;
+    }
+    const std::string s(*text);
+    char* end = nullptr;
+    const long value = std::strtol(s.c_str(), &end, 10);
+    if (s.empty() || end != s.c_str() + s.size() || value < 1 || value > max_frames) {
+        return std::nullopt;
+    }
+    return static_cast<int>(value);
+}
+
+// The --quality value (FR-SIM-08); nullopt when it is not draft, normal or fine.
+std::optional<pattern::Quality> parse_quality(std::string_view text) {
+    if (text == "draft") {
+        return pattern::Quality::draft;
+    }
+    if (text == "normal") {
+        return pattern::Quality::normal;
+    }
+    if (text == "fine") {
+        return pattern::Quality::fine;
+    }
+    return std::nullopt;
+}
+
 // The --scale factor: a positive finite number; nullopt otherwise.
 std::optional<double> parse_scale(std::string_view text) {
     const std::string s(text);
@@ -681,7 +868,9 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
         const bool takes_value = arg == "--lang" || arg == "--in" || arg == "--out" ||
-                                 arg == "--distance" || arg == "--scale" || arg == "--units";
+                                 arg == "--distance" || arg == "--scale" || arg == "--units" ||
+                                 arg == "--frames" || arg == "--quality" || arg == "--solver" ||
+                                 arg == "--export-obj";
         if (takes_value && i + 1 == args.size()) {
             fail({"cli.error.missing_value", "option", arg});
         } else if (arg == "--help") {
@@ -711,6 +900,14 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             options.scale = args[++i];
         } else if (arg == "--units") {
             options.units = args[++i];
+        } else if (arg == "--frames") {
+            options.frames = args[++i];
+        } else if (arg == "--quality") {
+            options.quality = args[++i];
+        } else if (arg == "--solver") {
+            options.solver = args[++i];
+        } else if (arg == "--export-obj") {
+            options.export_obj = args[++i];
         } else if (arg.starts_with("--")) {
             fail({"cli.error.unknown_option", "option", arg});
         } else {
@@ -724,8 +921,10 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     const bool writes = command == "run" || command == "import" || command == "export-svg" ||
                         command == "export-obj";
     const bool listing = command == "commands" || command == "fabrics";
-    const bool known = writes || listing || command == "new" || command == "info" ||
+    const bool simulate = command == "simulate";
+    const bool known = writes || listing || simulate || command == "new" || command == "info" ||
                        command == "mesh" || command == "fabric-check";
+    const bool obj_options = options.units.has_value() || options.weld || options.thick;
     if (!error && !options.help && !options.version) {
         if (command.empty()) {
             options.help = true;
@@ -733,11 +932,12 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
             fail({"cli.error.unknown_command", "command", command});
         } else if (positional != (listing ? 0U : 1U) || writes != options.out.has_value() ||
                    (command != "run" && command != "import" && options.in.has_value()) ||
-                   (!writes && command != "new" && options.force) ||
+                   (!writes && command != "new" && !simulate && options.force) ||
                    (command != "mesh" && command != "export-obj" && options.distance.has_value()) ||
                    (command != "import" && options.scale.has_value()) ||
-                   (command != "export-obj" &&
-                    (options.units.has_value() || options.weld || options.thick))) {
+                   (!simulate &&
+                    (options.frames || options.quality || options.solver || options.export_obj)) ||
+                   (obj_options && command != "export-obj" && !(simulate && options.export_obj))) {
             fail({"cli.error.arguments", "command", command});
         }
     }
@@ -772,6 +972,43 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     if (command == "fabric-check") {
         return cli.check_fabrics(target);
     }
+    const std::optional<fuail::io::ObjUnits> units = parse_units(options.units);
+    if (!units) {
+        return cli.fail("cli.error.units", {{"value", *options.units}});
+    }
+    fuail::io::ObjOptions obj;
+    obj.units = *units;
+    obj.welded = options.weld;
+    obj.thick = options.thick;
+    if (simulate) {
+        const std::optional<int> frames = parse_frames(options.frames);
+        if (!frames) {
+            return cli.fail("cli.error.frames", {{"max", std::to_string(max_frames)},
+                                                 {"value", options.frames.value_or("")}});
+        }
+        std::optional<pattern::Quality> quality;
+        if (options.quality) {
+            quality = parse_quality(*options.quality);
+            if (!quality) {
+                return cli.fail("cli.error.quality", {{"value", *options.quality}});
+            }
+        }
+        std::optional<pattern::SolverChoice> solver;
+        if (options.solver) {
+            if (*options.solver == "auto") {
+                solver = pattern::SolverChoice::automatic;
+            } else if (*options.solver == "cpu") {
+                solver = pattern::SolverChoice::cpu;
+            } else {
+                return cli.fail("cli.error.solver", {{"value", *options.solver}});
+            }
+        }
+        std::optional<std::string> export_path;
+        if (options.export_obj) {
+            export_path = std::string(*options.export_obj);
+        }
+        return cli.simulate(target, *frames, quality, solver, export_path, obj, options.force);
+    }
     const std::optional<double> distance = parse_distance(options.distance);
     if (!distance) {
         return cli.fail(
@@ -788,14 +1025,6 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
         return cli.export_pattern(target, out, options.force);
     }
     if (command == "export-obj") {
-        const std::optional<fuail::io::ObjUnits> units = parse_units(options.units);
-        if (!units) {
-            return cli.fail("cli.error.units", {{"value", *options.units}});
-        }
-        fuail::io::ObjOptions obj;
-        obj.units = *units;
-        obj.welded = options.weld;
-        obj.thick = options.thick;
         return cli.export_mesh(target, out, *distance, obj, options.force);
     }
     std::optional<std::string> in;
@@ -815,33 +1044,6 @@ int run(Translator& tr, const std::vector<std::string>& argv) {
     return cli.run_script(target, in, out, options.force);
 }
 
-// The arguments after the program name, as UTF-8. Windows passes argv in the ANSI code page, so
-// there they come from the UTF-16 command line instead; elsewhere argv is already UTF-8.
-std::vector<std::string> utf8_arguments(int argc, const char* const* argv) {
-    std::vector<std::string> out;
-#ifdef _WIN32
-    (void)argc;
-    (void)argv;
-    int count = 0;
-    LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &count);
-    for (int i = 1; wide != nullptr && i < count; ++i) {
-        const int bytes =
-            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, nullptr, 0, nullptr, nullptr);
-        std::string arg(bytes > 0 ? static_cast<std::size_t>(bytes - 1) : 0, '\0');
-        if (bytes > 1) {
-            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, arg.data(), bytes, nullptr, nullptr);
-        }
-        out.push_back(std::move(arg));
-    }
-    LocalFree(static_cast<HLOCAL>(wide));
-#else
-    for (int i = 1; i < argc; ++i) {
-        out.emplace_back(argv[i]);
-    }
-#endif
-    return out;
-}
-
 } // namespace
 
 // NOLINTNEXTLINE(misc-const-correctness): the standard fixes main's signature.
@@ -856,7 +1058,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         try {
-            return run(tr, utf8_arguments(argc, argv));
+            return run(tr, fuail::utf8_arguments(argc, argv));
         } catch (const std::bad_alloc&) {
             std::cerr << tr.get("cli.error.memory") << '\n';
         } catch (const std::exception&) {

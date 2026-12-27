@@ -9,7 +9,7 @@
 
 | ID | Item | Deferred | Est. cost to fix | Impact | Critical path? |
 |----|------|----------|------------------|--------|----------------|
-| TD-001 | `tools/spike_a/`: throwaway solver spike (M0 Spike A) kept in the build so its report can be reproduced and CI runs it on D3D12 and Metal. Nothing in `fuail-*` depends on it | 2026-12-07, until M2 | 0.5 h: delete the directory and its `add_subdirectory` line when M2's `ISolver` lands | none on the product; one extra CI target | No |
+| TD-002 | macOS: two scene tests fail on the arm64 runner at b2fd2ad, 270 of 272 pass. (1) The oracle check (M2 C3) finds the hanging-sheet mesh differs from the Windows-made reference: likely Apple clang's default floating-point contraction or a Delaunay tie on the regular grid. (2) GPU friction slope on Metal slides too far (μ 0.5: GPU 531.6 mm, CPU 293.0 mm), likely because the shader compiler reassociates or contracts the exact float steps of the two-part positions; integer fixed-point for the grid part is the candidate fix. At 94fffe1 (2026-12-10) 275 of 280 pass: also (3, 4) the T-shirt and circle skirt goldens, drawn on Windows, and (5) the poncho's GPU/CPU parity on Metal; the new body-contact parity scene passes there | 2026-12-09, by the owner: Windows 11 first, macOS after | 1–2 days, mostly macOS CI cycles | M2 cannot close on D19 until fixed; every later GPU and mesher change adds to the Metal check | Yes for the milestone gate (D19), not for Windows work |
 
 ## Deferral decision (fill in before accepting any deferral)
 
@@ -23,7 +23,7 @@
 
 | ID | Resolved | Evidence (fix + verified-working check + no TODO left) |
 |----|----------|--------------------------------------------------------|
-| | | |
+| TD-001 | 2026-12-09, M2 round 3 | `tools/spike_a/` and its `add_subdirectory` line deleted. `fuail-sim-gpu` replaces it, and its parity scenes (`tests/scenes/gpu_parity_test.cpp`, labels `scene` and `gpu`) take the spike's place as the D3D12 and Metal compute in CI, with the same software-adapter fallback. Seen running on D3D12 (RTX 3080 Laptop): 4 cases pass, `docs/formats/simulation.md` records the numbers. No TODO left |
 
 A debt item is resolved only with the fix, a verified-working check (seen running or
 confirmed by the user), and no TODO or FIXME left in the area. Green tests are not enough.

@@ -24,6 +24,7 @@ using fuail::Message;
 using fuail::UuidSource;
 using fuail::io::export_obj;
 using fuail::io::flat_positions;
+using fuail::io::ObjAxes;
 using fuail::io::ObjOptions;
 using fuail::io::ObjUnits;
 using fuail::mesh::ProjectMesh;
@@ -371,6 +372,14 @@ TEST_CASE("FR-EXP-01: a 100 mm square in metres measures 0.1 and its UVs give ba
     const Obj cm = parse(export_text(project, m, options));
     CHECK(cm.header.at("units") == "cm (1 unit = 10 mm)");
     CHECK(cm.v[0].x * 10.0 == doctest::Approx(obj.v[0].x * 1000.0));
+
+    // Draped positions say they are in world axes; the positions themselves are unchanged.
+    CHECK(obj.header.at("axes") ==
+          "x and y are the pattern's x and y; z is along the pattern's normal");
+    options.axes = ObjAxes::world;
+    const Obj world = parse(export_text(project, m, options));
+    CHECK(world.header.at("axes") == "world; y up, z the body's front, x the body's left");
+    CHECK(world.v == cm.v);
 }
 
 TEST_CASE("FR-EXP-01: the layout's longer side spans the UV square; the other keeps the scale") {

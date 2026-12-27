@@ -212,6 +212,9 @@ ExitCode Application::start() {
             return ExitCode::failed;
         }
     }
+    if (options_.play) {
+        shell_.play_on_start();
+    }
     return ExitCode::ok;
 }
 
@@ -365,6 +368,11 @@ ExitCode Application::loop() {
 
         ImGui_ImplWGPU_NewFrame();
         ImGui_ImplGlfw_NewFrame();
+        // The window can be resized between the surface check above and here; draw this frame
+        // at the configured surface size, or its scissor rects overrun the surface texture.
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(static_cast<float>(surface_width) / io.DisplayFramebufferScale.x,
+                                static_cast<float>(surface_height) / io.DisplayFramebufferScale.y);
         ImGui::NewFrame();
         if (options_.smoke_test && frame == smoke_test_frames / 2) {
             // As drawn in the previous frame, before the switch.

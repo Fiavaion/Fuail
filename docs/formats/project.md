@@ -1,6 +1,7 @@
-# Project file (`project.json`), schema 2
+# Project file (`project.json`), schema 3
 
-A Fuáil project's pattern, seams and fabrics (PRD D13, §6.4; ADRs 0002 and 0003). In a saved project it sits
+A Fuáil project's pattern, seams, fabrics and drape set-up (PRD D13, §6.4; ADRs 0002, 0003 and
+0005). In a saved project it sits
 inside the `.fuail` zip container beside the images it refers to. Read and written by
 `fuail::pattern::to_json` and `from_json` (`fuail-core/include/fuail/core/project_json.hpp`).
 
@@ -10,7 +11,8 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
   form that reads back exactly, and end the file with a newline. So an unchanged project
   saves to the same bytes.
 - **Lengths are millimetres** (D10) in one 2D layout space shared by all pieces, with y up.
-- A point is a two-element array `[x, y]`.
+- A point is a two-element array `[x, y]`. A 3D point or angle triple is `[x, y, z]`, in the
+  world axes of the avatar runtime: +Y up, +Z the body's front, +X the body's left.
 - Identifiers are UUIDs (version 4) in the 8-4-4-4-12 form, written in lower case; readers also accept upper case, and ids compare by value. Each is unique in the
   file and never changes while its object exists.
 - Readers reject:
@@ -24,19 +26,30 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 
 | Key | Type | Notes |
 |---|---|---|
-| `schema` | integer | `2` |
+| `schema` | integer | `3` |
 | `units` | string | always `"mm"` |
 | `pieces` | array of piece | |
 | `backgrounds` | array of background | raster layers for tracing (FR-IMP-07) |
 | `seams` | array of seam | FR-SEW-01 to 03 |
 | `fabrics` | array of fabric | the project's own copies of its fabrics (FR-FAB-02) |
 | `assignments` | object | piece UUID → fabric UUID. A piece with no entry is cut from the default fabric, the calico preset |
+| `pins` | array of pin | FR-SEW-09 |
+| `tacks` | array of tack | FR-SEW-09 |
+| `scene` | scene | where pieces start, the body, the simulation settings and frozen pieces |
 
 PRD §6.4 lists further top-level keys (avatar, motion and others). The milestones that need
 them add them, with a schema bump and a migration in the reader.
 
-**Schema 1** (M1) had only `schema`, `units`, `pieces` and `backgrounds`. Readers accept it as a
-project with no seams, fabrics or assignments; writers always write schema 2.
+Older schemas still load, and save as schema 3:
+
+- **Schema 2** (ADR 0003) had no `pins`, `tacks` or `scene`, and its seams no `welded`. It reads
+  as a project with no pins or tacks, seams not welded, and the default scene: no placements, the
+  built-in body, `normal` quality, `auto` solver, no overrides, nothing frozen.
+- **Schema 1** (M1) had only `schema`, `units`, `pieces` and `backgrounds`. It reads as schema 2
+  does, and with no seams, fabrics or assignments.
+
+Each schema accepts only its own keys: a schema 2 file with `pins`, or a schema 3 seam without
+`welded`, is refused.
 
 ## Node
 
@@ -93,6 +106,7 @@ two sides are matched by arc length, so unequal lengths gather or ease (FR-SEW-0
 |---|---|---|
 | `id` | UUID | |
 | `a`, `b` | array of run | at least one run each |
+| `welded` | boolean | the seam keeps bending continuous across it while draping (FR-SEW-05) |
 
 A **run** is a stretch of one track of one piece: its outline, a hole or an internal path.
 
@@ -124,6 +138,107 @@ The keys of a `.fufab` file except `schema` (see [fabric.md](fabric.md)), plus:
 |---|---|---|
 | `id` | UUID | the UUID `assignments` refers to |
 
+## Cloth point
+
+A place on the cloth (ADR 0005, D8): a pattern-space point of a piece, never a mesh vertex.
+
+| Key | Type | Notes |
+|---|---|---|
+| `piece` | UUID | |
+| `point_mm` | point | inside the piece's outline and outside its holes, or within 0.01 mm of the outline or a hole |
+
+## Pin
+
+Holds a cloth point to the world (FR-SEW-09).
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | UUID | |
+| `at` | cloth point | |
+| `world_mm` | 3D point, optional | where the point is held; absent, it is held where it starts |
+
+## Tack
+
+Joins a cloth point to another, or to the body (FR-SEW-09).
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | UUID | |
+| `a` | cloth point | |
+| `b` | cloth point, or `{body_mm}` | a body point is a 3D point in the body's own frame, mm |
+
+## Scene
+
+| Key | Type | Notes |
+|---|---|---|
+| `placements` | array of placement | at most one per piece. A piece with no placement starts flat at the origin, in front of the body |
+| `body` | body | |
+| `simulation` | simulation | |
+| `frozen` | array of UUID | pieces held still while draping (FR-SIM-06); each piece at most once |
+
+A **placement** says where a piece starts in 3D, in the piece's own frame, so moving a piece in
+the 2D layout does not move it in 3D. `place_point` (`fuail-core/include/fuail/core/geometry.hpp`)
+is the one implementation:
+
+1. **Local frame.** A pattern point less the centre of the bounding box of the piece's outline
+   (of the curves, not their handles) is (x, y), placed at (x, y, 0): the right side (outer face)
+   of the cloth faces +Z.
+2. **Wrap.** With `wrap_radius_mm` R, the point moves onto a vertical cylinder (axis parallel to
+   +Y): x' = R sin(x / R), z' = R cos(x / R) − R, y unchanged. The centre stays at the origin and
+   the sides curve back towards −Z, round a body behind the piece; lengths along x are kept.
+3. **Rotation.** By `rotation_deg` [a, b, c] as extrinsic rotations about the fixed world axes:
+   first a about X, then b about Y, then c about Z (the matrix Rz(c) · Ry(b) · Rx(a)), each
+   anticlockwise looking down its positive axis towards the origin.
+4. **Translation** by `position_mm`.
+
+A piece with no placement is placed as if by the identity: no wrap, no rotation, no translation.
+The simulation build (`sim::build_simulation`, `simulation.md`) places pieces this way. A tack
+to a body point holds its cloth point to that point of the body in its rest pose, whose frame is
+the world frame.
+
+| Key | Type | Notes |
+|---|---|---|
+| `piece` | UUID | |
+| `position_mm` | 3D point | |
+| `rotation_deg` | 3D triple | XYZ Euler angles, each −360 to 360 |
+| `wrap_radius_mm` | number, optional | above 0, at most 10,000 |
+
+The **body** the garment drapes on (FR-SIM-03):
+
+| Key | Type | Notes |
+|---|---|---|
+| `source` | `"default"` or `"mesh"` | `default` is the built-in body in its rest pose (compiled into the app), and has no other keys |
+| `file` | string | `mesh` only: an OBJ entry of the `.fuail` container, named by the container's entry-name rules (and not `project.json`); the entry must be present |
+| `scale` | number | `mesh` only: multiplies the file's coordinates into metres, above 0 and at most 1000; 0.001 for a file in millimetres |
+
+Either body's own frame is the world frame. `sim::scene_colliders` turns the body into the
+solver's colliders (`simulation.md`, "Body contact").
+
+The **simulation** settings (FR-SIM-02, 08, 11):
+
+| Key | Type | Notes |
+|---|---|---|
+| `quality` | `"draft"`, `"normal"` or `"fine"` | the preset (ADR 0004); Fine is the accurate setting the virtual swatch tests use |
+| `solver` | `"auto"` or `"cpu"` | `auto` uses the GPU solver where it can and falls back to the CPU; `cpu` always uses the CPU solver |
+| `overrides` | object | any of the keys below; a key that is absent takes the preset's value |
+
+| Override | Type | Range |
+|---|---|---|
+| `particle_distance_mm` | number | 3 to 30 (FR-SIM-01) |
+| `substeps` | integer | 1 to 100 |
+| `iterations` | integer | 1 to 1000 |
+| `gravity_m_s2` | number | 0 to 100 |
+| `air_damping` | number | 0 to 10: a dimensionless multiplier on each fabric's `air_drag`; the presets use 1 |
+| `global_damping` | number | 0 to 100, per second (1/s): mass-proportional damping (ADR 0004) |
+
+**Pattern edits and the drape set-up.** Pins, tacks, placements and frozen entries go with their
+piece: deleting a piece removes them in the same undoable command. Moving or rotating a piece
+carries its pins' and tacks' cloth points with it, and those of its linked symmetric partner by
+the mirrored motion. Any other edit that would leave a cloth point off its piece (a node moved
+inwards, a hole or dart cut through a pin) is refused with `project.error.outside_piece`, naming
+the point; the project and its undo history are unchanged. Delete or move the pin or tack
+first. Cloth points never refer to the mesh, so remeshing does not touch them (D8).
+
 ## Errors
 
 Every rejection names a string-table key from `fuail-core/i18n/*.json`. Placeholders are filled
@@ -138,10 +253,12 @@ by the reader, usually `{path}`, a location such as `pieces[0].outline[3].p`:
 | `project.error.wrong_type` | a value of the wrong JSON type |
 | `project.error.bad_value` | a value outside its allowed range or set |
 | `project.error.duplicate_id` | a UUID used twice (`{id}`) |
+| `project.error.duplicate_entry` | a piece given two placements, or frozen twice |
 | `project.error.bad_reference` | a UUID that names nothing, or the wrong kind of thing |
 | `project.error.winding` | an outline running clockwise, or a hole anticlockwise |
 | `project.error.degenerate` | too few nodes, or no area |
 | `project.error.seam` | a seam side with no runs, or a run sewing less than 0.01 mm |
+| `project.error.outside_piece` | a cloth point that is not on its piece |
 
 ## The `.fuail` container
 
@@ -153,7 +270,8 @@ A saved project is a zip archive (D13), read and written by `read_container` and
 - Entry names are relative paths of 1 to 255 bytes in UTF-8, with `/` between segments. No
   segment is empty, `.` or `..`, and names contain no `\`, `:` or control characters. Folder
   entries are ignored when reading.
-- Every background's `image` must name an entry. Entries nobody refers to are kept as they are.
+- Every background's `image`, and the body's `file` when the body is a mesh, must name an entry.
+  Entries nobody refers to are kept as they are.
 - Limits: 4096 entries, 256 MiB per entry, 1 GiB in all, and no entry may claim to inflate to
   more than 1032 times its compressed size (deflate's maximum). Encrypted entries and
   compression methods other than stored and deflate are refused.
@@ -165,7 +283,7 @@ A saved project is a zip archive (D13), read and written by `read_container` and
 | `container.error.no_project` | a zip with no `project.json` |
 | `container.error.bad_name` | an entry name that breaks the rules above (`{name}`) |
 | `container.error.duplicate` | two entries with the same name (`{name}`) |
-| `container.error.missing_file` | a background image that is not in the archive (`{name}`) |
+| `container.error.missing_file` | a background image or body mesh that is not in the archive (`{name}`) |
 | `container.error.too_large` | a limit exceeded, or a size that cannot be true |
 | `container.error.unsupported` | an encrypted entry or an unknown compression method (`{name}`) |
 | `container.error.damaged` | an entry that fails to inflate or its CRC check (`{name}`) |

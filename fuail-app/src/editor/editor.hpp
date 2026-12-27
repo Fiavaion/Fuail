@@ -252,6 +252,11 @@ public:
     bool set_draft_fraction(bool side_b, std::size_t index, bool end, double fraction);
     [[nodiscard]] const pattern::Seam* selected_seam() const;
     bool reverse_seam();
+    // The seam drawn nearest `at` within the pointer's reach: one of its dashed ties between the
+    // sides, or, when `stretches`, one of its sewn stretches. A click selects it with the Sew
+    // tool when no seam is being made (stretches and ties) and with the select tool (ties, since
+    // a stretch lies on an edge, which the click selects).
+    [[nodiscard]] std::optional<Uuid> seam_at(Vec2 at, bool stretches) const;
 
     // --- fabrics (FR-FAB-01, FR-FAB-02; docs/formats/fabric.md; logic in fabrics.cpp) ---------
     // Each adds a copy and returns its UUID, or nullopt with status() set.
@@ -271,6 +276,20 @@ public:
     // Cuts the selected piece from the fabric, or returns it to the default fabric.
     bool assign_fabric(const Uuid& fabric);
     bool unassign_fabric();
+
+    // --- draping (ADR 0005; FR-SIM-06, FR-SIM-08, FR-SIM-11) ---------------------------------
+    // The container's other entries, such as a body mesh (scene.body).
+    [[nodiscard]] const std::map<std::string, std::vector<std::uint8_t>>& files() const {
+        return files_;
+    }
+    // Where placement.piece starts in 3D (piece.place).
+    bool place_piece(const pattern::Placement& placement);
+    // Holds a piece still while draping, or lets it go (piece.freeze).
+    bool freeze_piece(const Uuid& piece, bool frozen);
+    // Pins a cloth point, to `world_mm` when given, otherwise where it starts (pin.add).
+    bool add_pin(const pattern::ClothPoint& at, const std::optional<pattern::Point3>& world_mm);
+    // The quality preset and the solver, keeping the advanced overrides (scene.set_simulation).
+    bool set_simulation(pattern::Quality quality, pattern::SolverChoice solver);
 
     // --- feedback -------------------------------------------------------------------------
     // The last refusal or failure, cleared by the next successful edit or tool change.

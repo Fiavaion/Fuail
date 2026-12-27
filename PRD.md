@@ -3,7 +3,7 @@
 **Product:** free, open-source desktop application that turns flat garment patterns into simulated 3D garments
 **Audience for this document:** Claude Code, building the application milestone by milestone
 **Date:** 1 December 2026
-**Revision:** r5 (same day). r2: lab GPU confirmed, fabric preset list fixed (4.5.1), in-house catwalk capture added (4.8.1), open questions updated (section 10). r3: development platform fixed (D19), AI principles (D23) and candidate AI features (4.12) added, command registry made a requirement (FR-APP-10). r4: fabric-from-photo (FR-AI-01) and the fit tutor (FR-AI-02) scheduled into v1; remaining AI items moved to a follow-on release. r5: product named Fuáil. r6 (6 December 2026): D14 amended to allow SIL OFL-1.1 for fonts
+**Revision:** r5 (same day). r2: lab GPU confirmed, fabric preset list fixed (4.5.1), in-house catwalk capture added (4.8.1), open questions updated (section 10). r3: development platform fixed (D19), AI principles (D23) and candidate AI features (4.12) added, command registry made a requirement (FR-APP-10). r4: fabric-from-photo (FR-AI-01) and the fit tutor (FR-AI-02) scheduled into v1; remaining AI items moved to a follow-on release. r5: product named Fuáil. r6 (6 December 2026): D14 amended to allow SIL OFL-1.1 for fonts. r7 (9 December 2026): NFR-QUAL-01 limited to particle distances no coarser than the fabric's bending length ÷ 1.2, because a coarser mesh cannot show the bend of a limp fabric (M2 evidence, approved by the product owner)
 **Companion:** `RESEARCH.md` (evidence and sources for the decisions here)
 
 > **Fuáil** (Irish: sewing, stitching; said roughly "FOO-awl"). The accented name is used in the UI and documentation. Code identifiers, binaries, repository and file extensions use the unaccented `fuail`. Keep the display name in one constants file.
@@ -448,7 +448,7 @@ Reference tiers: **T1** = lab PC with an NVIDIA RTX 3070 Ti, the confirmed minim
 
 | ID | Requirement |
 |---|---|
-| NFR-QUAL-01 | Virtual cantilever test reproduces the analytic bending length within 10% across the preset library and across particle distances 5–20 mm |
+| NFR-QUAL-01 | Virtual cantilever test reproduces the analytic bending length within 10% across the preset library, at every particle distance from 5 mm up to 20 mm that is no more than the fabric's bending length in the tested direction divided by 1.2 |
 | NFR-QUAL-02 | Virtual hang-stretch test reproduces analytic extension within 5% |
 | NFR-QUAL-03 | CPU solver is bit-reproducible run to run on the same machine with the same thread count |
 | NFR-QUAL-04 | GPU and CPU solvers agree on regression scenes within a stated per-scene tolerance (mean vertex distance) |

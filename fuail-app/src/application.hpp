@@ -23,6 +23,8 @@ struct Options {
     // Draw `frames` frames, save the last as a PNG here, exit.
     std::optional<std::string> screenshot;
     int frames = default_frames;
+    // Start draping on the first frame, with the Garment panel in front.
+    bool play = false;
     // A project file to open at start (FR-APP-01).
     std::optional<std::string> open;
     // A fabric library folder to read at start (FR-FAB-06).

@@ -3,6 +3,7 @@
 #include "application.hpp"
 
 #include <fuail/core/i18n.hpp>
+#include <fuail/core/paths.hpp>
 #include <fuail/core/product.hpp>
 
 #include <charconv>
@@ -13,7 +14,6 @@
 #include <format>
 #include <iostream>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -73,6 +73,7 @@ void print_help(const Translator& tr, std::string_view program) {
               << "  --open <file>         " << tr.get("app.option.open") << '\n'
               << "  --fabric-library <folder>\n"
               << "                        " << tr.get("app.option.fabric_library") << '\n'
+              << "  --play                " << tr.get("app.option.play") << '\n'
               << "  --smoke-test          " << tr.get("app.option.smoke_test") << '\n'
               << "  --screenshot <file>   " << tr.get("app.option.screenshot") << '\n'
               << "  --frames N            "
@@ -83,8 +84,8 @@ void print_help(const Translator& tr, std::string_view program) {
               << '\n';
 }
 
-ExitCode run(std::span<char* const> argv) {
-    const std::vector<std::string_view> args(argv.begin(), argv.end());
+ExitCode run(const std::vector<std::string>& arguments) {
+    const std::vector<std::string_view> args(arguments.begin(), arguments.end());
     Translator tr;
     if (!tr.error().empty()) {
         std::cerr << tr.error();
@@ -108,6 +109,10 @@ ExitCode run(std::span<char* const> argv) {
         }
         if (arg == "--smoke-test") {
             options.smoke_test = true;
+            continue;
+        }
+        if (arg == "--play") {
+            options.play = true;
             continue;
         }
         if (arg != "--lang" && arg != "--ui-scale" && arg != "--screenshot" && arg != "--frames" &&
@@ -164,13 +169,13 @@ ExitCode run(std::span<char* const> argv) {
 
 } // namespace
 
+// NOLINTNEXTLINE(misc-const-correctness): the standard fixes main's signature.
 int main(int argc, char** argv) {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
 #endif
     try {
-        return static_cast<int>(
-            run(std::span<char* const>(argv, static_cast<std::size_t>(argc)).subspan(1)));
+        return static_cast<int>(run(fuail::utf8_arguments(argc, argv)));
     } catch (const std::exception& e) {
         std::fputs(e.what(), stderr);
         std::fputc('\n', stderr);

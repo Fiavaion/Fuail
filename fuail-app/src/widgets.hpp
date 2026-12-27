@@ -1,9 +1,16 @@
 // Small ImGui helpers shared by the panels: wrapping text, so long Irish text is never clipped
-// (NFR-UX-04), tooltips that also show for the keyboard-focused widget (NFR-UX-03), and the
-// colour of problems.
+// (NFR-UX-04), tooltips that also show for the keyboard-focused widget (NFR-UX-03), path fields
+// with a Browse button, and the colour of problems.
 #pragma once
 
+#include "file_dialog.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
 #include <imgui.h>
+#include <optional>
+#include <span>
 #include <string>
 
 namespace fuail::app {
@@ -38,6 +45,34 @@ inline void item_tooltip(const std::string& text) {
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
+}
+
+// A path field filling the width, with a Browse button beside it where the platform has file
+// dialogs; the field stays for typing and scripts (NFR-UX-03). `browse_label` is the button's
+// text. A path chosen in the dialog replaces the field's text (if it fits, which every real path
+// does). Returns what InputText returns.
+inline bool path_input(const char* id, std::span<char> buffer, const std::string& browse_label,
+                       const FileDialog& dialog,
+                       ImGuiInputTextFlags flags = ImGuiInputTextFlags_None) {
+    const bool browsing = can_browse();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float button = browsing ? ImGui::CalcTextSize(browse_label.c_str()).x +
+                                        2.0F * style.FramePadding.x + style.ItemSpacing.x
+                                  : 0.0F;
+    ImGui::SetNextItemWidth(
+        std::max(ImGui::GetContentRegionAvail().x - button, 4.0F * ImGui::GetFontSize()));
+    const bool result = ImGui::InputText(id, buffer.data(), buffer.size(), flags);
+    if (browsing) {
+        ImGui::SameLine();
+        if (ImGui::Button((browse_label + id + "_browse").c_str())) {
+            if (const std::optional<std::string> chosen = browse(dialog, buffer.data());
+                chosen && chosen->size() < buffer.size()) {
+                std::memcpy(buffer.data(), chosen->data(), chosen->size());
+                buffer[chosen->size()] = '\0';
+            }
+        }
+    }
+    return result;
 }
 
 } // namespace fuail::app

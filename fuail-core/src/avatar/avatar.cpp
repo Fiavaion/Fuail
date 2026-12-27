@@ -1,3 +1,5 @@
+#include "embedded_body.hpp"
+
 #include <fuail/core/avatar.hpp>
 
 #include <algorithm>
@@ -171,6 +173,11 @@ std::optional<BodyModel> BodyModel::load(const std::filesystem::path& path, std:
         return std::nullopt;
     }
     return parse(std::as_bytes(std::span(bytes)), error);
+}
+
+std::optional<BodyModel> BodyModel::builtin(std::string& error) {
+    const std::string_view bytes = detail::builtin_body();
+    return parse(std::as_bytes(std::span(bytes.data(), bytes.size())), error);
 }
 
 std::optional<BodyModel> BodyModel::parse(std::span<const std::byte> data, std::string& error) {

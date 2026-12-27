@@ -4,13 +4,13 @@
 
 #include "editor/editor.hpp"
 #include "fabric_panel.hpp"
+#include "garment_panel.hpp"
 #include "pattern_canvas.hpp"
 #include "properties_panel.hpp"
 
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/message.hpp>
 #include <fuail/render/gpu.hpp>
-#include <fuail/render/target.hpp>
 
 #include <array>
 #include <cstdint>
@@ -38,6 +38,9 @@ public:
     // Reads a fabric library folder, as --fabric-library does (FR-FAB-06).
     void set_fabric_library(const std::string& folder) { fabric_.set_library(folder); }
 
+    // Starts draping on the first frame, with the Garment panel in front (--play).
+    void play_on_start() { play_on_start_ = true; }
+
     // The window's close button: true when it may close now; otherwise asks first about unsaved
     // changes, and quit_requested() turns true if the user then confirms.
     bool may_close();
@@ -52,8 +55,8 @@ private:
     // An action waiting for the user to confirm that unsaved changes may be lost.
     enum class Pending : std::uint8_t { none, new_project, open, quit };
 
-    void draw_menu_bar();
-    void handle_shortcuts();
+    void draw_menu_bar(const render::Gpu& gpu);
+    void handle_shortcuts(const render::Gpu& gpu);
     void draw_pattern_panel();
     void draw_properties_panel();
     void draw_fabric_panel();
@@ -70,8 +73,9 @@ private:
     CanvasState canvas_;
     PropertiesPanel properties_;
     FabricPanel fabric_;
-    render::RenderTarget garment_target_;
+    GarmentPanel garment_;
     bool layout_built_ = false;
+    bool play_on_start_ = false;
 
     static constexpr std::size_t path_capacity = 1024;
     std::array<char, path_capacity> path_{};

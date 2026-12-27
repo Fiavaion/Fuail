@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace fuail::pattern {
@@ -44,6 +45,22 @@ template <>
 struct Names<NotchKind> {
     static constexpr std::array<std::pair<NotchKind, const char*>, 2> list{
         {{NotchKind::slit, "slit"}, {NotchKind::v, "v"}}};
+};
+
+template <>
+struct Names<BodySource> {
+    static constexpr std::array<std::pair<BodySource, const char*>, 2> list{
+        {{BodySource::builtin, "default"}, {BodySource::mesh, "mesh"}}};
+};
+template <>
+struct Names<Quality> {
+    static constexpr std::array<std::pair<Quality, const char*>, 3> list{
+        {{Quality::draft, "draft"}, {Quality::normal, "normal"}, {Quality::fine, "fine"}}};
+};
+template <>
+struct Names<SolverChoice> {
+    static constexpr std::array<std::pair<SolverChoice, const char*>, 2> list{
+        {{SolverChoice::automatic, "auto"}, {SolverChoice::cpu, "cpu"}}};
 };
 
 template <typename E>
@@ -153,13 +170,81 @@ json seam_json(const Seam& seam) {
         }
         return out;
     };
-    return {{"id", seam.id.to_string()}, {"a", runs(seam.a)}, {"b", runs(seam.b)}};
+    return {{"id", seam.id.to_string()},
+            {"a", runs(seam.a)},
+            {"b", runs(seam.b)},
+            {"welded", seam.welded}};
 }
 
 json fabric_entry_json(const ProjectFabric& f) {
     json j = fabric::detail::to_json(f.fabric);
     j["id"] = f.id.to_string();
     return j;
+}
+
+json point3(Point3 v) {
+    return json::array({v.x, v.y, v.z});
+}
+
+json cloth_point_json(const ClothPoint& p) {
+    return {{"piece", p.piece.to_string()}, {"point_mm", vec(p.point_mm)}};
+}
+
+json pin_json(const Pin& pin) {
+    json j{{"id", pin.id.to_string()}, {"at", cloth_point_json(pin.at)}};
+    if (pin.world_mm) {
+        j["world_mm"] = point3(*pin.world_mm);
+    }
+    return j;
+}
+
+json tack_json(const Tack& tack) {
+    json b = std::holds_alternative<ClothPoint>(tack.b)
+                 ? cloth_point_json(std::get<ClothPoint>(tack.b))
+                 : json{{"body_mm", point3(std::get<BodyPoint>(tack.b).body_mm)}};
+    return {{"id", tack.id.to_string()}, {"a", cloth_point_json(tack.a)}, {"b", std::move(b)}};
+}
+
+json scene_json(const Scene& scene) {
+    json placements = json::array();
+    for (const Placement& p : scene.placements) {
+        json j{{"piece", p.piece.to_string()},
+               {"position_mm", point3(p.position_mm)},
+               {"rotation_deg", point3(p.rotation_deg)}};
+        if (p.wrap_radius_mm) {
+            j["wrap_radius_mm"] = *p.wrap_radius_mm;
+        }
+        placements.push_back(std::move(j));
+    }
+    json body{{"source", name_of(scene.body.source)}};
+    if (scene.body.source == BodySource::mesh) {
+        body["file"] = scene.body.file;
+        body["scale"] = scene.body.scale;
+    }
+    const SimulationOverrides& o = scene.simulation.overrides;
+    json overrides = json::object();
+    const auto put = [&overrides](const char* key, const auto& value) {
+        if (value) {
+            overrides[key] = *value;
+        }
+    };
+    put("particle_distance_mm", o.particle_distance_mm);
+    put("substeps", o.substeps);
+    put("iterations", o.iterations);
+    put("gravity_m_s2", o.gravity_m_s2);
+    put("air_damping", o.air_damping);
+    put("global_damping", o.global_damping);
+    json frozen = json::array();
+    for (const Uuid& id : scene.frozen) {
+        frozen.push_back(id.to_string());
+    }
+    return {{"placements", std::move(placements)},
+            {"body", std::move(body)},
+            {"simulation",
+             {{"quality", name_of(scene.simulation.quality)},
+              {"solver", name_of(scene.simulation.solver)},
+              {"overrides", std::move(overrides)}}},
+            {"frozen", std::move(frozen)}};
 }
 
 // --- reading --------------------------------------------------------------------------------
@@ -269,6 +354,117 @@ public:
             return nullptr;
         }
         return &j;
+    }
+
+    Point3 point3(const json& j, const std::string& path) {
+        if (!j.is_array() || j.size() != 3) {
+            fail("project.error.wrong_type", path);
+            return {};
+        }
+        return {number(j[0], path + "[0]"), number(j[1], path + "[1]"), number(j[2], path + "[2]")};
+    }
+
+    ClothPoint cloth_point(const json& j, const std::string& path) {
+        ClothPoint p;
+        if (keys(j, path, {"piece", "point_mm"})) {
+            p.piece = uuid(j["piece"], path + ".piece");
+            p.point_mm = vec2(j["point_mm"], path + ".point_mm");
+        }
+        return p;
+    }
+
+    Pin pin(const json& j, const std::string& path) {
+        Pin p;
+        if (keys(j, path, {"id", "at"}, {"world_mm"})) {
+            p.id = uuid(j["id"], path + ".id");
+            p.at = cloth_point(j["at"], path + ".at");
+            if (j.contains("world_mm")) {
+                p.world_mm = point3(j["world_mm"], path + ".world_mm");
+            }
+        }
+        return p;
+    }
+
+    Tack tack(const json& j, const std::string& path) {
+        Tack t;
+        if (keys(j, path, {"id", "a", "b"})) {
+            t.id = uuid(j["id"], path + ".id");
+            t.a = cloth_point(j["a"], path + ".a");
+            const json& b = j["b"];
+            const std::string at = path + ".b";
+            // A body point has `body_mm`; anything else is read as a cloth point.
+            if (b.is_object() && b.contains("body_mm")) {
+                if (keys(b, at, {"body_mm"})) {
+                    t.b = BodyPoint{point3(b["body_mm"], at + ".body_mm")};
+                }
+            } else {
+                t.b = cloth_point(b, at);
+            }
+        }
+        return t;
+    }
+
+    std::optional<double> optional_number(const json& j, const char* key, const std::string& path) {
+        if (!j.contains(key)) {
+            return std::nullopt;
+        }
+        return number(j[key], std::string(path).append(".").append(key));
+    }
+    std::optional<int> optional_integer(const json& j, const char* key, const std::string& path) {
+        if (!j.contains(key)) {
+            return std::nullopt;
+        }
+        return integer(j[key], std::string(path).append(".").append(key));
+    }
+
+    Scene scene(const json& j, const std::string& path) {
+        Scene s;
+        if (!keys(j, path, {"placements", "body", "simulation", "frozen"})) {
+            return s;
+        }
+        each(j["placements"], path + ".placements", [&](const json& p, const std::string& at) {
+            if (keys(p, at, {"piece", "position_mm", "rotation_deg"}, {"wrap_radius_mm"})) {
+                s.placements.push_back({uuid(p["piece"], at + ".piece"),
+                                        point3(p["position_mm"], at + ".position_mm"),
+                                        point3(p["rotation_deg"], at + ".rotation_deg"),
+                                        optional_number(p, "wrap_radius_mm", at)});
+            }
+        });
+        const json& body = j["body"];
+        const std::string body_at = path + ".body";
+        if (body.is_object() && body.contains("source")) {
+            s.body.source = name<BodySource>(body["source"], body_at + ".source");
+        }
+        if (s.body.source == BodySource::mesh) {
+            if (keys(body, body_at, {"source", "file", "scale"})) {
+                s.body.file = text(body["file"], body_at + ".file");
+                s.body.scale = number(body["scale"], body_at + ".scale");
+            }
+        } else {
+            keys(body, body_at, {"source"});
+        }
+        const json& sim = j["simulation"];
+        const std::string sim_at = path + ".simulation";
+        if (keys(sim, sim_at, {"quality", "solver", "overrides"})) {
+            s.simulation.quality = name<Quality>(sim["quality"], sim_at + ".quality");
+            s.simulation.solver = name<SolverChoice>(sim["solver"], sim_at + ".solver");
+            const json& o = sim["overrides"];
+            const std::string o_at = sim_at + ".overrides";
+            if (keys(o, o_at, {},
+                     {"particle_distance_mm", "substeps", "iterations", "gravity_m_s2",
+                      "air_damping", "global_damping"})) {
+                SimulationOverrides& out = s.simulation.overrides;
+                out.particle_distance_mm = optional_number(o, "particle_distance_mm", o_at);
+                out.substeps = optional_integer(o, "substeps", o_at);
+                out.iterations = optional_integer(o, "iterations", o_at);
+                out.gravity_m_s2 = optional_number(o, "gravity_m_s2", o_at);
+                out.air_damping = optional_number(o, "air_damping", o_at);
+                out.global_damping = optional_number(o, "global_damping", o_at);
+            }
+        }
+        each(j["frozen"], path + ".frozen",
+             [&](const json& id, const std::string& at) { s.frozen.push_back(uuid(id, at)); });
+        return s;
     }
 
     Node node(const json& j, const std::string& path, bool outline) {
@@ -417,12 +613,17 @@ public:
         return p;
     }
 
-    Seam seam(const json& j, const std::string& path) {
+    // Schema 2 seams have no `welded`: they read as not welded.
+    Seam seam(const json& j, const std::string& path, bool welded) {
         Seam s;
-        if (!keys(j, path, {"id", "a", "b"})) {
+        if (!(welded ? keys(j, path, {"id", "a", "b", "welded"})
+                     : keys(j, path, {"id", "a", "b"}))) {
             return s;
         }
         s.id = uuid(j["id"], path + ".id");
+        if (welded) {
+            s.welded = boolean(j["welded"], path + ".welded");
+        }
         for (const auto& [name, side] : {std::pair{"a", &s.a}, std::pair{"b", &s.b}}) {
             each(j[name], std::string(path).append(".").append(name),
                  [&](const json& r, const std::string& at) {
@@ -497,13 +698,24 @@ std::string to_json(const Project& project) {
     for (const auto& [piece, fabric] : project.assignments) {
         assignments[piece.to_string()] = fabric.to_string();
     }
+    json pins = json::array();
+    for (const Pin& pin : project.pins) {
+        pins.push_back(pin_json(pin));
+    }
+    json tacks = json::array();
+    for (const Tack& tack : project.tacks) {
+        tacks.push_back(tack_json(tack));
+    }
     const json root{{"schema", project_schema},
                     {"units", "mm"},
                     {"pieces", std::move(pieces)},
                     {"backgrounds", std::move(backgrounds)},
                     {"seams", std::move(seams)},
                     {"fabrics", std::move(fabrics)},
-                    {"assignments", std::move(assignments)}};
+                    {"assignments", std::move(assignments)},
+                    {"pins", std::move(pins)},
+                    {"tacks", std::move(tacks)},
+                    {"scene", scene_json(project.scene)}};
     return root.dump(2) + "\n";
 }
 
@@ -516,20 +728,24 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
     Reader read;
     Project project;
     // A newer file is reported as such before its unknown keys are.
+    int version = project_schema;
     if (root.is_object() && root.contains("schema") && root["schema"].is_number_integer()) {
-        const json& version = root["schema"];
-        if (version != 1 && version != project_schema) {
-            error = Message{"project.error.schema", {{"version", version.dump()}}};
+        const json& schema = root["schema"];
+        if (schema != 1 && schema != 2 && schema != project_schema) {
+            error = Message{"project.error.schema", {{"version", schema.dump()}}};
             return std::nullopt;
         }
+        version = schema.get<int>();
     }
-    // Schema 1 (M1) had no seams, fabrics or assignments: it reads as a project with none.
-    const bool current =
-        root.is_object() && root.contains("schema") && root["schema"] == project_schema;
+    // Schema 1 (M1) had no seams, fabrics or assignments, and schema 2 (ADR 0003) no pins, tacks,
+    // scene or seam welding: they read as a project with none, and the default scene.
     const std::initializer_list<const char*> v1{"schema", "units", "pieces", "backgrounds"};
     const std::initializer_list<const char*> v2{"schema", "units",   "pieces",     "backgrounds",
                                                 "seams",  "fabrics", "assignments"};
-    if (read.keys(root, "project", current ? v2 : v1)) {
+    const std::initializer_list<const char*> v3{"schema", "units",   "pieces",      "backgrounds",
+                                                "seams",  "fabrics", "assignments", "pins",
+                                                "tacks",  "scene"};
+    if (read.keys(root, "project", version == 1 ? v1 : (version == 2 ? v2 : v3))) {
         read.integer(root["schema"], "schema");
         if (read.text(root["units"], "units") != "mm") {
             read.fail("project.error.bad_value", "units");
@@ -540,14 +756,23 @@ std::optional<Project> from_json(std::string_view text, Message& error) {
         read.each(root["backgrounds"], "backgrounds", [&](const json& b, const std::string& at) {
             project.backgrounds.push_back(read.background(b, at));
         });
-        if (current) {
+        if (version >= 2) {
             read.each(root["seams"], "seams", [&](const json& j, const std::string& at) {
-                project.seams.push_back(read.seam(j, at));
+                project.seams.push_back(read.seam(j, at, version >= 3));
             });
             read.each(root["fabrics"], "fabrics", [&](const json& j, const std::string& at) {
                 project.fabrics.push_back(read.fabric_entry(j, at));
             });
             project.assignments = read.assignments(root["assignments"], "assignments");
+        }
+        if (version >= 3) {
+            read.each(root["pins"], "pins", [&](const json& j, const std::string& at) {
+                project.pins.push_back(read.pin(j, at));
+            });
+            read.each(root["tacks"], "tacks", [&](const json& j, const std::string& at) {
+                project.tacks.push_back(read.tack(j, at));
+            });
+            project.scene = read.scene(root["scene"], "scene");
         }
     }
     if (!read.ok()) {

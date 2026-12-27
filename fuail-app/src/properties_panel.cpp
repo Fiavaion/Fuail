@@ -14,8 +14,11 @@
 #include <cmath>
 #include <cstring>
 #include <imgui.h>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace fuail::app {
 
@@ -29,6 +32,8 @@ using pattern::Vec2;
 
 constexpr double percent = 100.0;
 constexpr int max_quantity = 1000;
+// A piece first curved round the body: about the radius of a waist.
+constexpr double default_wrap_radius_mm = 150.0;
 
 std::string text(const i18n::Translator& tr, const char* key) {
     return std::string(tr.get(key));
@@ -123,6 +128,7 @@ void PropertiesPanel::draw(Editor& editor, const i18n::Translator& tr) {
     } else {
         piece(editor, tr);
         item(editor, tr);
+        placement(editor, tr);
     }
     tool(editor, tr);
 }
@@ -314,6 +320,65 @@ void PropertiesPanel::item(Editor& editor, const i18n::Translator& tr) {
             editor.delete_selection();
         }
         break;
+    }
+    ImGui::PopID();
+}
+
+// Where the piece starts in 3D (piece.place), and whether it is held still (piece.freeze).
+void PropertiesPanel::placement(Editor& editor, const i18n::Translator& tr) {
+    const pattern::Piece& p = *editor.selected_piece();
+    const std::vector<pattern::Placement>& placements = editor.project().scene.placements;
+    const auto found = std::find_if(placements.begin(), placements.end(),
+                                    [&p](const pattern::Placement& q) { return q.piece == p.id; });
+    pattern::Placement now =
+        found != placements.end() ? *found : pattern::Placement{p.id, {}, {}, std::nullopt};
+    heading(text(tr, "app.prop.placement"));
+    ImGui::PushID("placement");
+    wrapped(text(tr, "app.prop.placement_hint"));
+    bool changed = false;
+    double value = 0.0;
+    for (const auto& [id, key, field] :
+         {std::tuple{"###across", "app.prop.across", &now.position_mm.x},
+          std::tuple{"###up", "app.prop.up", &now.position_mm.y},
+          std::tuple{"###forward", "app.prop.forward", &now.position_mm.z}}) {
+        if (length_field(id, tr, key, *field, editor.unit, value)) {
+            *field = value;
+            changed = true;
+        }
+    }
+    for (const auto& [id, key, field] :
+         {std::tuple{"###tilt", "app.prop.tilt", &now.rotation_deg.x},
+          std::tuple{"###turn", "app.prop.turn", &now.rotation_deg.y},
+          std::tuple{"###lean", "app.prop.lean", &now.rotation_deg.z}}) {
+        if (number_field(id, tr.format("app.prop.degrees", {{"label", tr.get(key)}}), *field, 0,
+                         value)) {
+            *field = value;
+            changed = true;
+        }
+    }
+    bool wrap = now.wrap_radius_mm.has_value();
+    check(text(tr, "app.prop.wrap"), "###wrap", wrap);
+    if (wrap != now.wrap_radius_mm.has_value()) {
+        now.wrap_radius_mm =
+            wrap ? std::optional<double>(default_wrap_radius_mm) : std::optional<double>();
+        changed = true;
+    }
+    if (now.wrap_radius_mm &&
+        length_field("###wrap_radius", tr, "app.prop.wrap_radius", *now.wrap_radius_mm, editor.unit,
+                     value) &&
+        value > 0.0) {
+        now.wrap_radius_mm = value;
+        changed = true;
+    }
+    if (changed) {
+        editor.place_piece(now);
+    }
+    const std::vector<Uuid>& frozen = editor.project().scene.frozen;
+    const bool was_frozen = std::find(frozen.begin(), frozen.end(), p.id) != frozen.end();
+    bool is_frozen = was_frozen;
+    check(text(tr, "app.prop.frozen"), "###frozen", is_frozen);
+    if (is_frozen != was_frozen) {
+        editor.freeze_piece(p.id, is_frozen);
     }
     ImGui::PopID();
 }

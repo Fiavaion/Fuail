@@ -33,11 +33,16 @@ void copy_to(std::span<char> buffer, std::string_view value) {
     buffer[n] = '\0';
 }
 
-// A path field under its label, full width.
-void path_field(const std::string& label, const char* id, std::span<char> buffer) {
-    wrapped(label);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputText(id, buffer.data(), buffer.size());
+// A path field under its label, full width, with a Browse button for fabric files or a folder.
+void path_field(const i18n::Translator& tr, const char* label_key, const char* id,
+                std::span<char> buffer, Browse kind, const char* title_key) {
+    wrapped(text(tr, label_key));
+    FileDialog dialog{.kind = kind, .title = text(tr, title_key), .type_name = {}, .extension = {}};
+    if (kind != Browse::folder) {
+        dialog.type_name = text(tr, "app.fabric.file_type");
+        dialog.extension = "fufab";
+    }
+    path_input(id, buffer, text(tr, "app.file.browse"), dialog);
 }
 
 // A full-width selectable row whose text wraps, so a long name is never clipped (NFR-UX-04).
@@ -202,7 +207,8 @@ void FabricPanel::add_fabrics(editor::Editor& editor, const i18n::Translator& tr
 
     // A .fufab file.
     ImGui::Spacing();
-    path_field(text(tr, "app.fabric.import_path"), "###import_path", import_path_);
+    path_field(tr, "app.fabric.import_path", "###import_path", import_path_, Browse::open_file,
+               "app.fabric.import_title");
     if (button(tr, "app.fabric.import_action", "###import") && import_path_.front() != '\0') {
         Message error;
         if (const std::optional<fabric::Fabric> f =
@@ -220,7 +226,8 @@ void FabricPanel::add_fabrics(editor::Editor& editor, const i18n::Translator& tr
 void FabricPanel::library(editor::Editor& editor, const i18n::Translator& tr) {
     heading(text(tr, "app.fabric.library"));
     ImGui::PushID("library");
-    path_field(text(tr, "app.fabric.library_folder"), "###folder", library_folder_);
+    path_field(tr, "app.fabric.library_folder", "###folder", library_folder_, Browse::folder,
+               "app.fabric.library_title");
     if (button(tr, "app.fabric.library_read", "###read") && library_folder_.front() != '\0') {
         set_library(library_folder_.data());
     }
@@ -292,7 +299,8 @@ void FabricPanel::fabric_editor(editor::Editor& editor, const i18n::Translator& 
     }
 
     ImGui::Spacing();
-    path_field(text(tr, "app.fabric.export_path"), "###export_path", export_path_);
+    path_field(tr, "app.fabric.export_path", "###export_path", export_path_, Browse::save_file,
+               "app.fabric.export_title");
     if (button(tr, "app.fabric.export_action", "###export") && export_path_.front() != '\0') {
         const std::string path(export_path_.data());
         if (const std::optional<Message> error = editor::export_fufab(f, path)) {

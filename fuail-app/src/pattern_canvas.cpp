@@ -37,13 +37,12 @@ constexpr ImU32 select_colour = IM_COL32(0x0B, 0x5C, 0xAD, 0xFF);
 constexpr ImU32 snap_colour = IM_COL32(0xB5, 0x47, 0x08, 0xFF);
 constexpr ImU32 seam_colour = IM_COL32(0x00, 0x6E, 0x5F, 0xFF);
 
-// Where the two sides of a seam are tied together on screen, as fractions of each side's length.
-constexpr std::array<double, 5> seam_ticks{0.0, 0.25, 0.5, 0.75, 1.0};
+using editor::seam_samples;
+using editor::seam_ticks;
+
 // Where a run's sewing-direction arrow sits, as fractions of its length.
 constexpr double arrow_tail = 0.12;
 constexpr double arrow_head = 0.2;
-// Points per segment stretch when drawing a seam line.
-constexpr int seam_samples = 16;
 
 // Every size is a multiple of this, from the font size (which carries the UI scale).
 float unit_px() {
@@ -106,26 +105,34 @@ void stroke(ImDrawList* dl, const std::vector<ImVec2>& pts, bool closed, ImU32 c
     }
 }
 
-// A screen rectangle.
-struct Box {
-    ImVec2 min{};
-    ImVec2 max{};
-};
+using Box = editor::ScreenBox;
+
+// Half the room text takes, with `gap` all round.
+Vec2 text_half(const std::string& text, float gap) {
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+    return {0.5 * size.x + gap, 0.5 * size.y + gap};
+}
 
 // The room text centred on `centre` takes, with `gap` all round.
 Box text_box(ImVec2 centre, const std::string& text, float gap) {
-    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-    return {.min = {centre.x - 0.5F * size.x - gap, centre.y - 0.5F * size.y - gap},
-            .max = {centre.x + 0.5F * size.x + gap, centre.y + 0.5F * size.y + gap}};
+    const Vec2 c{centre.x, centre.y};
+    const Vec2 half = text_half(text, gap);
+    return {c - half, c + half};
 }
 
-// Text centred on `centre`, on a paper-coloured panel so it reads over lines.
-void label(ImDrawList* dl, ImVec2 centre, const std::string& text, ImU32 colour) {
+// Text centred on `centre`, on a paper-coloured panel so it reads over lines; `framed` draws a
+// border round the panel in the text's colour, which marks a selected item without colour.
+void label(ImDrawList* dl, ImVec2 centre, const std::string& text, ImU32 colour,
+           bool framed = false) {
     const ImVec2 size = ImGui::CalcTextSize(text.c_str());
     const float pad = 0.2F * ImGui::GetFontSize();
     const ImVec2 at(std::floor(centre.x - 0.5F * size.x), std::floor(centre.y - 0.5F * size.y));
-    dl->AddRectFilled({at.x - pad, at.y - pad}, {at.x + size.x + pad, at.y + size.y + pad},
-                      label_background, pad);
+    const ImVec2 lo(at.x - pad, at.y - pad);
+    const ImVec2 hi(at.x + size.x + pad, at.y + size.y + pad);
+    dl->AddRectFilled(lo, hi, label_background, pad);
+    if (framed) {
+        dl->AddRect(lo, hi, colour, pad, 2.0F * unit_px());
+    }
     dl->AddText(at, colour, text.c_str());
 }
 
@@ -232,7 +239,8 @@ public:
         }
     }
 
-    void piece(const Piece& p) const {
+    // The piece; the boxes of its name lines go into `placed`, for seam labels to keep clear of.
+    void piece(const Piece& p, std::vector<Box>& placed) const {
         const bool selected =
             e_.selection().kind != SelectionKind::none && e_.selection().piece == p.id;
         // Cut line (seam allowance) thin, then the stitch line edge by edge.
@@ -261,7 +269,7 @@ public:
         notches(p);
         points(p);
         grainline(p);
-        name(p);
+        name(p, placed);
     }
 
     void darts(const Piece& p) const {
@@ -345,7 +353,7 @@ public:
 
     // The piece's name and cutting notes, stacked at its middle; each line only if it fits
     // inside the piece at this zoom, so labels never spill over other pieces.
-    void name(const Piece& p) const {
+    void name(const Piece& p, std::vector<Box>& placed) const {
         Vec2 lo = p.outline.front().position;
         Vec2 hi = lo;
         for (const Node& n : p.outline) {
@@ -372,8 +380,10 @@ public:
         }
         const ImVec2 c = im(view_.to_screen(0.5 * (lo + hi)));
         float y = c.y - 0.5F * line * static_cast<float>(lines.size() - 1);
+        const float gap = 0.25F * ImGui::GetFontSize();
         for (const std::string& l : lines) {
             label(dl_, {c.x, y}, l, ink_colour);
+            placed.push_back(text_box({c.x, y}, l, gap));
             y += line;
         }
     }
@@ -477,10 +487,11 @@ public:
     // Every seam (FR-SEW-04): its stretches as thick lines with an arrow for the sewing
     // direction, a tag "1A" / "1B" where each side starts, dashed ties between the points the two
     // sides pair, and a label with the difference in length and "twisted" as text, so neither
-    // depends on colour (NFR-UX-03).
-    void seams() const {
+    // depends on colour (NFR-UX-03). The selected seam is drawn thicker, with square marks at the
+    // ends of its stretches and a frame round its label. `placed` holds the piece names drawn
+    // already; tags and labels are added as they are drawn, and labels keep clear of them all.
+    void seams(std::vector<Box>& placed) const {
         const pattern::Project& project = e_.display();
-        std::vector<Box> placed; // tags and labels drawn so far, which labels move clear of
         const float gap =
             0.25F * ImGui::GetFontSize(); // the panel behind the text, and a little more
         for (const pattern::Seam& seam : project.seams) {
@@ -490,12 +501,15 @@ public:
             const std::string number = std::to_string(editor::seam_number(project, seam.id));
             for (const bool b : {false, true}) {
                 const std::vector<pattern::SeamRun>& side = b ? seam.b : seam.a;
-                runs(side, colour, (chosen ? 4.0F : 3.0F) * k_);
+                runs(side, colour, (chosen ? 5.0F : 3.0F) * k_);
+                if (chosen) {
+                    run_ends(side);
+                }
                 if (const std::optional<Vec2> start = editor::side_point(project, side, 0.0)) {
                     const ImVec2 at = im(view_.to_screen(*start));
                     const std::string tag =
                         tr_.format("app.seam.tag", {{"number", number}, {"side", letter(b)}});
-                    label(dl_, at, tag, colour);
+                    label(dl_, at, tag, colour, chosen);
                     placed.push_back(text_box(at, tag, gap));
                 }
             }
@@ -508,9 +522,21 @@ public:
                 }
             }
         }
-        // Labels last, so they keep clear of every seam's tags.
-        for (const pattern::Seam& seam : project.seams) {
-            seam_label(seam, placed, gap);
+        // Labels last, so they keep clear of every seam's tags: the selected seam's first, then
+        // those carrying a warning, which are always drawn, then the rest, each in project order.
+        const auto rank = [this, &project](const pattern::Seam& seam) {
+            if (e_.selection().kind == SelectionKind::seam && e_.selection().item == seam.id) {
+                return 0;
+            }
+            const std::optional<pattern::SeamMeasure> m = pattern::measure_seam(project, seam);
+            return m && m->twisted ? 1 : 2;
+        };
+        for (const int pass : {0, 1, 2}) {
+            for (const pattern::Seam& seam : project.seams) {
+                if (rank(seam) == pass) {
+                    seam_label(seam, placed, gap);
+                }
+            }
         }
     }
 
@@ -597,6 +623,22 @@ private:
         return std::string(tr_.get(side_b ? "app.seam.letter_b" : "app.seam.letter_a"));
     }
 
+    // Square marks at both ends of each run of a selected seam.
+    void run_ends(const std::vector<pattern::SeamRun>& side) const {
+        const float r = 0.35F * ImGui::GetFontSize();
+        for (const pattern::SeamRun& run : side) {
+            const Piece* p = pattern::find_piece(e_.display(), run.piece);
+            for (const double s : {0.0, 1.0}) {
+                if (const std::optional<Vec2> at =
+                        p != nullptr ? editor::run_point(*p, run, s) : std::nullopt) {
+                    const ImVec2 c = im(view_.to_screen(*at));
+                    dl_->AddRectFilled({c.x - r, c.y - r}, {c.x + r, c.y + r}, select_colour);
+                    dl_->AddRect({c.x - r, c.y - r}, {c.x + r, c.y + r}, paper_colour, 0.0F, k_);
+                }
+            }
+        }
+    }
+
     // Runs as lines, each with an arrowhead showing which way it is sewn.
     void runs(const std::vector<pattern::SeamRun>& side, ImU32 colour, float width) const {
         for (const pattern::SeamRun& run : side) {
@@ -625,18 +667,16 @@ private:
         }
     }
 
-    // The seam's name, how much longer one side is, and whether it is twisted, between the
-    // middles of its two sides; moved down below any label in `placed` it would cover.
+    // The seam's name, how much longer one side is, and whether it is twisted, placed where it
+    // covers no tag, label or piece name in `placed` (see below for when there is no such place).
     void seam_label(const pattern::Seam& seam, std::vector<Box>& placed, float gap) const {
         const pattern::Project& project = e_.display();
         const bool chosen =
             e_.selection().kind == SelectionKind::seam && e_.selection().item == seam.id;
         const ImU32 colour = chosen ? select_colour : seam_colour;
         const std::string number = std::to_string(editor::seam_number(project, seam.id));
-        const std::optional<Vec2> a = editor::side_point(project, seam.a, 0.5);
-        const std::optional<Vec2> b = editor::side_point(project, seam.b, 0.5);
         const std::optional<pattern::SeamMeasure> m = pattern::measure_seam(project, seam);
-        if (!a || !b || !m) {
+        if (!m) {
             return;
         }
         std::string text = tr_.format("app.seam.name", {{"number", number}});
@@ -650,48 +690,24 @@ private:
             text += '\n';
             text += tr_.get("app.seam.canvas_twisted");
         }
-        // Between the sides if there is room there; otherwise, of the places just above or just
-        // below another tag or label and inside the canvas, the one that covers least of the
-        // others, nearest first.
-        const ImVec2 middle = im(view_.to_screen(0.5 * (*a + *b)));
-        const auto lo = static_cast<float>(view_.canvas_min().y);
-        const auto hi = static_cast<float>(view_.canvas_min().y + view_.canvas_size().y);
-        const Box first = text_box(middle, text, gap);
-        const float half = 0.5F * (first.max.y - first.min.y);
-        const auto covered = [&placed](const Box& box) {
-            float area = 0.0F;
-            for (const Box& other : placed) {
-                const float w = std::min(box.max.x, other.max.x) - std::max(box.min.x, other.min.x);
-                const float h = std::min(box.max.y, other.max.y) - std::max(box.min.y, other.min.y);
-                area += std::max(w, 0.0F) * std::max(h, 0.0F);
-            }
-            return area;
-        };
-        std::vector<float> heights{middle.y};
-        for (const Box& other : placed) {
-            heights.push_back(other.max.y + half);
-            heights.push_back(other.min.y - half);
+        // Placed clear of everything drawn so far (editor::place_seam_label); a label that finds no
+        // room at this zoom is left out, as edge lengths are, unless the seam is selected or the
+        // label carries a warning, which layout never hides. Its tags still name the seam, and
+        // Properties shows it in full.
+        const std::optional<editor::LabelPlace> place =
+            editor::place_seam_label(project, seam, view_, text_half(text, gap),
+                                     ImGui::GetFontSize(), placed, chosen || m->twisted);
+        if (!place) {
+            return;
         }
-        std::stable_sort(heights.begin(), heights.end(), [&middle](float p, float q) {
-            return std::abs(p - middle.y) < std::abs(q - middle.y);
-        });
-        ImVec2 centre = middle;
-        float least = covered(first);
-        for (const float y : heights) {
-            const Box box = text_box({middle.x, y}, text, gap);
-            if (box.min.y < lo || box.max.y > hi) {
-                continue;
-            }
-            if (const float area = covered(box); area < least) {
-                centre = {middle.x, y};
-                least = area;
-                if (area <= 0.0F) {
-                    break;
-                }
-            }
+        const ImVec2 centre = im(0.5 * (place->box.min + place->box.max));
+        if (place->leader) {
+            const ImVec2 anchor = im(place->anchor);
+            dl_->AddLine(anchor, centre, colour, 1.5F * k_);
+            dl_->AddCircleFilled(anchor, 2.5F * k_, colour);
         }
-        placed.push_back(text_box(centre, text, gap));
-        label(dl_, centre, text, colour);
+        placed.push_back(place->box);
+        label(dl_, centre, text, colour, chosen);
     }
 
     ImDrawList* dl_;
@@ -807,10 +823,11 @@ void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState
     dl->AddRectFilled(origin, end, paper_colour);
     const Painter painter(dl, editor, tr);
     painter.grid();
+    std::vector<Box> placed; // piece names, seam tags and labels, which seam labels keep clear of
     for (const Piece& p : editor.display().pieces) {
-        painter.piece(p);
+        painter.piece(p, placed);
     }
-    painter.seams();
+    painter.seams(placed);
     painter.selection();
     painter.sew_draft();
     painter.tool_feedback(hovered);

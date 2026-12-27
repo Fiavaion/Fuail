@@ -377,7 +377,9 @@ std::optional<std::string> export_obj(const pattern::Project& project,
     out += "# " + std::string(product::display_name) + " OBJ export (FR-EXP-01)\n";
     out += "# units: " + std::string(unit_name(options.units)) + " (1 unit = " + num(divisor) +
            " mm)\n";
-    out += "# axes: x and y are the pattern's x and y; z is along the pattern's normal\n";
+    out += options.axes == ObjAxes::world
+               ? "# axes: world; y up, z the body's front, x the body's left\n"
+               : "# axes: x and y are the pattern's x and y; z is along the pattern's normal\n";
     out += std::string("# seams: ") + (options.welded ? "welded" : "unwelded") + '\n';
     out += std::string("# shell: ") + (options.thick ? "thick" : "thin") + '\n';
     out += "# uv_scale_mm: " + num(uv_mm) + " (1 UV unit = this many mm of pattern)\n";

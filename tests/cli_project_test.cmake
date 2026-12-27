@@ -110,6 +110,88 @@ if(NOT out MATCHES "mismatch 150.0 mm, twisted")
     message(FATAL_ERROR "a reversed seam must show as twisted:\n${out}")
 endif()
 
+# The drape set-up from the command line (ADR 0005, FR-SEW-05, FR-SEW-09, FR-SIM-02, 06, 08): the
+# commands are listed with their schemas, and a script welds the seam, pins and tacks the skirt,
+# places it, freezes the band and sets the simulation.
+cli(0 commands)
+string(JSON count LENGTH "${out}")
+math(EXPR last "${count} - 1")
+set(listed "")
+foreach(i RANGE ${last})
+    string(JSON name GET "${out}" ${i} name)
+    list(APPEND listed ${name})
+    if(name STREQUAL "scene.set_simulation")
+        string(JSON maximum GET "${out}" ${i} arguments properties particle_distance_mm maximum)
+        if(NOT maximum EQUAL 30)
+            message(FATAL_ERROR "scene.set_simulation's schema lacks the particle distance range")
+        endif()
+    endif()
+endforeach()
+foreach(name seam.set_welded pin.add pin.delete tack.add tack.delete piece.place piece.freeze
+             scene.set_body scene.set_simulation)
+    if(NOT name IN_LIST listed)
+        message(FATAL_ERROR "command list lacks ${name}")
+    endif()
+endforeach()
+file(WRITE "${WORK}/drape.json" [=[
+[{"command": "seam.set_welded",
+  "args": {"seam": "c0000000-0000-4000-8000-000000000001", "welded": true}},
+ {"command": "pin.add",
+  "args": {"id": "d0000000-0000-4000-8000-000000000001",
+           "at": {"piece": "a0000000-0000-4000-8000-000000000001", "point_mm": [0, 200]},
+           "world_mm": [-150, 1400, 120]}},
+ {"command": "tack.add",
+  "args": {"id": "d0000000-0000-4000-8000-000000000002",
+           "a": {"piece": "a0000000-0000-4000-8000-000000000001", "point_mm": [150, 190]},
+           "b": {"body_mm": [0, 1050, 110]}}},
+ {"command": "piece.place",
+  "args": {"piece": "a0000000-0000-4000-8000-000000000001", "position_mm": [0, 900, 150],
+           "rotation_deg": [0, 0, 0], "wrap_radius_mm": 170}},
+ {"command": "piece.freeze", "args": {"piece": "b0000000-0000-4000-8000-000000000001", "frozen": true}},
+ {"command": "scene.set_simulation",
+  "args": {"quality": "fine", "solver": "cpu", "substeps": 10, "iterations": 20}}]
+]=])
+cli(0 run "${WORK}/drape.json" --in "${WORK}/gather.fuail" --out "${WORK}/drape.fuail")
+file(ARCHIVE_EXTRACT INPUT "${WORK}/drape.fuail" DESTINATION "${WORK}/drape" PATTERNS project.json)
+file(READ "${WORK}/drape/project.json" project)
+string(JSON schema GET "${project}" schema)
+string(JSON welded GET "${project}" seams 0 welded)
+string(JSON pin_y GET "${project}" pins 0 world_mm 1)
+string(JSON body_z GET "${project}" tacks 0 b body_mm 2)
+string(JSON wrap GET "${project}" scene placements 0 wrap_radius_mm)
+string(JSON frozen GET "${project}" scene frozen 0)
+string(JSON quality GET "${project}" scene simulation quality)
+string(JSON substeps GET "${project}" scene simulation overrides substeps)
+string(JSON body GET "${project}" scene body source)
+if(NOT schema EQUAL 3 OR NOT welded STREQUAL "ON" OR NOT pin_y EQUAL 1400 OR NOT body_z EQUAL 110
+   OR NOT wrap EQUAL 170 OR NOT frozen STREQUAL "b0000000-0000-4000-8000-000000000001"
+   OR NOT quality STREQUAL "fine" OR NOT substeps EQUAL 10 OR NOT body STREQUAL "default")
+    message(FATAL_ERROR "the drape script did not reach the project:\n${project}")
+endif()
+# A pin off its piece is refused with the reason, and nothing is saved.
+file(WRITE "${WORK}/off.json" [=[
+[{"command": "pin.add",
+  "args": {"at": {"piece": "a0000000-0000-4000-8000-000000000001", "point_mm": [-20, 50]}}}]
+]=])
+cli(1 run "${WORK}/off.json" --in "${WORK}/drape.fuail" --out "${WORK}/off.fuail")
+if(EXISTS "${WORK}/off.fuail" OR NOT out MATCHES "Step 1 \\(pin.add\\)")
+    message(FATAL_ERROR "a pin off its piece must be refused:\n${out}")
+endif()
+# Deleting the skirt takes its pin, tack and placement with it.
+file(WRITE "${WORK}/cut.json" [=[
+[{"command": "piece.delete", "args": {"piece": "a0000000-0000-4000-8000-000000000001"}}]
+]=])
+cli(0 run "${WORK}/cut.json" --in "${WORK}/drape.fuail" --out "${WORK}/cut.fuail")
+file(ARCHIVE_EXTRACT INPUT "${WORK}/cut.fuail" DESTINATION "${WORK}/cut" PATTERNS project.json)
+file(READ "${WORK}/cut/project.json" project)
+string(JSON pins LENGTH "${project}" pins)
+string(JSON tacks LENGTH "${project}" tacks)
+string(JSON placements LENGTH "${project}" scene placements)
+string(JSON frozen LENGTH "${project}" scene frozen)
+if(NOT pins EQUAL 0 OR NOT tacks EQUAL 0 OR NOT placements EQUAL 0 OR NOT frozen EQUAL 1)
+    message(FATAL_ERROR "deleting a piece must take its drape data with it:\n${project}")
+endif()
+
 # An existing project is never replaced by accident: `new` and `run --out` refuse it unless
 # --force is given, except when the output is the input being edited.
 cli(1 new "${WORK}/two.fuail")

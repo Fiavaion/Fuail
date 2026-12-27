@@ -3,6 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+// After windows.h, which it needs.
+#include <shellapi.h>
+#endif
 
 namespace fuail {
 
@@ -54,10 +61,33 @@ std::string path_text(const std::filesystem::path& path) {
     }
     return out;
 }
+
+std::vector<std::string> utf8_arguments(const wchar_t* command_line) {
+    std::vector<std::string> out;
+    int count = 0;
+    LPWSTR* wide = CommandLineToArgvW(command_line, &count);
+    for (int i = 1; wide != nullptr && i < count; ++i) {
+        out.push_back(path_text(std::filesystem::path(wide[i])));
+    }
+    LocalFree(static_cast<HLOCAL>(wide));
+    return out;
+}
+
+std::vector<std::string> utf8_arguments(int /*argc*/, const char* const* /*argv*/) {
+    return utf8_arguments(GetCommandLineW());
+}
 #else
 // Elsewhere paths are bytes, shown as they are.
 std::string path_text(const std::filesystem::path& path) {
     return path.native();
+}
+
+std::vector<std::string> utf8_arguments(int argc, const char* const* argv) {
+    std::vector<std::string> out;
+    for (int i = 1; i < argc; ++i) {
+        out.emplace_back(argv[i]);
+    }
+    return out;
 }
 #endif
 
