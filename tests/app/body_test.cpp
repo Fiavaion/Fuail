@@ -62,7 +62,7 @@ Editor editor_with_piece() {
 
 } // namespace
 
-TEST_CASE("C18, FR-AVA-01: a body control sets one parameter, shown by the slider; undo") {
+TEST_CASE("C18, FR-AVA-01: a body control sets one parameter, shown by the slider, undo") {
     Editor e;
     const std::optional<double> before = body_parameter_value(e.project().scene.body, "height");
     REQUIRE(before);
@@ -83,7 +83,7 @@ TEST_CASE("C18, FR-AVA-01: a body control sets one parameter, shown by the slide
     CHECK_FALSE(body_parameter_value(e.project().scene.body, "no-such-control"));
 }
 
-TEST_CASE("C18, FR-AVA-02: measurements are fitted; each shows its target, value and whether met") {
+TEST_CASE("C18, FR-AVA-02: measurements are fitted, each shows its target, value and whether met") {
     Editor e;
     BodyMeasures measures;
     const std::vector<MeasurementRow>& at_start = measures.update(e.project().scene.body);
@@ -214,7 +214,7 @@ TEST_CASE("C18, FR-AVA-04: a body preset is saved and used again") {
     CHECK(write_body_preset(work_file("no_such_folder/x.fubody"), saved));
 }
 
-TEST_CASE("C18, FR-AVA-07: an OBJ body is imported and moved by the gizmo's nudges; undo") {
+TEST_CASE("C18, FR-AVA-07: an OBJ body is imported and moved by the gizmo's nudges, undo") {
     const std::string path = work_file("form.obj");
     write(path, "v 0 0 0\nv 100 0 0\nv 0 100 0\nv 0 0 100\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n");
     Editor e;
@@ -268,7 +268,7 @@ TEST_CASE("C18, FR-AVA-07: an OBJ body is imported and moved by the gizmo's nudg
 }
 
 TEST_CASE(
-    "C18, FR-AVA-07: a glTF body is imported with its data file, in metres, and saved with it; "
+    "C18, FR-AVA-07: a glTF body is imported with its data file, in metres, and saved with it, "
     "a damaged one changes nothing") {
     const std::filesystem::path corpus(FUAIL_AVATAR_CORPUS_DIR);
     Editor e;
@@ -405,7 +405,7 @@ TEST_CASE("C18, D17: every control, measurement and arrangement point has its wo
     }
 }
 
-TEST_CASE("C18, FR-AVA-07: the 3D handles move and turn an imported body; the preview is exact") {
+TEST_CASE("C18, FR-AVA-07: the 3D handles move and turn an imported body, the preview is exact") {
     pattern::BodyTransform start;
     start.position_mm = {10.0, 0.0, -20.0};
     start.rotation_deg = {5.0, 170.0, -3.0};

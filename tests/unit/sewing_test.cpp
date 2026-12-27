@@ -245,7 +245,7 @@ TEST_CASE("FR-SEW-01 (P3): splitting and merging a sewn segment keeps the run en
     CHECK(seam.a[0].from.fraction < seam.a[0].to.fraction);
 }
 
-TEST_CASE("FR-SEW-01 (P3): straight edges split and merge exactly; ends at nodes stay valid") {
+TEST_CASE("FR-SEW-01 (P3): straight edges split and merge exactly, ends at nodes stay valid") {
     Document doc = two_pieces();
     const Piece front = piece_named(doc, "Front");
     const Piece back = piece_named(doc, "Back");

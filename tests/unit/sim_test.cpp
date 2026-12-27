@@ -944,7 +944,7 @@ struct Strips {
 
 TEST_CASE(
     "FR-SIM-04, ADR 0008: the contact force between cloth is linear down to half the contact "
-    "distance, then grows as 1/d; its energy's slope is the force, its force's the stiffness") {
+    "distance, then grows as 1/d, its energy's slope is the force, its force's the stiffness") {
     constexpr double k = 1e4;
     constexpr double r = 5e-4;
     detail::ContactPair pair;

@@ -36,7 +36,9 @@ fuail_first_party_options(fuail-unit-tests)
 target_compile_options(fuail-unit-tests PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
 
 include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
-doctest_discover_tests(fuail-unit-tests)
+# A name CTest cannot pass on, such as one with a semicolon, selects no test, which doctest counts as
+# a success: such an entry fails.
+doctest_discover_tests(fuail-unit-tests PROPERTIES FAIL_REGULAR_EXPRESSION "test cases: +0 ")
 
 # fuail-render: headless clear and readback (FR-VIS-05). Exit code 77 means no GPU adapter.
 add_executable(fuail-render-clear-test render_clear_test.cpp)

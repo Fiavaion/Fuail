@@ -26,4 +26,6 @@ fuail_first_party_options(fuail-editor-tests)
 target_compile_options(fuail-editor-tests PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
 
 include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
-doctest_discover_tests(fuail-editor-tests)
+# A name CTest cannot pass on, such as one with a semicolon, selects no test, which doctest counts as
+# a success: such an entry fails.
+doctest_discover_tests(fuail-editor-tests PROPERTIES FAIL_REGULAR_EXPRESSION "test cases: +0 ")

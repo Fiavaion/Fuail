@@ -232,7 +232,7 @@ TEST_CASE("FR-SEW-02 NFR-UX-03: a free stretch by typed start and end") {
     CHECK(measure(e).length_a == doctest::Approx(250.0));
 }
 
-TEST_CASE("FR-SEW-04: Enter needs a stretch; Backspace and Escape take stretches back") {
+TEST_CASE("FR-SEW-04: Enter needs a stretch, Backspace and Escape take stretches back") {
     Editor e = two_pieces();
     REQUIRE(e.key_press(Key::enter));
     CHECK(status_key(e) == "app.error.sew_empty_side");
@@ -260,7 +260,7 @@ TEST_CASE("FR-SEW-04: Enter needs a stretch; Backspace and Escape take stretches
     CHECK(e.sew_draft().empty());
 }
 
-TEST_CASE("FR-SEW-04: a stretch sewn to itself is refused in plain words; the draft stays") {
+TEST_CASE("FR-SEW-04: a stretch sewn to itself is refused in plain words, the draft stays") {
     Editor e = two_pieces();
     e.click({400.0, 250.0});
     REQUIRE(e.key_press(Key::enter));
