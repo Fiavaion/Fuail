@@ -1,8 +1,8 @@
 # Current Status
 
-**Last updated:** 2026-12-27, M6 built and gated on Windows.
+**Last updated:** 2026-12-27, M2 to M6 approved for `main`; garment scenes moved to a nightly CI run.
 **Phase / focus:** M6 motion, export and release (`docs/milestones/m6-motion-release.md`) on
-`m6/motion`, pull request #19, stacked on #18. The owner asked on 2026-12-08 for M2 to M6 in one
+`main`: the owner approved merging pull requests #15 to #19 on 2026-12-27. The owner asked on 2026-12-08 for M2 to M6 in one
 run without stopping at each gate. D5: VBD with quality presets (ADR 0004). **Windows first**
 (owner, 2026-12-09): macOS is parked (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
 
@@ -33,8 +33,10 @@ Linux: builds with clang, clang-tidy reports nothing (f4c8590 with d8a52c8, full
 
 ## What's broken
 - **NFR-PERF-01:** the GPU solver takes 340 to 350 ms a frame at 31k vertices (target 33 ms).
-- **CI on Windows** cannot finish: the garment scenes take longer than its 6 hours (TD-006). The GPU
-  scenes that crashed on its runner since M3 now skip there; PRs #16 to #18 still have them.
+- **CI on Windows** has not yet passed for M3 to M6: with the garment scenes it ran into GitHub's 6
+  hours. Pushes now leave them out (about 2 hours), and `nightly.yml` runs them in four jobs (TD-006).
+  Its first runs still have to show that each job fits. GitHub stops scheduled runs after 60 days
+  without a commit.
 
 On this laptop when idle: the app starts in 1.7 to 2.8 s (limit 5 s, files already cached), and the
 fit report on the T-shirt takes 0.15 s (limit 1 s).
@@ -44,22 +46,23 @@ fabric from a photo for limp cloth (TD-008), some starter blocks (TD-009). Small
 `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. Owner: review and merge #15 to #18 and the M6 request, in that order.
-2. Owner: the criteria that need people or other machines (below).
+1. Read the first push run and the first nightly run on `main`, and fix what they find.
+2. Owner, in the new year: the criteria that need people or other machines (below).
 3. macOS (TD-002), when the hold is lifted.
 
 ## Blockers
 - **T1 access** (lab desktop) for every timing criterion; this laptop's numbers are indicative.
-- **PRs #15 to #18 and M6's**, and the M2 decisions: C10's settled reading, C5 in CI, the PRD's Newton
+- **Machines**, from the new year: this laptop, one more Windows PC and two NVIDIA Spark machines. None
+  is known to be a T1 lab desktop, and there is no Mac.
+- **M2 decisions:** C10's settled reading, C5 in CI, the PRD's Newton
   wording for C3.
 - **M3 readings to confirm:** C7, C9, C11 and C12, as written in the milestone file.
 - **M4 readings to confirm:** C1, C2, C14 (computed lights in place of CC0 images) and C18, as
   written in the milestone file. The fit report's thresholds need a fashion tutor's view.
 - **M5 readings to confirm:** C15 (TD-008), C13 (TD-009) and C17, and real photos, printers and
   swatches for C5, C10 and C19.
-- **M6, to decide:** whether the Microsoft Visual C++ runtime may ship in the installer (its licence
-  is not on the D14 list; without it the installer asks for Microsoft's own package first), and
-  whether CI may leave the garment scenes to a nightly run (TD-006).
+- **M6, decided 2026-12-27:** the Microsoft Visual C++ runtime stays a separate install, as its licence
+  is not on the D14 list; the README says where to get it.
 - **M6, needs people or machines:** C11 (the in-house catwalk capture and releases), C13 (Maya and
   Unreal), C17 (a silent install with administrator rights, a clean Windows 11 image and its clone),
   C23 (a tutor's review of the knowledge base and the 80% judgement, Q10), C24 (a fluent reader), C25
