@@ -53,7 +53,10 @@ fuail_first_party_options(fuail-scene-tests)
 target_compile_options(fuail-scene-tests PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
 
 include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
-doctest_discover_tests(fuail-scene-tests PROPERTIES LABELS scene)
+# A name CTest cannot pass on, such as one with a semicolon, selects no test, which doctest counts as
+# a success: such an entry fails.
+doctest_discover_tests(fuail-scene-tests PROPERTIES LABELS scene
+    FAIL_REGULAR_EXPRESSION "test cases: +0 ")
 
 # NFR-QUAL-04 (C5): the GPU solver against the CPU reference on the same scenes. A separate
 # executable, since only it links Dawn. "SKIP:" means no WebGPU adapter, or a software one for the
@@ -73,7 +76,7 @@ target_compile_definitions(fuail-gpu-scene-tests PRIVATE
 fuail_first_party_options(fuail-gpu-scene-tests)
 target_compile_options(fuail-gpu-scene-tests PRIVATE
     "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-#warnings>")
-doctest_discover_tests(fuail-gpu-scene-tests)
+doctest_discover_tests(fuail-gpu-scene-tests PROPERTIES FAIL_REGULAR_EXPRESSION "test cases: +0 ")
 
 # After both discoveries, whose lists of tests it reads.
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES

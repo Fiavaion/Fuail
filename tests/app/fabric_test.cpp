@@ -139,7 +139,7 @@ TEST_CASE("FR-FAB-01: values are shown as plain decimals") {
     CHECK(format_value(0.0) == "0");
 }
 
-TEST_CASE("FR-FAB-01: an edit inside the range is a command; outside it is refused") {
+TEST_CASE("FR-FAB-01: an edit inside the range is a command, outside it is refused") {
     Editor e = editor_with_piece();
     const std::optional<Uuid> id = e.add_preset_fabric("calico", "Calico");
     REQUIRE(id);

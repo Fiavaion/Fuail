@@ -124,7 +124,7 @@ TEST_CASE("FR-IMP-04, NFR-QUAL-06: PDFs from pattern and drawing programs keep t
     CHECK(files == 9);
 }
 
-TEST_CASE("FR-IMP-04: a paper pattern printed by Fuáil on A4 and A3 comes back whole") {
+TEST_CASE("FR-IMP-04: a paper pattern printed by the app on A4 and A3 comes back whole") {
     // M5 criterion C7. The second piece is inside one page: only the marks join it on.
     Project project;
     project.pieces = {piece(1, {{0, 0}, {520, 30}, {560, 700}, {260, 640}, {20, 710}}),

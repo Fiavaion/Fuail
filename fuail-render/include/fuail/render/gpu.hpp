@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 #include <webgpu/webgpu_cpp.h>
@@ -42,8 +44,8 @@ struct GpuOptions {
 
 class ShaderCache;
 
-// Owns the instance, adapter and device. Neither copyable nor movable: device callbacks hold
-// its address. Use from one thread.
+// Owns the instance, adapter and devices. Neither copyable nor movable: device callbacks hold
+// its address. Use from one thread, but for the solver's device.
 class Gpu {
 public:
     // Creates the instance; init() then picks the adapter and creates the device.
@@ -60,9 +62,10 @@ public:
     [[nodiscard]] const wgpu::Instance& instance() const { return instance_; }
     [[nodiscard]] const wgpu::Adapter& adapter() const { return adapter_; }
     [[nodiscard]] const wgpu::Device& device() const { return device_; }
-    // The device for the cloth solver (FR-SIM-11): none on a software adapter, which takes minutes
-    // to compile the solver; the one of a Windows build server crashed on it.
-    [[nodiscard]] wgpu::Device solver_device() const { return software_ ? nullptr : device_; }
+    // The device for the cloth solver (FR-SIM-11), for use from any thread. It is not the one that
+    // draws, whose frames would each wait for the solver's work. None on a software adapter, which
+    // takes minutes to compile the solver; the one of a Windows build server crashed on it.
+    [[nodiscard]] const wgpu::Device& solver_device() const { return solver_device_; }
     [[nodiscard]] const wgpu::Queue& queue() const { return queue_; }
     // For logs, e.g. "NVIDIA GeForce RTX 3080 Laptop GPU (D3D12)".
     [[nodiscard]] const std::string& adapter_name() const { return adapter_name_; }
@@ -73,15 +76,21 @@ public:
     [[nodiscard]] std::vector<std::string> take_errors();
 
 private:
-    // Declared first so they outlive the device, whose callbacks use them.
+    [[nodiscard]] wgpu::Device make_device(const wgpu::Adapter& adapter, const GpuOptions& options,
+                                           std::span<const wgpu::FeatureName> features,
+                                           std::string& error);
+    void add_error(std::string error);
+
+    // Declared first so they outlive the devices, whose callbacks use them, on any thread.
+    std::mutex errors_mutex_;
     std::vector<std::string> errors_;
     std::unique_ptr<ShaderCache> shader_cache_;
     wgpu::Instance instance_;
     wgpu::Adapter adapter_;
     wgpu::Device device_;
+    wgpu::Device solver_device_;
     wgpu::Queue queue_;
     std::string adapter_name_;
-    bool software_ = false;
 };
 
 } // namespace fuail::render

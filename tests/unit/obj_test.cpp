@@ -394,7 +394,7 @@ TEST_CASE("FR-EXP-01: a 100 mm square in metres measures 0.1 and its UVs give ba
     }
 }
 
-TEST_CASE("FR-EXP-01: the layout's longer side spans the UV square; the other keeps the scale") {
+TEST_CASE("FR-EXP-01: the layout's longer side spans the UV square, the other keeps the scale") {
     const Project project = sample();
     const ProjectMesh m = mesh_of(project);
     const Obj obj = parse(export_text(project, m, {}));

@@ -56,6 +56,7 @@ constexpr std::uint32_t f_overflow = 8;
 constexpr std::uint32_t f_detections = 9;
 constexpr std::uint32_t f_pairs = 4;       // vertex-triangle, edge-edge, vertex-body, body-vertex
 constexpr std::uint32_t list_entries = 96; // per vertex, vbd.wgsl LIST (ADR 0008)
+constexpr std::size_t entry_words = 10;    // a grid entry (vbd.wgsl, ENTRY)
 constexpr std::uint32_t spread_passes = 4; // vbd.wgsl, SPREAD_PASSES
 constexpr std::uint32_t record_words = 6;  // vbd.wgsl, R
 constexpr std::uint32_t records_per_vertex =
@@ -869,17 +870,12 @@ public:
         for (int sub = 0; sub < substeps; ++sub) {
             if (moving) {
                 // The body at this substep's start and end.
-                pass.End();
                 if (sub == batch_end) {
-                    const wgpu::CommandBuffer so_far = encoder.Finish();
-                    queue_.Submit(1, &so_far);
+                    submit(encoder, pass);
                     batch_end = std::min(substeps, sub + staged_substeps());
                     upload_moving_body(sub, batch_end, substeps);
-                    encoder = device_.CreateCommandEncoder();
-                    if (times_ != nullptr) {
-                        timing_encoder_ = encoder;
-                    }
                 }
+                pass.End();
                 const auto staged = static_cast<std::uint64_t>(sub % staged_substeps());
                 encoder.CopyBufferToBuffer(body_stage_, staged * body_region_bytes(),
                                            colliders_buffer_, body_offset, body_region_bytes());
@@ -931,6 +927,7 @@ public:
                 if (settings.chebyshev_rho > 0.0F && it + 1 < iterations) {
                     dispatch(pass, pipelines_.chebyshev, vgroups, 0, slot);
                 }
+                submit(encoder, pass);
             }
             dispatch(pass, pipelines_.finish, vgroups, 0,
                      sub + 1 == substeps ? record_slot() : plain_slot());
@@ -1395,7 +1392,7 @@ private:
         globals_.ka = {0, u32(n), u32(2 * n), u32(3 * n)};
         const std::size_t a_words = 3 * n + buckets;
         // K: bucket offsets, block sums, entries, item cells; wrong-side flags, list lengths,
-        // lists, the body's triangles.
+        // lists, the body's triangles, the vertex flags' copy.
         std::size_t at = 0;
         const auto take = [&at](std::size_t words) {
             const std::size_t first = at;
@@ -1404,12 +1401,13 @@ private:
         };
         globals_.kk0[0] = take(buckets + 1);
         globals_.kk0[1] = take(globals_.tables[3]);
-        globals_.kk0[2] = take(items);
+        globals_.kk0[2] = take(entry_words * items);
         globals_.kk0[3] = take(3 * items);
         globals_.kk1[0] = take(n);
         globals_.kk1[1] = take(n);
         globals_.kk1[2] = take(list_entries * n);
         globals_.kk1[3] = take(3 * body_t);
+        const std::uint32_t flag_copy = take(n);
         const std::size_t k_words = at;
         // R: records, kept pairs, their lagged friction; as many records as fit one binding.
         const std::size_t limit = limits_.maxStorageBufferBindingSize / 4;
@@ -1422,7 +1420,8 @@ private:
                      (limit - 5 * kept) / record_words);
         globals_.cb[2] = u32(records);
         globals_.cb[3] = u32(kept);
-        globals_.kr = {0, u32(record_words * records), u32(record_words * records + kept), 0};
+        globals_.kr = {0, u32(record_words * records), u32(record_words * records + kept),
+                       flag_copy};
         const std::size_t r_words = record_words * records + 5 * kept;
         contact_atomics_ = make_buffer(a_words * 4, wgpu::BufferUsage::Storage, "fuail contact");
         contact_work_ = make_buffer(k_words * 4, wgpu::BufferUsage::Storage, "fuail contact work");
@@ -1534,6 +1533,19 @@ private:
         descriptor.entryCount = entries.size();
         descriptor.entries = entries.data();
         bind_group_ = device_.CreateBindGroup(&descriptor);
+    }
+
+    // Hands over the work encoded so far, and goes on in a new encoder. Drawing gets its turn on
+    // the graphics card between pieces of work, not inside one.
+    void submit(wgpu::CommandEncoder& encoder, wgpu::ComputePassEncoder& pass) {
+        pass.End();
+        const wgpu::CommandBuffer so_far = encoder.Finish();
+        queue_.Submit(1, &so_far);
+        encoder = device_.CreateCommandEncoder();
+        if (times_ != nullptr) {
+            timing_encoder_ = encoder;
+        }
+        pass = encoder.BeginComputePass();
     }
 
     void dispatch(wgpu::ComputePassEncoder& pass, const wgpu::ComputePipeline& pipeline,

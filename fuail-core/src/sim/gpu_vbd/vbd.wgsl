@@ -60,7 +60,7 @@ struct Globals {
     ka: vec4<u32>,        // A bases: bounds, spread flags, list counts, bucket counts
     kk0: vec4<u32>,       // K bases: bucket offsets, block sums, entries, item cells
     kk1: vec4<u32>,       // K bases: wrong-side flags, list counts, lists, body triangles
-    kr: vec4<u32>,        // R bases: records, kept pairs, their lagged friction; -
+    kr: vec4<u32>,        // R bases: records, kept pairs, their lagged friction; K base: flags
 }
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -94,7 +94,7 @@ struct Globals {
 // the cloth across a seam (hooks).
 @group(0) @binding(8) var<storage, read_write> F: array<atomic<u32>>;
 // Contact work: bucket offsets, block sums, entries and item cells of the hash grids; per vertex
-// its wrong-side flag, list length and list; the body's triangles.
+// its wrong-side flag, list length and list; the body's triangles; a copy of F's vertex flags.
 @group(0) @binding(9) var<storage, read_write> K: array<u32>;
 // Contact records (6 words each), the kept ones' record indices and their lagged friction.
 @group(0) @binding(10) var<storage, read_write> R: array<u32>;
@@ -2591,27 +2591,37 @@ fn tri_v(f: u32) -> vec3<u32> {
 fn tri_flags(f: u32) -> u32 { return T[G.tb4.y + 4u * f]; }
 fn facing(f: u32) -> f32 { return select(1.0, -1.0, (tri_flags(f) & 1u) != 0u); }
 
-// Whether both are where cloth passes through cloth (hooks; collision.cpp, detect).
-fn released(a: u32, b: u32) -> bool {
-    let first = G.work.z + G.counts.y;
-    return (atomicLoad(&F[first + a]) & atomicLoad(&F[first + b]) & 4u) != 0u;
+// What the pair tests ask of their own vertex each time, read once.
+struct Own {
+    v: u32,
+    node: u32,
+    seams: bool,  // on a seam line
+    hooked: bool, // where cloth passes through cloth (hooks), from the copy that the draws pass makes
+}
+fn own(v: u32) -> Own {
+    return Own(v, node_of(v), T[G.tb5.x + v] != T[G.tb5.x + v + 1u], (K[G.kr.w + v] & 4u) != 0u);
 }
 
-fn apart(i: u32, f: u32) -> bool {
-    let t = tri_v(f);
-    for (var k = 0u; k < 3u; k++) {
-        if (joined(i, t[k]) || released(i, t[k])) {
-            return false;
-        }
+// Whether the two make no pair: joined, or both where cloth passes through cloth (collision.cpp,
+// detect).
+fn meet(a: Own, b: u32) -> bool {
+    if (a.node == node_of(b)) {
+        return true;
     }
-    return true;
+    if (a.seams && joined(a.v, b)) {
+        return true;
+    }
+    return a.hooked && (K[G.kr.w + b] & 4u) != 0u;
 }
 
-fn meet(a: u32, b: u32) -> bool { return joined(a, b) || released(a, b); }
+fn apart(a: Own, f: u32) -> bool {
+    let t = tri_v(f);
+    return !(meet(a, t.x) || meet(a, t.y) || meet(a, t.z));
+}
 
 // Whether vertex i's contact at feature `feature` of triangle f counts for f, of the triangles
 // sharing that edge or corner: the lowest-numbered one i makes pairs with (collision.cpp, detect).
-fn counts(i: u32, f: u32, feature: u32) -> bool {
+fn counts(i: Own, f: u32, feature: u32) -> bool {
     if (feature == 0u) {
         return true;
     }
@@ -2662,9 +2672,14 @@ fn query_of(j: u32, in_prep: bool) -> f32 {
     return predq(j).w;
 }
 
-// Item t's box centre (xyz) and half-size (w, the largest over the axes, plus the query radius of
-// a cloth item: collision.cpp inflates each cloth box by it).
-fn item_extent(t: u32, in_prep: bool) -> vec4<f32> {
+// Item t's box: its centre, its half-size (the largest over the axes), and the query radius of a
+// cloth item, by which collision.cpp inflates its box.
+struct Extent {
+    centre: vec3<f32>,
+    half: f32,
+    inflate: f32,
+}
+fn item_extent(t: u32, in_prep: bool) -> Extent {
     var lo = vec3<f32>(BIG);
     var hi = vec3<f32>(-BIG);
     var inflate = 0.0;
@@ -2694,7 +2709,7 @@ fn item_extent(t: u32, in_prep: bool) -> vec4<f32> {
         }
     }
     let half = 0.5 * (hi - lo);
-    return vec4<f32>(lo + half, max(half.x, max(half.y, half.z)) + inflate);
+    return Extent(lo + half, max(half.x, max(half.y, half.z)), inflate);
 }
 
 // Grid kind k: its largest item half-size, cell size, and first bucket.
@@ -2727,12 +2742,47 @@ fn bucket(c: vec3<i32>, kind: u32) -> u32 {
     let h = (u32(c.x) * 73856093u) ^ (u32(c.y) * 19349663u) ^ (u32(c.z) * 83492791u);
     return table_first(kind) + (h & (table_size(kind) - 1u));
 }
+// The layer of a cloth item; 0 for the body's.
+fn item_layer(t: u32) -> u32 {
+    let kind = item_kind(t);
+    if (kind == 0u) {
+        return layer_of(tri_v(t).x);
+    }
+    if (kind == 1u) {
+        return layer_of(edge_v(t - nt()).x);
+    }
+    return 0u;
+}
 fn item_cell(t: u32) -> vec3<i32> {
     let b = G.kk0.w + 3u * t;
     return vec3<i32>(bitcast<i32>(K[b]), bitcast<i32>(K[b + 1u]), bitcast<i32>(K[b + 2u]));
 }
 fn bucket_begin(b: u32) -> u32 { return K[G.kk0.x + b]; }
-fn entry(k: u32) -> u32 { return K[G.kk0.z + k]; }
+
+// Entry k of the grids: its item, the item's cell, box and layer. All in one place, so that a
+// search turns down an item out of its reach on this one read: a thread waits for each read that
+// depends on the one before, and a dispatch for its slowest thread.
+const ENTRY: u32 = 10u;
+struct Entry {
+    item: u32,
+    cell: vec3<i32>,
+    centre: vec3<f32>,
+    half: f32,
+    inflate: f32,
+    layer: u32,
+}
+fn entry(k: u32) -> Entry {
+    let b = G.kk0.z + ENTRY * k;
+    return Entry(
+        K[b], vec3<i32>(bitcast<i32>(K[b + 1u]), bitcast<i32>(K[b + 2u]), bitcast<i32>(K[b + 3u])),
+        vec3<f32>(bitcast<f32>(K[b + 4u]), bitcast<f32>(K[b + 5u]), bitcast<f32>(K[b + 6u])),
+        bitcast<f32>(K[b + 7u]), bitcast<f32>(K[b + 8u]), K[b + 9u]);
+}
+// No more than the distance from the box [lo, hi] to the item, whatever the rounding.
+fn least_gap(e: Entry, lo: vec3<f32>, hi: vec3<f32>) -> f32 {
+    let g = max(lo - e.centre, e.centre - hi);
+    return (max(g.x, max(g.y, g.z)) - e.half) * 0.9999 - 1e-6;
+}
 // The cells a query of half-size `reach` round the box [lo, hi] must visit in grid `kind`: every
 // item whose own box, widened by the query, overlaps it has its centre in one of them.
 fn cells_lo(lo: vec3<f32>, reach: f32, kind: u32) -> vec3<i32> {
@@ -2760,7 +2810,8 @@ fn prep(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
         atomicStore(&A[G.ka.z + i], 0u);
     }
     for (var t = id.x; t < items(); t += stride) {
-        atomicMax(&F[F_H + item_kind(t)], bitcast<u32>(item_extent(t, true).w));
+        let box = item_extent(t, true);
+        atomicMax(&F[F_H + item_kind(t)], bitcast<u32>(box.half + box.inflate));
     }
 }
 
@@ -2773,7 +2824,7 @@ fn count(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
     }
     for (var t = id.x; t < items(); t += groups.x * WG) {
         let kind = item_kind(t);
-        let c = cell_of(item_extent(t, false).xyz, cell_size(kind));
+        let c = cell_of(item_extent(t, false).centre, cell_size(kind));
         let b = G.kk0.w + 3u * t;
         K[b] = bitcast<u32>(c.x);
         K[b + 1u] = bitcast<u32>(c.y);
@@ -2865,7 +2916,19 @@ fn fill(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
     for (var t = id.x; t < items(); t += groups.x * WG) {
         let b = bucket(item_cell(t), item_kind(t));
         let slot = bucket_begin(b) + atomicSub(&A[G.ka.w + b], 1u) - 1u;
-        K[G.kk0.z + slot] = t;
+        let box = item_extent(t, false);
+        let cell = item_cell(t);
+        let e = G.kk0.z + ENTRY * slot;
+        K[e] = t;
+        K[e + 1u] = bitcast<u32>(cell.x);
+        K[e + 2u] = bitcast<u32>(cell.y);
+        K[e + 3u] = bitcast<u32>(cell.z);
+        K[e + 4u] = bitcast<u32>(box.centre.x);
+        K[e + 5u] = bitcast<u32>(box.centre.y);
+        K[e + 6u] = bitcast<u32>(box.centre.z);
+        K[e + 7u] = bitcast<u32>(box.half);
+        K[e + 8u] = bitcast<u32>(box.inflate);
+        K[e + 9u] = item_layer(t);
     }
 }
 
@@ -2984,7 +3047,8 @@ fn draw_out(r: u32) {
     R[b + 5u] = t.z;
 }
 
-// Only the hooks pass has made records yet.
+// Only the hooks pass has made records yet. Its flags are now final: a copy for `own` and `meet`,
+// as atomic reads are slow.
 @compute @workgroup_size(64)
 fn draws(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
          @builtin(local_invocation_index) lid: u32) {
@@ -2993,6 +3057,9 @@ fn draws(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
     }
     for (var r = id.x; r < records(); r += groups.x * WG) {
         draw_out(r);
+    }
+    for (var i = id.x; i < nv(); i += groups.x * WG) {
+        K[G.kr.w + i] = atomicLoad(&F[G.work.z + G.counts.y + i]);
     }
 }
 
@@ -3010,18 +3077,21 @@ fn hooks(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
         let v = edge_v(e);
         let x0 = xp(v.x);
         let q = diff(xp(v.y), x0);
-        let lo = cells_lo(min(rounded(x0), xv(v.y)), 0.0, 0u);
-        let hi = cells_hi(max(rounded(x0), xv(v.y)), 0.0, 0u);
+        let low = min(rounded(x0), xv(v.y));
+        let high = max(rounded(x0), xv(v.y));
+        let lo = cells_lo(low, 0.0, 0u);
+        let hi = cells_hi(high, 0.0, 0u);
         for (var z = lo.z; z <= hi.z; z++) {
             for (var y = lo.y; y <= hi.y; y++) {
                 for (var x = lo.x; x <= hi.x; x++) {
                     let c = vec3<i32>(x, y, z);
                     let b = bucket(c, 0u);
                     for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
-                        let f = entry(k);
-                        if (any(item_cell(f) != c)) {
+                        let item = entry(k);
+                        if (any(item.cell != c) || least_gap(item, low, high) > 0.0) {
                             continue;
                         }
+                        let f = item.item;
                         let t = tri_v(f);
                         if (!pierces(q, diff(xp(t.x), x0), diff(xp(t.y), x0), diff(xp(t.z), x0))) {
                             continue;
@@ -3060,16 +3130,26 @@ fn near_cloth(i: u32) {
     var nearest_r = NONE;
     var nearest_border = false;
     var nearest_joined = BIG; // how near cloth of another layer joined to i by a seam comes
+    let me = own(i);
+    let layer = layer_of(i);
+    let widest = q + grid_half(0u); // no triangle farther than this makes a pair with i
     for (var z = lo.z; z <= hi.z; z++) {
         for (var y = lo.y; y <= hi.y; y++) {
             for (var x = lo.x; x <= hi.x; x++) {
                 let c = vec3<i32>(x, y, z);
                 let b = bucket(c, 0u);
                 for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
-                    let f = entry(k);
-                    if (any(item_cell(f) != c)) {
+                    let e = entry(k);
+                    if (any(e.cell != c)) {
                         continue;
                     }
+                    let layers = e.layer != layer;
+                    let gap = least_gap(e, p, p);
+                    // Cloth of another layer is wanted beyond the query, for nearest_joined.
+                    if (gap >= widest || (gap >= q + e.inflate && !layers)) {
+                        continue;
+                    }
+                    let f = e.item;
                     let t = tri_v(f);
                     let a = diff(xp(t.x), x0);
                     let bb = diff(xp(t.y), x0);
@@ -3077,21 +3157,23 @@ fn near_cloth(i: u32) {
                     let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
                     let on = tp.w.x * a + tp.w.y * bb + tp.w.z * cc;
                     let d = length(on);
-                    if (!apart(i, f)) {
-                        if (layer_of(i) != layer_of(t.x)) {
+                    let within = d < q + e.inflate;
+                    if (!within && !layers) {
+                        continue;
+                    }
+                    if (!apart(me, f)) {
+                        if (layers) {
                             nearest_joined = min(nearest_joined, d);
                         }
                         continue;
                     }
-                    let tq = max(predq(t.x).w, max(predq(t.y).w, predq(t.z).w));
-                    if (!(d < q + tq)) {
+                    if (!within) {
                         continue;
                     }
                     let feature = tp.feature;
-                    let keep = counts(i, f, feature);
+                    let keep = counts(me, f, feature);
                     // Between layers: one-sided for the nearest of them only (the `sides` pass).
-                    let side = select(0u, select(2u, 1u, layer_of(i) > layer_of(t.x)),
-                                      layer_of(i) != layer_of(t.x));
+                    let side = select(0u, select(2u, 1u, layer > e.layer), layers);
                     let r = put_record(VF, side, keep, d, vec4<u32>(i, t.x, t.y, t.z), f);
                     if (side != 0u && (d < nearest || (d == nearest && f < nearest_f))) {
                         nearest = d;
@@ -3166,11 +3248,15 @@ fn near_body(i: u32) {
                 let c = vec3<i32>(x, y, z);
                 let b = bucket(c, 2u);
                 for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
-                    let t = entry(k);
-                    if (any(item_cell(t) != c)) {
+                    let e = entry(k);
+                    if (any(e.cell != c)) {
                         continue;
                     }
-                    let f = t - first;
+                    let gap = least_gap(e, p, p);
+                    if (gap >= reach || gap > best) {
+                        continue;
+                    }
+                    let f = e.item - first;
                     let v = body_tri(f);
                     let a = diff(body_end(v.x), x0);
                     let bb = diff(body_end(v.y), x0);
@@ -3192,7 +3278,7 @@ fn near_body(i: u32) {
 
 // Body vertex j through the nearest cloth triangle of a layer within the query (its depth plus the
 // triangle's query radius); a farther one in the cells visited never wins. Returns the next layer
-// in those cells, or NONE.
+// that may be within it, or NONE.
 fn near_face(j: u32, layer: u32) -> u32 {
     let q0 = body_end(j);
     let p = rounded(q0);
@@ -3209,24 +3295,23 @@ fn near_face(j: u32, layer: u32) -> u32 {
                 let c = vec3<i32>(x, y, z);
                 let b = bucket(c, 0u);
                 for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
-                    let f = entry(k);
-                    if (any(item_cell(f) != c)) {
+                    let e = entry(k);
+                    if (any(e.cell != c) || least_gap(e, p, p) >= DEPTH_FACE + e.inflate) {
                         continue;
                     }
+                    if (e.layer != layer) {
+                        next = select(next, min(next, e.layer), e.layer > layer);
+                        continue;
+                    }
+                    let f = e.item;
                     let t = tri_v(f);
-                    let of_t = layer_of(t.x);
-                    if (of_t != layer) {
-                        next = select(next, min(next, of_t), of_t > layer);
-                        continue;
-                    }
                     let a = diff(xp(t.x), q0);
                     let bb = diff(xp(t.y), q0);
                     let cc = diff(xp(t.z), q0);
                     let tp = closest_on_triangle(vec3<f32>(0.0), a, bb, cc);
                     let on = tp.w.x * a + tp.w.y * bb + tp.w.z * cc;
                     let d = length(on);
-                    let tq = max(predq(t.x).w, max(predq(t.y).w, predq(t.z).w));
-                    if (d < DEPTH_FACE + tq && (d < best || (d == best && f < best_f))) {
+                    if (d < DEPTH_FACE + e.inflate && (d < best || (d == best && f < best_f))) {
                         best = d;
                         best_f = f;
                         best_signed = select(-d, d, dot(on, normal) >= 0.0);
@@ -3286,8 +3371,14 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
         let pa = rounded(x0);
         let pb = xv(a.y);
         let q1 = max(predq(a.x).w, predq(a.y).w);
-        let lo = cells_lo(min(pa, pb), q1, 1u);
-        let hi = cells_hi(max(pa, pb), q1, 1u);
+        let low = min(pa, pb);
+        let high = max(pa, pb);
+        let lo = cells_lo(low, q1, 1u);
+        let hi = cells_hi(high, q1, 1u);
+        let own_x = own(a.x);
+        let own_y = own(a.y);
+        let layer = layer_of(a.x);
+        let bb = diff(xp(a.y), x0);
         let wrong_a = wrong(a.x) || wrong(a.y);
         for (var z = lo.z; z <= hi.z; z++) {
             for (var y = lo.y; y <= hi.y; y++) {
@@ -3295,33 +3386,24 @@ fn edges(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
                     let c = vec3<i32>(x, y, z);
                     let b = bucket(c, 1u);
                     for (var k = bucket_begin(b); k < bucket_begin(b + 1u); k++) {
-                        let t = entry(k);
-                        if (any(item_cell(t) != c)) {
+                        let e = entry(k);
+                        if (any(e.cell != c) || e.item <= e1 + nt() ||
+                            least_gap(e, low, high) >= q1 + e.inflate) {
                             continue;
                         }
-                        let e2 = t - nt();
-                        if (e2 <= e1) {
-                            continue;
-                        }
-                        let o = edge_v(e2);
-                        var met = false;
-                        for (var j = 0u; j < 4u; j++) {
-                            met = met || meet(a[j & 1u], o[j >> 1u]);
-                        }
-                        if (met) {
-                            continue;
-                        }
-                        if (layer_of(a.x) != layer_of(o.x) &&
-                            (wrong_a || wrong(o.x) || wrong(o.y))) {
-                            continue;
-                        }
-                        let bb = diff(xp(a.y), x0);
+                        let o = edge_v(e.item - nt());
                         let cc = diff(xp(o.x), x0);
                         let dd = diff(xp(o.y), x0);
                         let st = closest_on_segments(vec3<f32>(0.0), bb, cc, dd);
                         let d = length(st.x * bb - (cc + st.y * (dd - cc)));
-                        let q2 = max(predq(o.x).w, predq(o.y).w);
-                        if (!(d < q1 + q2)) {
+                        if (!(d < q1 + e.inflate)) {
+                            continue;
+                        }
+                        if (meet(own_x, o.x) || meet(own_y, o.x) || meet(own_x, o.y) ||
+                            meet(own_y, o.y)) {
+                            continue;
+                        }
+                        if (layer != e.layer && (wrong_a || wrong(o.x) || wrong(o.y))) {
                             continue;
                         }
                         let keep = st.x > 0.0 && st.x < 1.0 && st.y > 0.0 && st.y < 1.0;

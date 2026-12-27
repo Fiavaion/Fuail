@@ -479,7 +479,7 @@ TEST_CASE("FR-SIM-01: dart nodes, fold-edge ends and seam-allowance changes stay
     CHECK(hem < 12);
 }
 
-TEST_CASE("FR-SIM-01: internal lines and regions are unions of mesh edges; points are vertices") {
+TEST_CASE("FR-SIM-01: internal lines and regions are unions of mesh edges, points are vertices") {
     UuidSource ids(4);
     Piece piece = rectangle(ids, 300, 300);
     piece.internals.push_back(open_path(ids, PathKind::fold, {{50, 50}, {250, 250}}));
@@ -748,7 +748,7 @@ TEST_CASE("FR-SIM-01 (M1 A4): at least 99% of triangles have a minimum angle of 
     }
 }
 
-TEST_CASE("FR-SIM-01 (M1 A4): hard cases mesh validly; their angle share is reported") {
+TEST_CASE("FR-SIM-01 (M1 A4): hard cases mesh validly, their angle share is reported") {
     // Not gated on 99%: thin strips, crowded edges and lines close to the outline cannot all
     // reach 25 degrees at a fixed particle distance. Printed so the numbers stay visible.
     UuidSource ids(30);

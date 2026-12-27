@@ -1,6 +1,6 @@
 # Current Status
 
-**Last updated:** 2026-12-27, M2 to M6 approved for `main`; garment scenes moved to a nightly CI run.
+**Last updated:** 2026-12-27, the window stays smooth while cloth drapes, and drapes are faster (`m6/responsive-drape`).
 **Phase / focus:** M6 motion, export and release (`docs/milestones/m6-motion-release.md`) on
 `main`: the owner approved merging pull requests #15 to #19 on 2026-12-27. The owner asked on 2026-12-08 for M2 to M6 in one
 run without stopping at each gate. D5: VBD with quality presets (ADR 0004). **Windows first**
@@ -22,6 +22,10 @@ bodice slid off the shoulders at the app's own quality; without a graphics drive
 on Windows' software renderer, which crashed on the CI runner; and in the layer test a sleeve sank
 into a moving arm, as that test did not take frames again as a walk does. All fixed.
 
+**`m6/responsive-drape`, Windows, 2026-12-27:** `ctest --preset windows`: quick tests 463 of 463, GPU and
+windows 23 of 23, the neutral runway on the GPU. The CPU solver is unchanged, so the CPU garment scenes
+stand as below; the first nightly run on `main` (de619e0) passed all four jobs, the longest in 2.5 hours.
+
 **Gate, Windows, 2026-12-27:** `ctest --preset windows` in parts, at f4c8590: quick tests 482 of 483 (the one
 failure, a test that still expected project schema 5, is fixed in d8a52c8 and passes), GPU and
 windows 23 of 23, scenes and garments 110 of 110 (the layer test in a run of its own), runways 10 of
@@ -33,10 +37,10 @@ Linux: builds with clang, clang-tidy reports nothing (f4c8590 with d8a52c8, full
 
 ## What's broken
 - **NFR-PERF-01:** the GPU solver takes 340 to 350 ms a frame at 31k vertices (target 33 ms).
-- **CI on Windows** has not yet passed for M3 to M6: with the garment scenes it ran into GitHub's 6
-  hours. Pushes now leave them out (about 2 hours), and `nightly.yml` runs them in four jobs (TD-006).
-  Its first runs still have to show that each job fits. GitHub stops scheduled runs after 60 days
-  without a commit.
+  A sample T-shirt takes 195 ms a frame at Draft while it moves (370 before `m6/responsive-drape`).
+- **macOS does not build:** Apple's libc++ has no `std::jthread` (`fuail-core/src/assist/bending.cpp`).
+
+CI on Windows passes on `main` (de619e0, 606 tests, 1 h 53 min), for the first time since M3.
 
 On this laptop when idle: the app starts in 1.7 to 2.8 s (limit 5 s, files already cached), and the
 fit report on the T-shirt takes 0.15 s (limit 1 s).
@@ -46,14 +50,15 @@ fabric from a photo for limp cloth (TD-008), some starter blocks (TD-009). Small
 `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. Read the first push run and the first nightly run on `main`, and fix what they find.
+1. A contact search that one fast vertex cannot slow down (a tree of boxes, refitted), the largest
+   cost of a drape (`docs/formats/simulation.md`), if the owner agrees.
 2. Owner, in the new year: the criteria that need people or other machines (below).
-3. macOS (TD-002), when the hold is lifted.
+3. macOS (TD-002), on the owner's own Mac laptop.
 
 ## Blockers
 - **T1 access** (lab desktop) for every timing criterion; this laptop's numbers are indicative.
-- **Machines**, from the new year: this laptop, one more Windows PC and two NVIDIA Spark machines. None
-  is known to be a T1 lab desktop, and there is no Mac.
+- **Machines**, from the new year: this laptop, one more Windows PC, two NVIDIA Spark machines and a
+  Mac laptop. None is known to be a T1 lab desktop.
 - **M2 decisions:** C10's settled reading, C5 in CI, the PRD's Newton
   wording for C3.
 - **M3 readings to confirm:** C7, C9, C11 and C12, as written in the milestone file.
@@ -66,7 +71,7 @@ fabric from a photo for limp cloth (TD-008), some starter blocks (TD-009). Small
 - **M6, needs people or machines:** C11 (the in-house catwalk capture and releases), C13 (Maya and
   Unreal), C17 (a silent install with administrator rights, a clean Windows 11 image and its clone),
   C23 (a tutor's review of the knowledge base and the 80% judgement, Q10), C24 (a fluent reader), C25
-  (a Mac), C26 (the pilot).
+  (the Mac), C26 (the pilot).
 - **NFR-PERF-01 (M3 criterion):** no execution change measured so far closes a 10x gap. It needs an
   algorithm change, which moves CPU results and goldens too, or a target agreed again from T1.
 - **Branch protection on `main`** is not set.

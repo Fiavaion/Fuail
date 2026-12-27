@@ -350,7 +350,7 @@ TEST_CASE("FR-PAT-03: internal lines, points, holes, grainline and backgrounds")
     CHECK(doc.project().backgrounds.empty());
 }
 
-TEST_CASE("FR-PAT-11: undo and redo; a new command discards the redo list") {
+TEST_CASE("FR-PAT-11: undo and redo, a new command discards the redo list") {
     Document doc = rectangle_document();
     const std::string piece = id_of(last_piece(doc));
     ok(doc, "piece.set_name", {{"piece", piece}, {"name", "Back"}});
@@ -1131,7 +1131,7 @@ TEST_CASE("FR-PAT-11: 200 commands, 200 undos and 200 redos are byte-identical (
     CHECK(*read == doc.project());
 }
 
-TEST_CASE("ADR 0003: deleting a piece drops its seams and fabric assignment; undo restores them") {
+TEST_CASE("ADR 0003: deleting a piece drops its seams and fabric assignment, undo restores them") {
     Document doc = rectangle_document();
     ok(doc, "piece.create_rectangle",
        {{"name", "Back"}, {"origin", pt(150, 0)}, {"width", 100}, {"height", 200}});
@@ -1187,7 +1187,7 @@ std::string fabric_id(const Document& doc, std::size_t i) {
 
 } // namespace
 
-TEST_CASE("FR-FAB-02, FR-FAB-03: add a preset, assign it, unassign it; each undoes") {
+TEST_CASE("FR-FAB-02, FR-FAB-03: add a preset, assign it, unassign it, each undoes") {
     Document doc = rectangle_document();
     const std::string piece = id_of(last_piece(doc));
     ok(doc, "fabric.add_preset", {{"preset", "denim"}});
@@ -1308,7 +1308,7 @@ TEST_CASE("FR-FAB-04: measuring a fabric sets and marks the values its readings 
     CHECK(current() == fabric::find_preset("poplin")->fabric);
 }
 
-TEST_CASE("FR-FAB-02: add a fabric from its JSON; bad fabrics are refused") {
+TEST_CASE("FR-FAB-02: add a fabric from its JSON, bad fabrics are refused") {
     Document doc = rectangle_document();
     json f = json::parse(fabric::to_fufab(fabric::default_fabric()));
     f.erase("schema");
@@ -1334,7 +1334,7 @@ TEST_CASE("FR-FAB-02: add a fabric from its JSON; bad fabrics are refused") {
     CHECK(doc.project().fabrics.size() == 1);
 }
 
-TEST_CASE("FR-FAB-02: set, clear the bias and rename; a measured value edited by hand is "
+TEST_CASE("FR-FAB-02: set, clear the bias and rename, a measured value edited by hand is "
           "provisional again") {
     Document doc = rectangle_document();
     json f = json::parse(fabric::to_fufab(fabric::default_fabric()));
@@ -1651,7 +1651,7 @@ TEST_CASE("ADR 0005: deleting a piece removes its pins, tacks, placement and fro
     CHECK(doc.project().scene.frozen.size() == 1);
 }
 
-TEST_CASE("ADR 0005, D8: moving a piece carries its pins and tacks; an edit that would leave one "
+TEST_CASE("ADR 0005, D8: moving a piece carries its pins and tacks, an edit that would leave one "
           "off its piece is refused") {
     Document doc = two_pieces();
     const std::string front = id_of(doc.project().pieces[0]);

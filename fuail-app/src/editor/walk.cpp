@@ -257,10 +257,8 @@ void Walk::start(const Editor& editor) {
     take->first = cache_->recorded();
     take->began = std::chrono::steady_clock::now();
     take_ = std::move(take);
-    if (!active.gpu) {
-        take_->worker =
-            std::async(std::launch::async, [t = take_.get()] { return work(*t->run, t->stop); });
-    }
+    take_->worker =
+        std::async(std::launch::async, [t = take_.get()] { return work(*t->run, t->stop); });
     revisions_.reset(); // to be looked at afresh
     compared_.reset();
     viewing_ = following_ = true;
@@ -285,28 +283,9 @@ void Walk::finish(const std::optional<Message>& error) {
 }
 
 void Walk::carry_on() {
-    if (!take_) {
-        return;
-    }
-    Take& take = *take_;
-    if (take.worker.valid()) {
-        if (ready(take.worker)) {
-            const std::optional<Message> error = take.worker.get();
-            finish(error);
-        }
-        return;
-    }
-    if (take.stop || !take.run || take.run->done()) {
-        finish(std::nullopt);
-        return;
-    }
-    try {
-        Message error;
-        if (!take.run->step(error)) {
-            finish(error);
-        }
-    } catch (const std::exception&) {
-        finish(Message{"app.drape.error.solver_failed", {}});
+    if (take_ && ready(take_->worker)) {
+        const std::optional<Message> error = take_->worker.get();
+        finish(error);
     }
 }
 

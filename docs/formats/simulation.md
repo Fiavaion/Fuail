@@ -227,7 +227,8 @@ Laptop, 8 cores):
   `%LOCALAPPDATA%\fuail\shaders`, `~/Library/Caches/fuail/shaders` on macOS. Nothing in it is needed;
   deleting it costs one slow start.
 - The app starts compiling with its first frame and never waits for it. Until the shaders are ready
-  it drapes on the CPU solver, with `sim.solver.gpu_preparing` as the notice. `fuail-cli` waits.
+  it drapes on the CPU solver, with `sim.solver.gpu_preparing` as the notice; a drape moves to the
+  GPU solver between two frames once they are. `fuail-cli` waits.
 
 **Parity scenes** (`tests/scenes/gpu_parity_test.cpp`, CTest labels `scene` and `gpu`) settle each
 scene on both solvers and on a CPU solver started one float32 step away (every x moved by one
@@ -306,6 +307,18 @@ local arrays in the shaders (FXC keeps a dynamically indexed one in slow indexab
 thread for each vertex and item in the detection passes rather than at most 256 workgroups, and
 the rigid step's partial sums read four chunks at a time, so the loads of its one workgroup per
 body overlap. Timings on this laptop vary by about 20% from run to run.
+
+The table is from before 2026-12-27. Since then a grid entry carries its item's box, cell and layer,
+so that a search turns down an item out of reach on one read, and the pair tests read their own
+vertex's facts once and measure the distance first; the pairs are the same. The sample T-shirt at
+Draft (2 214 vertices), frames 6 to 35, went from 370 to 195 ms a frame. A dispatch lasts as long as
+its slowest thread, so a small garment costs nearly as much as a large one: one fast vertex has a
+wide search, and widens the grids' cells for all. While cloth moves, contact is searched for again
+in every iteration (27 times a frame at Draft, 3 at rest) and that is most of the frame.
+
+The app steps the solver on a worker thread and on a device of its own (`render::Gpu::solver_device`),
+and the solver submits its work an iteration at a time, so the window goes on drawing: beside a
+drape at Normal, half of the draws were done within 2 ms and the slowest took 10.
 
 ## Quality presets (FR-SIM-08) and overrides (FR-SIM-02)
 

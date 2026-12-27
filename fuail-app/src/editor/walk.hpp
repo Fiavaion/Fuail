@@ -2,8 +2,7 @@
 // the project's steps, the frames kept in a file beside the project, and those frames shown again
 // from there at any speed. No ImGui or Dawn here, so tests/app can drive it headless.
 //
-// A CPU solver runs on a worker thread, all the way; the frames it has done can be watched
-// meanwhile. A GPU solver steps on the calling thread, a frame of the walk each window frame.
+// The solver runs on a worker thread, all the way; the frames it has done can be watched meanwhile.
 #pragma once
 
 #include "camera.hpp"
