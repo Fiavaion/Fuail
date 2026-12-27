@@ -205,3 +205,17 @@ Entry format:
 **Fix:** The findings were fixed on the M5 and M6 branches.
 **Prevention:** While a job is parked, read the result of every other job by name after each push; never judge by the overall colour.
 **Location:** `.github/workflows/`, TECHNICAL_DEBT TD-002 · **Impact:** medium
+
+#### LESSON-API-002: Windows calls its software renderer an ordinary graphics card
+**Problem:** The GPU scenes crashed on the Windows CI runner from M3 on, and a PC without a graphics driver would have done the same in the app.
+**Root cause:** With no driver installed, Windows lists "Microsoft Basic Render Driver" without its software flag, so the check for a software adapter let it through and the GPU solver ran on it.
+**Fix:** The adapter is known by its ids as well (`render::is_software`), and the solver gets no device there (`Gpu::solver_device`).
+**Prevention:** The CI log had said "Basic Render Driver, a hardware adapter" all along. Read the adapter line whenever a GPU job fails.
+**Location:** `fuail-render/src/gpu.cpp` · **Impact:** high
+
+#### LESSON-TEST-007: The tests used another quality than the app starts with
+**Problem:** A starter bodice slid off the shoulders in the app while all its scenes passed.
+**Root cause:** The scenes drape at Draft to be quick; the app starts at Normal, where the finer mesh slid before its seams had closed.
+**Fix:** A start that rests on the shoulders, and one scene at Normal.
+**Prevention:** Anything a student can start from gets at least one scene at the app's own defaults, and is looked at in the app.
+**Location:** `fuail-core/src/avatar/blocks.cpp`, `tests/scenes/blocks_test.cpp` · **Impact:** high

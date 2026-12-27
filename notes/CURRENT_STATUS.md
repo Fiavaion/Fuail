@@ -1,76 +1,69 @@
 # Current Status
 
-**Last updated:** 2026-12-26, session closed in the middle of M6.
+**Last updated:** 2026-12-27, M6 built and gated on Windows.
 **Phase / focus:** M6 motion, export and release (`docs/milestones/m6-motion-release.md`) on
-`m6/motion`. Every slice is written and the one review pass is done; the shirt's collar, findings on
-Linux, the commits of the last slices and the gate are left. The owner asked on 2026-12-08 for M2 to M6 in one run without
-stopping at each gate. D5: VBD with quality presets (ADR 0004). **Windows first** (owner,
-2026-12-09): macOS is parked (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
-
-## State of the branch
-- **`m6/motion` has never been pushed**, and has no PR. Its last code commit is 06c7f20.
-- **Not committed**, in the working tree: the reworked samples (staged), the fit tutor, the
-  first-garment guide, the fixes from the review, and the second retake described below.
-- PRs #15 (M2 to `main`), #16 (M3), #17 (M4) and #18 (M5) wait for the owner, each stacked on the
-  one before.
+`m6/motion`, pull request #19, stacked on #18. The owner asked on 2026-12-08 for M2 to M6 in one
+run without stopping at each gate. D5: VBD with quality presets (ADR 0004). **Windows first**
+(owner, 2026-12-09): macOS is parked (TECHNICAL_DEBT TD-002); CI's macOS job is expected red.
 
 ## M6 in one paragraph
-Committed: BVH and FBX onto the body, ten bundled walks, the runway with its kept frames, the Walk
-panel, USD and axis presets, layouts, settings, credits, recovery of unsaved work, the Windows
-installer and portable zip. Not committed: the shirt with long sleeves, cuffs and a two-piece
-collar, the pleated skirt from the pleat tool, the jacket added over the shirt, the fit tutor with
-its knowledge base, and the first-garment guide. The review pass (2026-12-26) found 0 blockers, 2
-high, 8 medium and 7 low. All were dealt with; of one medium, a part was left out on purpose: the
-whole recording is still put on the body, not only the stretch that plays.
+BVH and FBX onto the body, ten bundled walks from 100STYLE, the runway with its kept frames, the
+Walk panel, USD and axis presets, layouts, settings, credits, recovery of unsaved work, rebindable
+keys and a high-contrast theme, the Windows installer and portable zip. The shirt has long sleeves,
+cuffs and a two-piece collar, the skirt is pleated with the pleat tool, and the jacket goes on over
+the shirt. The fit tutor answers from the project's findings and the knowledge base
+(`docs/fitting-kb/`) through the endpoint of the machine config, and a first-garment guide leads a
+new student from pattern to drape. One review pass (2026-12-26): 0 blockers, 2 high, 8 medium, 7
+low, all dealt with but part of one medium, left out on purpose: the whole recording is still put on
+the body, not only the stretch that plays.
 
-## Checks
-- **M6 gate: not run.** No full-suite record exists for this branch.
-- Last gate record (M5): `ctest --preset windows` in three parts | d79b11f | quick 421 of 421, GPU
-  and windows 20 of 20, scenes and garments 104 of 104.
-- On the uncommitted tree, 2026-12-26: unit tests pass, but were run in full before the second
-  retake was written; its own unit test passes. The editor suite passed 103 of 104; the failure was
-  in the test, fixed since, and the whole suite has not been run again. Format, licence and string
-  checks and the 123 checker tests pass.
-- Scenes on that tree, before the second retake: the jacket and the shirt each pushed out of the
-  body, the layer test on the CPU, and the fit report's collar, tight sleeves, hem and control pass.
-- Runway (C9) on the GPU: all ten styles pass. Angry was run with the second retake (0 frames deep,
-  14 without it); the other nine before it and before the review fixes.
-- **Linux, clang: the uncommitted tree does not build** (10 missing initialisers in `alterations.cpp`
-  and `tutor_test.cpp`), and clang-tidy has 16 findings. Two of them are doubled member lines in
-  `fit_panel.hpp` and `present_panel.hpp`, which may stop the Windows app from building as well.
+Found after the review, by looking and by CI: the collar was swept up by the neckline; a starter
+bodice slid off the shoulders at the app's own quality; without a graphics driver the app ran cloth
+on Windows' software renderer, which crashed on the CI runner; and in the layer test a sleeve sank
+into a moving arm, as that test did not take frames again as a walk does. All fixed.
+
+**Gate, Windows, 2026-12-27:** `ctest --preset windows` in parts, at f4c8590: quick tests 482 of 483 (the one
+failure, a test that still expected project schema 5, is fixed in d8a52c8 and passes), GPU and
+windows 23 of 23, scenes and garments 110 of 110 (the layer test in a run of its own), runways 10 of
+10. The runways ran on a build from just before f8d1f86, which moved the retake into a class of its
+own; the neutral one, walked again after it, gives the same figures. Since then only that test, a
+label for CTest and notes have changed.
+
+Linux: builds with clang, clang-tidy reports nothing (f4c8590 with d8a52c8, full check).
 
 ## What's broken
-- **The shirt sample's collar (C18).** One point ends up inside the neckline, and the widest sewn
-  gap is 5.93 mm against 1 mm. The collar starts 80 mm up as a wide ring (`SHIRT_PLACE` in
-  `tools/samples/make_samples.py`). Of the starts tried, `collar_wrap` 90 with `collar_drop` -55
-  leaves both points even and outside after 130 frames, but the back of the fall stands up instead
-  of turning down. Its seam gaps were not measured. Four more starts were worse, and in all of them
-  the back turned up although it starts turned down.
-- NFR-PERF-01: the GPU solver takes 345 to 370 ms a frame at 31k vertices (target 33 ms).
+- **NFR-PERF-01:** the GPU solver takes 340 to 350 ms a frame at 31k vertices (target 33 ms).
+- **CI on Windows** cannot finish: the garment scenes take longer than its 6 hours (TD-006). The GPU
+  scenes that crashed on its runner since M3 now skip there; PRs #16 to #18 still have them.
+
+On this laptop when idle: the app starts in 1.7 to 2.8 s (limit 5 s, files already cached), and the
+fit report on the T-shirt takes 0.15 s (limit 1 s).
 
 Deferred on purpose: macOS (TD-002), garment scenes in CI (TD-006), hairlines on D3D12 (TD-007),
 fabric from a photo for limp cloth (TD-008), some starter blocks (TD-009). Smaller items are in
 `notes/TODOs.md`.
 
 ## Next 3 tasks (in order)
-1. Fix the findings on Linux and see the Windows app build and run.
-2. Finish the collar: find the frame in which its back turns up and whether the pressed roll seam
-   holds it, then the sample, its golden and the scenes that use the shirt again. Walk the other
-   nine styles again on the final code.
-3. Commit the slices, lint on Linux, run the gate, push and open the M6 PR on top of #18.
+1. Owner: review and merge #15 to #18 and the M6 request, in that order.
+2. Owner: the criteria that need people or other machines (below).
+3. macOS (TD-002), when the hold is lifted.
 
 ## Blockers
 - **T1 access** (lab desktop) for every timing criterion; this laptop's numbers are indicative.
-- **PRs #15 to #18**, and the M2 decisions: C10's settled reading, C5 in CI, the PRD's Newton
+- **PRs #15 to #18 and M6's**, and the M2 decisions: C10's settled reading, C5 in CI, the PRD's Newton
   wording for C3.
 - **M3 readings to confirm:** C7, C9, C11 and C12, as written in the milestone file.
 - **M4 readings to confirm:** C1, C2, C14 (computed lights in place of CC0 images) and C18, as
   written in the milestone file. The fit report's thresholds need a fashion tutor's view.
 - **M5 readings to confirm:** C15 (TD-008), C13 (TD-009) and C17, and real photos, printers and
   swatches for C5, C10 and C19.
-- **M6:** whether the Microsoft Visual C++ runtime may ship in the installer (its licence is not on
-  the D14 list), a silent install with administrator rights, and the criteria marked "Owner" in the
-  milestone file.
+- **M6, to decide:** whether the Microsoft Visual C++ runtime may ship in the installer (its licence
+  is not on the D14 list; without it the installer asks for Microsoft's own package first), and
+  whether CI may leave the garment scenes to a nightly run (TD-006).
+- **M6, needs people or machines:** C11 (the in-house catwalk capture and releases), C13 (Maya and
+  Unreal), C17 (a silent install with administrator rights, a clean Windows 11 image and its clone),
+  C23 (a tutor's review of the knowledge base and the 80% judgement, Q10), C24 (a fluent reader), C25
+  (a Mac), C26 (the pilot).
 - **NFR-PERF-01 (M3 criterion):** no execution change measured so far closes a 10x gap. It needs an
   algorithm change, which moves CPU results and goldens too, or a target agreed again from T1.
 - **Branch protection on `main`** is not set.

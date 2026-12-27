@@ -109,20 +109,19 @@ Later:
 - [ ] Move CI off `windows-2025-vs2026` when VS 2027 replaces it (ADR 0001)
 
 M6 (`docs/milestones/m6-motion-release.md`):
-- [ ] Shirt sample: a start for the collar that settles even, outside the shirt and turned down at
-      the back, with every sewn pair closed to 1 mm. Then make the sample and its golden again, run
-      the shirt, pushed-in and layer scenes, and correct the frame count in TD-004
-- [ ] Fix the clang build errors and the 16 clang-tidy findings of the open slices; build the app
-- [x] Angry walk: no more than 10 frames with cloth 2 mm inside the body (2026-12-26: 0 frames, with a
-      second, finer retake and an earlier trigger at 1 mm)
-- [ ] Walk the other nine styles again on the GPU solver on the final code (all passed before it)
-- [ ] Measure the seam gaps of the T-shirt, circle skirt, jacket and pleated skirt against C18's limits
-- [ ] Look at the Walk and Fit panels in the app after the review fixes (en and ga, 100% and 200%), and
-      at a starter block draped in the app
-- [ ] Timings on an idle machine: start-up (5.2 s under load against 5 s), fit report, GPU frame time
-      with the larger contact lists and the retakes
-- [ ] Commit the open slices, lint on Linux, gate, PR
-
+- [x] Shirt sample: the collar settles even, outside the shirt and turned down at the back (2026-12-26:
+      front and back start bent over the shoulders; widest seam gap 0.7 mm)
+- [x] Clang build errors and clang-tidy findings of the open slices
+- [x] Angry walk: no more than 10 frames with cloth 2 mm inside the body
+- [x] All ten walks again on the GPU solver on the final code
+- [x] Seam gaps against C18's limits: T-shirt 0.003 mm, circle skirt 0, shirt 0.7 (1 mm); pleated
+      skirt 1.17, jacket 1.67 (2 mm)
+- [x] Walk and Fit panels and a starter block looked at in the app
+- [ ] Put only the stretch of a recording that plays on the body, not all of it (review, medium)
+- [x] Timings on an idle laptop: start-up 1.7 to 2.8 s, fit report 0.15 s, GPU frame time in
+      `CURRENT_STATUS.md`
+- [x] Commit the open slices, lint on Linux, gate, PR
+- [ ] The layer test takes up to 3.5 h on a busy laptop now that it takes frames again (2 h before)
 M6 preparation (found while building M4):
 - [ ] Contact motion bounds distort cloth that moves at a moderate speed. A solidified shallow
       dome carried at 0.18 m/s changes shape by 7 mm with self-collision on and 1.2 mm with it
