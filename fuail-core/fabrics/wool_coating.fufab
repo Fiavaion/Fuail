@@ -1,0 +1,42 @@
+{
+  "appearance": {
+    "back": [
+      0.55,
+      0.33,
+      0.18
+    ],
+    "front": [
+      0.55,
+      0.33,
+      0.18
+    ],
+    "opacity": 1.0,
+    "print_width_mm": 200.0,
+    "roughness": 1.0,
+    "sheen": [
+      0.3,
+      0.22,
+      0.16
+    ],
+    "sheen_roughness": 0.6
+  },
+  "measured": {},
+  "name": "Wool coating (melton)",
+  "parameters": {
+    "air_drag": 0.02,
+    "bend_stiffening": 0.0,
+    "bending_warp_un_m": 150.0,
+    "bending_weft_un_m": 130.0,
+    "compression_ratio": 0.015,
+    "damping": 0.1,
+    "density_g_m2": 500.0,
+    "friction_body": 0.4,
+    "friction_cloth": 0.3,
+    "shear_n_m": 40.0,
+    "strain_limit_percent": 15.0,
+    "stretch_warp_n_m": 2500.0,
+    "stretch_weft_n_m": 2000.0,
+    "thickness_mm": 1.8
+  },
+  "schema": 2
+}

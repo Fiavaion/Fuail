@@ -1,10 +1,17 @@
 // Fit maps (FR-VIS-03; PRD §6.1 fit/): what the strain and pressure overlays show, computed from a
-// drape's positions alone, so the same maps come from either solver.
+// drape's positions alone, so the same maps come from either solver. And the fit report
+// (FR-AI-02 stage 1): what those positions say about how the garment fits, in the words of
+// garment making. No model is involved. Definitions and thresholds: docs/formats/fit-report.md.
 #pragma once
 
+#include <fuail/core/message.hpp>
 #include <fuail/core/sim.hpp>
+#include <fuail/core/uuid.hpp>
 
+#include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace fuail::fit {
@@ -30,5 +37,61 @@ namespace fuail::fit {
                                                      const sim::ColliderSet& colliders,
                                                      const sim::BodyDistance* body,
                                                      const sim::StepSettings& step);
+
+// A tape of the body the garment is on (avatar::Measurement), its points in the world, m.
+struct BodyTape {
+    std::string name; // one of pattern::measurement_names
+    std::vector<sim::Vec3d> points;
+    bool closed = false;
+    double length_mm = 0.0;
+};
+
+// The garment against the body at one girth: how much longer round the cut cloth is there.
+struct Ease {
+    std::string tape;        // a measurement name
+    int side = 0;            // of a limb: 1 the body's left, -1 its right; 0 for the torso
+    double body_mm = 0.0;    // round the body
+    double garment_mm = 0.0; // round the cloth as cut, whatever it is stretched or folded to now
+    double needed_mm = 0.0;  // the least ease this fabric needs there; negative for a knit
+
+    [[nodiscard]] double ease_mm() const { return garment_mm - body_mm; }
+};
+
+enum class FindingKind : std::uint8_t {
+    tight,        // less ease at a tape than the fabric needs
+    strain,       // stretched along its threads past what is comfortable to wear
+    pressure,     // pressing hard on the body
+    drag_lines,   // slanting folds pulled across the cloth
+    extra_length, // folds lying across: more length than the body needs there
+    side_seam,    // a side seam that swings to the front or back
+    hem,          // a hem lower on one side
+    plumb,        // the grain at the centre front or back off the vertical
+    collapse,     // an edge built to stand, fallen
+};
+
+struct Finding {
+    FindingKind kind = FindingKind::tight;
+    double severity = 0.0; // 1 is the reporting threshold
+    Message text;          // "fit.finding.*"
+    // Where, as string keys: "fit.place.*", and "fit.side.*" or empty.
+    std::string place;
+    std::string side;
+    sim::Vec3d at{};                      // world, m
+    std::vector<Uuid> pieces;             // the pattern pieces involved
+    std::vector<std::uint32_t> triangles; // the cloth to highlight
+};
+
+struct Report {
+    std::vector<Ease> ease;
+    std::vector<Finding> findings; // most severe first
+};
+
+// Reads the fit of a garment at rest. `tapes` are the body's (of a limb, the left one: the right
+// is taken as its mirror image in x = 0); without them, as on an imported body, ease is not read
+// and a place is named only by its side. The other arguments are vertex_pressure_kpa's.
+[[nodiscard]] Report fit_report(const sim::Model& model, std::span<const sim::Vec3f> positions,
+                                const std::vector<BodyTape>& tapes,
+                                const sim::ColliderSet& colliders, const sim::BodyDistance* body,
+                                const sim::StepSettings& step);
 
 } // namespace fuail::fit

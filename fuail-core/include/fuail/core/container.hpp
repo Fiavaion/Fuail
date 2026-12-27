@@ -24,7 +24,8 @@ inline constexpr std::uint64_t container_max_total_bytes = 1ULL << 30U;   // 1 G
 
 struct ProjectFile {
     Project project;
-    // Other entries of the container by name, such as "images/front.png".
+    // Other entries of the container by name, such as "images/front.png". The painted maps'
+    // images are not among them: the project holds their texels.
     std::map<std::string, std::vector<std::uint8_t>> files;
 
     friend bool operator==(const ProjectFile&, const ProjectFile&) = default;

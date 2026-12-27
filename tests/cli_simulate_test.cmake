@@ -108,6 +108,18 @@ if(NOT out MATCHES "already exists")
 endif()
 cli(0 simulate "${WORK}/garment.fuail" --frames 1 --quality draft --export-obj "${WORK}/draped.obj"
     --force)
+# The garment as .glb (FR-EXP-02): a binary glTF file, "glTF" and version 2 at its head.
+file(REMOVE "${WORK}/draped.glb")
+cli(0 simulate "${WORK}/garment.fuail" --frames 1 --quality draft --export-glb "${WORK}/draped.glb"
+    --thick)
+file(READ "${WORK}/draped.glb" head LIMIT 8 HEX)
+if(NOT head STREQUAL "676c544602000000")
+    message(FATAL_ERROR "not a .glb file: it starts ${head}")
+endif()
+cli(1 simulate "${WORK}/garment.fuail" --frames 1 --export-glb "${WORK}/draped.glb")
+if(NOT out MATCHES "already exists")
+    message(FATAL_ERROR "simulate must not replace a .glb without --force:\n${out}")
+endif()
 # auto (FR-SIM-11): the GPU solver on a hardware adapter, otherwise the CPU solver with the reason.
 cli(0 simulate "${WORK}/garment.fuail" --frames 1 --quality draft --solver auto)
 if(NOT out MATCHES "draft quality, GPU solver on "

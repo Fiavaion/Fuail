@@ -1,23 +1,35 @@
 // Small ImGui helpers shared by the panels: wrapping text, so long Irish text is never clipped
 // (NFR-UX-04), tooltips that also show for the keyboard-focused widget (NFR-UX-03), path fields
-// with a Browse button, and the colour of problems.
+// with a Browse button, reading typed numbers, and the colour of problems.
 #pragma once
 
 #include "file_dialog.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cfloat>
+#include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <imgui.h>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 namespace fuail::app {
 
 // Problems: a light red on the dark theme (contrast 7:1), always with a text prefix too, so
 // colour is not the only signal.
 inline constexpr ImVec4 problem_colour{1.0F, 0.62F, 0.58F, 1.0F};
+
+// The place of a finding of the fit report, on the garment and on its pieces: a light fill and a
+// line with a dark ring, which reads on any cloth.
+inline constexpr ImU32 mark_fill = IM_COL32(0xFF, 0x9A, 0x1F, 0x60);
+inline constexpr ImU32 mark_line = IM_COL32(0xFF, 0x9A, 0x1F, 0xFF);
+inline constexpr ImU32 mark_ring = IM_COL32(0x10, 0x10, 0x10, 0xFF);
 
 inline void wrapped(const std::string& line) {
     ImGui::TextWrapped("%s", line.c_str());
@@ -35,6 +47,16 @@ inline void problem(const std::string& line) {
     ImGui::PopStyleColor();
 }
 
+// A checkbox with a wrapping label beside it; clicking the label toggles it too.
+inline void check(const std::string& label, const char* id, bool& value) {
+    ImGui::Checkbox(id, &value);
+    ImGui::SameLine();
+    wrapped(label);
+    if (ImGui::IsItemClicked()) {
+        value = !value;
+    }
+}
+
 // A wrapped tooltip for the last widget, shown on mouse hover and when it has keyboard focus
 // (ImGui's ForTooltip rule).
 inline void item_tooltip(const std::string& text) {
@@ -45,6 +67,23 @@ inline void item_tooltip(const std::string& text) {
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
     }
+}
+
+// A number typed in a field; nullopt for an empty or unreadable one.
+inline std::optional<double> parse_number(const char* typed) {
+    std::string_view s(typed);
+    while (!s.empty() && s.front() == ' ') {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && s.back() == ' ') {
+        s.remove_suffix(1);
+    }
+    double value = 0.0;
+    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
+    if (s.empty() || error != std::errc{} || end != s.data() + s.size() || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
 }
 
 // A path field filling the width, with a Browse button beside it where the platform has file
@@ -73,6 +112,35 @@ inline bool path_input(const char* id, std::span<char> buffer, const std::string
         }
     }
     return result;
+}
+
+// A colour: a swatch that opens a picker, and its red, green and blue to type, 0 to 255. True when
+// it changed this frame. (ImGui's own popup would show words of its own, in English.)
+inline bool colour_field(const char* id, std::array<float, 3>& colour) {
+    // ImGui's flag types are plain ints, so the bitwise ORs are on signed values by design.
+    // NOLINTBEGIN(bugprone-signed-bitwise)
+    constexpr ImGuiColorEditFlags plain = ImGuiColorEditFlags_NoTooltip |
+                                          ImGuiColorEditFlags_NoOptions |
+                                          ImGuiColorEditFlags_NoDragDrop;
+    ImGui::PushID(id);
+    if (ImGui::ColorButton("###swatch", {colour[0], colour[1], colour[2], 1.0F}, plain)) {
+        ImGui::OpenPopup("###picker");
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    bool changed = ImGui::ColorEdit3("###values", colour.data(),
+                                     plain | ImGuiColorEditFlags_NoPicker |
+                                         ImGuiColorEditFlags_NoSmallPreview);
+    if (ImGui::BeginPopup("###picker")) {
+        changed = ImGui::ColorPicker3("###wheel", colour.data(),
+                                      plain | ImGuiColorEditFlags_NoSidePreview |
+                                          ImGuiColorEditFlags_NoInputs) ||
+                  changed;
+        ImGui::EndPopup();
+    }
+    // NOLINTEND(bugprone-signed-bitwise)
+    ImGui::PopID();
+    return changed;
 }
 
 } // namespace fuail::app

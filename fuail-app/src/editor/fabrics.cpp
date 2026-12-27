@@ -2,6 +2,7 @@
 
 #include "editor.hpp"
 
+#include <fuail/core/image.hpp>
 #include <fuail/core/paths.hpp>
 
 #include <nlohmann/json.hpp>
@@ -152,18 +153,17 @@ std::optional<Uuid> Editor::add_fabric(const fabric::Fabric& fabric) {
                : std::nullopt;
 }
 
-Editor::FabricEdit Editor::edit_fabric(const Uuid& fabric, std::string_view name,
-                                       const std::string& args_json) {
+Editor::FabricEdit Editor::edit_fabric(const Uuid& fabric, std::string_view key,
+                                       std::string_view name, const std::string& args_json) {
     const pattern::ProjectFabric* before = find_fabric(project(), fabric);
-    const bool measured =
-        before != nullptr && before->fabric.provenance == fabric::Provenance::measured;
+    const bool measured = before != nullptr && before->fabric.measured.contains(key);
     if (!run(name, args_json)) {
         return {};
     }
     const pattern::ProjectFabric* after = find_fabric(project(), fabric);
     return {.done = true,
-            .now_provisional = measured && after != nullptr &&
-                               after->fabric.provenance == fabric::Provenance::provisional};
+            .now_provisional =
+                measured && after != nullptr && !after->fabric.measured.contains(key)};
 }
 
 Editor::FabricEdit Editor::set_fabric_parameter(const Uuid& fabric, std::string_view key,
@@ -178,12 +178,28 @@ Editor::FabricEdit Editor::set_fabric_parameter(const Uuid& fabric, std::string_
         return {};
     }
     return edit_fabric(
-        fabric, "fabric.set",
+        fabric, key, "fabric.set",
         json{{"fabric", fabric.to_string()}, {"parameter", key}, {"value", value}}.dump());
 }
 
 Editor::FabricEdit Editor::clear_fabric_bias(const Uuid& fabric) {
-    return edit_fabric(fabric, "fabric.clear_bias", json{{"fabric", fabric.to_string()}}.dump());
+    return edit_fabric(fabric, fabric::bias_key, "fabric.clear_bias",
+                       json{{"fabric", fabric.to_string()}}.dump());
+}
+
+bool Editor::measure_fabric(const Uuid& fabric, const std::string& date, const std::string& swatch,
+                            const fabric::Readings& readings) {
+    json given = json::object();
+    for (const fabric::ReadingInfo& r : fabric::reading_table()) {
+        if (const std::optional<double>& value = readings.*r.value) {
+            given[r.key] = *value;
+        }
+    }
+    return run("fabric.measure", json{{"fabric", fabric.to_string()},
+                                      {"date", date},
+                                      {"swatch", swatch},
+                                      {"readings", std::move(given)}}
+                                     .dump());
 }
 
 bool Editor::rename_fabric(const Uuid& fabric, const std::string& name) {
@@ -216,6 +232,76 @@ bool Editor::unassign_fabric() {
         return false;
     }
     return run("fabric.unassign", json{{"pieces", json::array({p->id.to_string()})}}.dump());
+}
+
+// --- how the cloth looks ---------------------------------------------------------------------
+
+bool Editor::set_look(const Uuid& fabric, std::string_view key, double value) {
+    for (const fabric::AppearanceNumber& n : fabric::appearance_numbers()) {
+        if (n.key != key) {
+            continue;
+        }
+        if (!(value >= n.minimum && value <= n.maximum)) { // NaN fails
+            status_ = Message{"app.fabric.out_of_range_plain",
+                              {{"min", format_value(n.minimum)}, {"max", format_value(n.maximum)}}};
+            return false;
+        }
+        return run("fabric.set_appearance",
+                   json{{"fabric", fabric.to_string()}, {n.key, value}}.dump());
+    }
+    status_ = Message{"app.refusal.other", {}};
+    return false;
+}
+
+bool Editor::set_look(const Uuid& fabric, std::string_view key, const fabric::Rgb& colour) {
+    return run("fabric.set_appearance", json{{"fabric", fabric.to_string()},
+                                             {key, json::array({colour[0], colour[1], colour[2]})}}
+                                            .dump());
+}
+
+bool Editor::add_fabric_image(const Uuid& fabric, std::string_view slot, const std::string& name,
+                              const Image& image) {
+    std::vector<std::uint8_t> png = io::encode_png(image.width, image.height, image.rgba);
+    // Named after the file it came from, and numbered when another picture has the name.
+    std::string stem = path_text(to_path(name).stem());
+    std::erase_if(stem, [](char c) {
+        const auto u = static_cast<unsigned char>(c);
+        return u < 0x20 || u == 0x7f || c == '\\' || c == ':' || c == '/';
+    });
+    std::string entry = std::format("images/{}.png", stem);
+    for (int n = 2; files_.contains(entry) && files_.at(entry) != png; ++n) {
+        entry = std::format("images/{}-{}.png", stem, n);
+    }
+    const bool added = files_.try_emplace(entry, std::move(png)).second;
+    if (!run("fabric.set_appearance", json{{"fabric", fabric.to_string()}, {slot, entry}}.dump())) {
+        if (added) {
+            files_.erase(entry);
+        }
+        return false;
+    }
+    return true;
+}
+
+bool Editor::remove_fabric_image(const Uuid& fabric, std::string_view slot) {
+    return run("fabric.set_appearance", json{{"fabric", fabric.to_string()}, {slot, ""}}.dump());
+}
+
+bool Editor::set_print(const pattern::Print& print) {
+    if (!(print.scale >= pattern::min_print_scale && print.scale <= pattern::max_print_scale)) {
+        status_ = Message{"app.fabric.out_of_range_plain",
+                          {{"min", format_value(pattern::min_print_scale)},
+                           {"max", format_value(pattern::max_print_scale)}}};
+        return false;
+    }
+    return run("print.set", json{{"piece", print.piece.to_string()},
+                                 {"offset_mm", json::array({print.offset_mm.x, print.offset_mm.y})},
+                                 {"rotation_degrees", print.rotation_degrees},
+                                 {"scale", print.scale}}
+                                .dump());
+}
+
+bool Editor::reset_print(const Uuid& piece) {
+    return run("print.reset", json{{"piece", piece.to_string()}}.dump());
 }
 
 } // namespace fuail::app::editor

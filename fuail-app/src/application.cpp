@@ -11,6 +11,7 @@
 #include <fuail/render/target.hpp>
 
 #include <GLFW/glfw3.h>
+#include <cstddef>
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -260,6 +261,13 @@ std::string_view Application::configure_surface(std::uint32_t width, std::uint32
 void Application::apply_scale(float content_scale) const {
     ImGuiStyle style;
     ImGui::StyleColorsDark(&style);
+    // Dear ImGui's own are too light under white text; these give 5.4:1 and 7:1.
+    for (const ImGuiCol c : {ImGuiCol_ButtonHovered, ImGuiCol_HeaderHovered, ImGuiCol_TabHovered}) {
+        style.Colors[c] = ImVec4(0.18F, 0.42F, 0.72F, 1.0F);
+    }
+    for (const ImGuiCol c : {ImGuiCol_ButtonActive, ImGuiCol_HeaderActive}) {
+        style.Colors[c] = ImVec4(0.15F, 0.35F, 0.60F, 1.0F);
+    }
     const auto ui_scale = static_cast<float>(options_.ui_scale);
     // Buttons and fields at least 24 px tall at 100% (16 px text plus 4 px above and below).
     style.FramePadding = ImVec2(6.0F, 4.0F);
@@ -297,7 +305,11 @@ ExitCode Application::save_screenshot(const wgpu::Texture& texture, const std::s
     }
     const std::uint32_t width = texture.GetWidth();
     const std::uint32_t height = texture.GetHeight();
-    if (!write_png(path, width, height, std::move(pixels))) {
+    // The window is opaque; whatever alpha the frame left behind is not shown.
+    for (std::size_t i = 3; i < pixels.size(); i += 4) {
+        pixels[i] = 255;
+    }
+    if (!write_png(path, width, height, pixels)) {
         return fail(ExitCode::failed, "app.error.screenshot_write", {{"path", path}});
     }
     std::cout << tr_.format("app.screenshot.saved", {{"width", std::to_string(width)},

@@ -1,7 +1,7 @@
-# Project file (`project.json`), schema 4
+# Project file (`project.json`), schema 5
 
 A Fuáil project's pattern, seams, fabrics, construction and drape set-up (PRD D13, §6.4; ADRs
-0002, 0003, 0005 and 0007). In a saved project it sits
+0002, 0003, 0005, 0007 and 0009). In a saved project it sits
 inside the `.fuail` zip container beside the images it refers to. Read and written by
 `fuail::pattern::to_json` and `from_json` (`fuail-core/include/fuail/core/project_json.hpp`).
 
@@ -26,7 +26,7 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 
 | Key | Type | Notes |
 |---|---|---|
-| `schema` | integer | `4` |
+| `schema` | integer | `5` |
 | `units` | string | always `"mm"` |
 | `pieces` | array of piece | |
 | `backgrounds` | array of background | raster layers for tracing (FR-IMP-07) |
@@ -36,14 +36,19 @@ inside the `.fuail` zip container beside the images it refers to. Read and writt
 | `pins` | array of pin | FR-SEW-09 |
 | `tacks` | array of tack | FR-SEW-09 |
 | `elastics` | array of elastic | FR-SEW-08 |
+| `maps` | array of map | painted properties, FR-PNT-03 |
+| `interfacing` | array of interfacing | FR-PNT-05 |
+| `prints` | array of prints | FR-VIS-02 |
 | `scene` | scene | where pieces start, the body, the simulation settings and frozen pieces |
 
 PRD §6.4 lists further top-level keys (avatar, motion and others). The milestones that need
 them add them, with a schema bump and a migration in the reader.
 
-Older schemas still load, and save as schema 4:
+Older schemas still load, and save as schema 5:
 
-- **Schema 3** (ADR 0005) had no `elastics`, no seam `stiffness` or fold, no fold angle or
+- **Schema 4** (ADR 0007) had no `maps` or `interfacing`, and its fabrics one `provenance` each in
+  place of `measured` (see [fabric.md](fabric.md)). It reads with neither maps nor interfacing.
+- **Schema 3** (ADR 0005) also had no `elastics`, no seam `stiffness` or fold, no fold angle or
   strength on fold lines, no placement `arrangement`, `layer` or `bend`, and a `default` body
   with no other keys and a `mesh` body with no `transform`. It reads with no elastics, seams of
   stiffness 1 without a fold, fold lines without an angle or strength, every placement on layer 0
@@ -60,7 +65,7 @@ Older schemas still load, and save as schema 4:
   does, and with no seams, fabrics or assignments.
 
 Each schema accepts only its own keys: a schema 2 file with `pins`, a schema 3 seam with
-`stiffness`, or a schema 3 or 4 seam without `welded`, is refused.
+`stiffness`, or a later seam without `welded`, is refused.
 
 ## Node
 
@@ -154,6 +159,54 @@ A stretch of cloth held shorter than it was cut (FR-SEW-08, ADR 0007).
 | `run` | run | the stretch, by the seam-run rules above: on an outline, a hole or an internal path; `reversed` has no effect |
 | `ratio` | number | 0.3 to 1: the elastic's rest length as a share of the run's pattern length |
 | `strength_n` | number, optional | above 0, at most 1000, default 20: the force in newtons at 100% stretch |
+
+## Map
+
+One painted property of one piece (FR-PNT-01 to 03, ADR 0009). At most one per piece and channel;
+where there is none the property is 1×.
+
+| Key | Type | Notes |
+|---|---|---|
+| `piece` | UUID | |
+| `channel` | string | `stretch_warp`, `stretch_weft`, `shear`, `bending_warp`, `bending_weft`, `density`, `thickness`, `friction`, `damping`, `shrink` or `pin_weight` |
+| `image` | string | the container entry with the values, always `maps/<piece>-<channel>.png` |
+| `origin` | point | the grid's corner, in pattern space |
+| `rotation_degrees` | number | -360 to 360: the grid's x axis, anticlockwise from the page's |
+| `mirrored` | boolean | the grid's y axis is its x axis turned 90° clockwise, not anticlockwise |
+| `mm_per_texel` | number | 0.1 to 1000; new maps use 2 |
+
+The image is a 16-bit greyscale PNG without interlacing, 1 to 8192 texels a side. Its **bottom**
+left texel lies at the origin, so an unturned map looks as the piece does on the page. A value `v`
+of 1 to 65535 is the multiplier `20^((v - 32768) / 32767)`: 0.05× to 20×, and 32768 is 1×. The
+exponent is interpolated between texel centres.
+
+## Print
+
+Where a piece's fabric print lies on it (FR-VIS-02, ADR 0011). The print starts at the start of the
+piece's grainline (without one, at the middle of its outline's bounding box) and runs with the
+grain. At most one per piece; a piece without one has the print as it starts.
+
+| Key | Type | Notes |
+|---|---|---|
+| `piece` | UUID | |
+| `offset_mm` | `[x, y]` | across the grain and along it |
+| `rotation_degrees` | number | anticlockwise, seen on the right side |
+| `scale` | number | 0.01 to 100, times the fabric's `print_width_mm` |
+
+## Interfacing
+
+A second layer on a whole piece or one of its regions (FR-PNT-05, ADR 0009). It holds copies of
+its preset's values.
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | UUID | |
+| `piece` | UUID | |
+| `region` | UUID, optional | an internal path of the piece of kind `region`; absent, the whole piece |
+| `name` | string | not empty |
+| `stretch_warp`, `stretch_weft`, `shear`, `bending_warp`, `bending_weft` | number | 1 to 1000: multipliers on the cloth's stiffness |
+| `added_g_m2` | number | 0 to 2000 |
+| `added_mm` | number | 0 to 10: added thickness |
 
 ## Fabric
 
@@ -281,6 +334,11 @@ inwards, a hole or dart cut through a pin) is refused with `project.error.outsid
 the point; the project and its undo history are unchanged. Delete or move the pin or tack
 first. Cloth points never refer to the mesh, so remeshing does not touch them (D8).
 
+Maps and interfacing also go with their piece, and interfacing with its region. A map moves with
+its piece by its `origin`, `rotation_degrees` and `mirrored`, without resampling. No other edit
+changes a map: a piece that outgrows it takes the nearest edge value, and the next brush stroke
+extends it.
+
 ## Errors
 
 Every rejection names a string-table key from `fuail-core/i18n/*.json`. Placeholders are filled
@@ -295,7 +353,7 @@ by the reader, usually `{path}`, a location such as `pieces[0].outline[3].p`:
 | `project.error.wrong_type` | a value of the wrong JSON type |
 | `project.error.bad_value` | a value outside its allowed range or set |
 | `project.error.duplicate_id` | a UUID used twice (`{id}`) |
-| `project.error.duplicate_entry` | a piece given two placements, or frozen twice |
+| `project.error.duplicate_entry` | a piece given two placements, frozen twice, or given two maps of one channel |
 | `project.error.bad_reference` | a UUID that names nothing, or the wrong kind of thing |
 | `project.error.winding` | an outline running clockwise, or a hole anticlockwise |
 | `project.error.degenerate` | too few nodes, or no area |
@@ -314,6 +372,7 @@ A saved project is a zip archive (D13), read and written by `read_container` and
   entries are ignored when reading.
 - Every background's `image`, and the body's `file` when the body is a mesh, must name an entry.
   Entries nobody refers to are kept as they are.
+- Each map's image is written from the project and must be there on reading.
 - Limits: 4096 entries, 256 MiB per entry, 1 GiB in all, and no entry may claim to inflate to
   more than 1032 times its compressed size (deflate's maximum). Encrypted entries and
   compression methods other than stored and deflate are refused.
@@ -326,6 +385,7 @@ A saved project is a zip archive (D13), read and written by `read_container` and
 | `container.error.bad_name` | an entry name that breaks the rules above (`{name}`) |
 | `container.error.duplicate` | two entries with the same name (`{name}`) |
 | `container.error.missing_file` | a background image or body mesh that is not in the archive (`{name}`) |
+| `container.error.map_image` | a map's image is damaged or not a 16-bit greyscale PNG (`{name}`) |
 | `container.error.too_large` | a limit exceeded, or a size that cannot be true |
 | `container.error.unsupported` | an encrypted entry or an unknown compression method (`{name}`) |
 | `container.error.damaged` | an entry that fails to inflate or its CRC check (`{name}`) |

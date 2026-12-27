@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -16,7 +15,6 @@
 #include <imgui.h>
 #include <span>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -100,23 +98,6 @@ void path_field(const i18n::Translator& tr, const char* label_key, const char* i
     path_input(id, buffer, text(tr, "app.file.browse"), dialog);
 }
 
-// A number typed in a field; nullopt for an empty or unreadable one.
-std::optional<double> parse_number(const char* typed) {
-    std::string_view s(typed);
-    while (!s.empty() && s.front() == ' ') {
-        s.remove_prefix(1);
-    }
-    while (!s.empty() && s.back() == ' ') {
-        s.remove_suffix(1);
-    }
-    double value = 0.0;
-    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
-    if (s.empty() || error != std::errc{} || end != s.data() + s.size() || !std::isfinite(value)) {
-        return std::nullopt;
-    }
-    return value;
-}
-
 // Puts the next item on the same line when `width` more fits, so buttons wrap at 200%.
 void flow(float width) {
     const float line_end = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
@@ -128,16 +109,6 @@ void flow(float width) {
 float button_width(const std::string& label) {
     return ImGui::CalcTextSize(label.c_str(), nullptr, true).x +
            2.0F * ImGui::GetStyle().FramePadding.x;
-}
-
-// A checkbox with a wrapping label beside it; clicking the label toggles it too.
-void check(const std::string& label, const char* id, bool& value) {
-    ImGui::Checkbox(id, &value);
-    ImGui::SameLine();
-    wrapped(label);
-    if (ImGui::IsItemClicked()) {
-        value = !value;
-    }
 }
 
 // A full-width selectable row whose text wraps instead of being cut off. Returns true when

@@ -67,11 +67,6 @@ FetchContent_Declare(imgui
     URL_HASH SHA256=055a0b9023905e7ad9c0852706a7b19ca4cc8a34e56f4b25732edb9d8efda961
     SYSTEM)
 
-FetchContent_Declare(stb
-    URL https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.tar.gz
-    URL_HASH SHA256=87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9
-    SYSTEM)
-
 # CDT, constrained Delaunay triangulation for the mesher (FR-SIM-01). Header-only and unmodified:
 # D14 allows MPL-2.0 for unmodified files only. Its CMake project is in the archive's CDT folder.
 FetchContent_Declare(CDT
@@ -111,7 +106,7 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 # Linux builds only for the lint job (D19 targets Windows and macOS); X11 alone is enough there.
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(nlohmann_json miniz pugixml fast_float doctest Dawn glfw imgui stb noto_sans CDT cgltf ufbx)
+FetchContent_MakeAvailable(nlohmann_json miniz pugixml fast_float doctest Dawn glfw imgui noto_sans CDT cgltf ufbx)
 
 # The Dawn package links Threads::Threads but does not look it up itself.
 find_package(Threads REQUIRED)

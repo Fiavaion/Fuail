@@ -55,6 +55,14 @@ struct ClothHit {
     pattern::ClothPoint point{}; // the same point in its pattern piece, mm (D8)
 };
 
+// How a piece is held while draping (FR-SIM-06): not project data, not undoable, never saved.
+struct PieceHold {
+    bool strengthened = false;
+    std::optional<double> solid{}; // the strength, sim::min_solidify_strength and up; or not solid
+
+    friend bool operator==(const PieceHold&, const PieceHold&) = default;
+};
+
 class Drape {
 public:
     static constexpr float frame_s = 1.0F / 30.0F;
@@ -108,6 +116,15 @@ public:
     // The garment's model as built (mesh in pattern and world space, element parameters,
     // constraints), and what it collides with; the overlays read them (FR-VIS-03).
     [[nodiscard]] const sim::Model& model() const { return model_; }
+    // The project the model was built from, and its mesh; nullptr without one. For the exports.
+    [[nodiscard]] const pattern::Project& built_from() const { return built_; }
+    [[nodiscard]] const mesh::ProjectMesh* garment_mesh() const {
+        return meshed_.mesh ? &*meshed_.mesh : nullptr;
+    }
+    // The pattern pieces the garment's mesh was made from, in the mesh's order.
+    [[nodiscard]] const std::vector<pattern::Piece>& meshed_pieces() const {
+        return meshed_.pieces;
+    }
     [[nodiscard]] const std::optional<sim::ColliderSet>& colliders() const { return colliders_; }
     // The body (world, m), and a counter that changes with it.
     [[nodiscard]] const sim::BodyMesh& body() const { return body_; }
@@ -129,13 +146,31 @@ public:
     [[nodiscard]] std::optional<sim::BaryPoint> grabbed() const;
     [[nodiscard]] std::optional<Vec3d> grab_target() const;
 
+    // Strengthen and Solidify (FR-SIM-06). A strengthened piece stays so until it is let go,
+    // through a reset too. A solidified piece takes the shape it has when the solver next takes up
+    // edits, and holds it until it is let go, placed anew or reset; there is no shape to hold while
+    // stopped, so `solid` is ignored then.
+    void hold(const Uuid& piece, const PieceHold& hold);
+    [[nodiscard]] PieceHold held(const Uuid& piece) const;
+
 private:
     struct Grab {
         sim::BaryPoint at{};
         Vec3d target{};
     };
 
+    // What the garment's mesh depends on, and the mesh: an edit that changes none of it, such as
+    // a brush stroke, keeps the mesh (NFR-PERF-05).
+    struct Meshed {
+        std::vector<pattern::Piece> pieces{};
+        std::vector<pattern::Seam> seams{};
+        double particle_distance_mm = 0.0;
+        std::optional<mesh::ProjectMesh> mesh{};
+    };
+
     void rebuild(const pattern::Project& project);
+    // The project's garment at preset_'s particle distance.
+    [[nodiscard]] std::optional<sim::Model> build(const pattern::Project& project, Message& error);
     [[nodiscard]] bool in_flight() const { return frame_.valid(); }
     void collect();
     void solver_failed();
@@ -146,10 +181,12 @@ private:
     void use_solver(ActiveSolver active);
     void take_stats();
     void apply_constraints();
+    void apply_holds();
 
     std::optional<pattern::Project> seen_{}; // as of the last sync
     pattern::Project built_{};               // what the solver has taken up
     sim::QualityPreset preset_{};
+    Meshed meshed_{};
     sim::Model model_{};
     std::vector<sim::Vec3f> positions_{};
     std::uint32_t revision_ = 0;
@@ -176,6 +213,10 @@ private:
     DrapeState state_ = DrapeState::stopped;
     std::optional<Message> error_{};
     std::optional<Grab> grab_{};
+    std::map<Uuid, PieceHold> holds_{};
+    std::map<Uuid, sim::PieceShape> shapes_{}; // of the solidified pieces, on the current mesh
+    sim::ElementParams given_{};               // the parameters the solver has: the model's, held
+    bool holds_dirty_ = false;                 // a hold changed while a frame was in flight
 };
 
 } // namespace fuail::app::editor

@@ -1,5 +1,5 @@
 // NFR-QUAL-01 (M2 criterion C1): the virtual cantilever's bending length is within 10% of the
-// analytic value c = (B / (w g))^(1/3) for the first six presets, warp and weft, at the Fine
+// analytic value c = (B / (w g))^(1/3) for every preset, warp and weft, at the Fine
 // setting, on the CPU solver (D22). A run at particle distance h (5, 10 or 20 mm) is in scope when
 // h <= c / 1.2 in the tested direction (PRD r7); 5 mm always is. Runs out of scope are reported as
 // informational, not held to 10%. Every run must come to rest.
@@ -82,4 +82,28 @@ TEST_CASE("NFR-QUAL-01: virtual cantilever, satin") {
 
 TEST_CASE("NFR-QUAL-01: virtual cantilever, cotton jersey") {
     check_preset("cotton_jersey");
+}
+
+TEST_CASE("NFR-QUAL-01: virtual cantilever, linen") {
+    check_preset("linen");
+}
+
+TEST_CASE("NFR-QUAL-01: virtual cantilever, wool coating") {
+    check_preset("wool_coating");
+}
+
+TEST_CASE("NFR-QUAL-01: virtual cantilever, chiffon") {
+    check_preset("chiffon");
+}
+
+TEST_CASE("NFR-QUAL-01: virtual cantilever, organza") {
+    check_preset("organza");
+}
+
+TEST_CASE("NFR-QUAL-01: virtual cantilever, viscose lining") {
+    check_preset("viscose_lining");
+}
+
+TEST_CASE("NFR-QUAL-01: virtual cantilever, scuba") {
+    check_preset("scuba");
 }

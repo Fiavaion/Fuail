@@ -412,6 +412,38 @@ double largest_move(const std::vector<sim::Vec3f>& a, const std::vector<sim::Vec
 
 } // namespace
 
+TEST_CASE("FR-SIM-07: an edit that cannot be built leaves the drape as it was, mesh and pieces "
+          "together") {
+    pattern::Document doc = garment();
+    Drape drape;
+    drape.sync(doc.project(), {});
+    REQUIRE(drape.play(cpu_solver));
+    frame(drape, 2);
+    const std::size_t vertices = drape.positions().size();
+
+    // One piece less, a new mesh size, and a pin that is not on the cloth.
+    run(doc, "piece.delete", R"({"piece": "b0000000-0000-4000-8000-000000000001"})");
+    pattern::Project broken = doc.project();
+    broken.scene.simulation.quality = pattern::Quality::normal;
+    broken.pins.push_back({.id = *Uuid::parse("d0000000-0000-4000-8000-000000000001"),
+                           .at = {front_id, {5000.0, 5000.0}},
+                           .world_mm = {}});
+    drape.sync(broken, {});
+    frame(drape);
+    CHECK(drape.error());
+    CHECK(drape.positions().size() == vertices);
+    REQUIRE(drape.model().mesh.pieces.size() == 2);
+    REQUIRE(drape.meshed_pieces().size() == 2);
+    CHECK(drape.built_from().pieces.size() == 2);
+
+    broken.pins.clear();
+    drape.sync(broken, {});
+    frame(drape);
+    CHECK_FALSE(drape.error());
+    CHECK(drape.model().mesh.pieces.size() == 1);
+    CHECK(drape.meshed_pieces().size() == 1);
+}
+
 TEST_CASE("C14, FR-SIM-07: fabric and seam changes reach a running drape in the next frame, "
           "without a rebuild") {
     pattern::Document doc = garment();
@@ -582,4 +614,63 @@ TEST_CASE("FR-SIM-07: the CPU solver steps on a worker thread; the drape shows t
     CHECK(drape.grabbing());
     drape.reset();
     CHECK(drape.state() == DrapeState::stopped);
+}
+
+TEST_CASE("M4 C13, FR-SIM-06: a piece is strengthened and solidified in a running drape, and the "
+          "project never knows") {
+    pattern::Document doc = garment();
+    const pattern::Project before = doc.project();
+    const sim::Model model = fresh_build(before);
+    Drape drape;
+    drape.sync(before, {});
+    Recorders recorders;
+
+    // Stopped: strengthened from the first frame; there is no shape to hold yet.
+    drape.hold(front_id, {.strengthened = true, .solid = 1000.0});
+    CHECK(drape.held(front_id) == PieceHold{.strengthened = true, .solid = std::nullopt});
+    REQUIRE(drape.play(recorders.factory()));
+    REQUIRE(recorders.made.size() == 1);
+    Recorder& solver = *recorders.made[0];
+    sim::ElementParams given = model.params;
+    const auto take = [&] {
+        apply_patches(given, solver.patches);
+        solver.patches.clear();
+    };
+    take();
+    sim::ElementParams strong = model.params;
+    const std::vector<std::uint8_t> front{1, 0};
+    sim::strengthen(model.mesh, front, sim::strengthen_factor, strong);
+    CHECK(given == strong);
+
+    // Let go: the fabric's own values again.
+    drape.hold(front_id, {});
+    frame(drape, 3);
+    take();
+    CHECK(given == model.params);
+
+    // Solidified in the shape it has then, which stays when only the strength changes.
+    const sim::PieceShape shape = sim::piece_shape(model, drape.positions(), 1);
+    drape.hold(back_id, {.strengthened = false, .solid = 1000.0});
+    take();
+    sim::ElementParams solid = model.params;
+    sim::solidify(model.mesh, 1, shape, 1000.0, solid);
+    CHECK(given == solid);
+    frame(drape, 2);
+    drape.hold(back_id, {.strengthened = false, .solid = 50.0});
+    take();
+    solid = model.params;
+    sim::solidify(model.mesh, 1, shape, 50.0, solid);
+    CHECK(given == solid);
+
+    // A remesh keeps the hold, in the shape carried across.
+    run(doc, "scene.set_simulation", R"({"quality": "normal", "solver": "cpu"})");
+    drape.sync(doc.project(), {});
+    REQUIRE(recorders.made.size() == 2);
+    CHECK_FALSE(recorders.made[1]->patches.empty());
+    CHECK(drape.held(back_id).solid == 50.0);
+
+    // A reset lets a solid piece go.
+    drape.reset();
+    CHECK(drape.held(back_id) == PieceHold{});
+    CHECK(doc.project().fabrics == before.fabrics);
 }

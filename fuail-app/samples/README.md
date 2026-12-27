@@ -1,7 +1,7 @@
 # Sample projects (FR-APP-06)
 
 Garments drafted for Fuáil and released under CC0 1.0: nothing here is copied from another
-pattern source. Each folder holds a plain `project.json` (schema 4, `docs/formats/project.md`), the
+pattern source. Each folder holds a plain `project.json` (schema 5, `docs/formats/project.md`), the
 form the app saves inside a `.fuail` container, sized to the built-in body and arranged round it.
 
 | Sample | Pieces | Sewing and hold | Fabric |
