@@ -33,7 +33,11 @@ namespace fuail::sim {
 // origin and the grain along X, on a disc 180 mm across that holds its middle flat.
 inline constexpr double drape_swatch_mm = 300.0;
 inline constexpr double drape_support_mm = 180.0;
-[[nodiscard]] pattern::Project drape_project(const fabric::Parameters& fabric);
+// Another support changes how much hangs down; it is narrower than the swatch, whose middle may
+// lie `off_centre` from its own (mm, in the plane of the pattern).
+[[nodiscard]] pattern::Project drape_project(const fabric::Parameters& fabric,
+                                             double support_mm = drape_support_mm,
+                                             pattern::Vec2 off_centre = {});
 
 // `load_n` hung along the strip's bottom edge: extra mass on its vertices, each by its share of
 // the edge. `strip` is a model of hang_project().
@@ -99,6 +103,7 @@ private:
 };
 
 // The drape coefficient, %, of a swatch of drape_project() at `positions`.
-[[nodiscard]] double drape_coefficient(const SimMesh& mesh, std::span<const Vec3f> positions);
+[[nodiscard]] double drape_coefficient(const SimMesh& mesh, std::span<const Vec3f> positions,
+                                       double support_mm = drape_support_mm);
 
 } // namespace fuail::sim

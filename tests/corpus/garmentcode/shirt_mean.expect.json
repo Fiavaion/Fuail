@@ -1,0 +1,443 @@
+{
+ "source": "GarmentCode (github.com/maria-korosteleva/GarmentCode), shirt_mean_specification.json; MIT, see LICENSE",
+ "synthetic": false,
+ "pieces": [
+  {
+   "name": "left btorso",
+   "width": 262.21855,
+   "height": 458.967432,
+   "perimeter": 1342.209163,
+   "area": 100859.8294
+  },
+  {
+   "name": "left ftorso",
+   "width": 286.9053,
+   "height": 459.859516,
+   "perimeter": 1355.481885,
+   "area": 100367.4046
+  },
+  {
+   "name": "left sleeve f",
+   "width": 312.047742,
+   "height": 212.590071,
+   "perimeter": 983.692287,
+   "area": 58992.0641
+  },
+  {
+   "name": "left sleeve b",
+   "width": 312.08419,
+   "height": 212.590071,
+   "perimeter": 985.129346,
+   "area": 59590.8923
+  },
+  {
+   "name": "right ftorso",
+   "width": 286.9053,
+   "height": 459.859516,
+   "perimeter": 1355.481885,
+   "area": 100367.4046
+  },
+  {
+   "name": "right sleeve b",
+   "width": 312.08419,
+   "height": 212.590071,
+   "perimeter": 985.129346,
+   "area": 59590.8923
+  },
+  {
+   "name": "right sleeve f",
+   "width": 312.047742,
+   "height": 212.590071,
+   "perimeter": 983.692287,
+   "area": 58992.0641
+  },
+  {
+   "name": "right btorso",
+   "width": 262.21855,
+   "height": 458.967432,
+   "perimeter": 1342.209163,
+   "area": 100859.8294
+  }
+ ],
+ "darts": 0,
+ "seams": [
+  {
+   "a": "left sleeve f",
+   "b": "left sleeve b",
+   "a_from": [
+    312.047742,
+    212.590071
+   ],
+   "a_to": [
+    0.0,
+    212.590071
+   ],
+   "b_from": [
+    0.0,
+    212.590071
+   ],
+   "b_to": [
+    312.047742,
+    212.590071
+   ],
+   "clear": true
+  },
+  {
+   "a": "left sleeve f",
+   "b": "left sleeve b",
+   "a_from": [
+    84.398484,
+    0.0
+   ],
+   "a_to": [
+    312.047742,
+    0.0
+   ],
+   "b_from": [
+    227.649258,
+    0.0
+   ],
+   "b_to": [
+    0.0,
+    0.0
+   ],
+   "clear": true
+  },
+  {
+   "a": "left sleeve f",
+   "b": "left ftorso",
+   "a_from": [
+    0.0,
+    212.590071
+   ],
+   "a_to": [
+    84.398484,
+    0.0
+   ],
+   "b_from": [
+    172.284,
+    442.445151
+   ],
+   "b_to": [
+    279.380061,
+    262.129149
+   ],
+   "clear": true
+  },
+  {
+   "a": "left sleeve b",
+   "b": "left ftorso",
+   "a_from": [
+    227.649258,
+    0.0
+   ],
+   "a_to": [
+    230.178122,
+    7.090788
+   ],
+   "b_from": [
+    279.380061,
+    262.129149
+   ],
+   "b_to": [
+    286.9053,
+    262.294551
+   ],
+   "clear": false
+  },
+  {
+   "a": "left sleeve b",
+   "b": "left btorso",
+   "a_from": [
+    230.178122,
+    7.090788
+   ],
+   "a_to": [
+    312.062987,
+    205.112083
+   ],
+   "b_from": [
+    -0.0,
+    261.402461
+   ],
+   "b_to": [
+    89.326119,
+    434.100386
+   ],
+   "clear": true
+  },
+  {
+   "a": "left sleeve b",
+   "b": "left btorso",
+   "a_from": [
+    312.062987,
+    205.112083
+   ],
+   "a_to": [
+    312.047742,
+    212.590071
+   ],
+   "b_from": [
+    89.326119,
+    434.100386
+   ],
+   "b_to": [
+    89.93455,
+    441.553061
+   ],
+   "clear": true
+  },
+  {
+   "a": "left ftorso",
+   "b": "left btorso",
+   "a_from": [
+    172.284,
+    442.445151
+   ],
+   "a_to": [
+    128.474,
+    459.859516
+   ],
+   "b_from": [
+    89.93455,
+    441.553061
+   ],
+   "b_to": [
+    133.74455,
+    458.967432
+   ],
+   "clear": false
+  },
+  {
+   "a": "left ftorso",
+   "b": "left btorso",
+   "a_from": [
+    286.9053,
+    0.0
+   ],
+   "a_to": [
+    286.9053,
+    262.294551
+   ],
+   "b_from": [
+    -0.0,
+    0.0
+   ],
+   "b_to": [
+    -0.0,
+    261.402461
+   ],
+   "clear": true
+  },
+  {
+   "a": "right sleeve f",
+   "b": "right sleeve b",
+   "a_from": [
+    312.047742,
+    212.590071
+   ],
+   "a_to": [
+    0.0,
+    212.590071
+   ],
+   "b_from": [
+    0.036448,
+    212.590071
+   ],
+   "b_to": [
+    312.08419,
+    212.590071
+   ],
+   "clear": true
+  },
+  {
+   "a": "right sleeve f",
+   "b": "right sleeve b",
+   "a_from": [
+    0.0,
+    0.0
+   ],
+   "a_to": [
+    227.649258,
+    0.0
+   ],
+   "b_from": [
+    312.08419,
+    0.0
+   ],
+   "b_to": [
+    84.434932,
+    0.0
+   ],
+   "clear": true
+  },
+  {
+   "a": "right sleeve f",
+   "b": "right ftorso",
+   "a_from": [
+    227.649258,
+    0.0
+   ],
+   "a_to": [
+    312.047742,
+    212.590071
+   ],
+   "b_from": [
+    7.525239,
+    262.129149
+   ],
+   "b_to": [
+    114.6213,
+    442.445151
+   ],
+   "clear": true
+  },
+  {
+   "a": "right sleeve b",
+   "b": "right ftorso",
+   "a_from": [
+    81.906067,
+    7.090788
+   ],
+   "a_to": [
+    84.434932,
+    0.0
+   ],
+   "b_from": [
+    0.0,
+    262.294551
+   ],
+   "b_to": [
+    7.525239,
+    262.129149
+   ],
+   "clear": false
+  },
+  {
+   "a": "right sleeve b",
+   "b": "right btorso",
+   "a_from": [
+    0.021203,
+    205.112083
+   ],
+   "a_to": [
+    81.906067,
+    7.090788
+   ],
+   "b_from": [
+    172.892431,
+    434.100386
+   ],
+   "b_to": [
+    262.21855,
+    261.402461
+   ],
+   "clear": true
+  },
+  {
+   "a": "right sleeve b",
+   "b": "right btorso",
+   "a_from": [
+    0.036448,
+    212.590071
+   ],
+   "a_to": [
+    0.021203,
+    205.112083
+   ],
+   "b_from": [
+    172.284,
+    441.553061
+   ],
+   "b_to": [
+    172.892431,
+    434.100386
+   ],
+   "clear": true
+  },
+  {
+   "a": "right ftorso",
+   "b": "right btorso",
+   "a_from": [
+    158.4313,
+    459.859516
+   ],
+   "a_to": [
+    114.6213,
+    442.445151
+   ],
+   "b_from": [
+    128.474,
+    458.967432
+   ],
+   "b_to": [
+    172.284,
+    441.553061
+   ],
+   "clear": false
+  },
+  {
+   "a": "right ftorso",
+   "b": "right btorso",
+   "a_from": [
+    0.0,
+    262.294551
+   ],
+   "a_to": [
+    0.0,
+    0.0
+   ],
+   "b_from": [
+    262.21855,
+    261.402461
+   ],
+   "b_to": [
+    262.21855,
+    0.0
+   ],
+   "clear": true
+  },
+  {
+   "a": "right ftorso",
+   "b": "left ftorso",
+   "a_from": [
+    286.9053,
+    0.0
+   ],
+   "a_to": [
+    286.9053,
+    317.582444
+   ],
+   "b_from": [
+    0.0,
+    0.0
+   ],
+   "b_to": [
+    0.0,
+    317.582444
+   ],
+   "clear": true
+  },
+  {
+   "a": "right btorso",
+   "b": "left btorso",
+   "a_from": [
+    0.0,
+    405.8043
+   ],
+   "a_to": [
+    0.0,
+    0.0
+   ],
+   "b_from": [
+    262.21855,
+    405.8043
+   ],
+   "b_to": [
+    262.21855,
+    0.0
+   ],
+   "clear": true
+  }
+ ]
+}

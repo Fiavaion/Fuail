@@ -32,6 +32,14 @@ Values are in the units students measure (D7). Keys name their unit; the solver 
 provisional: a starting value, not yet measured. `bending_bias_un_m` may be listed only when the
 fabric has it.
 
+A bending value estimated from a photo of a drape (FR-AI-01, ADR 0013) also has `photo`:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `low`, `high` | µN·m | the band the value is likely to lie in; it holds the value |
+| `misfit_mm` | mm | how far the nearest simulated drape's outline is from the photo's |
+| `image` | string, optional | the photo, an image file of the project's container. Refused in a `.fufab` file, which has no images; saving one leaves it out |
+
 **Schema 1** still loads, and saves as schema 2. It had one `provenance` for the whole fabric in
 place of `measured`: `{"status": "provisional"}` reads as nothing measured, and
 `{"status": "measured", "date": …, "swatch": …}` as every required parameter measured in that
@@ -134,6 +142,32 @@ still moving at 8 mm/s at 10 s, where at 0.01 it has settled into folds
 `calico` (`fuail::fabric::default_fabric()`, ADR 0003). Ids use underscores because string-table
 keys allow no hyphens.
 
+## Estimating from a photo at the command line
+
+`fuail-cli swatch-template --out template.pdf` writes the 300 mm circle to cut out.
+`fuail-cli drape-photo setup.json --out cloth.fufab` estimates the bending stiffness from a photo
+(FR-AI-01). The setup file:
+
+```json
+{
+  "photo": "drape.png",
+  "preset": "calico",
+  "date": "2026-12-24",
+  "swatch": "Shelf 3",
+  "line_mm": 150,
+  "swatch_weight_g": 10.6,
+  "thickness_mm": 0.35,
+  "support_diameter_mm": 180,
+  "support_height_mm": 120,
+  "grain_mark": [[1510, 1204], [2032, 1391]]
+}
+```
+
+`photo` is a PNG, found from the setup file's folder. `preset` gives the values that the photo does
+not. `swatch` becomes the fabric's name. `line_mm`, optional, is the measured length of the printed
+sheet's 150 mm line. `grain_mark` is the two ends of the 100 mm grain line, in pixels of the photo from
+its top left corner, in either order.
+
 ## Library folders
 
 A library folder (FR-FAB-06) is any folder of `.fufab` files, for example a shared folder on a
@@ -164,6 +198,7 @@ fabric without a name, is refused and changes nothing.
 | `fabric.set_appearance` | `fabric`, and any of the appearance's keys | sets those; an empty `texture` or `normal_map` removes it |
 | `fabric.set` | `fabric`, `parameter`, `value` | sets one parameter, named by its key in the table above (including `bending_bias_un_m`) |
 | `fabric.measure` | `fabric`, `date`, `swatch`, `readings` | works out parameters from a student's readings (below) and marks them measured |
+| `fabric.measure_by_photo` | `fabric`, `date`, `swatch`, `estimate`, `image`? | takes an estimate from a photo: `estimate` holds `warp`, `warp_low`, `warp_high`, `weft`, `weft_low`, `weft_high` (µN·m), `misfit_mm`, `swatch_weight_g` and `thickness_mm`. Sets both bending values, weight and thickness, marks them measured, and removes the bias value |
 | `fabric.clear_bias` | `fabric` | removes the explicit bias bending stiffness, so the bias is interpolated again |
 | `fabric.rename` | `fabric`, `name` | renames the fabric |
 | `fabric.delete` | `fabric` | removes the fabric and its assignments; those pieces are cut from the default fabric again |

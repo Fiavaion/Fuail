@@ -295,7 +295,7 @@ bool piece_contains(const Piece& piece, Vec2 p, double tolerance) {
                        [&](const Hole& h) { return near_loop(h.nodes, p, tolerance); });
 }
 
-Vec2 outline_centre(const Piece& piece) {
+Extent outline_bounds(const Piece& piece) {
     Vec2 low{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
     Vec2 high = -1.0 * low;
     const auto include = [&](Vec2 v) {
@@ -327,7 +327,12 @@ Vec2 outline_centre(const Piece& piece) {
         extremes(c.p0.x, c.p1.x, c.p2.x, c.p3.x);
         extremes(c.p0.y, c.p1.y, c.p2.y, c.p3.y);
     }
-    return 0.5 * (low + high);
+    return {low, high};
+}
+
+Vec2 outline_centre(const Piece& piece) {
+    const Extent box = outline_bounds(piece);
+    return 0.5 * (box.low + box.high);
 }
 
 Point3 rotate_xyz(Point3 v, Point3 degrees) {
@@ -340,13 +345,13 @@ Point3 rotate_xyz(Point3 v, Point3 degrees) {
             v.z};
 }
 
-Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p) {
+Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p, double lift) {
     const Vec2 local = p - centre;
-    Point3 v{local.x, local.y, 0.0};
+    Point3 v{local.x, local.y, lift};
     if (placement.wrap_radius_mm) {
         const double r = *placement.wrap_radius_mm;
-        v.x = r * std::sin(local.x / r);
-        v.z = r * std::cos(local.x / r) - r;
+        v.x = (r + lift) * std::sin(local.x / r);
+        v.z = (r + lift) * std::cos(local.x / r) - r;
     }
     if (placement.bend && local.y > placement.bend->height_mm) {
         const double h = placement.bend->height_mm;
@@ -362,6 +367,16 @@ Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p) {
 
 Point3 place_point(const Piece& piece, const Placement& placement, Vec2 p) {
     return place_point(placement, outline_centre(piece), p);
+}
+
+Point3 turn_of(Point3 x, Point3 y, Point3 z) {
+    constexpr double to_degrees = 180.0 / std::numbers::pi;
+    const double about_y = std::asin(std::clamp(-x.z, -1.0, 1.0));
+    if (std::abs(x.z) > 1.0 - 1e-12) { // turned a quarter about Y: X and Z turn as one
+        return {std::atan2(-z.y, y.y) * to_degrees, about_y * to_degrees, 0.0};
+    }
+    return {std::atan2(y.z, z.z) * to_degrees, about_y * to_degrees,
+            std::atan2(x.y, x.x) * to_degrees};
 }
 
 } // namespace fuail::pattern

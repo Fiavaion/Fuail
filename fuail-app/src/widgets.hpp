@@ -114,6 +114,16 @@ inline bool path_input(const char* id, std::span<char> buffer, const std::string
     return result;
 }
 
+// The path typed, with the extension it needs when it has none.
+inline std::string path_with(std::span<const char> buffer, std::string_view extension) {
+    std::string path(buffer.data());
+    const std::size_t name = path.find_last_of("/\\") + 1; // 0 without a folder
+    if (path.find('.', name) == std::string::npos) {
+        path.append(".").append(extension);
+    }
+    return path;
+}
+
 // A colour: a swatch that opens a picker, and its red, green and blue to type, 0 to 255. True when
 // it changed this frame. (ImGui's own popup would show words of its own, in English.)
 inline bool colour_field(const char* id, std::array<float, 3>& colour) {

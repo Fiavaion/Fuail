@@ -207,7 +207,7 @@ std::optional<Measured> measure(const Parameters& base, const Readings& r, Messa
                 return info.value == value;
             })->key);
     };
-    if (r.swatch_weight_g) {
+    if (r.swatch_weight_g && r.swatch_width_mm && r.swatch_length_mm) {
         set(&Parameters::density_g_m2,
             *r.swatch_weight_g / (*r.swatch_width_mm * *r.swatch_length_mm * 1e-6));
     }
@@ -229,7 +229,7 @@ std::optional<Measured> measure(const Parameters& base, const Readings& r, Messa
         p.bending_bias_un_m = rigidity(*r.overhang_bias_mm);
         out.keys.emplace_back(bias_key);
     }
-    if (hangs) {
+    if (hangs && r.strip_width_mm && r.strip_length_mm) {
         const Strip strip{.width_m = *r.strip_width_mm * 1e-3,
                           .length_m = *r.strip_length_mm * 1e-3};
         // Stretch per N/m of pull; nullopt with `error` set when it cannot be used.
@@ -295,7 +295,7 @@ std::optional<Measured> measure(const Parameters& base, const Readings& r, Messa
 
 Readings expected_readings(const Parameters& p, const Readings& done) {
     Readings out = done;
-    if (done.swatch_weight_g) {
+    if (done.swatch_weight_g && done.swatch_width_mm && done.swatch_length_mm) {
         out.swatch_weight_g =
             p.density_g_m2 * *done.swatch_width_mm * *done.swatch_length_mm * 1e-6;
     }

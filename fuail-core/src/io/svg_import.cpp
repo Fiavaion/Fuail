@@ -1699,13 +1699,17 @@ std::optional<SvgImport> import_svg(std::string_view text, UuidSource& ids, Mess
     return result;
 }
 
-void rescale(std::vector<pattern::Piece>& pieces, double factor) {
-    const auto nodes = [factor](std::vector<Node>& list) {
+namespace {
+
+// Puts every point of the pieces' geometry through `map`.
+template <typename Map>
+void map_points(std::vector<pattern::Piece>& pieces, const Map& map) {
+    const auto nodes = [&map](std::vector<Node>& list) {
         for (Node& n : list) {
-            n.position = factor * n.position;
+            n.position = map(n.position);
             if (n.segment == SegmentKind::cubic) {
-                n.handle_out = factor * n.handle_out;
-                n.handle_in = factor * n.handle_in;
+                n.handle_out = map(n.handle_out);
+                n.handle_in = map(n.handle_in);
             }
         }
     };
@@ -1718,13 +1722,23 @@ void rescale(std::vector<pattern::Piece>& pieces, double factor) {
             nodes(p.nodes);
         }
         for (pattern::InternalPoint& p : piece.points) {
-            p.position = factor * p.position;
+            p.position = map(p.position);
         }
         if (std::optional<pattern::Grainline>& grain = piece.grainline; grain.has_value()) {
-            grain->start = factor * grain->start;
-            grain->end = factor * grain->end;
+            grain->start = map(grain->start);
+            grain->end = map(grain->end);
         }
     }
+}
+
+} // namespace
+
+void rescale(std::vector<pattern::Piece>& pieces, double factor) {
+    map_points(pieces, [factor](Vec2 p) { return factor * p; });
+}
+
+void translate(std::vector<pattern::Piece>& pieces, Vec2 offset) {
+    map_points(pieces, [offset](Vec2 p) { return p + offset; });
 }
 
 std::optional<double> scale_factor(Vec2 a, Vec2 b, double real_distance_mm) {

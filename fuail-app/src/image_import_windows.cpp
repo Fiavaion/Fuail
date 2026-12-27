@@ -17,6 +17,9 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
+// The resolution written by programs that do not know one.
+constexpr double largest_empty_dpi = 96.0;
+
 // The turn a camera notes in a JPEG or TIFF, so that the picture shows as it was taken.
 WICBitmapTransformOptions noted_turn(IWICBitmapFrameDecode& frame) {
     ComPtr<IWICMetadataQueryReader> notes;
@@ -41,13 +44,20 @@ WICBitmapTransformOptions noted_turn(IWICBitmapFrameDecode& frame) {
     }
 }
 
-std::optional<Image> decode(IWICImagingFactory& factory, IWICBitmapDecoder& decoder) {
+std::optional<Picture> decode(IWICImagingFactory& factory, IWICBitmapDecoder& decoder) {
     ComPtr<IWICBitmapFrameDecode> frame;
     UINT width = 0;
     UINT height = 0;
     if (FAILED(decoder.GetFrame(0, &frame)) || FAILED(frame->GetSize(&width, &height)) ||
         width == 0 || height == 0) {
         return std::nullopt;
+    }
+    Picture picture{.image = {}, .width_in_file = width, .dots_per_inch = {}};
+    double across = 0.0;
+    double down = 0.0;
+    if (SUCCEEDED(frame->GetResolution(&across, &down)) && std::abs(across - down) < 1.0 &&
+        across > largest_empty_dpi + 0.5) {
+        picture.dots_per_inch = across;
     }
     ComPtr<IWICBitmapSource> source = frame;
     if (const UINT longest = std::max(width, height); longest > max_picture_side) {
@@ -82,21 +92,26 @@ std::optional<Image> decode(IWICImagingFactory& factory, IWICBitmapDecoder& deco
             return std::nullopt;
         }
         source = rotator;
+        if (turn != WICBitmapTransformRotate180) {
+            picture.width_in_file = height;
+        }
     }
     if (FAILED(source->GetSize(&width, &height))) {
         return std::nullopt;
     }
-    Image image{width, height, {}};
+    Image& image = picture.image;
+    image.width = width;
+    image.height = height;
     const UINT row = width * 4;
     image.rgba.resize(static_cast<std::size_t>(row) * height);
     if (FAILED(source->CopyPixels(nullptr, row, static_cast<UINT>(image.rgba.size()),
                                   image.rgba.data()))) {
         return std::nullopt;
     }
-    return image;
+    return picture;
 }
 
-std::optional<Image> decode_file(const std::string& path, bool& opened) {
+std::optional<Picture> decode_file(const std::string& path, bool& opened) {
     ComPtr<IWICImagingFactory> factory;
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapDecoder> decoder;
@@ -120,18 +135,18 @@ std::vector<std::string> picture_extensions() {
     return {"png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"};
 }
 
-std::optional<Image> read_picture(const std::string& path, Message& error) {
+std::optional<Picture> read_picture(const std::string& path, Message& error) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     bool opened = false;
-    std::optional<Image> image = decode_file(path, opened);
+    std::optional<Picture> picture = decode_file(path, opened);
     if (SUCCEEDED(com)) {
         CoUninitialize();
     }
-    if (!image) {
+    if (!picture) {
         error = {opened ? "app.fabric.look.error.picture" : "app.file.error.read",
                  {{"path", path}}};
     }
-    return image;
+    return picture;
 }
 
 } // namespace fuail::app

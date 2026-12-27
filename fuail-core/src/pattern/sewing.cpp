@@ -1,11 +1,15 @@
+#include "pressed.hpp"
+
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/sewing.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace fuail::pattern {
@@ -168,6 +172,37 @@ struct SideRuns {
     std::vector<int> layer; // of each run's piece
 };
 
+// Whether two runs of one piece, folded along its pressed lines, meet the wrong way round: the
+// start of each nearer the other's end. Nullopt when they are not of one piece, or it has no such
+// lines.
+std::optional<bool> crossed_when_folded(const Project& project, const SeamRun& a,
+                                        const SeamRun& b) {
+    const Piece* piece = find_piece(project, a.piece);
+    if (piece == nullptr || a.piece != b.piece) {
+        return std::nullopt;
+    }
+    const PressedFolds pressed(*piece, 0.0, 90.0); // a soft pleat's layers face the same ways
+    if (!pressed.any()) {
+        return std::nullopt;
+    }
+    const auto ends = [&](const SeamRun& run) {
+        const auto at = [&](const EdgePoint& e) {
+            const TrackSegment s = *find_segment(*piece, e.edge);
+            const Cubic c = loop_segment(s.track.nodes, s.segment);
+            return pressed(point_at(c, parameter_at_fraction(c, e.fraction))).at;
+        };
+        std::array<Vec2, 2> out{at(run.from), at(run.to)};
+        if (run.reversed) {
+            std::swap(out[0], out[1]);
+        }
+        return out;
+    };
+    const auto p = ends(a);
+    const auto q = ends(b);
+    const auto apart = [](Vec2 from, Vec2 to) { return std::hypot(to.x - from.x, to.y - from.y); };
+    return apart(p[0], q[0]) + apart(p[1], q[1]) > apart(p[0], q[1]) + apart(p[1], q[0]);
+}
+
 std::optional<SideRuns> side_runs(const Project& project, const std::vector<SeamRun>& runs) {
     SideRuns side;
     for (const SeamRun& run : runs) {
@@ -273,15 +308,90 @@ std::optional<SeamMeasure> measure_seam(const Project& project, const Seam& seam
         double ub = 0.0;
         for (std::size_t k = 0; k < b->cloth.size(); ++k) {
             const double ub1 = ub + b->run_length[k] / b->length;
-            if (a->cloth[i] != 0 && a->cloth[i] == b->cloth[k] && a->layer[i] == b->layer[k] &&
+            if (a->cloth[i] != 0 && b->cloth[k] != 0 && a->layer[i] == b->layer[k] &&
                 std::min(ua1, ub1) - std::max(ua, ub) > overlap) {
-                m.twisted = true;
+                m.twisted = m.twisted || crossed_when_folded(project, seam.a[i], seam.b[k])
+                                             .value_or(a->cloth[i] == b->cloth[k]);
             }
             ub = ub1;
         }
         ua = ua1;
     }
     return m;
+}
+
+namespace {
+
+// Where the notches of one side lie, mm from the seam's start in sewing order.
+std::vector<double> notches_along(const Project& project, const std::vector<SeamRun>& runs) {
+    std::vector<double> out;
+    double start = 0.0;
+    for (const SeamRun& run : runs) {
+        const Piece& piece = *find_piece(project, run.piece);
+        const auto segment_at = find_segment(piece, run.from.edge);
+        const std::optional<std::vector<SegmentSpan>> spans = covered_spans(piece, run);
+        if (!segment_at || !spans) {
+            continue;
+        }
+        const Track& track = segment_at->track;
+        const double whole = spans_length(track, *spans);
+        double along = 0.0;
+        for (const SegmentSpan& s : *spans) {
+            const double segment = length(loop_segment(track.nodes, s.segment));
+            for (const Notch& n : piece.notches) {
+                if (n.edge == track.nodes[s.segment].id && n.fraction >= s.from &&
+                    n.fraction <= s.to) {
+                    const double at = along + (n.fraction - s.from) * segment;
+                    out.push_back(start + (run.reversed ? whole - at : at));
+                }
+            }
+            along += (s.to - s.from) * segment;
+        }
+        start += whole;
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
+} // namespace
+
+std::vector<WalkedNotch> walk_seam(const Project& project, const Seam& seam) {
+    const std::optional<SeamMeasure> m = measure_seam(project, seam);
+    if (!m) {
+        return {};
+    }
+    const std::vector<double> a = notches_along(project, seam.a);
+    const std::vector<double> b = notches_along(project, seam.b);
+    // The index of the notch in `list` nearest to a share of the side's length.
+    const auto nearest = [](const std::vector<double>& list, double total, double share) {
+        return static_cast<std::size_t>(
+            std::ranges::min_element(list, {},
+                                     [&](double x) { return std::abs(x / total - share); }) -
+            list.begin());
+    };
+    std::vector<WalkedNotch> out;
+    std::vector<bool> met(b.size(), false);
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        WalkedNotch w{.a = a[i], .b = std::nullopt};
+        if (!b.empty()) {
+            // A pair only when each is the other's nearest.
+            const std::size_t k = nearest(b, m->length_b, a[i] / m->length_a);
+            if (!met[k] && nearest(a, m->length_a, b[k] / m->length_b) == i) {
+                w.b = b[k];
+                met[k] = true;
+            }
+        }
+        out.push_back(w);
+    }
+    for (std::size_t k = 0; k < b.size(); ++k) {
+        if (!met[k]) {
+            out.push_back({.a = std::nullopt, .b = b[k]});
+        }
+    }
+    std::ranges::sort(out, {}, [&m](const WalkedNotch& w) {
+        return w.a ? *w.a / m->length_a : *w.b / m->length_b;
+    });
+    return out;
 }
 
 namespace {

@@ -1,5 +1,7 @@
 // Pictures (FR-FAB-07, FR-VIS-05, NFR-QUAL-05): PNG round trips, a file another program wrote, and
 // damaged ones; halving averages light, not numbers.
+#include "../fuzz/mutator.hpp"
+
 #include <fuail/core/image.hpp>
 
 #include <doctest/doctest.h>
@@ -9,6 +11,8 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <string>
+#include <tuple>
 #include <vector>
 
 using fuail::Image;
@@ -61,6 +65,57 @@ TEST_CASE("FR-FAB-07: a PNG written by another program, with filters this one do
             CHECK(image->rgba[i + 3] == 255);
         }
     }
+}
+
+// Puts each chunk's checksum right, so that damage inside it reaches the reader.
+void repair_checksums(std::string& png) {
+    const auto byte = [&png](std::size_t i) { return static_cast<std::uint8_t>(png[i]); };
+    for (std::size_t at = 8; at + 12 <= png.size();) {
+        std::size_t length = 0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            length = length * 256 + byte(at + i);
+        }
+        if (length > png.size() - at - 12) {
+            return;
+        }
+        std::uint32_t sum = 0xFFFFFFFFU;
+        for (std::size_t i = at + 4; i < at + 8 + length; ++i) {
+            sum ^= byte(i);
+            for (int bit = 0; bit < 8; ++bit) {
+                sum = (sum >> 1U) ^ ((sum & 1U) != 0 ? 0xEDB88320U : 0U);
+            }
+        }
+        for (std::size_t i = 0; i < 4; ++i) {
+            png[at + 8 + length + i] = static_cast<char>((~sum >> (24 - 8 * i)) & 0xFFU);
+        }
+        at += 12 + length;
+    }
+}
+
+TEST_CASE("NFR-QUAL-05: 10,000 mutated PNGs never crash the reader") {
+    // M5 criterion C21 for images.
+    std::vector<std::string> seeds;
+    for (const auto& [width, height, opaque] :
+         {std::tuple{9U, 5U, false}, std::tuple{31U, 40U, true}, std::tuple{1U, 1U, true}}) {
+        const std::vector<std::uint8_t> png =
+            fuail::io::encode_png(width, height, noise(width, height, opaque).rgba);
+        seeds.emplace_back(png.begin(), png.end());
+    }
+    fuail::fuzz::Mutator mutator(20261225);
+    int accepted = 0;
+    for (int i = 0; i < 10000; ++i) {
+        std::string png = mutator.next(seeds);
+        if (i % 4 != 0) {
+            repair_checksums(png);
+        }
+        const std::vector<std::uint8_t> bytes(png.begin(), png.end());
+        if (const std::optional<Image> image = fuail::io::decode_png(bytes)) {
+            ++accepted;
+            CHECK(image->rgba.size() == std::size_t{4} * image->width * image->height);
+        }
+    }
+    CHECK(accepted > 0);
+    MESSAGE("accepted " << accepted << " of 10000 mutated files");
 }
 
 TEST_CASE("NFR-QUAL-05: a damaged or cut-off PNG is refused") {

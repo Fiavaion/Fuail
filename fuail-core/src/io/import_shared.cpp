@@ -81,6 +81,30 @@ double distance_to_polygon(Vec2 p, std::span<const Vec2> polygon) {
     return std::sqrt(best);
 }
 
+namespace {
+
+// How far from `p` in the unit direction `out` the polygon's boundary is; infinity if it is not
+// that way.
+double distance_along(Vec2 p, Vec2 out, std::span<const Vec2> polygon) {
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const Vec2 a = polygon[j] - p;
+        const Vec2 ab = polygon[i] - polygon[j];
+        const double across = pattern::cross(out, ab);
+        if (across == 0.0) {
+            continue;
+        }
+        const double t = pattern::cross(a, ab) / across;  // along `out`
+        const double u = pattern::cross(a, out) / across; // along the side
+        if (t >= 0.0 && u >= 0.0 && u <= 1.0) {
+            best = std::min(best, t);
+        }
+    }
+    return best;
+}
+
+} // namespace
+
 OutlinePoint nearest_on_outline(std::span<const Node> outline, Vec2 p) {
     std::size_t best_edge = 0;
     double best_t = 0.0;
@@ -153,11 +177,23 @@ OutlinePoint nearest_on_outline(std::span<const Node> outline, Vec2 p) {
 
 void seam_allowance_from_cut_line(std::vector<Node>& outline, std::span<const Vec2> cut_line) {
     for (std::size_t i = 0; i < outline.size(); ++i) {
-        const double d = distance_to_polygon(
-            pattern::point_at(pattern::loop_segment(outline, i), 0.5), cut_line);
+        const Cubic c = pattern::loop_segment(outline, i);
+        const Vec2 middle = pattern::point_at(c, 0.5);
+        double allowance = distance_to_polygon(middle, cut_line);
+        // Straight out from the edge rather than to the nearest cut line, which by a corner belongs
+        // to the next edge. The outline runs anticlockwise, so out is to the right.
+        const Vec2 along = pattern::derivative_at(c, 0.5);
+        if (allowance > 0.005 && norm(along) > 0.0) {
+            const Vec2 out = (1.0 / norm(along)) * Vec2{along.y, -along.x};
+            const double straight = distance_along(middle, out, cut_line);
+            if (straight <= max_seam_allowance_mm) {
+                allowance = straight;
+            }
+        }
         outline[i].seam_allowance =
-            std::isfinite(d) ? std::clamp(std::round(d * 100.0) / 100.0, 0.0, max_seam_allowance_mm)
-                             : 0.0;
+            std::isfinite(allowance)
+                ? std::clamp(std::round(allowance * 100.0) / 100.0, 0.0, max_seam_allowance_mm)
+                : 0.0;
     }
 }
 

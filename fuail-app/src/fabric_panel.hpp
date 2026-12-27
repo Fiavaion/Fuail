@@ -34,6 +34,8 @@ public:
 
     // Draws the panel's contents into the current window.
     void draw(editor::Editor& editor, const i18n::Translator& tr);
+    // The fabric to measure from a photo (FR-AI-01), when that was asked for on this frame.
+    [[nodiscard]] const std::optional<Uuid>& photo_of() const { return photo_of_; }
 
 private:
     static constexpr std::size_t text_capacity = 1024;
@@ -88,6 +90,7 @@ private:
     };
     std::optional<ColourEdit> colour_edit_{};
     FabricTestsSection tests_;
+    std::optional<Uuid> photo_of_;
 
     TextBuffer library_folder_{};
     std::optional<std::vector<fabric::LibraryEntry>> library_;

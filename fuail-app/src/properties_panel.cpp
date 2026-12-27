@@ -94,6 +94,15 @@ bool button(const i18n::Translator& tr, const char* key, const char* id) {
     return ImGui::Button((text(tr, key) + id).c_str());
 }
 
+// How many cuts or pleats, from 1 up.
+void count_field(const std::string& name, const char* id, int& value) {
+    wrapped(name);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputInt(id, &value, 1, 5);
+    constexpr int most = 200;
+    value = std::clamp(value, 1, most);
+}
+
 // Radio buttons for an enum, one per line.
 template <typename E, std::size_t N>
 void choice(const std::array<std::pair<E, const char*>, N>& items, E& value,
@@ -134,8 +143,68 @@ void PropertiesPanel::draw(Editor& editor, const i18n::Translator& tr) {
             }
         }
     }
+    backgrounds(editor, tr);
     if (!painting) {
         tool(editor, tr);
+    }
+}
+
+void PropertiesPanel::backgrounds(Editor& editor, const i18n::Translator& tr) {
+    if (editor.project().backgrounds.empty()) {
+        return;
+    }
+    heading(text(tr, "app.background.heading"));
+    const Unit unit = editor.unit;
+    // Each picture's fields run commands on the project, so they work on a copy.
+    const std::vector<pattern::Background> pictures = editor.project().backgrounds;
+    for (const pattern::Background& b : pictures) {
+        const std::optional<std::array<Vec2, 4>> corners = editor.background_corners(b);
+        ImGui::PushID(b.id.to_string().c_str());
+        const std::string name = b.image.substr(b.image.rfind('/') + 1);
+        if (!ImGui::CollapsingHeader((name + "###picture").c_str(),
+                                     ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PopID();
+            continue;
+        }
+        pattern::Background next = b;
+        check(text(tr, "app.background.visible"), "###visible", next.visible);
+        check(text(tr, "app.background.locked"), "###locked", next.locked);
+        double value = 0.0;
+        if (const std::optional<editor::TapeReading>& tape = editor.tape()) {
+            if (length_field("###tape", tr, "app.background.tape", tape->straight, unit, value)) {
+                editor.scale_background_by_tape(b, value);
+                ImGui::PopID();
+                continue;
+            }
+        } else {
+            wrapped(text(tr, "app.background.tape_hint"));
+        }
+        if (corners) {
+            const double width =
+                std::hypot((*corners)[1].x - b.origin.x, (*corners)[1].y - b.origin.y);
+            if (length_field("###width", tr, "app.background.width", width, unit, value) &&
+                value > 0.0) {
+                next.mm_per_pixel *= value / width;
+            }
+        }
+        if (Vec2 origin; position_fields(tr, b.origin, unit, origin)) {
+            next.origin = origin;
+        }
+        if (number_field("###turn", text(tr, "app.background.turn"), b.rotation_degrees, 1,
+                         value)) {
+            next.rotation_degrees = value;
+        }
+        if (number_field("###opacity", text(tr, "app.background.opacity"), 100.0 * b.opacity, 0,
+                         value)) {
+            next.opacity = std::clamp(value / 100.0, 0.0, 1.0);
+        }
+        if (next != b) {
+            editor.set_background(next);
+        }
+        if (button(tr, "app.background.delete", "###delete")) {
+            editor.delete_background(b.id);
+        }
+        ImGui::PopID();
     }
 }
 
@@ -432,6 +501,27 @@ void PropertiesPanel::seam(Editor& editor, const i18n::Translator& tr, const pat
         if (m->twisted) {
             problem(text(tr, "app.seam.twisted"));
         }
+        // Walking the seam: where the notches of the two sides meet (FR-PAT-09).
+        int number = 0;
+        for (const pattern::WalkedNotch& w : pattern::walk_seam(project, s)) {
+            const std::string name = std::to_string(++number);
+            if (!w.a || !w.b) {
+                wrapped(
+                    tr.format("app.seam.notch_alone",
+                              {{"number", name},
+                               {"side", tr.get(w.a ? "app.seam.letter_a" : "app.seam.letter_b")},
+                               {"length", length(w.a.value_or(w.b.value_or(0.0)))},
+                               {"unit", unit}}));
+            } else {
+                wrapped(tr.format(!editor::shows_mismatch(*w.a - *w.b) ? "app.seam.notch_equal"
+                                  : *w.a > *w.b                        ? "app.seam.notch_a_longer"
+                                                                       : "app.seam.notch_b_longer",
+                                  {{"number", name},
+                                   {"length", length(*w.a)},
+                                   {"difference", length(std::abs(*w.a - *w.b))},
+                                   {"unit", unit}}));
+            }
+        }
     }
     if (button(tr, "app.seam.reverse", "###reverse")) {
         editor.reverse_seam();
@@ -663,6 +753,38 @@ void PropertiesPanel::tool(Editor& editor, const i18n::Translator& tr) {
         if (length_field("###dart_width", tr, "app.prop.width", o.dart_width, editor.unit, value) &&
             value > 0.0) {
             o.dart_width = value;
+        }
+        break;
+    case Tool::slash: {
+        const auto opening = [&](const char* id, const char* key, double& mm) {
+            if (length_field(id, tr, key, mm, editor.unit, value) && value >= 0.0) {
+                mm = value;
+            }
+        };
+        opening("###open_from", "app.draft.open_from", o.open_from);
+        opening("###open_to", "app.draft.open_to", o.open_to);
+        count_field(text(tr, "app.draft.cuts"), "###cuts", o.cuts);
+        wrapped(text(tr, "app.draft.cuts_help"));
+        break;
+    }
+    case Tool::pleat:
+        choice(std::array{std::pair{std::string("knife"), "app.pleat.knife"},
+                          std::pair{std::string("box"), "app.pleat.box"},
+                          std::pair{std::string("inverted"), "app.pleat.inverted"},
+                          std::pair{std::string("tuck"), "app.pleat.tuck"}},
+               o.pleat_kind, tr);
+        count_field(text(tr, "app.pleat.count"), "###pleats", o.pleats);
+        if (length_field("###depth", tr, "app.pleat.depth", o.pleat_depth, editor.unit, value) &&
+            value > 0.0) {
+            o.pleat_depth = value;
+        }
+        if (length_field("###spacing", tr, "app.pleat.spacing", o.pleat_spacing, editor.unit,
+                         value) &&
+            value > 0.0) {
+            o.pleat_spacing = value;
+        }
+        if (o.pleat_kind == "knife") {
+            check(text(tr, "app.pleat.turned"), "###turned", o.pleats_turned);
         }
         break;
     case Tool::notch:

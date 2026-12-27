@@ -5,6 +5,7 @@
 #include "editor/fabrics.hpp"
 #include "editor/swatches.hpp"
 
+#include <fuail/core/assist.hpp>
 #include <fuail/core/fabric.hpp>
 #include <fuail/core/i18n.hpp>
 #include <fuail/core/paths.hpp>
@@ -393,4 +394,49 @@ TEST_CASE("FR-FAB-07, FR-VIS-02: the fabric's look and its print on a piece are 
     CHECK(status_key(e) == "app.fabric.out_of_range_plain");
     REQUIRE(e.reset_print(piece));
     CHECK(e.project().prints.empty());
+}
+
+TEST_CASE(
+    "FR-AI-01: an estimate from a photo is one undoable step, and the photo is kept with it") {
+    Editor e = editor_with_piece();
+    const std::optional<Uuid> id = e.add_fabric(fuail::fabric::find_preset("calico")->fabric);
+    REQUIRE(id);
+    // A camera's picture is kept no larger than the eye needs.
+    Image photo{.width = 4000, .height = 30, .rgba = {}};
+    photo.rgba.assign(std::size_t{4} * 4000 * 30, 200);
+    assist::BendingEstimate bending;
+    bending.warp = {.value = 14.0, .low = 12.0, .high = 17.0};
+    bending.weft = {.value = 11.0, .low = 9.0, .high = 13.0};
+    bending.misfit_mm = 1.5;
+    const auto fabric = [&]() -> const fuail::fabric::Fabric& {
+        return e.project().fabrics.front().fabric;
+    };
+    const fuail::fabric::Fabric before = fabric();
+
+    bending.weft.low = 12.0; // a band that does not hold its value
+    CHECK_FALSE(
+        e.measure_by_photo(*id, "2026-12-24", "Shelf 3", "drape.jpg", photo, bending, 10.6, 0.35));
+    CHECK(fabric() == before);
+    CHECK(e.files().empty());
+    bending.weft.low = 9.0;
+    REQUIRE(
+        e.measure_by_photo(*id, "2026-12-24", "Shelf 3", "drape.jpg", photo, bending, 10.6, 0.35));
+    CHECK(fabric().parameters.bending_warp_un_m == 14.0);
+    CHECK(fabric().parameters.density_g_m2 == doctest::Approx(150.0).epsilon(0.001));
+    const auto& evidence = fabric().measured.at("bending_warp_un_m").photo;
+    REQUIRE(evidence.has_value());
+    CHECK(evidence->low == 12.0);
+    REQUIRE(e.files().contains(evidence->image));
+    const std::optional<Image> kept = fuail::io::decode_png(e.files().at(evidence->image));
+    REQUIRE(kept.has_value());
+    CHECK(kept->width == 2000);
+
+    const std::string path = std::string(FUAIL_TEST_WORK_DIR) + "/drape.fuail";
+    REQUIRE_FALSE(e.save(path));
+    Editor opened;
+    REQUIRE_FALSE(opened.open(path));
+    CHECK(opened.project() == e.project());
+    CHECK(opened.files().contains(evidence->image));
+    e.undo();
+    CHECK(fabric() == before);
 }

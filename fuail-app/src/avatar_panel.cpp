@@ -93,7 +93,7 @@ void copy_to(std::span<char> buffer, std::string_view value) {
 
 // A path field under its label, full width, with a Browse button.
 void path_field(const i18n::Translator& tr, const char* label_key, const char* id,
-                std::span<char> buffer, FileDialog dialog) {
+                std::span<char> buffer, const FileDialog& dialog) {
     wrapped(text(tr, label_key));
     path_input(id, buffer, text(tr, "app.file.browse"), dialog);
 }
@@ -407,7 +407,7 @@ void AvatarPanel::measurements(editor::Editor& editor, const i18n::Translator& t
     // What the last fit could not reach, while the body is still the one it made.
     if (fitted_ && *fitted_ == editor.project().scene.body) {
         for (const MeasurementRow& row : rows) {
-            if (!row.met()) {
+            if (row.target_mm && !row.met()) {
                 problem(tr.format("app.body.unmet",
                                   {{"name", text(tr, editor::measurement_key(row.name))},
                                    {"target", editor::format_length(*row.target_mm, unit)},
@@ -796,11 +796,10 @@ void AvatarPanel::own_tape(const editor::Editor& editor, const i18n::Translator&
     if (picking_end_) {
         wrapped(text(tr, "app.body.own_tape_hint"));
     }
-    if (tape_ends_[0] && tape_ends_[1]) {
+    if (const auto from = tape_ends_[0], to = tape_ends_[1]; from && to) {
         measures_.update(editor.project().scene.body);
         const std::string symbol(tr.get(editor::unit_symbol_key(editor.unit)));
-        if (const std::optional<editor::OwnTape> tape =
-                measures_.own_tape(*tape_ends_[0], *tape_ends_[1])) {
+        if (const std::optional<editor::OwnTape> tape = measures_.own_tape(*from, *to)) {
             wrapped(tr.format("app.body.own_tape_surface",
                               {{"value", editor::format_length(tape->surface_mm, editor.unit)},
                                {"unit", symbol}}));
@@ -905,9 +904,8 @@ void AvatarPanel::draw_tapes(const editor::Editor& editor, const i18n::Translato
             ring({(*at)[0], (*at)[1]});
         }
     }
-    if (tape_ends_[0] && tape_ends_[1]) {
-        if (const std::optional<editor::OwnTape> tape =
-                measures_.own_tape(*tape_ends_[0], *tape_ends_[1])) {
+    if (const auto from = tape_ends_[0], to = tape_ends_[1]; from && to) {
+        if (const std::optional<editor::OwnTape> tape = measures_.own_tape(*from, *to)) {
             draw_tape(tape->surface, true, "app.body.own_tape", tape->surface_mm);
         }
     }

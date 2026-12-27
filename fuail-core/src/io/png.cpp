@@ -1,5 +1,7 @@
 #include "png.hpp"
 
+#include <fuail/core/image.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -159,3 +161,17 @@ std::optional<Decoded> decode(std::span<const std::uint8_t> bytes, std::uint32_t
 }
 
 } // namespace fuail::io::png
+
+namespace fuail::io {
+
+std::optional<ImageSize> png_size(std::span<const std::uint8_t> bytes) {
+    // The signature, then the header chunk: its length, "IHDR", the width and the height.
+    if (bytes.size() < 24 ||
+        !std::equal(png::signature.begin(), png::signature.end(), bytes.begin())) {
+        return std::nullopt;
+    }
+    const ImageSize size{png::get32(bytes.subspan(16)), png::get32(bytes.subspan(20))};
+    return size.width > 0 && size.height > 0 ? std::optional(size) : std::nullopt;
+}
+
+} // namespace fuail::io

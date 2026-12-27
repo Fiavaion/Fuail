@@ -261,6 +261,7 @@ std::string_view Application::configure_surface(std::uint32_t width, std::uint32
 void Application::apply_scale(float content_scale) const {
     ImGuiStyle style;
     ImGui::StyleColorsDark(&style);
+    style.Colors[ImGuiCol_PopupBg].w = 1.0F; // text behind a menu must not show through it
     // Dear ImGui's own are too light under white text; these give 5.4:1 and 7:1.
     for (const ImGuiCol c : {ImGuiCol_ButtonHovered, ImGuiCol_HeaderHovered, ImGuiCol_TabHovered}) {
         style.Colors[c] = ImVec4(0.18F, 0.42F, 0.72F, 1.0F);
@@ -268,7 +269,10 @@ void Application::apply_scale(float content_scale) const {
     for (const ImGuiCol c : {ImGuiCol_ButtonActive, ImGuiCol_HeaderActive}) {
         style.Colors[c] = ImVec4(0.15F, 0.35F, 0.60F, 1.0F);
     }
+    // An empty box or circle is the colour of its panel: its border, at 5:1, shows it.
+    style.Colors[ImGuiCol_Border] = ImVec4(0.55F, 0.55F, 0.55F, 1.0F);
     const auto ui_scale = static_cast<float>(options_.ui_scale);
+    style.FrameBorderSize = 1.0F;
     // Buttons and fields at least 24 px tall at 100% (16 px text plus 4 px above and below).
     style.FramePadding = ImVec2(6.0F, 4.0F);
     style.FontSizeBase = base_font_size;

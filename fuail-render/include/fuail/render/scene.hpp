@@ -78,6 +78,10 @@ struct SceneView {
     bool transparent = false; // no background: alpha 0 behind, colours premultiplied
 };
 
+// A texture of an image and its smaller copies; `colour` when a shader is to read it as light. One
+// larger than the graphics card takes is halved to fit.
+[[nodiscard]] wgpu::TextureView image_view(const Gpu& gpu, const Image& image, bool colour);
+
 class SceneRenderer {
 public:
     static constexpr std::uint32_t samples = 4;

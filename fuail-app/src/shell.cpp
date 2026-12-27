@@ -118,7 +118,7 @@ void Shell::draw(const render::Gpu& gpu) {
             garment_.toggle_play(editor_, gpu);
         }
     }
-    draw_dialogs();
+    draw_dialogs(gpu);
 }
 
 bool Shell::panels_docked_in_language(std::vector<ImGuiID>& dock_ids) const {
@@ -249,6 +249,10 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
             begin_path_dialog(save_dialog_id);
         }
         ImGui::Separator();
+        pattern_dialogs_.menu_items(editor_, tr_);
+        ImGui::Separator();
+        photo_dialogs_.menu_items(tr_);
+        ImGui::Separator();
         if (ImGui::MenuItem(label(tr_.get("app.file.exit"), "###exit").c_str())) {
             request(Pending::quit);
         }
@@ -289,6 +293,25 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
                 editor_.set_tool(t.tool);
             }
         }
+        ImGui::Separator();
+        if (ImGui::BeginMenu(label(tr_.get("app.menu.blocks"), "###blocks").c_str())) {
+            for (const auto [kind, key] : {std::pair{"bodice", "app.block.bodice"},
+                                           std::pair{"bodice_sleeves", "app.block.bodice_sleeves"},
+                                           std::pair{"skirt", "app.block.skirt"},
+                                           std::pair{"trousers", "app.block.trousers"}}) {
+                if (ImGui::MenuItem(
+                        label(tr_.get(key), (std::string("###") + key).c_str()).c_str())) {
+                    editor_.add_block(kind, {.front = std::string(tr_.get("app.block.front")),
+                                             .back = std::string(tr_.get("app.block.back")),
+                                             .sleeve = std::string(tr_.get("app.block.sleeve"))});
+                }
+            }
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 18.0F * ImGui::GetFontSize());
+            ImGui::TextUnformatted(std::string(tr_.get("app.block.hint")).c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(label(tr_.get("app.menu.view"), "###view").c_str())) {
@@ -309,8 +332,8 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
             for (const auto [unit, key] : {std::pair{editor::Unit::mm, "app.units.mm"},
                                            std::pair{editor::Unit::cm, "app.units.cm"},
                                            std::pair{editor::Unit::inch, "app.units.inch"}}) {
-                if (ImGui::MenuItem(label(tr_.get(key), key).c_str(), nullptr,
-                                    editor_.unit == unit)) {
+                if (ImGui::MenuItem(label(tr_.get(key), (std::string("###") + key).c_str()).c_str(),
+                                    nullptr, editor_.unit == unit)) {
                     editor_.unit = unit;
                 }
             }
@@ -321,8 +344,8 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
             for (const auto [value, key] :
                  {std::pair{editor::Navigation::blender, "app.view.navigation_blender"},
                   std::pair{editor::Navigation::maya, "app.view.navigation_maya"}}) {
-                if (ImGui::MenuItem(label(tr_.get(key), key).c_str(), nullptr,
-                                    navigation == value)) {
+                if (ImGui::MenuItem(label(tr_.get(key), (std::string("###") + key).c_str()).c_str(),
+                                    nullptr, navigation == value)) {
                     navigation = value;
                 }
             }
@@ -417,12 +440,13 @@ void Shell::draw_pattern_panel(const render::Gpu& gpu) {
                                canvas_paper);
         };
         const fit::Finding* finding = fit_.marked(garment_);
-        draw_pattern_canvas(editor_, tr_, canvas_,
-                            {.values = overlay,
-                             .pieces = &garment_.overlay_pieces(),
-                             .marked = finding != nullptr ? &finding->triangles : nullptr,
-                             .mesh = &garment_.drape().model().mesh},
-                            prints, reserve);
+        draw_pattern_canvas(
+            editor_, tr_, canvas_,
+            {.values = overlay,
+             .pieces = &garment_.overlay_pieces(),
+             .marked = finding != nullptr ? &finding->triangles : nullptr,
+             .mesh = &garment_.drape().model().mesh},
+            prints, [&](ImDrawList& list) { pictures_.draw(gpu, editor_, list); }, reserve);
         if (overlay != nullptr) {
             draw_legend(overlay->map, tr_);
             ImGui::TextWrapped("%s", value.c_str());
@@ -448,6 +472,13 @@ void Shell::draw_properties_panel() {
 void Shell::draw_fabric_panel() {
     if (ImGui::Begin(label(tr_.get("app.panel.fabric"), fabric_id).c_str())) {
         fabric_.draw(editor_, tr_);
+        if (const std::optional<Uuid>& wanted = fabric_.photo_of()) {
+            if (const auto it = std::ranges::find(editor_.project().fabrics, *wanted,
+                                                  &pattern::ProjectFabric::id);
+                it != editor_.project().fabrics.end()) {
+                fabric_photo_.open(*it);
+            }
+        }
     }
     ImGui::End();
 }
@@ -499,11 +530,14 @@ void Shell::draw_garment_panel(const render::Gpu& gpu) {
 
 // --- dialogs -----------------------------------------------------------------------------------
 
-void Shell::draw_dialogs() {
+void Shell::draw_dialogs(const render::Gpu& gpu) {
     if (open_popup_ != nullptr) {
         ImGui::OpenPopup(open_popup_);
         open_popup_ = nullptr;
     }
+    pattern_dialogs_.draw(editor_, tr_);
+    photo_dialogs_.draw(gpu, editor_, tr_);
+    fabric_photo_.draw(gpu, editor_, tr_);
     path_dialog(open_dialog_id, "app.file.open_title", "app.file.open_action", false);
     path_dialog(save_dialog_id, "app.file.save_title", "app.file.save_action", true);
 

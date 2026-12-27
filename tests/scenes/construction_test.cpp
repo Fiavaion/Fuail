@@ -21,8 +21,6 @@ namespace {
 
 using namespace fuail;
 
-constexpr float frame = 1.0F / 30.0F;
-
 sim::StepSettings weightless() {
     sim::StepSettings step = sim::quality_preset(pattern::Quality::normal).step;
     step.gravity = {0.0F, 0.0F, 0.0F};

@@ -1,4 +1,4 @@
-# DXF-AAMA / ASTM D6673 import
+# DXF-AAMA / ASTM D6673 import and export
 
 What `fuail::pattern::import_dxf` (`fuail-core/include/fuail/core/dxf.hpp`) reads from a
 pattern DXF file (FR-IMP-02). Fuáil has its own reader: DXF is plain text, and pattern files use
@@ -42,7 +42,7 @@ row of the layer table says which one it was checked against.
 
 | Layer | ASTM meaning [P] | Checked in | Fuáil reads it as |
 |---|---|---|---|
-| 1 | Piece boundary (cut line), style and piece text | P, S, V | The outline when the piece has no sew line. Otherwise it gives each edge's seam allowance: the distance from the middle of the stitch-line edge to the cut line, to 0.01 mm |
+| 1 | Piece boundary (cut line), style and piece text | P, S, V | The outline when the piece has no sew line. Otherwise it gives each edge's seam allowance: the distance straight out from the middle of the stitch-line edge to the cut line, to 0.01 mm |
 | 2 | Turn points of layers 1, 8, 11, 14 | P, V (POINTs) | Corners: a vertex here stays a sharp corner |
 | 3 | Curve points of layers 1, 8, 11, 14 | P, V (POINTs) | A vertex here (and not on layer 2) becomes a smooth node: the segments beside it become cubics through every point, with chord-length Catmull-Rom tangents |
 | 4 | Notches | P, S, V | A notch on the nearest outline edge at its arc-length fraction. A POINT (Valentina, with an angle) or a LINE (Seamly2D), whose end nearer the outline is used |
@@ -71,6 +71,10 @@ requires numbered layers [P].
 - **Units:** a text starting `Units:` anywhere in the file: `METRIC` or `MM` is millimetres,
   `CM` centimetres, `ENGLISH`, `IN` or `INCH` inches. *Not verified against the standard*: the
   `METRIC`/`ENGLISH` spelling is the common AAMA convention, not confirmed from a primary source.
+
+- **Quantity:** the whole number, 1 to 1000, at the start of a text starting `Quantity:`; else 1.
+- Text that is not UTF-8 is read as Windows-1252, and AutoCAD's `\U+XXXX` escapes are decoded in
+  names.
 
 ## Units
 
@@ -114,4 +118,27 @@ with `dxf.error.no_pieces`.
 
 `SPLINE` and `ELLIPSE` entities, nested blocks, INSERT arrays (columns and rows), extrusion
 directions other than +Z, grading (layer 5 is kept only as lines), notch kinds (all notches are
-stored as slits), and the `Quantity:`, `Size:` and other style text fields.
+stored as slits), and the `Size:` and other style text fields.
+
+## Export
+
+`fuail::pattern::export_dxf` (FR-EXP-06; `fuail-cli export-dxf`) writes R12 (AC1009) text in
+millimetres, with the units stated in all three ways above. Each piece is a block `PIECE1`,
+`PIECE2`, … inserted once where it lies in the pattern window, holding:
+
+| Layer | Holds |
+|---|---|
+| 1 | The cut line, from the seam allowances; `Piece Name:` and `Quantity:` texts |
+| 14 | The stitch line |
+| 2, 3 | A POINT at every corner (2) and at every point along a curve (3) of layers 8, 11 and 14 |
+| 4 | A POINT for each notch, on the stitch line |
+| 6 | The edge cut on the fold |
+| 7 | The grainline, from start to end |
+| 8 | Internal lines and shapes |
+| 11 | Holes |
+| 13 | Drill holes and marked points |
+
+Curves are written as points within 0.02 mm of them. Reading the file back gives the outline
+within 0.1 mm, with a node at each of those points. The kinds of internal lines, notches and
+points, darts as such, symmetric pairs, seams and fabrics have no place in the format and are not
+kept. Text is Windows-1252, with `\U+XXXX` for any other character.

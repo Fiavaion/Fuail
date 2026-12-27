@@ -431,6 +431,15 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
     const auto pick = [&index](const auto& list) {
         return list[index(list.size())].id.to_string();
     };
+    if (name == "pattern.add") {
+        Document imported(Project{}, UuidSource(rng()));
+        ok(imported, "piece.create_rectangle",
+           {{"name", "Imported"},
+            {"origin", pt(uniform(-500, 500), uniform(-500, 500))},
+            {"width", uniform(50, 300)},
+            {"height", uniform(50, 300)}});
+        return {name, {{"pieces", json::parse(to_json(imported.project()))["pieces"]}}};
+    }
     if (project.pieces.empty() && !name.starts_with("piece.create") &&
         !name.starts_with("background.")) {
         name = "piece.create_rectangle";
@@ -563,6 +572,24 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
                      {"swatch", "Shelf 3"},
                      {"readings", {{"thickness_mm", uniform(0.1, 2)}}}}};
         }
+        if (name == "fabric.measure_by_photo") {
+            const double warp = uniform(1, 50);
+            const double weft = uniform(1, 50);
+            return {name,
+                    {{"fabric", fab},
+                     {"date", "2026-12-24"},
+                     {"swatch", "Shelf 3"},
+                     {"estimate",
+                      {{"warp", warp},
+                       {"warp_low", 0.8 * warp},
+                       {"warp_high", 1.2 * warp},
+                       {"weft", weft},
+                       {"weft_low", 0.8 * weft},
+                       {"weft_high", 1.2 * weft},
+                       {"misfit_mm", 1.5},
+                       {"swatch_weight_g", uniform(5, 40)},
+                       {"thickness_mm", uniform(0.1, 2)}}}}};
+        }
         if (name == "fabric.rename") {
             return {name, {{"fabric", fab}, {"name", "Fabraic áéíóú"}}};
         }
@@ -625,6 +652,15 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
             args["global_damping"] = uniform(0, 1);
         }
         return {name, args};
+    }
+    if (name == "block.add") {
+        // Of a built-in body only; and the project is kept small enough for the time it takes.
+        if (builtin && project.pieces.size() < 12) {
+            return {
+                name,
+                {{"kind", std::array{"bodice", "bodice_sleeves", "skirt", "trousers"}[index(4)]}}};
+        }
+        name = "piece.move";
     }
     if (name == "pin.delete" && !project.pins.empty()) {
         return {name, {{"pin", pick(project.pins)}}};
@@ -692,6 +728,34 @@ std::pair<std::string, json> command_for(std::string name, const Project& projec
         }
         if (builtin && index(2) == 0) {
             args["arrangement"] = std::string(arrangement_names[index(arrangement_names.size())]);
+        }
+        return {name, args};
+    }
+    if (name == "piece.slash" || name == "piece.add_pleats" || name == "piece.add_fullness") {
+        const std::size_t half = p.outline.size() / 2;
+        const std::size_t from = index(p.outline.size());
+        const std::size_t to = (from + half) % p.outline.size();
+        const auto edge = [&](std::size_t i) { return p.outline[i].id.to_string(); };
+        if (name == "piece.add_fullness") {
+            return {name,
+                    {{"piece", piece},
+                     {"from", edge(from)},
+                     {"to", edge(to)},
+                     {"count", 1 + static_cast<int>(index(3))},
+                     {"open_from_mm", uniform(0, 30)},
+                     {"open_to_mm", uniform(1, 30)}}};
+        }
+        json args{{"piece", piece},
+                  {"from", {{"edge", edge(from)}, {"fraction", uniform(0.3, 0.7)}}},
+                  {"to", {{"edge", edge(to)}, {"fraction", uniform(0.3, 0.7)}}}};
+        if (name == "piece.slash") {
+            args["open_from_mm"] = uniform(1, 30);
+            args["open_to_mm"] = uniform(0, 30);
+        } else {
+            args["kind"] = std::array{"knife", "box", "inverted", "tuck"}[index(4)];
+            args["count"] = 1 + static_cast<int>(index(2));
+            args["depth_mm"] = uniform(1, 10);
+            args["spacing_mm"] = uniform(20, 25);
         }
         return {name, args};
     }
@@ -1063,6 +1127,62 @@ TEST_CASE("FR-FAB-02, FR-FAB-03: add a preset, assign it, unassign it; each undo
     CHECK(doc.project().fabrics.size() == 1);
     CHECK(doc.undo());
     CHECK(doc.project().fabrics.empty());
+}
+
+TEST_CASE(
+    "FR-AI-01: an estimate from a photo sets the bending values with their evidence, and undo "
+    "takes it back in one step") {
+    Document doc = rectangle_document();
+    ok(doc, "fabric.add_preset", {{"preset", "poplin"}});
+    const std::string id = fabric_id(doc, 0);
+    ok(doc, "fabric.set", {{"fabric", id}, {"parameter", fabric::bias_key}, {"value", 9}});
+    const fabric::Fabric before = doc.project().fabrics[0].fabric;
+    json args{{"fabric", id},
+              {"date", "2026-12-24"},
+              {"swatch", "Shelf 3"},
+              {"image", "images/drape.png"},
+              {"estimate",
+               {{"warp", 8.0},
+                {"warp_low", 7.0},
+                {"warp_high", 9.5},
+                {"weft", 5.0},
+                {"weft_low", 4.0},
+                {"weft_high", 6.0},
+                {"misfit_mm", 1.25},
+                {"swatch_weight_g", 9.0},
+                {"thickness_mm", 0.25}}}};
+    ok(doc, "fabric.measure_by_photo", args);
+    const fabric::Fabric& f = doc.project().fabrics[0].fabric;
+    CHECK(f.parameters.density_g_m2 == doctest::Approx(9.0 / 0.0706858).epsilon(1e-4));
+    CHECK(f.parameters.thickness_mm == 0.25);
+    CHECK(f.parameters.bending_warp_un_m == 8.0);
+    CHECK(f.parameters.bending_weft_un_m == 5.0);
+    CHECK_FALSE(f.parameters.bending_bias_un_m.has_value());
+    CHECK(f.parameters.stretch_warp_n_m == before.parameters.stretch_warp_n_m);
+    CHECK(f.measured.at("bending_weft_un_m") ==
+          fabric::Measurement{"2026-12-24", "Shelf 3",
+                              fabric::PhotoEvidence{"images/drape.png", 1.25, 4.0, 6.0}});
+    CHECK_FALSE(f.measured.at("density_g_m2").photo.has_value());
+    CHECK(fabric::images_of(f) == std::vector<std::string>{"images/drape.png"});
+
+    // The project keeps the evidence; a fabric file, which holds no pictures, drops the photo.
+    Message error;
+    const auto again = from_json(pattern::to_json(doc.project()), error);
+    REQUIRE_MESSAGE(again.has_value(), error.key);
+    CHECK(again->fabrics[0].fabric == f);
+    const auto alone = fabric::from_fufab(fabric::to_fufab(f), error);
+    REQUIRE_MESSAGE(alone.has_value(), error.key);
+    CHECK(alone->measured.at("bending_weft_un_m").photo ==
+          fabric::PhotoEvidence{"", 1.25, 4.0, 6.0});
+
+    CHECK(doc.undo());
+    CHECK(doc.project().fabrics[0].fabric == before);
+
+    args["estimate"].erase("weft_low");
+    CHECK(key_of(doc, "fabric.measure_by_photo", args.dump()) == "command.error.missing");
+    args["estimate"]["weft_low"] = 7.0; // above weft_high
+    CHECK(key_of(doc, "fabric.measure_by_photo", args.dump()) != "");
+    CHECK(doc.project().fabrics[0].fabric == before);
 }
 
 TEST_CASE("FR-FAB-04: measuring a fabric sets and marks the values its readings give") {
@@ -1846,4 +1966,60 @@ TEST_CASE("FR-PAT-04, ADR 0007: dart.set_width turns both legs about the apex, s
     CHECK(key(100.0) == "project.error.outside_piece");
     REQUIRE(doc.undo());
     CHECK(to_json(doc.project()) == before);
+}
+
+TEST_CASE("FR-IMP-01, FR-IMP-02, FR-APP-10: pattern.add brings in whole pieces and the seams "
+          "between them as one step, and refuses what a project file could not hold") {
+    // Two sewn rectangles, written as a project file writes them.
+    Document source;
+    for (const double x : {0.0, 200.0}) {
+        ok(source, "piece.create_rectangle",
+           {{"name", "Panel"}, {"origin", pt(x, 0)}, {"width", 100.0}, {"height", 300.0}});
+    }
+    const auto whole_edge = [&](std::size_t piece, std::size_t edge) {
+        const Piece& p = source.project().pieces[piece];
+        return json{{"piece", id_of(p)},
+                    {"from", {{"edge", node_id(p, edge)}, {"fraction", 0.0}}},
+                    {"to", {{"edge", node_id(p, edge)}, {"fraction", 1.0}}}};
+    };
+    ok(source, "seam.create",
+       {{"a", json::array({whole_edge(0, 1)})}, {"b", json::array({whole_edge(1, 3)})}});
+    const json file = json::parse(to_json(source.project()));
+
+    Document doc;
+    ok(doc, "pattern.add", {{"pieces", file["pieces"]}, {"seams", file["seams"]}});
+    CHECK(doc.project().pieces == source.project().pieces);
+    CHECK(doc.project().seams == source.project().seams);
+
+    // Pieces traced over a picture come with it.
+    const json picture{{"id", "7c1e5b0a-3d2f-4c6b-8a9e-0f1d2c3b4a5e"},
+                       {"image", "images/photo.png"},
+                       {"origin", pt(5, 6)},
+                       {"mm_per_pixel", 0.5},
+                       {"rotation_degrees", 0.0},
+                       {"opacity", 0.6},
+                       {"locked", true},
+                       {"visible", true}};
+    Document traced;
+    ok(traced, "pattern.add",
+       {{"pieces", file["pieces"]}, {"backgrounds", json::array({picture})}});
+    REQUIRE(traced.project().backgrounds.size() == 1);
+    CHECK(traced.project().backgrounds[0].image == "images/photo.png");
+    REQUIRE(traced.undo());
+    CHECK(traced.project() == Project{});
+
+    const auto refused = [&doc](const json& args) {
+        const Project before = doc.project();
+        const std::string key = key_of(doc, "pattern.add", args.dump());
+        CHECK(doc.project() == before);
+        return key;
+    };
+    CHECK(refused({{"pieces", file["pieces"]}}) == "project.error.duplicate_id");
+    REQUIRE(doc.undo());
+    CHECK(doc.project() == Project{});
+    CHECK(refused({{"pieces", json::array()}}) == "command.error.bad_value");
+    CHECK(refused({{"pieces", json::array({1})}}) == "command.error.bad_value");
+    CHECK(refused({{"pieces", json::array({json::object()})}}) == "project.error.missing");
+    CHECK(refused({{"pieces", json::array({file["pieces"][0]})}, {"seams", file["seams"]}}) ==
+          "project.error.bad_reference");
 }

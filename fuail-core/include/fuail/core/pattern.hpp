@@ -24,6 +24,9 @@ namespace fuail::pattern {
 // coordinates keeps every area and length finite.
 inline constexpr double max_coordinate = 1e7;
 
+// The most pieces of one kind to cut.
+inline constexpr int max_quantity = 1000;
+
 struct Vec2 {
     double x = 0.0;
     double y = 0.0;
@@ -55,8 +58,8 @@ struct Node {
     Uuid id;
     Vec2 position;
     SegmentKind segment = SegmentKind::line;
-    Vec2 handle_out; // cubic only: the control point after this node
-    Vec2 handle_in;  // cubic only: the control point before the next node
+    Vec2 handle_out{}; // cubic only: the control point after this node
+    Vec2 handle_in{};  // cubic only: the control point before the next node
     // Outline nodes only: seam allowance of the segment from this node, mm (FR-PAT-06).
     double seam_allowance = 0.0;
 
@@ -73,8 +76,8 @@ struct Path {
     std::vector<Node> nodes; // at least 2
     // `fold` paths only (FR-SEW-07, ADR 0007): the rest angle, degrees, and the bending multiplier
     // of the hinges along the path.
-    std::optional<double> fold_angle_deg;
-    std::optional<double> fold_strength;
+    std::optional<double> fold_angle_deg{};
+    std::optional<double> fold_strength{};
 
     friend bool operator==(const Path&, const Path&) = default;
 };
@@ -208,8 +211,8 @@ struct Seam {
     // of the hinges that touch the seam line; and, on a welded seam only, the rest angle and
     // bending multiplier of the hinges across it.
     double stiffness = 1.0;
-    std::optional<double> fold_angle_deg;
-    std::optional<double> fold_strength;
+    std::optional<double> fold_angle_deg{};
+    std::optional<double> fold_strength{};
 
     friend bool operator==(const Seam&, const Seam&) = default;
 };
@@ -560,7 +563,7 @@ struct Project {
 // Returns the first problem found.
 [[nodiscard]] std::optional<Message> validate(const Project& project);
 
-// True when 	ext is well-formed UTF-8 (no overlong forms, surrogates or code points past
+// True when `text` is well-formed UTF-8 (no overlong forms, surrogates or code points past
 // U+10FFFF), the encoding project.json requires.
 [[nodiscard]] bool is_utf8(std::string_view text);
 

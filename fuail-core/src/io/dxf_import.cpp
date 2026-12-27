@@ -2,6 +2,7 @@
 // docs/formats/dxf-aama.md. The reader is tolerant: what it cannot use becomes a warning, and
 // only a file that is not ASCII DXF at all, or that holds no usable piece, is an error.
 #include "import_shared.hpp"
+#include "text_encoding.hpp"
 
 #include <fuail/core/dxf.hpp>
 #include <fuail/core/geometry.hpp>
@@ -19,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 
@@ -883,10 +885,24 @@ std::vector<Node> with_ids(std::vector<Node> nodes, UuidSource& ids) {
 std::string piece_name(const Geometry& g, const std::string& fallback) {
     for (const Label& label : g.labels) {
         if (const auto name = after_prefix(label.text, "Piece Name:"); name && !name->empty()) {
-            return std::string(*name);
+            return io::decode_dxf_escapes(*name);
         }
     }
     return fallback;
+}
+
+// The number after "Quantity:", 1 when there is none that makes sense.
+int piece_quantity(const Geometry& g) {
+    for (const Label& label : g.labels) {
+        if (const auto text = after_prefix(label.text, "Quantity:")) {
+            int value = 0;
+            const auto read = std::from_chars(text->data(), text->data() + text->size(), value);
+            if (read.ec == std::errc{} && value >= 1 && value <= max_quantity) {
+                return value;
+            }
+        }
+    }
+    return 1;
 }
 
 std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& transform,
@@ -1013,6 +1029,7 @@ std::optional<Piece> build_piece(Context& ctx, const Geometry& g, const Affine& 
     Piece piece;
     piece.id = ids.next();
     piece.name = name;
+    piece.quantity = piece_quantity(g);
     piece.outline = chosen->nodes;
     if (signed_area(piece.outline) < 0.0) {
         reverse_loop(piece.outline);
@@ -1251,31 +1268,6 @@ Affine insert_transform(const InsertRef& ins, Vec2 base, double mm_per_unit) {
     return t;
 }
 
-// Windows-1252 text as UTF-8. 0x80 to 0x9F hold typographic marks (five are unassigned and become
-// U+FFFD); every other byte is the Latin-1 code point of the same value.
-std::string from_windows_1252(std::string_view text) {
-    static constexpr std::array<std::uint16_t, 32> high{
-        0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
-        0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
-        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178};
-    std::string out;
-    out.reserve(text.size());
-    for (const char c : text) {
-        const auto byte = static_cast<unsigned char>(c);
-        const std::uint32_t code = byte >= 0x80 && byte < 0xA0 ? high[byte - 0x80U] : byte;
-        if (code < 0x80) {
-            out.push_back(c);
-        } else if (code < 0x800) {
-            out.push_back(static_cast<char>(0xC0U | (code >> 6U)));
-            out.push_back(static_cast<char>(0x80U | (code & 0x3FU)));
-        } else {
-            out.push_back(static_cast<char>(0xE0U | (code >> 12U)));
-            out.push_back(static_cast<char>(0x80U | ((code >> 6U) & 0x3FU)));
-            out.push_back(static_cast<char>(0x80U | (code & 0x3FU)));
-        }
-    }
-    return out;
-}
 } // namespace
 
 std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids, Message& error,
@@ -1290,7 +1282,7 @@ std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids, Mess
     // such as "Cúl" keep their fada and the project stays valid UTF-8.
     std::string decoded;
     if (!is_utf8(text)) {
-        decoded = from_windows_1252(text);
+        decoded = io::from_windows_1252(text);
         text = decoded;
     }
     std::vector<Pair> pairs;

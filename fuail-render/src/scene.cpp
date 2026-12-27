@@ -346,7 +346,8 @@ void write_level(const Gpu& gpu, const wgpu::Texture& texture, std::uint32_t lev
     gpu.queue().WriteTexture(&to, data, std::size_t{width} * height * texel_bytes, &layout, &size);
 }
 
-// A texture of an image and its smaller copies. One larger than the GPU takes is halved to fit.
+} // namespace
+
 wgpu::TextureView image_view(const Gpu& gpu, const Image& image, bool colour) {
     wgpu::Limits limits;
     gpu.device().GetLimits(&limits);
@@ -371,6 +372,8 @@ wgpu::TextureView image_view(const Gpu& gpu, const Image& image, bool colour) {
     }
     return texture.CreateView();
 }
+
+namespace {
 
 wgpu::BindGroupLayoutEntry uniform_entry(std::uint32_t binding) {
     wgpu::BindGroupLayoutEntry entry;

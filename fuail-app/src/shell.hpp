@@ -3,12 +3,16 @@
 #pragma once
 
 #include "avatar_panel.hpp"
+#include "background_pictures.hpp"
 #include "editor/editor.hpp"
 #include "fabric_panel.hpp"
+#include "fabric_photo_dialog.hpp"
 #include "fit_panel.hpp"
 #include "garment_panel.hpp"
 #include "pattern_canvas.hpp"
+#include "pattern_dialogs.hpp"
 #include "pattern_print.hpp"
+#include "photo_dialogs.hpp"
 #include "present_panel.hpp"
 #include "properties_panel.hpp"
 
@@ -25,6 +29,8 @@
 
 namespace fuail::app {
 
+// One of a kind, so its members stay in the order they are read, not the tightest one.
+// NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
 class Shell {
 public:
     explicit Shell(i18n::Translator& translator);
@@ -68,7 +74,7 @@ private:
     void draw_fit_panel();
     void draw_present_panel(const render::Gpu& gpu);
     void draw_garment_panel(const render::Gpu& gpu);
-    void draw_dialogs();
+    void draw_dialogs(const render::Gpu& gpu);
     void path_dialog(const char* id, const char* title_key, const char* action_key, bool saving);
     void request(Pending action);
     void carry_out(Pending action);
@@ -79,6 +85,10 @@ private:
     editor::Editor editor_;
     CanvasState canvas_;
     PatternPrint print_;
+    BackgroundPictures pictures_;
+    PatternDialogs pattern_dialogs_;
+    PhotoDialogs photo_dialogs_;
+    FabricPhotoDialog fabric_photo_;
     PropertiesPanel properties_;
     FabricPanel fabric_;
     GarmentPanel garment_;

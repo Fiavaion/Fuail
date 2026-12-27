@@ -86,9 +86,8 @@ std::optional<std::string> missing_file(const ProjectFile& file) {
         }
     }
     for (const ProjectFabric& f : file.project.fabrics) {
-        for (const std::string& image :
-             {f.fabric.appearance.texture, f.fabric.appearance.normal_map}) {
-            if (!image.empty() && !file.files.contains(image)) {
+        for (const std::string& image : fabric::images_of(f.fabric)) {
+            if (!file.files.contains(image)) {
                 return image;
             }
         }

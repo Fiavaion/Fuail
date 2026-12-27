@@ -31,6 +31,11 @@ Every mesh vertex starts where `pattern::place_point` puts its pattern point, ab
 cylinder, x = R sin(u / R), z = R cos(u / R) - R; then it is rotated about the fixed X, then Y,
 then Z axes (degrees) and translated (mm). A piece with no placement starts flat at the origin.
 
+Fold lines of 180 degrees that run straight across a piece from edge to edge start folded
+(ADR 0014): (u, v) is then where the point lies in the folded piece, about the folded piece's
+centre, and each layer lies max(1 mm, twice the thickness) off the next. If two such lines cross,
+none is folded.
+
 ## Material model (D6)
 
 Per triangle, in the grain frame given by the piece's grainline (warp along it; weft at +90°;

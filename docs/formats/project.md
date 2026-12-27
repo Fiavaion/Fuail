@@ -147,7 +147,7 @@ arc-length fraction along that segment. Both ends of a run lie on the same track
   them. A run does not end on a dart leg and does not cover any part of the piece's
   `fold_edge`.
 - Each run sews at least 0.01 mm. No two runs of one seam overlap (they may touch); runs of
-  different seams may.
+  different seams may, and the cloth of both is then sewn there (ADR 0014).
 
 ## Elastic
 

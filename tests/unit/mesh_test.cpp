@@ -1226,22 +1226,42 @@ TEST_CASE("FR-PAT-04, FR-SIM-01 (P5): the sewn garment pairs its seams, and each
     CHECK(darts == 4);
 }
 
-TEST_CASE("FR-SIM-01: two seams sewing one stretch are refused until layers arrive (M3)") {
+TEST_CASE("FR-SEW-11: two seams that sew one stretch share its vertices, whichever is first") {
     UuidSource ids(70);
-    const Piece a = rectangle(ids, 100, 100);
-    const Piece b = rectangle(ids, 100, 100);
-    const Piece c = rectangle(ids, 100, 100);
-    Project project = project_of({a, b, c});
-    project.seams.push_back(edge_seam(ids, a, 1, b, 3));
-    project.seams.push_back(
-        Seam{ids.next(),
-             {SeamRun{a.id, {a.outline[1].id, 0.5}, {a.outline[2].id, 0.5}, false}},
-             {whole_edge(c, 3, true)}});
-    REQUIRE_FALSE(validate(project).has_value());
-    Message error;
-    CHECK_FALSE(meshes_ok(project, {}, error));
-    CHECK(error.key == "mesh.error.layered_seams");
-    // Touching is not overlapping.
-    project.seams[1].a[0].from = {a.outline[2].id, 0.0};
-    CHECK(meshes_ok(project, {}, error));
+    const Piece a = rectangle(ids, 100, 103);
+    const Piece b = rectangle(ids, 100, 90);
+    const Piece c = rectangle(ids, 100, 92);
+    const Seam whole = edge_seam(ids, a, 1, b, 3);
+    // Overlaps the first from 41 mm up, and runs on round the corner.
+    const Seam part{ids.next(),
+                    {SeamRun{a.id, {a.outline[1].id, 0.4}, {a.outline[2].id, 0.3}, false}},
+                    {whole_edge(c, 3, true)}};
+    for (const bool part_first : {false, true}) {
+        Project project = project_of({a, b, c});
+        project.seams = part_first ? std::vector{part, whole} : std::vector{whole, part};
+        REQUIRE_FALSE(validate(project).has_value());
+        Message error;
+        const auto mesh = mesh_project(project, {}, error);
+        REQUIRE_MESSAGE(mesh.has_value(), error.key);
+        // Every vertex of the shared cloth is sewn to both of the others.
+        const auto shared = [&](const SewnPairs& sewn) {
+            std::vector<std::uint32_t> out;
+            for (const VertexPair& p : sewn.pairs) {
+                const VertexRef& on_a = p.a.piece == a.id ? p.a : p.b;
+                const Vec2 at = mesh->pieces[0].positions[on_a.vertex];
+                if (at.x > 99.99 && at.y > 0.4 * 103 - 1e-6) {
+                    out.push_back(on_a.vertex);
+                }
+            }
+            return out;
+        };
+        const std::vector<std::uint32_t> first = shared(mesh->seams[0]);
+        CHECK(first == shared(mesh->seams[1]));
+        CHECK(first.size() == 7);
+        for (std::size_t i = 0; i + 1 < first.size(); ++i) {
+            const double gap =
+                mesh->pieces[0].positions[first[i + 1]].y - mesh->pieces[0].positions[first[i]].y;
+            CHECK(gap == doctest::Approx(10.3).epsilon(0.12));
+        }
+    }
 }

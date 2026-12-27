@@ -78,13 +78,13 @@ std::array<Vec2, 2> Editor::middle_line(const Piece& piece) {
     return {centre, centre + apart_mm * along};
 }
 
-std::string Editor::stroke_args() const {
+std::string Editor::stroke_args(const Paint& paint) const {
     const PaintOptions& o = options_.paint;
     json points = json::array();
-    for (const Vec2 p : paint_->points) {
+    for (const Vec2 p : paint.points) {
         points.push_back(pt(p));
     }
-    json args{{"piece", paint_->piece.to_string()},
+    json args{{"piece", paint.piece.to_string()},
               {"channel", channel_text(o)},
               {"operation", operation_name(o.operation)},
               {"points", std::move(points)},
@@ -94,7 +94,7 @@ std::string Editor::stroke_args() const {
     if (o.operation != fabric::BrushOperation::smooth) {
         args["value"] = o.value;
     }
-    if (const Piece* piece = pattern::find_piece(project(), paint_->piece)) {
+    if (const Piece* piece = pattern::find_piece(project(), paint.piece)) {
         if (o.mirror) {
             const std::array<Vec2, 2> line = middle_line(*piece);
             args["mirror_line"] = json::array({pt(line[0]), pt(line[1])});
@@ -191,14 +191,15 @@ void Editor::paint_up() {
         return;
     }
     if (options_.paint.mode == PaintMode::gradient) {
-        const Paint drag = *std::exchange(paint_, std::nullopt);
+        const Paint drag = *paint_;
+        paint_.reset();
         if (drag.moved) {
             points_.clear();
             paint_gradient(drag.piece, drag.points[0], drag.points[1]);
         }
         return; // a click: the other end is still to come
     }
-    const std::string args = stroke_args();
+    const std::string args = stroke_args(*paint_);
     paint_.reset();
     if (!run("map.stroke", args)) {
         preview_.reset();

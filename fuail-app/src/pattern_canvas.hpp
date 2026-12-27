@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <imgui.h>
 #include <vector>
 
 namespace fuail::app {
@@ -37,11 +38,13 @@ struct CanvasOverlay {
 inline constexpr render::Colour canvas_paper{0xF4 / 255.0, 0xF1 / 255.0, 0xEA / 255.0, 1.0};
 // Draws the fabrics' prints for the editor's view, on the paper; nullptr for none.
 using DrawPrints = std::function<const wgpu::TextureView*()>;
+// Draws the pictures laid behind the pattern, over the prints.
+using DrawPictures = std::function<void(ImDrawList&)>;
 
 // Draws the canvas into the current window's remaining content area, minus `reserve_height`
 // pixels left for the status line below it, and feeds the editor this frame's input.
 void draw_pattern_canvas(editor::Editor& editor, const i18n::Translator& tr, CanvasState& state,
                          const CanvasOverlay& overlay, const DrawPrints& prints,
-                         float reserve_height);
+                         const DrawPictures& pictures, float reserve_height);
 
 } // namespace fuail::app

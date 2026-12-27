@@ -68,9 +68,16 @@ target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
 
 add_library(fuail-core STATIC
     src/avatar/avatar.cpp
+    src/avatar/blocks.cpp
     src/avatar/measure.cpp
     src/cloth/gltf_export.cpp
     src/cloth/surface.cpp
+    src/assist/bending.cpp
+    src/assist/swatch_photo.cpp
+    src/digitise/boards.cpp
+    src/digitise/curve_fit.cpp
+    src/digitise/flatten.cpp
+    src/digitise/trace.cpp
     src/fit/maps.cpp
     src/fit/report.cpp
     src/fabric/fabric.cpp
@@ -83,8 +90,10 @@ add_library(fuail-core STATIC
     src/i18n/i18n.cpp
     src/io/body_file.cpp
     src/io/container.cpp
+    src/io/garmentcode.cpp
     src/io/image.cpp
     src/io/png.cpp
+    src/io/dxf_export.cpp
     src/io/dxf_import.cpp
     src/io/fbx_import.cpp
     src/io/gltf_import.cpp
@@ -92,12 +101,21 @@ add_library(fuail-core STATIC
     src/io/obj_export.cpp
     src/io/obj_import.cpp
     src/io/paths.cpp
+    src/io/pattern_import.cpp
+    src/io/pattern_pdf.cpp
+    src/io/pdf_import.cpp
+    src/io/pdf_reader.cpp
+    src/io/pdf_writer.cpp
     src/io/svg_export.cpp
     src/io/svg_import.cpp
+    src/io/text_encoding.cpp
     src/mesh/mesher.cpp
     src/pattern/commands.cpp
     src/pattern/construction.cpp
+    src/pattern/drafting.cpp
+    src/pattern/edit.cpp
     src/pattern/geometry.cpp
+    src/pattern/pressed.cpp
     src/pattern/pattern.cpp
     src/pattern/project_json.cpp
     src/pattern/sewing.cpp
@@ -120,7 +138,8 @@ target_include_directories(fuail-core
     PUBLIC include ${generated_dir}/include
     PRIVATE src/i18n src/fabric src/avatar)
 target_link_libraries(fuail-core PRIVATE nlohmann_json::nlohmann_json miniz pugixml::static
-    FastFloat::fast_float CDT::CDT cgltf ufbx Threads::Threads)
+    FastFloat::fast_float CDT::CDT cgltf ufbx Threads::Threads
+    ${OpenCV_LIBS})
 if(WIN32)
     # The UTF-16 command line (paths.cpp, utf8_arguments) needs CommandLineToArgvW.
     target_compile_definitions(fuail-core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

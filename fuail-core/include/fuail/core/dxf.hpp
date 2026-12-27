@@ -1,4 +1,5 @@
-// DXF-AAMA / ASTM D6673 pattern import (FR-IMP-02). What is read, layer by layer:
+// DXF-AAMA / ASTM D6673 pattern import (FR-IMP-02) and export (FR-EXP-06). What is read and
+// written, layer by layer:
 // docs/formats/dxf-aama.md.
 #pragma once
 
@@ -8,6 +9,7 @@
 #include <fuail/core/uuid.hpp>
 
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -28,5 +30,11 @@ struct DxfImport {
 [[nodiscard]] std::optional<DxfImport> import_dxf(std::string_view text, UuidSource& ids,
                                                   Message& error,
                                                   i18n::Language names = i18n::Language::en);
+
+// The project's pieces as DXF-AAMA (R12 text, millimetres): one block for each piece with its cut
+// line, stitch line, holes, internal lines, notches, drill points, fold line, grainline, name and
+// quantity. Curves are written as points within 0.02 mm of them; import_dxf reads them back as
+// curves. The kinds of internal lines and notches are not in the format and are lost.
+[[nodiscard]] std::string export_dxf(const Project& project);
 
 } // namespace fuail::pattern

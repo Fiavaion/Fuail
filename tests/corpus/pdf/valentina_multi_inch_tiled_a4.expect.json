@@ -1,0 +1,27 @@
+{
+  "source": "Valentina 0.7.53, tiled A4 PDF; drafted in sources/valentina_multi_inch.val; measured in the file with PyMuPDF",
+  "synthetic": false,
+  "pieces": [
+    {
+      "width": 173.1455,
+      "height": 200.0688,
+      "perimeter": 727.1696,
+      "area": 30017.8,
+      "holes": 0
+    },
+    {
+      "width": 200.0498,
+      "height": 100.0344,
+      "perimeter": 600.1685,
+      "area": 20011.87,
+      "holes": 0
+    },
+    {
+      "width": 150.094,
+      "height": 150.1082,
+      "perimeter": 471.3878,
+      "area": 17669.65,
+      "holes": 0
+    }
+  ]
+}

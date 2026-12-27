@@ -24,6 +24,8 @@ public:
     // cleared, and its tests stopped.
     void draw(editor::Editor& editor, const i18n::Translator& tr,
               const pattern::ProjectFabric& fabric);
+    // Whether the button for a photo of the draped swatch (FR-AI-01) was pressed on this frame.
+    [[nodiscard]] bool wants_photo() const { return wants_photo_; }
 
 private:
     void readings(const i18n::Translator& tr);
@@ -40,6 +42,7 @@ private:
     std::array<char, 256> swatch_{};
     bool measured_ = false; // the last press of the button set values
     bool refused_ = false;  // or was refused, for the editor's status
+    bool wants_photo_ = false;
     editor::SwatchRun run_;
 };
 

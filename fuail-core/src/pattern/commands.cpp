@@ -1,6 +1,10 @@
 #include "../fabric/fabric_json.hpp"
 #include "../sim/body.hpp"
+#include "drafting.hpp"
+#include "edit.hpp"
 
+#include <fuail/core/assist.hpp>
+#include <fuail/core/blocks.hpp>
 #include <fuail/core/body_file.hpp>
 #include <fuail/core/commands.hpp>
 #include <fuail/core/construction.hpp>
@@ -8,6 +12,7 @@
 #include <fuail/core/fabric_tests.hpp>
 #include <fuail/core/geometry.hpp>
 #include <fuail/core/mesh.hpp>
+#include <fuail/core/project_json.hpp>
 #include <fuail/core/property_maps.hpp>
 #include <fuail/core/sewing.hpp>
 
@@ -18,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -54,6 +60,8 @@ enum class Type : std::uint8_t {
     cloth_point, // {piece, point_mm: [u, v]} (ADR 0005)
     tack_end,    // a cloth point, or a body point {body_mm: [x, y, z]}
     run,         // one seam run, as in `runs`
+    edge_point,  // {edge, fraction}: a place on an outline, the fraction below 1
+    objects,     // [{...}, ...], at least `min_items`; read by the command
     numbers,     // {name: number, ...}: names from `choices`; minimum and maximum apply to each
 };
 
@@ -80,6 +88,9 @@ struct Call {
     std::string_view command;
     const json& args;
     Project& project;
+    // The project before the command, which seams are compared with afterwards. A command that has
+    // already carried the seams along puts its result here.
+    Project& before;
 
     [[nodiscard]] Message fail(const char* key, std::string_view field) const {
         return Message{key, {{"command", std::string(command)}, {"field", std::string(field)}}};
@@ -200,75 +211,9 @@ auto find_by_id(std::vector<T>& list, const Uuid& id) {
     return std::find_if(list.begin(), list.end(), [&id](const T& item) { return item.id == id; });
 }
 
-// A node inside an outline, hole or internal path.
-struct NodeRef {
-    std::vector<Node>* nodes;
-    std::size_t index;
-    bool closed;
-    bool outline;
-
-    [[nodiscard]] Node& node() const { return (*nodes)[index]; }
-    // Whether a segment starts at this node (the last node of an open path has none).
-    [[nodiscard]] bool has_segment() const { return closed || index + 1 < nodes->size(); }
-    [[nodiscard]] std::size_t next() const { return (index + 1) % nodes->size(); }
-    [[nodiscard]] std::optional<std::size_t> previous() const {
-        if (index > 0) {
-            return index - 1;
-        }
-        return closed ? std::optional<std::size_t>(nodes->size() - 1) : std::nullopt;
-    }
-};
-
-std::optional<NodeRef> find_node(Piece& piece, const Uuid& id) {
-    const auto in = [&id](std::vector<Node>& nodes, bool closed,
-                          bool outline) -> std::optional<NodeRef> {
-        const auto it = find_by_id(nodes, id);
-        if (it == nodes.end()) {
-            return std::nullopt;
-        }
-        return NodeRef{&nodes, static_cast<std::size_t>(it - nodes.begin()), closed, outline};
-    };
-    if (auto ref = in(piece.outline, true, true)) {
-        return ref;
-    }
-    for (Hole& h : piece.holes) {
-        if (auto ref = in(h.nodes, true, false)) {
-            return ref;
-        }
-    }
-    for (Path& p : piece.internals) {
-        if (auto ref = in(p.nodes, p.closed, false)) {
-            return ref;
-        }
-    }
-    return std::nullopt;
-}
-
 Node* find_edge(Piece& piece, const Uuid& id) {
     const auto it = find_by_id(piece.outline, id);
     return it == piece.outline.end() ? nullptr : &*it;
-}
-
-bool in_dart(const Piece& piece, const Uuid& node) {
-    return std::any_of(piece.darts.begin(), piece.darts.end(), [&node](const Dart& d) {
-        return d.leg_a == node || d.apex == node || d.leg_b == node;
-    });
-}
-
-// The edge starting at `node` is a dart leg.
-bool dart_edge(const Piece& piece, const Uuid& node) {
-    return std::any_of(piece.darts.begin(), piece.darts.end(),
-                       [&node](const Dart& d) { return d.leg_a == node || d.apex == node; });
-}
-
-bool is_fold(const Piece& piece, const Uuid& edge) {
-    return piece.fold_edge && *piece.fold_edge == edge;
-}
-
-void set_line(Node& n) {
-    n.segment = SegmentKind::line;
-    n.handle_out = {};
-    n.handle_in = {};
 }
 
 template <typename F>
@@ -349,17 +294,6 @@ double polygon_area(const std::vector<Vec2>& points) {
     return 0.5 * area;
 }
 
-std::vector<Node> line_nodes(const std::vector<Vec2>& points, const std::vector<Uuid>& ids) {
-    std::vector<Node> nodes;
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        Node n;
-        n.id = ids[i];
-        n.position = points[i];
-        nodes.push_back(n);
-    }
-    return nodes;
-}
-
 // Points in the winding asked for: anticlockwise when `anticlockwise`, else clockwise.
 std::vector<Vec2> wound(std::vector<Vec2> points, bool anticlockwise) {
     if ((polygon_area(points) > 0.0) != anticlockwise) {
@@ -427,6 +361,27 @@ std::optional<Message> delete_piece(const Call& c) {
         return c.fail("command.error.not_found", "piece");
     }
     c.project.pieces.erase(it);
+    return std::nullopt;
+}
+
+// Adds pieces, and the seams between them, written as in project.json: what an importer read.
+std::optional<Message> add_pattern(const Call& c) {
+    json text = json::parse(to_json(Project{}));
+    text["pieces"] = c.raw("pieces");
+    if (c.has("seams")) {
+        text["seams"] = c.raw("seams");
+    }
+    if (c.has("backgrounds")) {
+        text["backgrounds"] = c.raw("backgrounds");
+    }
+    Message error;
+    std::optional<Project> read = from_json(text.dump(), error);
+    if (!read) {
+        return error;
+    }
+    std::ranges::move(read->pieces, std::back_inserter(c.project.pieces));
+    std::ranges::move(read->seams, std::back_inserter(c.project.seams));
+    std::ranges::move(read->backgrounds, std::back_inserter(c.project.backgrounds));
     return std::nullopt;
 }
 
@@ -503,41 +458,6 @@ std::variant<Located, Message> locate(const Call& c, const char* field) {
         return c.fail("command.error.not_found", field);
     }
     return Located{p, *ref};
-}
-
-// Splits the segment that starts at `ref` at an arc-length fraction f in (0, 1), inserting a node
-// with id `added_id` after it. The two halves retrace the segment exactly; on an outline, notches
-// keep their place on the curve, their fractions rescaled onto the halves.
-void split_segment(Piece& piece, const NodeRef& ref, double f, const Uuid& added_id) {
-    Node& from = ref.node();
-    const Uuid edge = from.id;
-    const Cubic curve = segment_curve(from, (*ref.nodes)[ref.next()]);
-    const double t = parameter_at_fraction(curve, f);
-    Node added;
-    added.id = added_id;
-    added.seam_allowance = from.seam_allowance;
-    if (from.segment == SegmentKind::line) {
-        added.position = point_at(curve, t);
-    } else {
-        const auto [first, second] = split(curve, t);
-        from.handle_out = first.p1;
-        from.handle_in = first.p2;
-        added.position = second.p0;
-        added.segment = SegmentKind::cubic;
-        added.handle_out = second.p1;
-        added.handle_in = second.p2;
-    }
-    if (ref.outline) {
-        for (Notch& n : piece.notches) {
-            if (n.edge == edge && n.fraction > f) {
-                n.edge = added.id;
-                n.fraction = (n.fraction - f) / (1.0 - f);
-            } else if (n.edge == edge) {
-                n.fraction /= f;
-            }
-        }
-    }
-    ref.nodes->insert(ref.nodes->begin() + static_cast<std::ptrdiff_t>(ref.index + 1), added);
 }
 
 // Removes the node at `ref`, merging the segments either side into one from the previous node to
@@ -1210,36 +1130,6 @@ std::optional<Message> unfold_piece(const Call& c) {
     return std::nullopt;
 }
 
-// Keeps linked symmetric pairs in step after a command (FR-PAT-05): when one piece of a pair has
-// changed, its partner is rebuilt as its mirror image, keeping the partner's own name and
-// quantity. A pair whose partner was deleted is unlinked.
-void sync_symmetry(const Project& before, Project& next) {
-    std::vector<Uuid> synced;
-    for (std::size_t i = 0; i < next.pieces.size(); ++i) {
-        Piece& p = next.pieces[i];
-        if (!p.symmetry || std::find(synced.begin(), synced.end(), p.id) != synced.end()) {
-            continue;
-        }
-        Piece* q = find_piece(next, p.symmetry->partner);
-        if (q == nullptr) {
-            p.symmetry.reset();
-            continue;
-        }
-        const Piece* was = find_piece(before, p.id);
-        if (was != nullptr && *was == p) {
-            continue; // unchanged; if the partner changed, its own turn rebuilds this one
-        }
-        const Symmetry axis = *p.symmetry;
-        Piece rebuilt = mirrored(p, axis.axis_start, axis.axis_end, xor_uuid(p.id, q->id));
-        rebuilt.name = q->name;
-        rebuilt.quantity = q->quantity;
-        rebuilt.symmetry = Symmetry{p.id, axis.axis_start, axis.axis_end};
-        synced.push_back(p.id);
-        synced.push_back(q->id);
-        *q = std::move(rebuilt);
-    }
-}
-
 // Drops what belonged to deleted pieces: assignments, pins, tacks, placements and frozen entries
 // (ADR 0005), maps, and interfacing, also of deleted regions (ADR 0009); and keeps seams and
 // elastics on their stretch (ADRs 0003, 0007).
@@ -1500,8 +1390,51 @@ std::optional<Message> measure_fabric(const Call& c) {
     }
     it->fabric.parameters = measured->parameters;
     for (std::string& key : measured->keys) {
-        it->fabric.measured[std::move(key)] = {c.text("date"), c.text("swatch")};
+        it->fabric.measured[std::move(key)] = {c.text("date"), c.text("swatch"), std::nullopt};
     }
+    return std::nullopt;
+}
+
+// What an estimate from a photo gives (FR-AI-01): the values, µN·m, with the range of each, and
+// what was typed in for it.
+constexpr std::array<const char*, 9> photo_values{"warp",      "warp_low",        "warp_high",
+                                                  "weft",      "weft_low",        "weft_high",
+                                                  "misfit_mm", "swatch_weight_g", "thickness_mm"};
+
+std::optional<Message> measure_fabric_by_photo(const Call& c) {
+    const auto it = find_fabric(c);
+    if (it == c.project.fabrics.end()) {
+        return c.fail("command.error.not_found", "fabric");
+    }
+    const std::map<std::string, double> given = c.numbers("estimate");
+    for (const char* key : photo_values) {
+        if (!given.contains(key)) {
+            return c.fail("command.error.missing", "estimate");
+        }
+    }
+    fabric::Fabric& f = it->fabric;
+    const auto set = [&](const char* key, double value,
+                         std::optional<fabric::PhotoEvidence> photo) {
+        for (const fabric::ParameterInfo& p : fabric::parameter_table()) {
+            if (std::string_view(p.key) == key) {
+                f.parameters.*p.value = value;
+            }
+        }
+        f.measured[key] = {c.text("date"), c.text("swatch"), std::move(photo)};
+    };
+    set("density_g_m2", assist::density_of_swatch(given.at("swatch_weight_g")), std::nullopt);
+    set("thickness_mm", given.at("thickness_mm"), std::nullopt);
+    for (const auto& [key, name] : {std::pair{"bending_warp_un_m", std::string("warp")},
+                                    std::pair{"bending_weft_un_m", std::string("weft")}}) {
+        set(key, given.at(name),
+            fabric::PhotoEvidence{.image = c.has("image") ? c.text("image") : "",
+                                  .misfit_mm = given.at("misfit_mm"),
+                                  .low = given.at(name + "_low"),
+                                  .high = given.at(name + "_high")});
+    }
+    // The bias lies between the two again: a photo does not show it on its own.
+    f.parameters.bending_bias_un_m.reset();
+    f.measured.erase(fabric::bias_key);
     return std::nullopt;
 }
 
@@ -1755,7 +1688,7 @@ std::optional<Message> place_piece(const Call& c) {
     if (it == list.end()) {
         list.push_back(placement);
     } else {
-        *it = placement;
+        *it = std::move(placement);
     }
     return std::nullopt;
 }
@@ -1831,17 +1764,6 @@ std::optional<Message> set_body_pose(const Call& c) {
     }
     body.pose = pick(poses, c.text("pose"));
     return std::nullopt;
-}
-
-// The extrinsic X, Y, Z turn (rotate_xyz) whose image of each axis is the given one.
-Point3 turn_of(Point3 x, Point3 y, Point3 z) {
-    constexpr double to_degrees = 180.0 / std::numbers::pi;
-    const double about_y = std::asin(std::clamp(-x.z, -1.0, 1.0));
-    if (std::abs(x.z) > 1.0 - 1e-12) { // turned a quarter about Y: X and Z turn as one
-        return {std::atan2(-z.y, y.y) * to_degrees, about_y * to_degrees, 0.0};
-    }
-    return {std::atan2(y.z, z.z) * to_degrees, about_y * to_degrees,
-            std::atan2(x.y, x.x) * to_degrees};
 }
 
 // Arrangement points belong to the built-in body, so before it goes each piece placed at one
@@ -1929,6 +1851,7 @@ std::vector<const char*> parameter_choices() {
 template <std::size_t N>
 std::vector<const char*> name_choices(const std::array<std::string_view, N>& list) {
     std::vector<const char*> out;
+    out.reserve(N);
     for (const std::string_view name : list) {
         out.push_back(name.data()); // string literals: null-terminated
     }
@@ -2054,6 +1977,182 @@ std::optional<Message> set_elastic(const Call& c) {
     return std::nullopt;
 }
 
+// --- starter blocks (FR-PAT-10) ----------------------------------------------------------------
+
+constexpr Choice<BlockKind> block_kinds[] = {{BlockKind::bodice, "bodice"},
+                                             {BlockKind::bodice_sleeves, "bodice_sleeves"},
+                                             {BlockKind::skirt, "skirt"},
+                                             {BlockKind::trousers, "trousers"}};
+
+// Beside the pieces already here, level with their foot.
+std::optional<Message> add_block(const Call& c) {
+    if (c.project.scene.body.source != BodySource::builtin) {
+        return c.fail("command.error.builtin_body", "kind");
+    }
+    constexpr double gap = 60.0;
+    Vec2 corner{};
+    if (!c.project.pieces.empty()) {
+        corner = {-std::numeric_limits<double>::infinity(),
+                  std::numeric_limits<double>::infinity()};
+        for (const Piece& p : c.project.pieces) {
+            const Extent box = outline_bounds(p);
+            corner = {std::max(corner.x, box.high.x + gap), std::min(corner.y, box.low.y)};
+        }
+    }
+    BlockNames called;
+    for (const auto& [field, name] :
+         {std::pair{"front", &called.front}, std::pair{"back", &called.back},
+          std::pair{"sleeve", &called.sleeve}}) {
+        if (c.has(field)) {
+            *name = c.text(field);
+        }
+    }
+    std::optional<Block> block = draft_block(
+        c.project.scene.body, pick(block_kinds, c.text("kind")), c.id("id"), called, corner);
+    if (!block) {
+        return c.fail("command.error.block_body", "kind");
+    }
+    std::ranges::move(block->pieces, std::back_inserter(c.project.pieces));
+    std::ranges::move(block->seams, std::back_inserter(c.project.seams));
+    std::ranges::move(block->elastics, std::back_inserter(c.project.elastics));
+    std::ranges::move(block->placements, std::back_inserter(c.project.scene.placements));
+    return std::nullopt;
+}
+
+// --- drafting (FR-PAT-09, FR-SEW-11) ---------------------------------------------------------
+
+constexpr Choice<PleatKind> pleat_kinds[] = {{PleatKind::knife, "knife"},
+                                             {PleatKind::box, "box"},
+                                             {PleatKind::inverted, "inverted"},
+                                             {PleatKind::tuck, "tuck"}};
+
+std::optional<Message> drafted(const Call& c, DraftFault fault, const char* width) {
+    switch (fault) {
+    case DraftFault::none:
+        return std::nullopt;
+    case DraftFault::from:
+        return c.fail("command.error.cut_end", "from");
+    case DraftFault::to:
+        return c.fail("command.error.cut_end", "to");
+    case DraftFault::line:
+        return c.fail("command.error.cut_line", "to");
+    case DraftFault::width:
+        return c.fail("command.error.cut_width", width);
+    case DraftFault::paint:
+        return Message{"map.error.too_large", {}};
+    }
+    return std::nullopt;
+}
+
+std::optional<Message> slash_piece(const Call& c) {
+    if (piece_of(c) == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    const std::vector<Uuid> ids = c.ids("node_ids");
+    return drafted(c,
+                   slash(c.before, c.project, c.id("piece"),
+                         {.from = Call::to_edge_point(c.raw("from")),
+                          .to = Call::to_edge_point(c.raw("to")),
+                          .open_from = c.number("open_from_mm"),
+                          .open_to = c.number("open_to_mm"),
+                          .ids = {ids[0], ids[1], ids[2], ids[3]}}),
+                   "open_from_mm");
+}
+
+std::optional<Message> widen_piece(const Call& c) {
+    if (piece_of(c) == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    return drafted(c,
+                   add_fullness(c.before, c.project, c.id("piece"), c.id("from"), c.id("to"),
+                                c.integer("count"), c.number("open_from_mm"),
+                                c.number("open_to_mm"), c.ids("node_ids")),
+                   "open_from_mm");
+}
+
+std::optional<Message> pleat_piece(const Call& c) {
+    if (piece_of(c) == nullptr) {
+        return c.fail("command.error.not_found", "piece");
+    }
+    Pleats p{.kind = pick(pleat_kinds, c.text("kind")),
+             .from = Call::to_edge_point(c.raw("from")),
+             .to = Call::to_edge_point(c.raw("to")),
+             .count = c.integer("count"),
+             .depth_mm = c.number("depth_mm"),
+             .spacing_mm = c.number("spacing_mm"),
+             .turned = c.has("turned") && c.boolean("turned"),
+             .stitched_mm = c.optional_number("stitched_mm")};
+    if (c.has("fold_strength")) {
+        p.strength = c.number("fold_strength");
+    }
+    return drafted(c, add_pleats(c.before, c.project, c.id("piece"), p, c.ids("ids")), "depth_mm");
+}
+
+constexpr int most_cuts = 200; // of one command
+
+std::vector<Command> drafting_commands() {
+    const auto place = [](const char* name) { return Arg{.name = name, .type = Type::edge_point}; };
+    const auto opening = [](const char* name) {
+        return Arg{.name = name, .type = Type::number, .minimum = 0.0, .maximum = 10'000.0};
+    };
+    const Arg count{
+        .name = "count", .type = Type::integer, .minimum = 1.0, .maximum = double{most_cuts}};
+    const Arg piece{.name = "piece", .type = Type::uuid};
+    const auto length = [](const char* name, bool required) {
+        return Arg{.name = name,
+                   .type = Type::number,
+                   .required = required,
+                   .minimum = 0.0,
+                   .maximum = 10'000.0,
+                   .exclusive = true};
+    };
+    return {
+        {"piece.add_fullness",
+         {piece,
+          {.name = "from", .type = Type::uuid},
+          {.name = "to", .type = Type::uuid},
+          count,
+          opening("open_from_mm"),
+          opening("open_to_mm"),
+          {.name = "node_ids",
+           .type = Type::new_uuids,
+           .required = false,
+           .count = [](const json& args) { return 4 * args.at("count").get<std::size_t>(); }}},
+         widen_piece},
+        {"piece.add_pleats",
+         {piece,
+          {.name = "kind", .type = Type::choice, .choices = names(pleat_kinds)},
+          place("from"),
+          place("to"),
+          count,
+          length("depth_mm", true),
+          length("spacing_mm", true),
+          {.name = "turned", .type = Type::boolean, .required = false},
+          multiplier("fold_strength"),
+          length("stitched_mm", false),
+          {.name = "ids",
+           .type = Type::new_uuids,
+           .required = false,
+           .count =
+               [](const json& args) {
+                   return ids_per_pleat(pick(pleat_kinds, args.at("kind").get<std::string>())) *
+                          args.at("count").get<std::size_t>();
+               }}},
+         pleat_piece},
+        {"piece.slash",
+         {piece,
+          place("from"),
+          place("to"),
+          opening("open_from_mm"),
+          opening("open_to_mm"),
+          {.name = "node_ids",
+           .type = Type::new_uuids,
+           .required = false,
+           .count = [](const json&) { return std::size_t{4}; }}},
+         slash_piece},
+    };
+}
+
 std::vector<Command> construction_commands() {
     const Arg ratio{.name = "ratio",
                     .type = Type::number,
@@ -2140,6 +2239,7 @@ std::optional<Message> stroke_map(const Call& c) {
     }
     const auto reflected = [](const std::vector<Vec2>& line, Vec2 a, Vec2 b) {
         std::vector<Vec2> out;
+        out.reserve(line.size());
         for (const Vec2 v : line) {
             out.push_back(reflect(v, a, b));
         }
@@ -2275,6 +2375,7 @@ std::optional<Message> delete_interfacing(const Call& c) {
 std::vector<Command> painting_commands() {
     const Arg piece{.name = "piece", .type = Type::uuid};
     std::vector<const char*> channel_choices;
+    channel_choices.reserve(channel_names.size() + 1);
     for (const std::string_view name : channel_names) {
         channel_choices.push_back(name.data()); // string literals, so null-terminated
     }
@@ -2537,6 +2638,16 @@ const std::vector<Command>& registry() {
               {.name = "swatch", .type = Type::text},
               {.name = "readings", .type = Type::numbers, .choices = reading_names()}},
              measure_fabric},
+            {"fabric.measure_by_photo",
+             {{.name = "fabric", .type = Type::uuid},
+              {.name = "date", .type = Type::text},
+              {.name = "swatch", .type = Type::text},
+              {.name = "image", .type = Type::text, .required = false},
+              {.name = "estimate",
+               .type = Type::numbers,
+               .choices = {photo_values.begin(), photo_values.end()},
+               .minimum = 0.0}},
+             measure_fabric_by_photo},
             {"fabric.rename",
              {{.name = "fabric", .type = Type::uuid}, {.name = "name", .type = Type::text}},
              rename_fabric},
@@ -2595,6 +2706,13 @@ const std::vector<Command>& registry() {
               {.name = "fraction", .type = Type::number, .minimum = 0.0, .maximum = 1.0},
               {.name = "kind", .type = Type::choice, .choices = names(notch_kinds)}},
              add_notch},
+            {"block.add",
+             {{.name = "kind", .type = Type::choice, .choices = names(block_kinds)},
+              new_id(),
+              {.name = "front", .type = Type::text, .required = false},
+              {.name = "back", .type = Type::text, .required = false},
+              {.name = "sleeve", .type = Type::text, .required = false}},
+             add_block},
             {"notch.delete", {piece_arg(), {.name = "notch", .type = Type::uuid}}, delete_notch},
             {"notch.move",
              {piece_arg(),
@@ -2631,6 +2749,11 @@ const std::vector<Command>& registry() {
               {.name = "axis_end", .type = Type::point},
               {.name = "linked", .type = Type::boolean}},
              mirror_piece},
+            {"pattern.add",
+             {{.name = "pieces", .type = Type::objects, .min_items = 1},
+              {.name = "seams", .type = Type::objects, .required = false},
+              {.name = "backgrounds", .type = Type::objects, .required = false}},
+             add_pattern},
             {"piece.move", {piece_arg(), {.name = "offset", .type = Type::point}}, move_piece},
             {"piece.rotate",
              {piece_arg(),
@@ -2690,6 +2813,9 @@ const std::vector<Command>& registry() {
             list.push_back(std::move(c));
         }
         for (Command& c : construction_commands()) {
+            list.push_back(std::move(c));
+        }
+        for (Command& c : drafting_commands()) {
             list.push_back(std::move(c));
         }
         for (Command& c : painting_commands()) {
@@ -2843,6 +2969,14 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
                            [&v](const char* c) { return v.get<std::string>() == c; })
                    ? ""
                    : "command.error.bad_value";
+    case Type::objects:
+        if (!v.is_array()) {
+            return "command.error.wrong_type";
+        }
+        return v.size() >= a.min_items &&
+                       std::ranges::all_of(v, [](const json& o) { return o.is_object(); })
+                   ? ""
+                   : "command.error.bad_value";
     case Type::fabric:
         return v.is_object() ? "" : "command.error.wrong_type";
     case Type::point3:
@@ -2872,6 +3006,11 @@ const char* check_value(const Arg& a, const json& v, const json& args) {
             return "command.error.wrong_type";
         }
         return is_run(v) ? "" : "command.error.bad_value";
+    case Type::edge_point:
+        if (!v.is_object()) {
+            return "command.error.wrong_type";
+        }
+        return is_edge_point(v, true) ? "" : "command.error.bad_value";
     case Type::numbers:
         if (!v.is_object()) {
             return "command.error.wrong_type";
@@ -3083,6 +3222,12 @@ json arg_schema(const Arg& a) {
     case Type::choice:
         s = {{"type", "string"}, {"enum", a.choices}};
         break;
+    case Type::objects:
+        s = {{"type", "array"},
+             {"items", {{"type", "object"}}},
+             {"minItems", a.min_items},
+             {"description", "Objects as in project.json (docs/formats/project.md)."}};
+        break;
     case Type::fabric:
         s = fabric_schema();
         break;
@@ -3100,6 +3245,9 @@ json arg_schema(const Arg& a) {
         break;
     case Type::run:
         s = run_schema();
+        break;
+    case Type::edge_point:
+        s = edge_point_schema(true);
         break;
     case Type::numbers: {
         json value{{"type", "number"}};
@@ -3271,12 +3419,13 @@ std::optional<Message> Document::run(std::string_view name, std::string_view arg
         return bad;
     }
     Project next = project_;
-    const Call call{cmd->name, args, next};
+    Project before = project_;
+    const Call call{cmd->name, args, next, before};
     if (std::optional<Message> failed = cmd->run(call)) {
         return failed;
     }
-    sync_symmetry(project_, next);
-    prune_references(project_, next);
+    sync_symmetry(before, next);
+    prune_references(before, next);
     if (std::optional<Message> invalid = validate(next)) {
         return invalid;
     }

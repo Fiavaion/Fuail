@@ -53,6 +53,8 @@ struct FabricField {
 // A value as shown in ranges and messages: plain decimal, no exponent, no trailing zeros, at most
 // six decimal places ("1000000", "0.01", "2.5").
 [[nodiscard]] std::string format_value(double value);
+// The same to three significant figures: no table-top test gives more.
+[[nodiscard]] std::string three_figures(double value);
 
 // Why the value cannot be used for the row, or nullopt: "app.fabric.out_of_range" with {min},
 // {max} and {unit}, or "app.fabric.out_of_range_plain" without {unit} for a dimensionless row.

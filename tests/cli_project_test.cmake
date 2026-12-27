@@ -242,6 +242,59 @@ if(NOT out MATCHES "area 5000.0 mm" OR NOT out MATCHES "area 20000.0 mm")
     message(FATAL_ERROR "export then import changed the pieces:\n${out}")
 endif()
 cli(1 export-svg "${WORK}/imported.fuail" --out "${WORK}/exported.svg")
+cli(0 export-dxf "${WORK}/imported.fuail" --out "${WORK}/exported.dxf")
+cli(0 import "${WORK}/exported.dxf" --out "${WORK}/round_dxf.fuail")
+cli(0 info "${WORK}/round_dxf.fuail")
+if(NOT out MATCHES "area 5000.0 mm" OR NOT out MATCHES "area 20000.0 mm")
+    message(FATAL_ERROR "DXF export then import changed the pieces:\n${out}")
+endif()
+# GarmentCode (FR-IMP-06): two panels sewn along one edge.
+file(WRITE "${WORK}/pair.json" [=[{"properties": {"units_in_meter": 100}, "pattern": {"panels": {
+"front": {"vertices": [[0,0],[10,0],[10,20],[0,20]], "edges": [{"endpoints": [0,1]},
+{"endpoints": [1,2]}, {"endpoints": [2,3]}, {"endpoints": [3,0]}]},
+"back": {"vertices": [[0,0],[10,0],[10,20],[0,20]], "edges": [{"endpoints": [0,1]},
+{"endpoints": [1,2]}, {"endpoints": [2,3]}, {"endpoints": [3,0]}]}},
+"stitches": [[{"panel": "front", "edge": 1}, {"panel": "back", "edge": 3}]]}}
+]=])
+cli(0 import "${WORK}/pair.json" --out "${WORK}/pair.fuail")
+cli(0 mesh "${WORK}/pair.fuail")
+cli(0 info "${WORK}/pair.fuail")
+if(NOT out MATCHES "front: cut 1, 4 points, area 20000.0 mm" OR NOT out MATCHES "side B 200.0 mm, mismatch 0.0 mm")
+    message(FATAL_ERROR "unexpected info after a GarmentCode import:\n${out}")
+endif()
+cli(0 export-pdf "${WORK}/imported.fuail" --out "${WORK}/exported.pdf" --paper a3)
+if(NOT out MATCHES "2 pieces on 2 pages")
+    message(FATAL_ERROR "unexpected paper pattern:\n${out}")
+endif()
+cli(1 export-pdf "${WORK}/imported.fuail" --out "${WORK}/narrow.pdf" --paper 20)
+cli(2 export-svg "${WORK}/imported.fuail" --out "${WORK}/paper.svg" --paper a4)
+
+# PDF (FR-IMP-04): two sizes on one page, told apart by their dashes, and the pages laid by hand.
+set(two_sizes "100 100 200 300 re S [6 3] 0 d 90 90 220 330 re S")
+string(LENGTH "${two_sizes}" length)
+file(WRITE "${WORK}/sizes.pdf" "%PDF-1.7
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]/MediaBox[0 0 600 800]>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/Contents 4 0 R>>endobj
+4 0 obj<</Length ${length}>>stream
+${two_sizes}
+endstream endobj
+trailer<</Root 1 0 R>>
+%%EOF")
+cli(0 import "${WORK}/sizes.pdf" --out "${WORK}/size.fuail" --kinds 1 --pages 1,1,10,10)
+if(NOT out MATCHES "line kind 1, imported: Black, solid" OR NOT out MATCHES "line kind 2: Black, dashed" OR
+   NOT out MATCHES "Imported 1 piece")
+    message(FATAL_ERROR "unexpected import of one size from a PDF:\n${out}")
+endif()
+cli(0 info "${WORK}/size.fuail")
+if(NOT out MATCHES "4 points, area 7467.1 mm")
+    message(FATAL_ERROR "unexpected size chosen from a PDF:\n${out}")
+endif()
+cli(1 import "${WORK}/sizes.pdf" --out "${WORK}/wrong.fuail" --kinds 3)
+cli(1 import "${WORK}/sizes.pdf" --out "${WORK}/wrong.fuail" --pages sideways)
+cli(1 import "${WORK}/front.svg" --out "${WORK}/wrong.fuail" --kinds 1)
+cli(2 info "${WORK}/two.fuail" --kinds 1)
+
 cli(1 import "${WORK}/sleeve.json" --out "${WORK}/wrong.fuail")
 cli(1 import "${WORK}/front.svg" --out "${WORK}/scaled.fuail" --scale -1)
 cli(2 info "${WORK}/two.fuail" --scale 2)
@@ -330,4 +383,57 @@ string(JSON assigned GET "${project}" assignments 0b7a3c5e-1f2d-4c3b-9a8e-7d6c5b
 if(NOT fabric_name STREQUAL "Raw denim" OR NOT bending EQUAL 110
    OR NOT assigned STREQUAL "5d0c6a1e-2b3f-4a5d-8e7f-9a0b1c2d3e4f")
     message(FATAL_ERROR "the fabric script did not reach the project:\n${project}")
+endif()
+
+# Paper patterns (FR-IMP-03, FR-IMP-05): the sheet to print, and a scan traced into a project. The
+# scan is 150 x 120 mm at 50 dots per inch, with paper 100 x 60 mm on a dark table.
+cli(0 photo-sheet corners --out "${WORK}/sheet.pdf")
+file(READ "${WORK}/sheet.pdf" head LIMIT 5 HEX)
+if(NOT head STREQUAL "255044462d") # %PDF-
+    message(FATAL_ERROR "photo-sheet must write a PDF, not ${head}")
+endif()
+cli(1 photo-sheet a5 --out "${WORK}/bad.pdf")
+cli(0 trace "${CORPUS}/photos/scan_50dpi.png" --dpi 50 --out "${WORK}/scan.fuail")
+if(NOT out MATCHES "Imported 1 pieces")
+    message(FATAL_ERROR "unexpected trace output:\n${out}")
+endif()
+cli(0 info "${WORK}/scan.fuail")
+if(NOT out MATCHES "Piece 1: cut 1, 4 points, area (59[0-9][0-9]|60[0-9][0-9])\\.")
+    message(FATAL_ERROR "the traced paper is not 100 x 60 mm:\n${out}")
+endif()
+cli(1 trace "${CORPUS}/photos/scan_50dpi.png" --out "${WORK}/none.fuail")
+if(NOT out MATCHES "No printed sheet was found")
+    message(FATAL_ERROR "a photo without a sheet must say so:\n${out}")
+endif()
+cli(1 trace "${CORPUS}/photos/scan_50dpi.png" --dpi 0 --out "${WORK}/none.fuail")
+cli(2 trace "${CORPUS}/photos/scan_50dpi.png" --dpi 50 --line 150 --out "${WORK}/none.fuail")
+
+# Fabric from a photo (FR-AI-01): the swatch to cut out, and what is refused before any simulation.
+cli(0 swatch-template --out "${WORK}/swatch.pdf")
+file(READ "${WORK}/swatch.pdf" head LIMIT 5 HEX)
+if(NOT head STREQUAL "255044462d") # %PDF-
+    message(FATAL_ERROR "swatch-template must write a PDF, not ${head}")
+endif()
+file(COPY "${CORPUS}/photos/scan_50dpi.png" DESTINATION "${WORK}")
+set(setup [=[
+{"photo": "scan_50dpi.png", "preset": "calico", "date": "2026-12-24", "swatch": "Shelf 3",
+ "swatch_weight_g": 10.6, "thickness_mm": 0.35, "support_diameter_mm": 180,
+ "support_height_mm": 120, "grain_mark": [[100, 100], [200, 100]]}
+]=])
+file(WRITE "${WORK}/drape.json" "${setup}")
+cli(1 drape-photo "${WORK}/drape.json" --out "${WORK}/none.fufab")
+if(NOT out MATCHES "No printed sheet was found" OR EXISTS "${WORK}/none.fufab")
+    message(FATAL_ERROR "a photo without a sheet must say so:\n${out}")
+endif()
+string(REPLACE "\"calico\"" "\"tweed\"" bad "${setup}")
+file(WRITE "${WORK}/drape.json" "${bad}")
+cli(1 drape-photo "${WORK}/drape.json" --out "${WORK}/none.fufab")
+if(NOT out MATCHES "tweed")
+    message(FATAL_ERROR "an unknown preset must be named:\n${out}")
+endif()
+string(REPLACE "[200, 100]" "[200]" bad "${setup}")
+file(WRITE "${WORK}/drape.json" "${bad}")
+cli(1 drape-photo "${WORK}/drape.json" --out "${WORK}/none.fufab")
+if(NOT out MATCHES "drape.json")
+    message(FATAL_ERROR "a setup file with a missing number must be named:\n${out}")
 endif()

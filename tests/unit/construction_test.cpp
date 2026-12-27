@@ -116,6 +116,38 @@ TEST_CASE("FR-PAT-06: the cut line of a circle is a larger circle") {
     }
 }
 
+TEST_CASE("FR-PAT-06: a curve tighter than its seam allowance leaves no loop in the cut line") {
+    // A back neck: it starts with a bend of about 3 mm radius, cut 10 mm away.
+    Piece p = polygon({{0, 0}, {200, 0}, {200, 100}, {150, 110}, {50, 110}, {0, 100}}, 10.0);
+    p.outline[3].segment = SegmentKind::cubic;
+    p.outline[3].handle_out = {147, 95};
+    p.outline[3].handle_in = {53, 95};
+    const std::vector<Vec2> cut = cut_line(p);
+    for (std::size_t i = 0; i < cut.size(); ++i) {
+        const Vec2 q = cut[i];
+        CAPTURE(q.x);
+        CAPTURE(q.y);
+        double nearest = 1e9;
+        for (std::size_t e = 0; e < p.outline.size(); ++e) {
+            nearest = std::min(nearest, closest_point(loop_segment(p.outline, e), q).distance);
+        }
+        CHECK(nearest > 9.9);
+        // It crosses itself nowhere.
+        const Vec2 r = cut[(i + 1) % cut.size()] - q;
+        for (std::size_t j = i + 2; j < cut.size(); ++j) {
+            const Vec2 a = cut[j];
+            const Vec2 s = cut[(j + 1) % cut.size()] - a;
+            const double denominator = cross(r, s);
+            if ((j + 1) % cut.size() == i || denominator == 0.0) {
+                continue;
+            }
+            const double u = cross(a - q, s) / denominator;
+            const double v = cross(a - q, r) / denominator;
+            CHECK_FALSE((u > 0.0 && u < 1.0 && v > 0.0 && v < 1.0));
+        }
+    }
+}
+
 TEST_CASE("FR-PAT-07: distance along the outline") {
     const Piece rect = polygon({{0, 0}, {100, 0}, {100, 200}, {0, 200}}, 0.0);
     const auto d = [&](std::size_t a, double fa, std::size_t b, double fb) {

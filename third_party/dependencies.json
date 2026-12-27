@@ -112,6 +112,16 @@
       "modified": false
     },
     {
+      "name": "OpenCV",
+      "version": "4.14.0",
+      "source": "https://github.com/opencv/opencv",
+      "license": "Apache-2.0 AND BSD-3-Clause AND Zlib",
+      "kind": "library",
+      "use": "runtime",
+      "linkage": "static",
+      "modified": false
+    },
+    {
       "name": "noto_sans",
       "version": "NotoSans-v2.015",
       "source": "https://github.com/notofonts/notofonts.github.io",

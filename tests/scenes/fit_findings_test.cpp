@@ -49,8 +49,9 @@ scene::Scene square(double h_mm) {
 
 using Shape = std::function<sim::Vec3d(std::size_t piece, Vec2 q)>; // q in mm; the world in m
 
-fit::Report read(const scene::Scene& s, const Shape& shape, const std::vector<fit::BodyTape>& tapes,
-                 const sim::ColliderSet& colliders = {}) {
+fit::Report report_on(const scene::Scene& s, const Shape& shape,
+                      const std::vector<fit::BodyTape>& tapes,
+                      const sim::ColliderSet& colliders = {}) {
     const sim::SimMesh& mesh = s.sim.mesh;
     std::vector<sim::Vec3f> x(mesh.positions.size());
     for (std::size_t p = 0; p < mesh.pieces.size(); ++p) {
@@ -116,7 +117,7 @@ struct Trousers {
         const std::vector<fit::BodyTape> tapes{tape("waist", 0.0, 1.05, 0.14, 700.0),
                                                tape("thigh", 0.1, 0.7, 0.07, 400.0),
                                                tape("calf", 0.1, 0.3, 0.06, 350.0)};
-        return ::read(
+        return report_on(
             scene,
             [&](std::size_t piece, Vec2 q) -> sim::Vec3d {
                 const bool right = piece >= 2;
@@ -144,11 +145,11 @@ TEST_CASE("FR-AI-02: cloth stretched past what is comfortable is a finding") {
     const scene::Scene s = square(15.0);
     const double limit = calico().strain_limit_percent / 100.0;
     const auto stretched = [&](double strain) {
-        return read(s,
-                    [&](std::size_t, Vec2 q) -> sim::Vec3d {
-                        return {1e-3 * q.x * (1.0 + strain), 1e-3 * q.y, 0.0};
-                    },
-                    {});
+        return report_on(s,
+                         [&](std::size_t, Vec2 q) -> sim::Vec3d {
+                             return {1e-3 * q.x * (1.0 + strain), 1e-3 * q.y, 0.0};
+                         },
+                         {});
     };
     CHECK(find(stretched(0.2 * limit), FindingKind::strain) == nullptr);
     const fit::Report report = stretched(0.7 * limit);
@@ -163,7 +164,7 @@ TEST_CASE("FR-AI-02: cloth stretched hard over the body is a pressure finding") 
     ball.spheres.push_back({{0.0F, 0.0F, 0.0F}, static_cast<float>(radius)});
     // Over the front of a ball, stretched alike every way from the middle.
     const auto over = [&](double stretch) {
-        return read(
+        return report_on(
             s,
             [&](std::size_t, Vec2 q) -> sim::Vec3d {
                 const double r = radius + 1e-3 * calico().thickness_mm;
@@ -182,12 +183,13 @@ TEST_CASE("FR-AI-02: slanting folds are drag lines, and folds that hang are not"
     const scene::Scene s = square(7.0);
     const auto folds = [&](double lean_degrees) {
         const double a = lean_degrees * pi / 180.0;
-        return read(s,
-                    [&](std::size_t, Vec2 q) -> sim::Vec3d {
-                        const double across = q.x * std::cos(a) + q.y * std::sin(a);
-                        return {1e-3 * q.x, 1e-3 * q.y, 4e-3 * std::sin(2.0 * pi * across / 50.0)};
-                    },
-                    {});
+        return report_on(s,
+                         [&](std::size_t, Vec2 q) -> sim::Vec3d {
+                             const double across = q.x * std::cos(a) + q.y * std::sin(a);
+                             return {1e-3 * q.x, 1e-3 * q.y,
+                                     4e-3 * std::sin(2.0 * pi * across / 50.0)};
+                         },
+                         {});
     };
     CHECK(find(folds(0.0), FindingKind::drag_lines) == nullptr);
     const fit::Report report = folds(45.0);
@@ -203,15 +205,15 @@ TEST_CASE("FR-AI-02: drag lines that run out from one point are found there") {
     // Folds spread like a fan from the top left corner.
     const sim::Vec3d corner{-0.15, 0.15, 0.0};
     const fit::Report report =
-        read(s,
-             [&](std::size_t, Vec2 q) -> sim::Vec3d {
-                 const double x = 1e-3 * q.x - corner.x;
-                 const double y = 1e-3 * q.y - corner.y;
-                 const double r = std::hypot(x, y);
-                 const double wave = std::sin(26.0 * std::atan2(y, x));
-                 return {1e-3 * q.x, 1e-3 * q.y, 0.015 * r * wave};
-             },
-             {{"shoulder_width", {corner, {0.15, 0.15, 0.0}}, false, 300.0}});
+        report_on(s,
+                  [&](std::size_t, Vec2 q) -> sim::Vec3d {
+                      const double x = 1e-3 * q.x - corner.x;
+                      const double y = 1e-3 * q.y - corner.y;
+                      const double r = std::hypot(x, y);
+                      const double wave = std::sin(26.0 * std::atan2(y, x));
+                      return {1e-3 * q.x, 1e-3 * q.y, 0.015 * r * wave};
+                  },
+                  {{"shoulder_width", {corner, {0.15, 0.15, 0.0}}, false, 300.0}});
     const fit::Finding* const f = find(report, FindingKind::drag_lines);
     REQUIRE(f != nullptr);
     CHECK(f->text.key == "fit.finding.drag_lines_from");

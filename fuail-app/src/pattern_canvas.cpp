@@ -686,7 +686,7 @@ public:
                 dl_->AddCircleFilled(c, 0.6F * r, snap_colour);
             }
         }
-        if (e_.tool() == editor::Tool::dart && e_.pending_edge()) {
+        if (e_.pending_edge() && e_.tool() != editor::Tool::tape) {
             const ImVec2 c = im(view_.to_screen(e_.pending_edge()->position));
             draw_marker(dl_, c, pattern::SnapKind::edge, r, snap_colour, 2.0F * k_);
             if (show_cursor) {
@@ -865,7 +865,7 @@ void forward_keys(Editor& e) {
 
 void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState& state,
                          const CanvasOverlay& overlay, const DrawPrints& prints,
-                         float reserve_height) {
+                         const DrawPictures& pictures, float reserve_height) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImVec2 size = ImGui::GetContentRegionAvail();
     size.y -= reserve_height;
@@ -931,6 +931,7 @@ void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState
         dl->AddImage(ImTextureRef(static_cast<ImTextureID>(texture)), origin, end, {0.0F, 0.0F},
                      {1.0F, 1.0F}, IM_COL32(0xFF, 0xFF, 0xFF, 0x80));
     }
+    pictures(*dl);
     const Painter painter(dl, editor, tr);
     painter.grid();
     painter.values(overlay);
@@ -944,7 +945,7 @@ void draw_pattern_canvas(Editor& editor, const i18n::Translator& tr, CanvasState
     painter.sew_draft();
     painter.tool_feedback(hovered);
     painter.brush(hovered);
-    if (editor.display().pieces.empty()) {
+    if (editor.display().pieces.empty() && editor.display().backgrounds.empty()) {
         const std::string hint(tr.get("app.pattern.empty"));
         const float margin = ImGui::GetFontSize();
         const float wrap = std::max(size.x - 2.0F * margin, margin);

@@ -60,14 +60,23 @@ void reverse_loop(std::vector<Node>& nodes);
 // within `tolerance` mm (above 0) of the outline or a hole.
 [[nodiscard]] bool piece_contains(const Piece& piece, Vec2 p, double tolerance);
 
-// The centre of the bounding box of a piece's outline: of the curves themselves, not their
-// handles. The origin of the piece's own frame (ADR 0005).
+// The bounding box of a piece's outline: of the curves themselves, not their handles.
+struct Extent {
+    Vec2 low;
+    Vec2 high;
+};
+[[nodiscard]] Extent outline_bounds(const Piece& piece);
+
+// Its centre. The origin of the piece's own frame (ADR 0005).
 [[nodiscard]] Vec2 outline_centre(const Piece& piece);
 
 // `v` rotated by `degrees` as extrinsic rotations about the world X, then Y, then Z axes (the
 // matrix Rz * Ry * Rx, each angle anticlockwise looking down its positive axis), as placements and
 // imported avatars are turned (ADRs 0005, 0007).
 [[nodiscard]] Point3 rotate_xyz(Point3 v, Point3 degrees);
+// The degrees that turn the X, Y and Z axes onto x, y and z, which are of unit length and at right
+// angles, right-handed: rotate_xyz()'s inverse.
+[[nodiscard]] Point3 turn_of(Point3 x, Point3 y, Point3 z);
 
 // Where pattern-space point p of a piece starts in 3D, mm (ADR 0005). With `centre` the piece's
 // outline_centre(), the local point (x, y) = p - centre is placed at (x, y, 0), the right side of
@@ -80,7 +89,9 @@ void reverse_loop(std::vector<Node>& nodes);
 // pi R / 2 above h lies R above h and R behind. It is then rotated by rotation_deg as extrinsic
 // rotations about the world X, then Y, then Z axes (the matrix Rz * Ry * Rx, each angle
 // anticlockwise looking down its positive axis), then translated by position_mm.
-[[nodiscard]] Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p);
+// `lift` puts the point that far, mm, off the piece's own surface, towards its right side.
+[[nodiscard]] Point3 place_point(const Placement& placement, Vec2 centre, Vec2 p,
+                                 double lift = 0.0);
 // The same, finding the piece's centre (once per call: pass the centre for many points).
 [[nodiscard]] Point3 place_point(const Piece& piece, const Placement& placement, Vec2 p);
 

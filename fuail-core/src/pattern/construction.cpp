@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <numbers>
 
 namespace fuail::pattern {
@@ -58,18 +59,106 @@ void offset_points(const Cubic& c, double offset, double t0, double t1, Vec2 p0,
     offset_points(c, offset, tm, t1, pm, p1, tolerance, depth + 1, out);
 }
 
-std::vector<Vec2> offset_segment(const Node& from, const Node& to, double tolerance) {
-    const Cubic c = segment_curve(from, to);
-    const double sa = from.seam_allowance;
-    const Vec2 start = c.p0 + sa * outward_normal(c, 0.0);
-    const Vec2 end = c.p3 + sa * outward_normal(c, 1.0);
-    std::vector<Vec2> out{start};
-    if (from.segment == SegmentKind::line) {
+// Adds the offset of one segment to `out`, which ends where the segment before it did if the two
+// are parts of one curve.
+void offset_segment(const Cubic& c, SegmentKind kind, double offset, double tolerance,
+                    std::vector<Vec2>& out) {
+    const Vec2 start = c.p0 + offset * outward_normal(c, 0.0);
+    const Vec2 end = c.p3 + offset * outward_normal(c, 1.0);
+    if (out.empty()) {
+        out.push_back(start);
+    }
+    if (kind == SegmentKind::line) {
         out.push_back(end);
     } else {
-        offset_points(c, sa, 0.0, 1.0, start, end, tolerance, 0, out);
+        offset_points(c, offset, 0.0, 1.0, start, end, tolerance, 0, out);
     }
-    return out;
+}
+
+// Whether the offset of a curve turns back on itself: it runs backwards where its radius would be
+// negative.
+bool folds_back(const Cubic& c, double offset) {
+    constexpr int samples = 32;
+    for (int i = 0; i <= samples; ++i) {
+        const double t = static_cast<double>(i) / samples;
+        const Vec2 d = derivative_at(c, t);
+        const double speed = norm(d);
+        if (speed * speed * speed + offset * cross(d, second_derivative_at(c, t)) < 0.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A stretch of the stitch line without corners and with one seam allowance: the edges from `first`,
+// `count` of them. A curve is often many short edges, as pattern CAD writes it.
+struct Run {
+    std::size_t first = 0;
+    std::size_t count = 0;
+};
+
+std::vector<Vec2> offset_run(const std::vector<Node>& nodes, const Run& run, double tolerance) {
+    const double offset = nodes[run.first].seam_allowance;
+    bool folded = false;
+    const auto line_at = [&](double distance, double within) {
+        std::vector<Vec2> out;
+        for (std::size_t k = 0; k < run.count; ++k) {
+            const std::size_t i = (run.first + k) % nodes.size();
+            const Cubic c = loop_segment(nodes, i);
+            offset_segment(c, nodes[i].segment, distance, within, out);
+            folded = folded || (nodes[i].segment == SegmentKind::cubic && folds_back(c, offset));
+        }
+        return out;
+    };
+    std::vector<Vec2> out = line_at(offset, tolerance);
+    if (!folded) {
+        return out;
+    }
+    // Where the curve bends towards the cut line more tightly than the seam allowance, the offset
+    // turns back and forms a loop closer to the stitch line than the allowance. Take that out. The
+    // loop leaves the true line at a shallow angle, so finding its end needs finer points.
+    constexpr double fine = 0.002;
+    const std::vector<Vec2> stitch = line_at(0.0, fine);
+    std::vector<Vec2> kept;
+    for (const Vec2 p : line_at(offset, fine)) {
+        const auto too_near = [&](std::size_t i) {
+            return distance_to_segment(p, stitch[i], stitch[i + 1]) < offset - 2.0 * fine;
+        };
+        bool keep = true;
+        for (std::size_t i = 0; i + 1 < stitch.size() && keep; ++i) {
+            keep = !too_near(i);
+        }
+        if (keep) {
+            kept.push_back(p);
+        }
+    }
+    // With fewer left the whole stretch is tighter than its allowance.
+    return kept.size() >= 2 ? kept : out;
+}
+
+// The stitch line's runs, in order. A loop without corners is one run.
+std::vector<Run> runs_of(const std::vector<Node>& nodes) {
+    constexpr double corner = 0.02; // radians
+    const std::size_t n = nodes.size();
+    std::vector<std::size_t> starts;
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t before = (i + n - 1) % n;
+        const Vec2 in = outward_normal(loop_segment(nodes, before), 1.0);
+        const Vec2 out = outward_normal(loop_segment(nodes, i), 0.0);
+        if (nodes[before].seam_allowance != nodes[i].seam_allowance || dot(in, out) <= 0.0 ||
+            std::abs(cross(in, out)) > corner) {
+            starts.push_back(i);
+        }
+    }
+    if (starts.empty()) {
+        return {{0, n}};
+    }
+    std::vector<Run> runs;
+    for (std::size_t k = 0; k < starts.size(); ++k) {
+        const std::size_t next = k + 1 < starts.size() ? starts[k + 1] : starts[0] + n;
+        runs.push_back({starts[k], next - starts[k]});
+    }
+    return runs;
 }
 
 // Where segments a0-a1 and b0-b1 cross, if they do.
@@ -133,16 +222,19 @@ std::vector<Vec2> cut_line(const Piece& piece, double tolerance) {
     if (n < 2) {
         return {};
     }
+    const std::vector<Run> runs = runs_of(nodes);
     std::vector<std::vector<Vec2>> parts;
-    parts.reserve(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        parts.push_back(offset_segment(nodes[i], nodes[(i + 1) % n], tolerance));
+    parts.reserve(runs.size());
+    for (const Run& run : runs) {
+        parts.push_back(offset_run(nodes, run, tolerance));
     }
-    for (std::size_t i = 0; i < n; ++i) {
-        const std::size_t next = (i + 1) % n;
-        const double limit = 4.0 * std::max(nodes[i].seam_allowance, nodes[next].seam_allowance);
+    for (std::size_t i = 0; i < runs.size() && runs.size() > 1; ++i) {
+        const std::size_t next = (i + 1) % runs.size();
+        const Node& corner = nodes[runs[next].first];
+        const double limit =
+            4.0 * std::max(nodes[runs[i].first].seam_allowance, corner.seam_allowance);
         if (parts[next].size() >= 2 && parts[i].size() >= 2) {
-            join(parts[i], parts[next], nodes[next].position, limit);
+            join(parts[i], parts[next], corner.position, limit);
         }
     }
     std::vector<Vec2> out;
