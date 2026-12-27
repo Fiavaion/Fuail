@@ -28,10 +28,11 @@ add_test(NAME FR-APP-09.cli_simulate
 # fuail-app (FR-APP-02, FR-APP-03). Both open a window on the GPU; exit code 77 or "SKIP:" means
 # the machine has no display or no GPU adapter, which CTest reports as skipped.
 add_test(NAME FR-APP-03.app_smoke_test COMMAND fuail-app --lang en --smoke-test)
-# A stuck window or GPU wait fails after TIMEOUT seconds instead of holding up the run.
+# A stuck window or GPU wait fails after TIMEOUT seconds instead of holding up the run. The app
+# closes once its shaders are compiled, which takes a minute when they are not in the cache.
 set_tests_properties(FR-APP-03.app_smoke_test PROPERTIES
     SKIP_RETURN_CODE 77
-    TIMEOUT 60
+    TIMEOUT 180
     LABELS "gui;gpu")
 
 add_test(NAME FR-APP-02.app_screenshot

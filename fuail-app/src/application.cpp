@@ -424,7 +424,9 @@ ExitCode Application::loop() {
             }
         }
         surface_.Present();
-        gpu_.instance().ProcessEvents();
+        // Not the instance's ProcessEvents(): that also waits for the solver's device, which is
+        // busy for as long as a frame of the drape takes (LESSON-UI-001).
+        gpu_.device().Tick();
         if (const std::vector<std::string> errors = gpu_.take_errors(); !errors.empty()) {
             return fail(ExitCode::failed, "app.error.gpu", {{"detail", errors.front()}});
         }

@@ -219,3 +219,24 @@ Entry format:
 **Fix:** A start that rests on the shoulders, and one scene at Normal.
 **Prevention:** Anything a student can start from gets at least one scene at the app's own defaults, and is looked at in the app.
 **Location:** `fuail-core/src/avatar/blocks.cpp`, `tests/scenes/blocks_test.cpp` · **Impact:** high
+
+#### LESSON-UI-001: Pause seemed missing because the window stood still
+**Problem:** The owner asked for a pause button and to move the view; both were there.
+**Root cause:** The GPU solver stepped on the window's thread and drew on the window's device, so the window froze for a third of a second a frame. The CPU solver had always run on a worker.
+**Fix:** Every solver runs on a worker thread, and the GPU one on a device of its own, submitting an iteration at a time. The window still stalled once a frame until its loop called `Device::Tick()` on its own device: `Instance::ProcessEvents()` waits for every device. The first benchmark drew off screen and missed it; the app itself showed it. A drape started before the shaders were ready also stayed on the CPU until it was reset; it now moves over by itself.
+**Prevention:** Time the frames of the real window (its main loop) while the heaviest work runs, not only the work or an off-screen stand-in.
+**Location:** `fuail-app/src/editor/drape.cpp`, `fuail-render/src/gpu.cpp` · **Impact:** high
+
+#### LESSON-PERF-005: Five guesses about a slow shader, two of them right
+**Problem:** Contact detection took 13 ms for 2,214 vertices. Aligned searches, patches of body triangles and a nearest-first search made it slower or no faster, as did Vulkan and the shader compiler's optimiser.
+**Root cause:** The benchmark gave averages. Printed per frame, it searched 27 times a frame while the cloth moved and 3 times at rest, with one fast vertex widening every search.
+**Fix:** Turn items down on one read and test distance first (370 to 195 ms). A search structure that one fast vertex cannot spoil is still to do.
+**Prevention:** Print the counts behind a slow pass, frame by frame, before changing it.
+**Location:** `fuail-core/src/sim/gpu_vbd/vbd.wgsl` · **Impact:** high
+
+#### LESSON-TEST-008: Twenty-two tests that never ran were counted as passes
+**Problem:** CTest reported passes for tests with a semicolon or an accented letter in their names, in 0.03 s each.
+**Root cause:** The name CTest hands to doctest was split or re-encoded on the way, matched no test, and doctest calls an empty run a success.
+**Fix:** Renamed them (all pass), and every discovered test fails on "test cases: 0".
+**Prevention:** The guard in the tests' CMake files. Be suspicious of a heavy test that takes no time.
+**Location:** `tests/app/CMakeLists.txt`, `tests/unit/CMakeLists.txt`, `tests/scenes/CMakeLists.txt` · **Impact:** medium

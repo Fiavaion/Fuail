@@ -139,7 +139,11 @@ void GarmentPanel::update(const editor::Editor& editor) {
     placed_body_ = body.source == pattern::BodySource::mesh
                        ? std::optional(body.transform.value_or(pattern::BodyTransform{}))
                        : std::nullopt;
-    // A CPU drape steps on a worker thread: this shows a finished frame and starts the next.
+    if (const std::optional<Message>& note = drape_.solver_note();
+        note && note->key == "sim.solver.gpu_preparing" && shaders_ && shaders_->ready()) {
+        drape_.renew_solver();
+    }
+    // The drape steps on a worker thread: this shows a finished frame and starts the next.
     drape_.advance();
     advance_walk(editor, ImGui::GetIO().DeltaTime);
     const std::optional<sim::SolverStats> stats = drape_.stats();

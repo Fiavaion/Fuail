@@ -2,7 +2,9 @@
 
 #include <fuail/render/gpu.hpp>
 
+#include <array>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <string_view>
@@ -16,7 +18,6 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <array>
 #include <dawn/native/DawnNative.h>
 #include <windows.h>
 #endif
@@ -137,14 +138,42 @@ GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
         return GpuStatus::failed;
     }
     adapter_name_ = to_string(info.device) + " (" + describe(info.backendType) + ")";
-    software_ = is_software(info.adapterType, info.vendorID, info.deviceID);
+    const bool software = is_software(info.adapterType, info.vendorID, info.deviceID);
     if (info.adapterType == wgpu::AdapterType::CPU && !options.allow_fallback_adapter) {
         error = "only a software adapter is available: " + adapter_name_;
         return GpuStatus::no_adapter;
     }
 
+    if (!options.shader_cache.empty()) {
+        shader_cache_ = std::make_unique<ShaderCache>(options.shader_cache);
+    }
+    std::vector<wgpu::FeatureName> features;
+    if (options.timestamps && adapter_.HasFeature(wgpu::FeatureName::TimestampQuery)) {
+        features.push_back(wgpu::FeatureName::TimestampQuery);
+    }
+    device_ = make_device(adapter_, options, features, error);
+    if (device_ == nullptr) {
+        return GpuStatus::failed;
+    }
+    queue_ = device_.GetQueue();
+    if (!software) {
+        // An adapter makes one device only.
+        wgpu::Adapter again;
+        if (request_adapter(*this, adapter_options, again, error) != AdapterResult::found) {
+            return GpuStatus::failed;
+        }
+        static constexpr std::array any_thread{wgpu::FeatureName::ImplicitDeviceSynchronization};
+        solver_device_ = make_device(again, options, any_thread, error);
+        if (solver_device_ == nullptr) {
+            return GpuStatus::failed;
+        }
+    }
+    return GpuStatus::ok;
+}
+
+wgpu::Device Gpu::make_device(const wgpu::Adapter& adapter, const GpuOptions& options,
+                              std::span<const wgpu::FeatureName> features, std::string& error) {
     wgpu::DeviceDescriptor device_descriptor;
-    static constexpr wgpu::FeatureName timestamp_query[] = {wgpu::FeatureName::TimestampQuery};
     static constexpr const char* unquantised[] = {"timestamp_quantization"};
     // FXC's optimiser takes two thirds of the solver's compile time and gains nothing: the graphics
     // driver optimises what it is given again (docs/formats/simulation.md).
@@ -155,8 +184,7 @@ GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
     device_descriptor.nextInChain = &device_toggles;
     // The C descriptor: the C++ one cannot take these callbacks in this Dawn.
     WGPUDawnCacheDeviceDescriptor cache = WGPU_DAWN_CACHE_DEVICE_DESCRIPTOR_INIT;
-    if (!options.shader_cache.empty()) {
-        shader_cache_ = std::make_unique<ShaderCache>(options.shader_cache);
+    if (shader_cache_ != nullptr) {
         cache.dawnLoadCacheDataCallbackInfo.callback =
             [](std::size_t key_size, const std::uint8_t* key, std::size_t value_size,
                std::uint8_t* value, void* self, void*) {
@@ -172,46 +200,45 @@ GpuStatus Gpu::init(const GpuOptions& options, std::string& error) {
         cache.dawnStoreCacheDataCallbackInfo.userdata1 = shader_cache_.get();
         device_toggles.nextInChain = reinterpret_cast<const wgpu::ChainedStruct*>(&cache);
     }
-    if (options.timestamps && adapter_.HasFeature(wgpu::FeatureName::TimestampQuery)) {
-        device_descriptor.requiredFeatureCount = std::size(timestamp_query);
-        device_descriptor.requiredFeatures = timestamp_query;
+    device_descriptor.requiredFeatureCount = features.size();
+    device_descriptor.requiredFeatures = features.data();
+    if (options.timestamps) {
         device_toggles.disabledToggleCount = std::size(unquantised);
         device_toggles.disabledToggles = unquantised;
     }
     device_descriptor.SetUncapturedErrorCallback(
         [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message, Gpu* self) {
-            self->errors_.push_back(describe(type) + " error: " + to_string(message));
+            self->add_error(describe(type) + " error: " + to_string(message));
         },
         this);
     device_descriptor.SetDeviceLostCallback(
-        // Delivered from ProcessEvents or a wait on this thread, never from another one.
-        wgpu::CallbackMode::AllowProcessEvents,
+        wgpu::CallbackMode::AllowSpontaneous,
         [this](const wgpu::Device&, wgpu::DeviceLostReason reason, wgpu::StringView message) {
             // Destroyed and CallbackCancelled come from our own shutdown, not a fault.
             if (reason != wgpu::DeviceLostReason::Destroyed &&
                 reason != wgpu::DeviceLostReason::CallbackCancelled) {
-                errors_.push_back("device lost (" + describe(reason) + "): " + to_string(message));
+                add_error("device lost (" + describe(reason) + "): " + to_string(message));
             }
         });
 
     std::string message;
     bool created = false;
-    const wgpu::Future future = adapter_.RequestDevice(
+    wgpu::Device made;
+    const wgpu::Future future = adapter.RequestDevice(
         &device_descriptor, wgpu::CallbackMode::WaitAnyOnly,
         [&](wgpu::RequestDeviceStatus status, wgpu::Device device, wgpu::StringView text) {
             created = status == wgpu::RequestDeviceStatus::Success && device != nullptr;
-            device_ = std::move(device);
+            made = std::move(device);
             message = to_string(text);
         });
     if (!wait(future, error)) {
-        return GpuStatus::failed;
+        return nullptr;
     }
     if (!created) {
         error = "could not create a device on " + adapter_name_ + ": " + message;
-        return GpuStatus::failed;
+        return nullptr;
     }
-    queue_ = device_.GetQueue();
-    return GpuStatus::ok;
+    return made;
 }
 
 bool Gpu::wait(wgpu::Future future, std::string& error) const {
@@ -225,7 +252,13 @@ bool Gpu::wait(wgpu::Future future, std::string& error) const {
 }
 
 std::vector<std::string> Gpu::take_errors() {
+    const std::scoped_lock lock(errors_mutex_);
     return std::exchange(errors_, {});
+}
+
+void Gpu::add_error(std::string error) {
+    const std::scoped_lock lock(errors_mutex_);
+    errors_.push_back(std::move(error));
 }
 
 } // namespace fuail::render

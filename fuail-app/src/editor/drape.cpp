@@ -202,15 +202,33 @@ bool Drape::play(const SolverFactory& make) {
 
 void Drape::use_solver(ActiveSolver active) {
     solver_ = std::move(active.solver);
-    on_worker_ = !active.gpu;
     solver_name_key_ = active.name_key;
     solver_note_ = std::move(active.note);
     if (colliders_) {
         solver_->setColliders(*colliders_);
     }
     given_ = model_.params;
-    shapes_.clear();
     take_stats();
+}
+
+// A new solver for the model, carrying on from the garment's state.
+void Drape::replace_solver() {
+    carried_s_ = stats_ ? stats_->simulated_s : carried_s_;
+    solver_.reset();
+    use_solver(make_(built_, model_));
+    solver_->writePositions(positions_);
+    apply_constraints();
+    apply_holds();
+}
+
+void Drape::renew_solver() {
+    if (!solver_) {
+        return;
+    }
+    solver_dirty_ = true;
+    if (!in_flight()) {
+        apply_edits();
+    }
 }
 
 void Drape::take_stats() {
@@ -236,6 +254,7 @@ void Drape::reset() {
     grab_.reset();
     project_dirty_ = false;
     colliders_dirty_ = false;
+    solver_dirty_ = false;
     constraints_dirty_ = false;
     holds_dirty_ = false;
     for (auto& [piece, hold] : holds_) {
@@ -251,19 +270,6 @@ void Drape::reset() {
 
 void Drape::advance() {
     if (!solver_) {
-        return;
-    }
-    if (!on_worker_) {
-        if (state_ == DrapeState::playing) {
-            try {
-                solver_->step(frame_s, preset_.step);
-                solver_->readPositions(positions_);
-                ++moment_;
-                take_stats();
-            } catch (const std::exception&) {
-                solver_failed();
-            }
-        }
         return;
     }
     if (in_flight()) {
@@ -334,6 +340,10 @@ void Drape::apply_edits() {
         project_dirty_ = false;
         apply_project(*seen_);
     }
+    if (solver_dirty_ && solver_ && !drape_) { // an edit may have reset the drape
+        solver_dirty_ = false;
+        replace_solver();
+    }
     if (constraints_dirty_) {
         apply_constraints();
     }
@@ -396,15 +406,11 @@ void Drape::apply_project(const pattern::Project& project) {
     // A new mesh: a new solver, carrying on from the garment's state.
     model_ = std::move(*model);
     grab_.reset();
-    carried_s_ = stats_ ? stats_->simulated_s : carried_s_;
-    solver_.reset();
-    use_solver(make_(built_, model_));
-    solver_->writePositions(positions);
+    shapes_.clear();
     positions_ = std::move(positions);
     ++revision_;
     ++moment_;
-    apply_constraints();
-    apply_holds();
+    replace_solver();
 }
 
 std::optional<ClothHit> Drape::pick(const Ray& ray) const {

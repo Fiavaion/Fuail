@@ -5,11 +5,10 @@
 // Grabbing is not project data and is not undoable (ADR 0005). No ImGui or Dawn here, so tests/app
 // can drive it headless.
 //
-// A CPU solver steps on a worker thread, one frame at a time, so the window stays responsive while
+// The solver steps on a worker thread, one frame at a time, so the window stays responsive while
 // a frame takes longer than the window's. Only that thread touches the solver while a frame is in
 // flight; the window shows the last frame completed, and an edit or a grab made meanwhile is
-// applied to the solver between frames. A GPU solver steps on the calling thread, which owns the
-// device (Dawn).
+// applied to the solver between frames.
 #pragma once
 
 #include "camera.hpp"
@@ -40,7 +39,6 @@ struct ActiveSolver {
     std::unique_ptr<sim::ISolver> solver{};
     const char* name_key = "app.drape.solver_cpu"; // string-table key: what it runs on
     std::optional<Message> note{};                 // why it is not the one asked for
-    bool gpu = false; // steps on the thread that owns the device, not on a worker thread
 };
 
 // Makes the solver for a project and builds it from the project's model. A drape keeps it from
@@ -93,10 +91,13 @@ public:
     void pause();
     // Back to where the garment starts, with the project as it is now.
     void reset();
-    // Once per window frame. A GPU solver steps one frame of frame_s while playing. A CPU solver:
-    // when the frame in flight has finished, it is shown; then, while playing, pending edits are
-    // applied and the next frame starts on the worker thread.
+    // Once per window frame: when the frame in flight has finished, it is shown and pending edits
+    // are applied; then, while playing, the next frame of frame_s starts on the worker thread.
     void advance();
+    // Carries the drape on, from where the garment is, on the solver play()'s factory gives now:
+    // for one that started on the CPU while the graphics card was being prepared. Waits for a frame
+    // in flight, as an edit does, and for show_drape() while another moment is shown.
+    void renew_solver();
     // Waits for the frame in flight, if any, and shows it.
     void wait();
 
@@ -195,6 +196,7 @@ private:
     void apply_edits();
     void apply_project(const pattern::Project& project);
     void use_solver(ActiveSolver active);
+    void replace_solver();
     void take_stats();
     void apply_constraints();
     void apply_holds();
@@ -218,13 +220,13 @@ private:
 
     SolverFactory make_{};
     std::unique_ptr<sim::ISolver> solver_{};
-    bool on_worker_ = false;
     std::future<void> frame_{};         // the frame the worker thread is stepping
     std::vector<sim::Vec3f> stepped_{}; // its positions, written by the worker
     std::optional<sim::SolverStats> stats_{};
     double carried_s_ = 0.0;         // cloth time of the solvers a remesh replaced
     bool project_dirty_ = false;     // the project changed while draping
     bool colliders_dirty_ = false;   // the body changed while draping
+    bool solver_dirty_ = false;      // renew_solver() was called while draping
     bool constraints_dirty_ = false; // a grab changed while a frame was in flight
     const char* solver_name_key_ = nullptr;
     std::optional<Message> solver_note_{};

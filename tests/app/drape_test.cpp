@@ -111,7 +111,7 @@ Ray down_at(double x, double z) {
 
 } // namespace
 
-TEST_CASE("C13, FR-SIM-06: a sewn garment drapes on the body; play, pause and reset") {
+TEST_CASE("C13, FR-SIM-06: a sewn garment drapes on the body, play, pause and reset") {
     pattern::Document doc = garment();
     Drape drape;
     drape.sync(doc.project(), {});
@@ -572,7 +572,7 @@ TEST_CASE("C12, FR-SIM-07: changing a dart's width while draping remeshes and ca
     CHECK(beyond <= 0.005);
 }
 
-TEST_CASE("FR-SIM-07: the CPU solver steps on a worker thread; the drape shows the last finished "
+TEST_CASE("FR-SIM-07: the CPU solver steps on a worker thread, the drape shows the last finished "
           "frame and applies edits between frames") {
     pattern::Document doc = garment();
     Drape drape;
@@ -620,6 +620,55 @@ TEST_CASE("FR-SIM-07: the CPU solver steps on a worker thread; the drape shows t
     CHECK(drape.grabbing());
     drape.reset();
     CHECK(drape.state() == DrapeState::stopped);
+}
+
+TEST_CASE("FR-SIM-11: a drape moves to another solver between frames and carries on from where the "
+          "garment is, still grabbed and held") {
+    pattern::Document doc = garment();
+    Drape drape;
+    drape.sync(doc.project(), {});
+    Recorders recorders;
+    REQUIRE(drape.play(recorders.factory()));
+    frame(drape, 10);
+    drape.hold(back_id, {.strengthened = false, .solid = sim::default_solidify_strength});
+    const std::optional<ClothHit> hit = drape.pick(down_at(-0.15, 0.2));
+    REQUIRE(hit);
+    REQUIRE(drape.grab(*hit));
+    const std::vector<sim::Vec3f> before = drape.positions();
+    const std::uint32_t revision = drape.revision();
+    REQUIRE(drape.stats());
+    const double cloth_s = drape.stats()->simulated_s;
+
+    drape.renew_solver();
+    REQUIRE(recorders.made.size() == 2);
+    CHECK(drape.positions() == before);
+    std::vector<sim::Vec3f> taken(before.size());
+    recorders.made.back()->readPositions(taken);
+    CHECK(taken == before);
+    CHECK_FALSE(recorders.made.back()->patches.empty()); // the solidified back
+    CHECK(drape.revision() == revision);
+    CHECK(drape.grabbing());
+    CHECK(drape.held(back_id).solid);
+
+    // Asked for during a frame, it waits for the frame.
+    drape.advance();
+    drape.renew_solver();
+    CHECK(recorders.made.size() == 2);
+    frame(drape, 2);
+    CHECK(recorders.made.size() == 3);
+    CHECK(std::abs(drape.stats()->simulated_s - cloth_s - 2.0 * Drape::frame_s) < 1e-6);
+
+    // While a walk is shown, it waits for the drape to be shown again.
+    drape.show(drape.positions(), drape.body().positions);
+    drape.renew_solver();
+    CHECK(recorders.made.size() == 3);
+    drape.show_drape();
+    drape.advance();
+    CHECK(recorders.made.size() == 4);
+
+    drape.reset();
+    drape.renew_solver(); // nothing is running
+    CHECK(recorders.made.size() == 4);
 }
 
 TEST_CASE("M4 C13, FR-SIM-06: a piece is strengthened and solidified in a running drape, and the "
