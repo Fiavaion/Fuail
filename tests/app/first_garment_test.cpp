@@ -6,6 +6,8 @@
 
 #include <doctest/doctest.h>
 
+#include <string>
+
 using namespace fuail;
 using namespace fuail::app;
 
@@ -31,4 +33,21 @@ TEST_CASE("FR-APP-08: the first garment steps follow the project from nothing to
     CHECK(editor::next_step(e.project(), progress) == 6);
     progress.saved = true;
     CHECK(editor::next_step(e.project(), progress) == editor::first_garment_steps().size());
+}
+
+TEST_CASE("FR-APP-08: the Garment panel asks for the pieces to be placed only while one is not") {
+    editor::Editor e;
+    const std::string placed = "app.drape.ready";
+    const std::string to_place = "app.drape.ready_to_place";
+    CHECK(editor::ready_key(e.project()) == to_place);
+    e.add_block("bodice", {.front = "Front", .back = "Back", .sleeve = "Sleeve"});
+    CHECK(editor::ready_key(e.project()) == placed);
+    pattern::Project loose = e.project();
+    loose.scene.placements.pop_back(); // one piece not placed
+    CHECK(editor::ready_key(loose) == to_place);
+    for (const char* const id : pattern::sample_ids()) {
+        CAPTURE(id);
+        e.open_sample(id);
+        CHECK(editor::ready_key(e.project()) == placed);
+    }
 }

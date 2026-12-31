@@ -1,5 +1,6 @@
 #include "garment_panel.hpp"
 
+#include "editor/first_garment.hpp"
 #include "key_input.hpp"
 #include "legend.hpp"
 #include "solver.hpp"
@@ -591,7 +592,7 @@ void GarmentPanel::status(const editor::Editor& editor, const i18n::Translator& 
             {{"seconds", fixed(static_cast<double>(walk_.frame()) * walk_.frame_time(), 1)},
              {"total", fixed(static_cast<double>(walk_.frames() - 1) * walk_.frame_time(), 1)}}));
     } else if (state == DrapeState::stopped) {
-        wrapped(text(tr, "app.drape.ready"));
+        wrapped(text(tr, editor::ready_key(editor.project())));
     } else {
         const std::optional<sim::SolverStats> stats = drape_.stats();
         wrapped(

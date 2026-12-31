@@ -22,6 +22,11 @@ struct FirstGarmentStep {
     bool (*done)(const pattern::Project&, const Progress&);
 };
 
+// Every piece has a place round the body, and there is at least one.
+[[nodiscard]] bool all_placed(const pattern::Project& project);
+// What the Garment panel says before the first Play: place the pieces, unless they all are.
+[[nodiscard]] const char* ready_key(const pattern::Project& project);
+
 [[nodiscard]] std::span<const FirstGarmentStep> first_garment_steps();
 // The first step not done yet; their number when all are.
 [[nodiscard]] std::size_t next_step(const pattern::Project& project, const Progress& progress);
