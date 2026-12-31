@@ -216,6 +216,7 @@ bool AvatarPanel::fit_button(const i18n::Translator& tr) const {
 // --- the panel ---------------------------------------------------------------------------------
 
 void AvatarPanel::draw(editor::Editor& editor, const i18n::Translator& tr) {
+    shown_ = true;
     // A fit takes up to a second or two, so it runs on a worker thread while the panel says so.
     if (fit_job_.valid() &&
         fit_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -885,15 +886,16 @@ void AvatarPanel::draw_tapes(const editor::Editor& editor, const i18n::Translato
             dl->AddText(at, tape_selected, label.c_str());
         }
     };
+    const bool measurements_shown = shown_ && show_tapes_;
     const auto draw_row = [&](const MeasurementRow& row, bool selected) {
         draw_tape(row.tape, selected, editor::measurement_key(row.name).c_str(), row.achieved_mm);
     };
-    for (std::size_t i = 0; show_tapes_ && i < rows.size(); ++i) {
+    for (std::size_t i = 0; measurements_shown && i < rows.size(); ++i) {
         if (static_cast<int>(i) != selected_) {
             draw_row(rows[i], false);
         }
     }
-    if (show_tapes_ && selected_ >= 0 && static_cast<std::size_t>(selected_) < rows.size()) {
+    if (measurements_shown && selected_ >= 0 && static_cast<std::size_t>(selected_) < rows.size()) {
         draw_row(rows[static_cast<std::size_t>(selected_)], true);
     }
     const auto ring = [&](ImVec2 at) {

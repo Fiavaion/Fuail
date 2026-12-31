@@ -701,6 +701,8 @@ void Shell::draw_fabric_panel() {
 void Shell::draw_avatar_panel() {
     if (ImGui::Begin(label(tr_.get("app.panel.avatar"), avatar_id).c_str())) {
         avatar_.draw(editor_, tr_);
+    } else {
+        avatar_.hidden();
     }
     ImGui::End();
 }
