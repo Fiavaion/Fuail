@@ -77,8 +77,9 @@ struct FitResult {
                                            const std::map<std::string, double>& fixed = {});
 
 // An arrangement point's frame (FR-AVA-06, ADR 0007): the origin is a body surface point pushed
-// out along +z by `clearance`; z is the outward normal there; y is up (along the limb towards the
-// body, for a limb point); x = y cross z. A piece wrapped round a cylinder of `wrap_radius`
+// out along +z by `clearance` (and for the bodice points moved up or down to the middle of their
+// span); z is the outward normal there; y is up (along the limb towards the body, for a limb
+// point); x = y cross z. A piece wrapped round a cylinder of `wrap_radius`
 // about the frame's y axis clears the body by about the clearance.
 struct ArrangementFrame {
     Vec3 origin; // metres

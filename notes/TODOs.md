@@ -88,12 +88,14 @@ M3 (found while building, 2026-12-10):
       velocities (both solvers would need it). Fine at rest; a small hitch while moving.
 - [ ] CPU drape speed with the body: the T-shirt at Normal measured 30-57 s a frame while builds
       ran on the same machine (1.7 s when idle). Profile with collisions on before C17.
-- [ ] The T-shirt placed by arrangement points alone starts clear of the body (C6) but drapes
+- [x] The T-shirt placed by arrangement points alone starts clear of the body (C6) but drapes
       badly: after 1 s the front neckline folds down over the chest, one vertex is 12.7 mm inside
       the body, and a CPU frame takes 17 s (1.7 s from the hand-made placement). The bodice
       frames put the piece's centre at bust height, about 55 mm above the hand placement, and
       their flat wraps (466 and 639 mm) leave the side seams about 270 mm apart. Try a common
       wrap axis for front and back and an origin at the middle of the span; judge by the drape
+      (2026-12-31: front and back share one wrap, at the middle of the span; it settles as the
+      sample does)
 - [ ] The CPU size-chart fit takes 1.1 to 2.3 s depending on load (C1 asks for under 2 s on
       the laptop, read from the test's timing line on an idle machine)
 - [ ] Imported avatars: the skinned import's skeleton is discarded (ADR 0007 keeps it for M6),

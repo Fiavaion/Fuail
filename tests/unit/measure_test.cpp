@@ -456,12 +456,21 @@ TEST_CASE("FR-AVA-06, C6: arrangement points lie on the body and follow its shap
             // base clearance plus whatever juts out further over a torso point's span (the bust,
             // the shoulder blades, the buttocks below the back waist).
             CHECK(f->clearance >= 0.015F);
-            CHECK(f->clearance < 0.12F);
+            CHECK(f->clearance < 0.15F);
             CHECK(f->wrap_radius > 0.03F);
-            CHECK(surface_distance(shape.vertices, surface_point(*f)) < 0.002);
+            // The bodice points stand at the middle of their span, not on their section.
+            if (!name.ends_with("_bodice")) {
+                CHECK(surface_distance(shape.vertices, surface_point(*f)) < 0.002);
+            }
             CHECK(surface_distance(shape.vertices, f->origin) > 0.01);
             here.emplace(std::string(name), *f);
         }
+        // A front and a back lie on one circle round the torso, level with each other.
+        const ArrangementFrame& front = here.at("front_bodice");
+        const ArrangementFrame& back = here.at("back_bodice");
+        CHECK(std::abs(front.wrap_radius - back.wrap_radius) < 1e-5F);
+        CHECK(std::abs(front.origin.y - back.origin.y) < 1e-5F);
+        CHECK(std::abs(front.origin.z - back.origin.z - 2.0F * front.wrap_radius) < 1e-4F);
         // Left and right are mirror images.
         for (const char* side : {"side", "upper_arm", "forearm", "thigh"}) {
             const ArrangementFrame& l = here.at(std::string(side) + "_l");
@@ -500,7 +509,12 @@ TEST_CASE("FR-AVA-05, FR-AVA-06: arrangement points follow the pose") {
         INFO(name);
         const std::optional<ArrangementFrame> f = arrangement_frame(model(), shape, name, t_pose);
         REQUIRE(f.has_value());
-        CHECK(surface_distance(posed.vertices, surface_point(*f)) < 0.005);
+        if (name.ends_with("_bodice")) { // off the surface; the torso hardly moves
+            const ArrangementFrame at_rest = *arrangement_frame(model(), shape, name);
+            CHECK(distance(f->origin, at_rest.origin) < 0.02);
+        } else {
+            CHECK(surface_distance(posed.vertices, surface_point(*f)) < 0.005);
+        }
     }
     // In the T pose the upper arms are level, so their frames' y runs along the arm, inwards.
     const ArrangementFrame arm = *arrangement_frame(model(), shape, "upper_arm_l", t_pose);

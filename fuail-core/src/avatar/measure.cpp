@@ -521,6 +521,10 @@ struct ArrangementSpec {
     // wrap clears the body's loops across it (the torso's level loops, or a limb's), not just the
     // point's own loop.
     std::pair<double, double> span{};
+    // The front and back bodice share one wrap round the torso, so that the side seams of a front
+    // and a back placed there start near each other, and lie halfway up their span, where the
+    // middle of a bodice belongs.
+    bool encircles = false;
 };
 
 constexpr double torso_clearance = 0.02;
@@ -544,16 +548,21 @@ std::optional<ArrangementSpec> arrangement_spec(const Anatomy& a, std::string_vi
                              dot(distal + limb_reach * (proximal - distal), axis)};
         return ArrangementSpec{middle, axis, middle, outward, axis, clearance, span};
     };
+    const auto bodice = [&](D3 outward) {
+        ArrangementSpec spec = torso(a.bust_l.y, outward, a.hip_back.y, shoulder_level);
+        spec.encircles = true;
+        return spec;
+    };
     const D3 front{0.0, 0.0, 1.0};
     const D3 back{0.0, 0.0, -1.0};
     const D3 left{1.0, 0.0, 0.0};
     const D3 right{-1.0, 0.0, 0.0};
     const double side_level = 0.5 * (a.bust_l.y + a.waist_front.y);
     if (name == "front_bodice") {
-        return torso(a.bust_l.y, front, a.hip_back.y, shoulder_level);
+        return bodice(front);
     }
     if (name == "back_bodice") {
-        return torso(a.bust_l.y, back, a.hip_back.y, shoulder_level);
+        return bodice(back);
     }
     if (name == "side_l") {
         return torso(side_level, left, a.waist_front.y, a.bust_l.y);
@@ -975,12 +984,16 @@ std::optional<ArrangementFrame> arrangement_frame(const BodyModel& model, const 
     };
     add_loop(loop);
     const auto [low, high] = spec->span;
+    std::size_t below_arms = around.size(); // how many of them lie no higher than the point's own
     for (int k = 0; k <= span_levels && high > low; ++k) {
         const double h = low + (high - low) * k / span_levels;
         const D3 level = centre + (h - dot(centre, n)) * n;
         const Section other = cut(model, shape, level, n);
         if (!other.points.empty()) {
             add_loop(points_of(other, nearest_component(other, level)));
+            if (h <= dot(centre, n)) {
+                below_arms = around.size();
+            }
         }
     }
     // The origin stands the base clearance beyond the furthest any of them reaches out along d (a
@@ -989,10 +1002,12 @@ std::optional<ArrangementFrame> arrangement_frame(const BodyModel& model, const 
     // at least half the base clearance inside it: for a point e across and delta behind the
     // origin, r >= (e^2 + delta^2 - m^2) / (2 (delta - m)), with delta >= 2m.
     double front = 0.0;
+    double behind = 0.0;
     for (const auto& [across, out] : around) {
         front = std::max(front, out);
+        behind = std::min(behind, out);
     }
-    const double reach = front + spec->base_clearance;
+    double reach = front + spec->base_clearance;
     const double margin = 0.5 * spec->base_clearance;
     double wrap = reach;
     for (const auto& [across, out] : around) {
@@ -1000,9 +1015,23 @@ std::optional<ArrangementFrame> arrangement_frame(const BodyModel& model, const 
         wrap = std::max(wrap, (across * across + delta * delta - margin * margin) /
                                   (2.0 * (delta - margin)));
     }
+    if (spec->encircles) {
+        // The circle about the middle of the loops, front to back, that keeps those below the arms
+        // the base clearance inside: higher up they take in the arms, which a bodice is cut to
+        // miss.
+        const double middle = 0.5 * (front + behind);
+        wrap = 0.5 * (front - behind) + spec->base_clearance;
+        for (const auto& [across, out] : std::span(around).first(below_arms)) {
+            wrap = std::max(wrap, std::hypot(across, out - middle) + spec->base_clearance);
+        }
+        reach = middle + wrap;
+    }
     const double clearance = reach - *exit;
     const D3 surface = centre + *exit * d;
     D3 origin = centre + reach * d;
+    if (spec->encircles) {
+        origin = origin + (0.5 * (low + high) - dot(origin, n)) * n;
+    }
     D3 z = d;
     D3 y = unit(spec->frame_up - dot(spec->frame_up, z) * z);
     if (!pose.empty()) {
