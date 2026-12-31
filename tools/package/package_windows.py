@@ -49,6 +49,20 @@ def runtime_minor(build: pathlib.Path) -> str:
     return version
 
 
+def without_local_paths(data: bytes, folders: list[pathlib.Path]) -> bytes:
+    """Blanks this machine's folders where libraries left them in messages. Lengths stay the same."""
+    for folder in folders:
+        for encoding in ("utf-8", "utf-16-le"):
+            slash = "[/\\\\]".encode("ascii")
+            if encoding == "utf-16-le":
+                slash += b"\\x00"
+            parts = [re.escape(part.strip("\\/").encode(encoding)) for part in folder.parts]
+            blank = "_".encode(encoding)
+            data = re.sub(slash.join(parts), lambda m: blank * (len(m[0]) // len(blank)), data,
+                          flags=re.IGNORECASE)
+    return data
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build", type=pathlib.Path, default=ROOT / "build/windows")
@@ -62,8 +76,14 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="fuail-package-") as folder:
         stage = pathlib.Path(folder)
         for program, target in PROGRAMS.items():
-            shutil.copy2(options.build / target / "Release" / program, stage / program)
-        shutil.copy2(ROOT / "LICENSE", stage / "LICENSE.txt")
+            built = (options.build / target / "Release" / program).read_bytes()
+            (stage / program).write_bytes(without_local_paths(built, [ROOT, pathlib.Path.home()]))
+        # Every licence text the credits screen shows, for a reader without the app.
+        notices = [ROOT / "LICENSE", *sorted((ROOT / "fuail-core/licences").glob("*.txt"))]
+        (stage / "LICENSE.txt").write_text(
+            "\n\n".join(f"==== {'Fuail' if n.name == 'LICENSE' else n.stem} ====\n\n"
+                        + n.read_text(encoding="utf-8").strip() for n in notices) + "\n",
+            encoding="utf-8")
 
         archive = pathlib.Path(f"{base}-portable.zip")
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
