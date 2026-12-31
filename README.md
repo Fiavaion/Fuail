@@ -50,10 +50,11 @@ dotnet tool install --global wix --version 5.0.2
 python tools/package/package_windows.py
 ```
 
-Both need the Microsoft Visual C++ Redistributable (x64) on the machine, which is not included. The
-installer says so when it is missing. Microsoft's own installer for it is at
-<https://aka.ms/vc14/vc_redist.x64.exe> (silently: `vc_redist.x64.exe /install /quiet /norestart`);
-run it first. Fuáil installs for all users, silently with:
+Both need the Microsoft Visual C++ Redistributable (x64), version 14.52 or later, on the machine,
+which is not included. The installer says so when it is missing or older. Microsoft's own installer
+for it is at <https://aka.ms/vc14/vc_redist.x64.exe> (silently:
+`vc_redist.x64.exe /install /quiet /norestart`); run it first. Fuáil installs for all users,
+silently with:
 
 ```
 msiexec /i Fuail-<version>-x64.msi /qn
