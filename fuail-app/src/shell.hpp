@@ -108,6 +108,7 @@ private:
     void build_layout(ImGuiID dockspace) const; // the chosen one, as it ships
     void keep_arrangement();                    // where the panels are now, as the chosen layout's
     void layout_menu();
+    void panels_menu() const;
     void follow_settings(); // what the rest of the program takes from them
     void save_settings();
     void recovery_dialog();
