@@ -103,14 +103,16 @@ def placement(piece_, position, rotation, wrap=None, layer=None, bend=None):
     return p
 
 
-def project(pieces, seams, fabrics, assignments, placements, tacks=(), pose="a", interfacing=()):
+def project(pieces, seams, fabrics, assignments, placements, tacks=(), pose="a", interfacing=(),
+            overrides=None):
     return {"schema": 6, "units": "mm", "pieces": pieces, "backgrounds": [], "seams": seams,
             "fabrics": fabrics, "assignments": assignments, "pins": [], "tacks": list(tacks),
             "elastics": [], "maps": [], "interfacing": list(interfacing), "prints": [],
             "motion": {"fade_s": 0.4, "fps": 30, "recordings": [], "steps": []},
             "scene": {"placements": placements,
                       "body": {"source": "default", "parameters": {}, "pose": pose},
-                      "simulation": {"quality": "normal", "solver": "auto", "overrides": {}},
+                      "simulation": {"quality": "normal", "solver": "auto",
+                                     "overrides": overrides or {}},
                       "frozen": []}}
 
 
@@ -332,6 +334,8 @@ SKIRT = {
     "length": 400.0,
     "tilt": 40.0,            # degrees below the horizontal each gore starts at
     "gap": 80.0,             # each gore starts this far out from the waist's centre
+    "wrap": 260.0,           # and bent to this radius about its middle: flat, the four made a
+                             # square whose corners, the seams, became the skirt's only folds
     "tack_offset": 5.0,      # the waist is held this far outside the skin
 }
 # The body's waist outline at waist_y, about (0, centre_z): (angle from +X towards +Z, degrees;
@@ -415,7 +419,8 @@ def circle_skirt():
         (_, y0), (_, y1) = outline_bounds(piece_)
         centre = (sk["gap"] * math.cos(f), sk["waist_y"], sk["centre_z"] + sk["gap"] * math.sin(f))
         position = tuple(centre[i] + 0.5 * (y0 + y1) * y_axis[i] for i in range(3))
-        placements.append(placement(piece_, position, euler_xyz(x_axis, y_axis, z_axis)))
+        placements.append(placement(piece_, position, euler_xyz(x_axis, y_axis, z_axis),
+                                    wrap=sk["wrap"]))
         # 4 tacks along the waist edge, at an eighth of the way into each quarter of its cubic,
         # so 16 round the waist, 22.5 degrees apart.
         n, nxt = piece_["outline"][3], piece_["outline"][0]
@@ -435,8 +440,10 @@ def circle_skirt():
     satin = fabric(ids, "satin")
     pieces = [g[0] for g in gores]
     lay_out(pieces, tacks)
+    # In Normal's 5 steps satin this loose barely falls: after 5 s it still stood out like a lampshade,
+    # 870 mm wide. In 20 it hangs in deep folds, 590 mm wide.
     return project(pieces, seams, [satin], {p["id"]: satin["id"] for p in pieces}, placements,
-                   tacks)
+                   tacks, overrides={"substeps": 20})
 
 
 # --- Shared by the shirt and the jacket ----------------------------------------------------------
