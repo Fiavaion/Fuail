@@ -124,8 +124,9 @@ losing speed is added to gravity (`Stage::pull`), so the result is the same as i
 - The body's first frame is the pose and the place the garment was draped in.
 - Tacks to the body go with the body. Pins to the room and frozen pieces are let go: on a body that walks away they
   would tear the garment off.
-- The substeps of the project's quality are for 1/30 s. At another frame rate their number changes with the
-  frame's length, rounded up. Where the body moves fast near the cloth the solver takes more (ADR 0008).
+- A frame of 1/30 s takes the substeps of the project's quality, and at least 20: in fewer, cloth moves as if it were
+  softer than its fabric and falls too slowly to follow the walker. At another frame rate their number changes with
+  the frame's length, rounded up. Where the body moves fast near the cloth the solver takes more (ADR 0008).
 - A frame that puts cloth more than 1 mm into the body is taken again from the frame before, with the body in
   four times smaller steps, and if that does not help, in sixteen times smaller ones. Cloth held between two folds of the body's own skin does not count.
 - An imported body has no joints the program knows, so it cannot walk.

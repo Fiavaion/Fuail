@@ -136,7 +136,9 @@ public:
     [[nodiscard]] bool step(Message& error);
     [[nodiscard]] bool done() const { return cache_.recorded() >= stage_.frames(); }
 
-    // What the solver settings of a frame of 1/30 s become at the stage's frame rate.
+    // In fewer substeps, for 1/30 s, moving cloth is softer than its fabric and falls too slowly.
+    static constexpr int least_substeps = 20;
+    // What the solver settings of a frame of 1/30 s become in a run at the stage's frame rate.
     [[nodiscard]] static sim::StepSettings at_rate(sim::StepSettings settings, double frame_time);
 
 private:
