@@ -260,6 +260,58 @@ PartedSeam part_seam(const Scene& s, sim::ISolver& solver) {
     return r;
 }
 
+Carried carried_layers(sim::ISolver& solver, double speed_m_s) {
+    UuidSource ids(91);
+    pattern::Project project;
+    for (const double height : {0.0, 1.0}) {
+        project.pieces.push_back(rectangle(ids, "Sheet", 0.0, 0.0, 200.0, 200.0));
+        place(project, project.pieces.back().id, {0.0, height, 0.0}, {-90.0, 0.0, 0.0});
+    }
+    sim::QualityPreset normal = sim::quality_preset(pattern::Quality::normal);
+    const Scene s = make_scene(std::move(project), normal.particle_distance_mm);
+    solver.build(s.sim.mesh, s.sim.params, s.sim.constraints);
+    const std::vector<sim::Vec3f>& rest = s.sim.mesh.positions;
+    std::vector<sim::Vec3f> x(rest.size());
+    const auto centre = [&x] {
+        sim::Vec3d c{};
+        for (const sim::Vec3f& p : x) {
+            c.x += p.x / static_cast<double>(x.size());
+            c.y += p.y / static_cast<double>(x.size());
+            c.z += p.z / static_cast<double>(x.size());
+        }
+        return c;
+    };
+    x = rest;
+    const sim::Vec3d first = centre();
+    constexpr float dt = 1.0F / 30.0F;
+    constexpr int pushes = 8; // no jolt: 1.2 m/s takes half of gravity
+    constexpr int frames = 15;
+    normal.step.global_damping = 0.0F;
+    normal.step.air_damping = 0.0F;
+    const auto push = static_cast<float>(speed_m_s / std::numbers::sqrt2) / (pushes * dt);
+    normal.step.gravity = {push, push, 0.0F};
+    for (int f = 0; f < pushes; ++f) {
+        solver.step(dt, normal.step);
+    }
+    solver.readPositions(x);
+    const sim::Vec3d pushed = centre();
+    normal.step.gravity = {};
+    for (int f = 0; f < frames; ++f) {
+        solver.step(dt, normal.step);
+    }
+    solver.readPositions(x);
+    const sim::Vec3d last = centre();
+    Carried out;
+    out.went_m = std::hypot(last.x - pushed.x, last.y - pushed.y, last.z - pushed.z);
+    out.due_m = speed_m_s * frames * static_cast<double>(dt);
+    for (std::size_t v = 0; v < x.size(); ++v) {
+        out.bent_m = std::max(out.bent_m, std::hypot((x[v].x - last.x) - (rest[v].x - first.x),
+                                                     (x[v].y - last.y) - (rest[v].y - first.y),
+                                                     (x[v].z - last.z) - (rest[v].z - first.z)));
+    }
+    return out;
+}
+
 double resumed_run_gap(sim::ISolver& first, sim::ISolver& second) {
     Scene s = two_sheets(12.0, 1);
     s.sim.mesh.layers = {1, 0};

@@ -190,11 +190,19 @@ into a moving arm at twice. Within a layer it stays `k_c`: at three times it, tw
   pass through each other, edge through edge included.
 
 **Conservative bound.**
-- At each detection, vertex i gets a reference move p_i: at the start of a substep its inertial
-  prediction `h v_i + h² g` when that is at least a third of the base query radius below, else
-  zero; later detections in the substep use zero. A slow vertex, often one in contact, so keeps
-  zero, and the bound never drags it along a prediction that contact forces would stop. Its
-  query radius is `r_q,i = max(2 max(t, r_min), ½ mean edge) + 3 |p_i − p̄|`, where p̄ is the
+- At each detection, vertex i gets a reference move p_i: at the start of a substep
+  `min(1, 20 u) h v_i + min(1, 3 u) h² g`, with u the length of `h v_i` over the base query radius
+  below; later detections in the substep use zero. So the bound goes along with cloth that is
+  carried, and holds cloth at rest where it is: a vertex at rest in contact has no speed to be
+  dragged on by, and gravity, which contact holds up, joins in only as the speed grows. The speed's
+  own share starts from nothing too, so that a vertex that only trembles is not sent on.
+  Until 0.1.1 the reference was the whole prediction above a third of that radius and zero below it.
+  In the small substeps of a walk most of the cloth stayed below, and its layers were held back by
+  a part of their gap while the walker went on: two sheets 1 mm apart, pushed off at 0.2 m/s with
+  nothing round them, went 46 mm where 73 were due and crumpled by 28 mm. Neighbours on either
+  side of the threshold were held differently, too. Now they go 73 mm and stay flat
+  (`tests/scenes/analytic/moving_test.cpp`).
+- The query radius is `r_q,i = max(2 max(t, r_min), ½ mean edge) + 3 |p_i − p̄|`, where p̄ is the
   cloth's mean reference: it covers the vertex's move relative to the rest of the cloth, so cloth
   that falls as one keeps small queries.
 - A same-layer pair (i, j) is found when its distance d < r_q,i + r_q,j. Its spread s is the

@@ -125,11 +125,12 @@ M6 (`docs/milestones/m6-motion-release.md`):
 - [x] Commit the open slices, lint on Linux, gate, PR
 - [ ] The layer test takes up to 3.5 h on a busy laptop now that it takes frames again (2 h before)
 M6 preparation (found while building M4):
-- [ ] Contact motion bounds distort cloth that moves at a moderate speed. A solidified shallow
-      dome carried at 0.18 m/s changes shape by 7 mm with self-collision on and 1.2 mm with it
-      off (4.6 mm at finer steps). Likely cause: neighbouring vertices either side of the
-      reference-move threshold get different references. A fix moves every golden; do it before
-      the walking garments
+- [x] 2027-01-01: contact motion bounds no longer hold back or bend cloth that is carried along
+      (ADR 0008, `tests/scenes/analytic/moving_test.cpp`)
+- [ ] At Normal's 5 substeps loose, light cloth falls too slowly and moves as if it were softer: a
+      satin circle skirt is 870 mm wide after 5 s, 590 mm with 20 substeps, and a denim strip swings
+      at 1.9 Hz where its stiffness gives 2.7. The circle skirt sample asks for 20 substeps itself.
+      Changing Normal would make every drape slower and move every golden: the owner's decision
 - [ ] Cloth pressed flat searches for contact in every iteration, since vertices beside a crease
       have almost no room to move (ADR 0014): 22 ms a search for 1,300 vertices, 50 a frame. A
       vertex held back again at the same place need not call for another search

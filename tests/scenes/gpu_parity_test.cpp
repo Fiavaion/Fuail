@@ -759,3 +759,18 @@ TEST_CASE("FR-MOT-06: on the GPU too, a run goes on from a saved state") {
     std::printf("resumed run, GPU: at most %.4f mm from the first\n", gap * 1e3);
     CHECK(gap < 1e-3);
 }
+
+TEST_CASE("FR-SIM-04, FR-MOT-06: on the GPU too, two layers carried along keep their speed and "
+          "their shape (ADR 0008)") {
+    if (device() == nullptr) {
+        return;
+    }
+    for (const double speed : {0.05, 0.2, 1.2}) {
+        const std::unique_ptr<sim::ISolver> solver = sim::make_gpu_solver(*device());
+        const scene::Carried c = scene::carried_layers(*solver, speed);
+        std::printf("two layers at %.2f m/s, GPU: went %.1f mm of %.1f, bent by %.3f mm\n", speed,
+                    c.went_m * 1e3, c.due_m * 1e3, c.bent_m * 1e3);
+        CHECK(std::abs(c.went_m / c.due_m - 1.0) < 0.01);
+        CHECK(c.bent_m < 1e-4);
+    }
+}

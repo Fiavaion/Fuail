@@ -1369,8 +1369,8 @@ fn write_partials(chunk: u32, lid: u32, count: u32) {
 
 // ---- Substep start (cpu_vbd.cpp, choose_start) -----------------------------------------------------
 
-// Vertex i's substep start x_prev, inertial target y and predicted move: its inertial move when
-// that is at least a third of the base query radius, else zero (cpu_vbd.cpp, step). The first
+// Vertex i's substep start x_prev, inertial target y and predicted move: the move its speed gives
+// it, and gravity's share as that grows to a third of the base query (cpu_vbd.cpp, step). The first
 // substep of a frame runs it as predict; every other substep's runs in the finish of the one
 // before.
 fn predict_vertex(i: u32) {
@@ -1380,11 +1380,11 @@ fn predict_vertex(i: u32) {
     var y = rounded(x);
     var predicted = vec3<f32>(0.0);
     if (!frozen(i)) {
-        let step_move = h * vel(i) + (h * h) * G.g_h.xyz;
-        y = y + step_move;
-        if (length(step_move) >= G.ct.x / 3.0) {
-            predicted = step_move;
-        }
+        let carried = h * vel(i);
+        let gravity = (h * h) * G.g_h.xyz;
+        y = y + carried + gravity;
+        let far = length(carried) / G.ct.x;
+        predicted = min(1.0, 20.0 * far) * carried + min(1.0, 3.0 * far) * gravity;
     }
     S[5u * nv() + i] = vec4<f32>(y, 0.0);
     S[16u * nv() + i] = vec4<f32>(predicted, predq(i).w);

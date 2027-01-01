@@ -479,14 +479,17 @@ public:
                     move_obstacle(static_cast<double>(sub) / substeps,
                                   static_cast<double>(sub + 1) / substeps);
                 }
-                // A vertex's reference is its inertial move only when that is fast against the
-                // base query; a slow one, often one in contact, keeps zero, so the bound never
-                // drags it along a prediction the contact forces would stop (ADR 0008).
+                // A vertex's reference is the move its speed gives it, so that its bound follows
+                // cloth that is carried along, however slowly, and holds one at rest where it is.
+                // Gravity joins in as the speed grows, in full at a third of the base query: to
+                // cloth held up by contact it would be a pull into what holds it (ADR 0008).
                 for (std::size_t i = v0; i < v1; ++i) {
                     x_prev_[i] = x_[i];
-                    const V move = h * v_[i] + (h * h) * g;
-                    predicted_[i] =
-                        frozen_[i] == 0 && detail::length(move) >= query_base / 3.0 ? move : V{};
+                    const V move = h * v_[i];
+                    const double far = detail::length(move) / query_base;
+                    const double carried = std::min(1.0, 20.0 * far);
+                    const double falling = std::min(1.0, 3.0 * far);
+                    predicted_[i] = frozen_[i] == 0 ? carried * move + (falling * h * h) * g : V{};
                 }
                 w.sync();
                 if (t == 0 && contact_) {
