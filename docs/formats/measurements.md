@@ -147,6 +147,16 @@ body, like a girth:
   clearance inside it. A piece wrapped round it (about the frame's y) starts outside the body
   across its span; how far the piece itself reaches beyond the span is up to the pattern.
 
+The front and back bodice differ in two ways, so that a front and a back placed there start with
+their side seams near each other and drape as one garment:
+
+- they share one wrap: the circle centred halfway between the furthest the loops across the span
+  reach forwards and backwards, that keeps the loops from the bottom of the span up to `bust_l` the
+  base clearance inside it. (Higher loops take in the arms.) Each origin is where z meets that
+  circle, so its clearance is what that leaves;
+- their origins are raised or lowered to the middle of the span, where the middle of a bodice
+  belongs, instead of the height of the section.
+
 | Name | Section | Outwards |
 |---|---|---|
 | `front_bodice` | level at the height of `bust_l`, round the torso | +Z (front) |

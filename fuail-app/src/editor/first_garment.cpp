@@ -16,14 +16,7 @@ constexpr std::array steps{
         "app.first.sew", "app.first.sew_text",
         [](const Project& project, const Progress&) { return !project.seams.empty(); }},
     FirstGarmentStep{"app.first.place", "app.first.place_text",
-                     [](const Project& project, const Progress&) {
-                         return !project.pieces.empty() &&
-                                std::ranges::all_of(project.pieces, [&](const pattern::Piece& p) {
-                                    return std::ranges::find(project.scene.placements, p.id,
-                                                             &pattern::Placement::piece) !=
-                                           project.scene.placements.end();
-                                });
-                     }},
+                     [](const Project& project, const Progress&) { return all_placed(project); }},
     // Calico, the cloth of a toile, will do: the step is behind the student once it hangs.
     FirstGarmentStep{"app.first.cloth", "app.first.cloth_text",
                      [](const Project& project, const Progress& progress) {
@@ -38,6 +31,19 @@ constexpr std::array steps{
 };
 
 } // namespace
+
+bool all_placed(const Project& project) {
+    return !project.pieces.empty() &&
+           std::ranges::all_of(project.pieces, [&](const pattern::Piece& p) {
+               return std::ranges::find(project.scene.placements, p.id,
+                                        &pattern::Placement::piece) !=
+                      project.scene.placements.end();
+           });
+}
+
+const char* ready_key(const Project& project) {
+    return all_placed(project) ? "app.drape.ready" : "app.drape.ready_to_place";
+}
 
 std::span<const FirstGarmentStep> first_garment_steps() {
     return steps;

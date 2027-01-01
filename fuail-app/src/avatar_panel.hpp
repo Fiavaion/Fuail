@@ -32,7 +32,11 @@ public:
     void set_shared(std::string folder) { shared_ = std::move(folder); }
     // Draws the panel's contents into the current window.
     void draw(editor::Editor& editor, const i18n::Translator& tr);
-    // Draws the tapes over the 3D view, inside the Garment panel's window after it has drawn.
+    // The panel is behind another tab this frame.
+    void hidden() { shown_ = false; }
+    // Draws the tapes over the 3D view, inside the Garment panel's window after it has drawn: the
+    // measurements' while the panel is in front, so they do not lie over the garment in the other
+    // layouts, and the user's own until it is cleared.
     void draw_tapes(const editor::Editor& editor, const i18n::Translator& tr,
                     GarmentPanel& garment);
 
@@ -64,6 +68,7 @@ private:
     void show_problem(const i18n::Translator& tr, const char* where) const;
 
     editor::BodyMeasures measures_;
+    bool shown_ = false; // the panel is in front
     bool show_tapes_ = true;
     int selected_ = -1; // the measurement whose tape is highlighted, if any
     // The user's own tape (FR-AVA-03): its ends, and which of them the Garment view is picking.

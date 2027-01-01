@@ -46,17 +46,44 @@ struct Shape {
     float panels;
     const char* front;
 };
+// The column is wide enough for all its tabs at the normal text size, in English and in Irish.
+constexpr float column = 0.30F;
 constexpr std::array<Shape, 6> shapes{{
-    {editor::Layout::pattern, 0.50F, 0.24F, properties_id},
-    {editor::Layout::sew, 0.40F, 0.24F, properties_id},
-    {editor::Layout::drape, 0.24F, 0.24F, avatar_id},
-    {editor::Layout::fabric, 0.30F, 0.28F, fabric_id},
-    {editor::Layout::motion, 0.20F, 0.24F, walk_id},
-    {editor::Layout::present, 0.20F, 0.24F, present_id},
+    {editor::Layout::pattern, 0.44F, column, properties_id},
+    {editor::Layout::sew, 0.34F, column, properties_id},
+    {editor::Layout::drape, 0.24F, column, avatar_id},
+    {editor::Layout::fabric, 0.28F, column, fabric_id},
+    {editor::Layout::motion, 0.20F, column, walk_id},
+    {editor::Layout::present, 0.20F, column, present_id},
+}};
+
+// The panels of that column, in the order View > Panels lists them.
+struct Panel {
+    const char* id;
+    const char* name_key;
+};
+constexpr std::array<Panel, 6> column_panels{{
+    {properties_id, "app.panel.properties"},
+    {fabric_id, "app.panel.fabric"},
+    {avatar_id, "app.panel.avatar"},
+    {fit_id, "app.panel.fit"},
+    {walk_id, "app.panel.walk"},
+    {present_id, "app.panel.present"},
 }};
 
 constexpr float narrowest_pattern_em = 18.0F;
 constexpr float widest_pattern_share = 0.36F;
+
+// Brings a docked panel's tab to the front, scrolling the strip to it.
+void select_tab(const char* id) {
+    const ImGuiWindow* const panel = ImGui::FindWindowByName(id);
+    if (panel != nullptr && panel->DockNode != nullptr) {
+        panel->DockNode->SelectedTabId = panel->TabId;
+        if (panel->DockNode->TabBar != nullptr) {
+            panel->DockNode->TabBar->NextSelectedTabId = panel->TabId;
+        }
+    }
+}
 
 const Shape& shape_of(editor::Layout layout) {
     return *std::ranges::find(shapes, layout, &Shape::layout);
@@ -188,8 +215,8 @@ void Shell::build_layout(ImGuiID dockspace) const {
     ImGui::DockBuilderSplitNode(right, ImGuiDir_Left, shape.panels / (1.0F - pattern), &middle,
                                 &far_right);
     ImGui::DockBuilderDockWindow(pattern_id, left);
-    for (const char* panel : {properties_id, fabric_id, avatar_id, fit_id, walk_id, present_id}) {
-        ImGui::DockBuilderDockWindow(panel, middle);
+    for (const Panel& panel : column_panels) {
+        ImGui::DockBuilderDockWindow(panel.id, middle);
     }
     ImGui::DockBuilderDockWindow(garment_id, far_right);
     ImGui::DockBuilderFinish(dockspace);
@@ -197,6 +224,21 @@ void Shell::build_layout(ImGuiID dockspace) const {
 
 std::string Shell::key_name(const char* action) const {
     return chord_name(tr_, settings_.keys.chord(action));
+}
+
+// Large text leaves some of the column's tabs behind its scroll arrows; here every panel has a
+// name.
+void Shell::panels_menu() const {
+    if (!ImGui::BeginMenu(label(tr_.get("app.view.panels"), "###panels").c_str())) {
+        return;
+    }
+    for (const Panel& panel : column_panels) {
+        if (ImGui::MenuItem(label(tr_.get(panel.name_key), panel.id).c_str())) {
+            select_tab(panel.id);
+            ImGui::SetWindowFocus(panel.id);
+        }
+    }
+    ImGui::EndMenu();
 }
 
 void Shell::layout_menu() {
@@ -257,13 +299,7 @@ void Shell::draw(const render::Gpu& gpu) {
     present_.update(editor_, gpu, garment_);
     if (as_shipped) {
         // Once every panel exists: a new window takes the focus when it is created.
-        const ImGuiWindow* const front = ImGui::FindWindowByName(shape_of(settings_.layout).front);
-        if (front != nullptr && front->DockNode != nullptr) {
-            front->DockNode->SelectedTabId = front->TabId;
-            if (front->DockNode->TabBar != nullptr) {
-                front->DockNode->TabBar->NextSelectedTabId = front->TabId;
-            }
-        }
+        select_tab(shape_of(settings_.layout).front);
         ImGui::SetWindowFocus(garment_id);
     }
     if (first_frame && play_on_start_) {
@@ -518,6 +554,7 @@ void Shell::draw_menu_bar(const render::Gpu& gpu) {
             editor_.key_press(editor::Key::fit_all);
         }
         ImGui::Separator();
+        panels_menu();
         layout_menu();
         if (ImGui::BeginMenu(label(tr_.get("app.view.units"), "###units").c_str())) {
             for (const auto [unit, key] : {std::pair{editor::Unit::mm, "app.units.mm"},
@@ -701,6 +738,8 @@ void Shell::draw_fabric_panel() {
 void Shell::draw_avatar_panel() {
     if (ImGui::Begin(label(tr_.get("app.panel.avatar"), avatar_id).c_str())) {
         avatar_.draw(editor_, tr_);
+    } else {
+        avatar_.hidden();
     }
     ImGui::End();
 }

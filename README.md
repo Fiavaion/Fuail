@@ -5,7 +5,7 @@ application that turns flat garment patterns into simulated 3D garments, for fas
 Photograph or import the pieces you cut, sew them on screen, drape them on a body, choose and
 measure a fabric, paint stiffness where interfacing would go, and export the result.
 
-> **Status:** in development. [Version 0.1.0](https://github.com/Fiavaion/Fuail/releases) is an
+> **Status:** in development. [Version 0.1.1](https://github.com/Fiavaion/Fuail/releases) is an
 > early test build for Windows 11. The app imports, draws and sews patterns, drapes them on a body
 > made to measure, reports on the fit, walks them down a runway and exports them. The macOS build
 > is behind. The product requirements are in [`PRD.md`](PRD.md), and the research behind them is
@@ -50,10 +50,11 @@ dotnet tool install --global wix --version 5.0.2
 python tools/package/package_windows.py
 ```
 
-Both need the Microsoft Visual C++ Redistributable (x64) on the machine, which is not included. The
-installer says so when it is missing. Microsoft's own installer for it is at
-<https://aka.ms/vc14/vc_redist.x64.exe> (silently: `vc_redist.x64.exe /install /quiet /norestart`);
-run it first. Fuáil installs for all users, silently with:
+Both need the Microsoft Visual C++ Redistributable (x64), version 14.52 or later, on the machine,
+which is not included. The installer says so when it is missing or older. Microsoft's own installer
+for it is at <https://aka.ms/vc14/vc_redist.x64.exe> (silently:
+`vc_redist.x64.exe /install /quiet /norestart`); run it first. Fuáil installs for all users,
+silently with:
 
 ```
 msiexec /i Fuail-<version>-x64.msi /qn

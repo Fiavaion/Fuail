@@ -61,15 +61,14 @@ struct Drape {
     std::vector<sim::Vec3f> settled{};
 };
 
-// Builds the sample at its own quality's particle distance and steps it at that quality until
+// Builds the project at its own quality's particle distance and steps it at that quality until
 // settled, at most max_frames frames. Settled: no vertex has moved faster than rest_speed over the
 // last 10 frames, its displacement across them over their 1/3 s. The solver's instantaneous
 // fastest-vertex speed is not used: on these garments a few vertices at a time keep twitching by
 // a millimetre or so for many seconds, which never lets 10 single frames
 // in a row come in under 5 mm/s.
-Drape drape(const std::string& name, int max_frames) {
+Drape drape(pattern::Project project, int max_frames) {
     Drape d;
-    pattern::Project project = scene::load_sample(name);
     const sim::QualityPreset preset = sim::simulation_settings(project.scene.simulation);
     REQUIRE(project.scene.simulation.quality == pattern::Quality::normal);
     d.body = scene::body_of(project);
@@ -117,6 +116,19 @@ struct Sample {
     double widest_gap_m = 1e-3; // between the two sides of any sewn pair
 };
 
+// Places the T-shirt's pieces only by naming their arrangement points, as "Where on the body" does:
+// no offsets, no rotations, each point's own wrap radius.
+void place_t_shirt_by_points(pattern::Project& project) {
+    const char* const points[] = {"front_bodice", "back_bodice", "upper_arm_l", "upper_arm_r"};
+    REQUIRE(project.pieces.size() == std::size(points));
+    project.scene.placements.clear();
+    for (std::size_t i = 0; i < project.pieces.size(); ++i) {
+        pattern::Placement placement{project.pieces[i].id, {}, {}, std::nullopt};
+        placement.arrangement = points[i];
+        project.scene.placements.push_back(placement);
+    }
+}
+
 // A coordinate as the golden holds it: to 0.1 mm, read back in m.
 float to_golden(float c) {
     return static_cast<float>(std::round(1e4 * static_cast<double>(c)) * 1e-4);
@@ -158,7 +170,7 @@ constexpr Sample lined_jacket{"lined_jacket", 900, 5.0, 20.0, 2e-3};
 constexpr Sample pleated_skirt{"pleated_skirt", 900, 5.0, 20.0, 2e-3};
 
 void check_sample(const Sample& sample) {
-    Drape d = drape(sample.name, sample.max_frames);
+    Drape d = drape(scene::load_sample(sample.name), sample.max_frames);
     const double least = scene::min_distance(d.scene, d.body);
     const double gap = scene::max_pair_gap(d.scene);
     std::printf("%s: %zu vertices on %u threads; start clearance %.2f mm; settled after %d frames "
@@ -269,7 +281,7 @@ TEST_CASE("FR-APP-06, FR-SIM-03, FR-SEW-07: the sample knife-pleated skirt settl
 // (tests/golden/garments/README.md), with doctest's --no-skip; -sc=<sample> writes one.
 TEST_CASE("FR-APP-06: write the sample garment goldens" * doctest::skip()) {
     const auto write = [](const Sample& sample) {
-        const Drape d = drape(sample.name, sample.max_frames);
+        const Drape d = drape(scene::load_sample(sample.name), sample.max_frames);
         REQUIRE(d.frames > 0);
         write_golden(sample, d);
         std::printf("wrote %s: %zu vertices settled after %d frames\n",
@@ -308,19 +320,12 @@ TEST_CASE("FR-AVA-06: the T-shirt's pieces start clear of the body at their arra
         {{"height", 1770}, {"bust", 980}, {"waist", 840}, {"hip", 980}},    // men M
         {{"height", 1860}, {"bust", 1260}, {"waist", 1160}, {"hip", 1170}}, // men XXL
     };
-    const char* const points[] = {"front_bodice", "back_bodice", "upper_arm_l", "upper_arm_r"};
     for (const std::map<std::string, double>& size : sizes) {
         pattern::Project project = scene::load_sample("t_shirt");
         const std::optional<pattern::BodyFit> fitted = pattern::fit_builtin_body(size);
         REQUIRE(fitted.has_value());
         project.scene.body.parameters = fitted->parameters;
-        REQUIRE(project.pieces.size() == std::size(points));
-        project.scene.placements.clear();
-        for (std::size_t i = 0; i < project.pieces.size(); ++i) {
-            pattern::Placement placement{project.pieces[i].id, {}, {}, std::nullopt};
-            placement.arrangement = points[i];
-            project.scene.placements.push_back(placement);
-        }
+        place_t_shirt_by_points(project);
         REQUIRE(project.fabrics.size() == 1);
         const double thickness_m = 1e-3 * project.fabrics[0].fabric.parameters.thickness_mm;
         Message error;
@@ -335,4 +340,79 @@ TEST_CASE("FR-AVA-06: the T-shirt's pieces start clear of the body at their arra
                     size.at("bust"), 1e3 * least);
         CHECK(least >= thickness_m);
     }
+}
+
+// The same T-shirt drapes as well from those points as from the sample's own arrangement: it
+// settles with nothing inside the body, no cloth through cloth and its seams closed, near the
+// sample's own settled drape. A poor start leaves the front neckline folded over, which shows as
+// cloth beside it that faces backwards: its normals' least z is -0.02 in the sample's own drape and
+// was -0.57 when the front and back were each wrapped round a circle of their own.
+TEST_CASE("FR-AVA-06, FR-SIM-03: the sample T-shirt settles on the built-in body from its "
+          "arrangement points alone, its neckline not folded") {
+    pattern::Project project = scene::load_sample(t_shirt.name);
+    place_t_shirt_by_points(project);
+    const Drape d = drape(std::move(project), t_shirt.max_frames);
+    REQUIRE(d.frames > 0);
+    const double least = scene::min_distance(d.scene, d.body);
+    const double gap = scene::max_pair_gap(d.scene);
+    const std::size_t crossed =
+        scene::crossings(d.scene.sim.mesh, d.settled, d.scene.sim.constraints.sewing);
+
+    const Json golden = Json::parse(read_text(golden_path(t_shirt.name)));
+    const Json& ref = golden.at("positions_mm");
+    REQUIRE(ref.size() == d.settled.size());
+    double sum = 0.0;
+    for (std::size_t v = 0; v < d.settled.size(); ++v) {
+        sum += std::hypot(1e3 * static_cast<double>(d.settled[v].x) - ref[v][0].get<double>(),
+                          1e3 * static_cast<double>(d.settled[v].y) - ref[v][1].get<double>(),
+                          1e3 * static_cast<double>(d.settled[v].z) - ref[v][2].get<double>());
+    }
+    const double mean_mm = sum / static_cast<double>(d.settled.size());
+
+    // The front (piece 0) within 40 mm of its neck edge, the curve from (365, 0) down to 90 mm
+    // below and up to (175, 0).
+    const sim::SimMesh& mesh = d.scene.sim.mesh;
+    const auto beside_neck = [&](std::uint32_t v) {
+        const pattern::Vec2 p = mesh.pattern_mm[v];
+        double nearest = std::numeric_limits<double>::infinity();
+        for (int k = 0; k <= 200; ++k) {
+            const double t = k / 200.0;
+            const double u = 1.0 - t;
+            const double x =
+                365.0 * (u * u * u + 3.0 * u * u * t) + 175.0 * (3.0 * u * t * t + t * t * t);
+            const double y = -120.0 * 3.0 * u * t;
+            nearest = std::min(nearest, std::hypot(p.x - x, p.y - y));
+        }
+        return nearest < 40.0;
+    };
+    double faces_least = 1.0;
+    std::size_t counted = 0;
+    for (std::size_t t = mesh.piece_triangle_offset[0]; t < mesh.piece_triangle_offset[1]; ++t) {
+        const auto& [a, b, c] = mesh.triangles[t];
+        if (!beside_neck(a) || !beside_neck(b) || !beside_neck(c)) {
+            continue;
+        }
+        const auto edge = [&](std::uint32_t v) {
+            return sim::Vec3d{static_cast<double>(d.settled[v].x) - d.settled[a].x,
+                              static_cast<double>(d.settled[v].y) - d.settled[a].y,
+                              static_cast<double>(d.settled[v].z) - d.settled[a].z};
+        };
+        const sim::Vec3d p = edge(b);
+        const sim::Vec3d q = edge(c);
+        const sim::Vec3d n{p.y * q.z - p.z * q.y, p.z * q.x - p.x * q.z, p.x * q.y - p.y * q.x};
+        faces_least = std::min(faces_least, n.z / std::hypot(n.x, n.y, n.z));
+        ++counted;
+    }
+    std::printf("T-shirt from its arrangement points: settled after %d frames in %.1f s wall "
+                "time; least signed distance %.3f mm; widest sewn gap %.3f mm; %zu crossings; mean "
+                "distance from the sample's drape %.1f mm; %zu triangles beside the neckline, "
+                "facing forwards by at least %.2f\n",
+                d.frames, d.wall_s, 1e3 * least, 1e3 * gap, crossed, mean_mm, counted, faces_least);
+    CHECK(d.start_least_m > 0.0);
+    CHECK(least >= 0.0);
+    CHECK(gap <= t_shirt.widest_gap_m);
+    CHECK(crossed == 0U);
+    CHECK(mean_mm <= 15.0);
+    CHECK(counted > 100U);
+    CHECK(faces_least > -0.25);
 }
