@@ -370,7 +370,7 @@
       {
         "piece": "da0f7ec1-e240-416d-a064-3d3c0081b8f7",
         "position_mm": [
-          320.8261,
+          334.8261,
           956.2829,
           49.0
         ],
@@ -379,26 +379,26 @@
           -90.0,
           -130.0
         ],
-        "wrap_radius_mm": 260.0
+        "wrap_radius_mm": 200.0
       },
       {
         "piece": "43d5c4e4-786e-4559-a9ad-fc3063bf6ee7",
         "position_mm": [
           0.0,
           956.2829,
-          369.8261
+          383.8261
         ],
         "rotation_deg": [
           50.0,
           0.0,
           180.0
         ],
-        "wrap_radius_mm": 260.0
+        "wrap_radius_mm": 200.0
       },
       {
         "piece": "387998f8-e20c-4c9d-bd0a-29e0bb1736a1",
         "position_mm": [
-          -320.8261,
+          -334.8261,
           956.2829,
           49.0
         ],
@@ -407,21 +407,21 @@
           90.0,
           130.0
         ],
-        "wrap_radius_mm": 260.0
+        "wrap_radius_mm": 200.0
       },
       {
         "piece": "f5a804b0-d6eb-4abd-97ca-2574e20e84a9",
         "position_mm": [
           0.0,
           956.2829,
-          -271.8261
+          -285.8261
         ],
         "rotation_deg": [
           -130.0,
           0.0,
           0.0
         ],
-        "wrap_radius_mm": 260.0
+        "wrap_radius_mm": 200.0
       }
     ],
     "simulation": {
