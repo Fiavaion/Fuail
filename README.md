@@ -5,7 +5,7 @@ application that turns flat garment patterns into simulated 3D garments, for fas
 Photograph or import the pieces you cut, sew them on screen, drape them on a body, choose and
 measure a fabric, paint stiffness where interfacing would go, and export the result.
 
-> **Status:** in development. [Version 0.1.1](https://github.com/Fiavaion/Fuail/releases) is an
+> **Status:** in development. [Version 0.1.2](https://github.com/Fiavaion/Fuail/releases) is an
 > early test build for Windows 11. The app imports, draws and sews patterns, drapes them on a body
 > made to measure, reports on the fit, walks them down a runway and exports them. The macOS build
 > is behind. The product requirements are in [`PRD.md`](PRD.md), and the research behind them is
