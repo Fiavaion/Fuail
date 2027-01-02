@@ -152,7 +152,9 @@ ExitCode Application::start() {
         // GLFW started, so there is a display: this is a real failure, not a skip.
         return fail(ExitCode::failed, "app.error.window", {{"detail", last_glfw_error}});
     }
+#if defined(_WIN32)
     darken_title_bar(window_);
+#endif
 
     if (gpu_.instance() != nullptr) {
         surface_ = wgpu::Surface::Acquire(create_surface(gpu_.instance().Get(), window_));

@@ -44,13 +44,13 @@ WGPUSurface create_surface(WGPUInstance instance, GLFWwindow* window) {
     return ImGui_ImplWGPU_CreateWGPUSurfaceHelper(&info);
 }
 
-void darken_title_bar([[maybe_unused]] GLFWwindow* window) {
 #if defined(_WIN32)
+void darken_title_bar(GLFWwindow* window) {
     const BOOL dark = TRUE;
     // Only a look: where Windows refuses, the bar stays light.
     DwmSetWindowAttribute(glfwGetWin32Window(window), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
                           sizeof(dark));
-#endif
 }
+#endif
 
 } // namespace fuail::app

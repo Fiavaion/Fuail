@@ -11,7 +11,9 @@ namespace fuail::app {
 // Kept in its own file: the native window headers define macros that clash with webgpu_cpp.h.
 WGPUSurface create_surface(WGPUInstance instance, GLFWwindow* window);
 
+#if defined(_WIN32)
 // Has Windows draw the window's title bar dark, as both themes are, whatever its own setting.
 void darken_title_bar(GLFWwindow* window);
+#endif
 
 } // namespace fuail::app
