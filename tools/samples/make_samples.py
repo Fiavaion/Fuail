@@ -332,10 +332,10 @@ SKIRT = {
     "centre_z": 49.0,        # the waist's centre, front to back
     "waist_radius": 134.0,   # an 842 mm waist edge, eased onto the 819 mm round the tacks
     "length": 400.0,
-    "tilt": 40.0,            # degrees below the horizontal each gore starts at
-    "wrap": 200.0,           # and is bent to this radius about its middle: flat, the four made a
+    "tilt": 25.0,            # degrees below the horizontal each gore starts at
+    "wrap": 300.0,           # and is bent to this radius about its middle: flat, the four made a
                              # square whose corners, the seams, became the skirt's only folds
-    "gap": 94.0,             # each gore starts this far out from the waist's centre: any nearer
+    "gap": 52.0,             # each gore starts this far out from the waist's centre: any nearer
                              # and their edges would start through each other
     "tack_offset": 5.0,      # the waist is held this far outside the skin
 }
