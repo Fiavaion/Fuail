@@ -807,6 +807,7 @@ public:
             static_cast<float>(
                 std::max(static_cast<double>(settings.friction_speed), min_friction_speed) * h),
             settings.air_damping};
+        globals_.colliders[2] = moving ? 1U : 0U;
         globals_.colliders[3] = static_cast<std::uint32_t>(iterations);
         // Contact (ADR 0008), as the CPU solver's step.
         const bool self = settings.self_collision && !mesh_.triangles.empty();

@@ -125,8 +125,10 @@ M6 (`docs/milestones/m6-motion-release.md`):
 - [x] Commit the open slices, lint on Linux, gate, PR
 - [ ] The layer test takes up to 3.5 h on a busy laptop now that it takes frames again (2 h before)
 M6 preparation (found while building M4):
-- [x] 2027-01-01: contact motion bounds no longer hold back or bend cloth that is carried along
+- [x] 2027-01-02: contact motion bounds no longer hold back or bend cloth that a moving body carries
       (ADR 0008, `tests/scenes/analytic/moving_test.cpp`)
+- [ ] On a still body they still do, to cloth that is dragged or falls slowly: the same rule there
+      changes how every garment settles, for the worse in the starter blocks (ADR 0008)
 - [ ] At Normal's 5 substeps loose, light cloth falls too slowly and moves as if it were softer: a
       satin circle skirt is 870 mm wide after 5 s, 590 mm with 20 substeps, and a denim strip swings
       at 1.9 Hz where its stiffness gives 2.7. The circle skirt sample asks for 20 substeps itself.

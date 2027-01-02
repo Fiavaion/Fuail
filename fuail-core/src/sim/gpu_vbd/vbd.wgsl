@@ -44,7 +44,7 @@ struct Globals {
     misc: vec4<f32>,      // velocity keep factor, contact stiffness (N/m), friction eps (m), air damping
     sew: vec4<f32>,       // sewing stiffness, closed stiffness (N/m), sewing force (N), -
     counts: vec4<u32>,    // vertices, sewing pairs, bodies, chunks
-    colliders: vec4<u32>, // planes, spheres, -, iterations
+    colliders: vec4<u32>, // planes, spheres, whether the body moves, iterations
     tb0: vec4<u32>,       // Topo bases: triangles, hinges, vertices, sewing pairs
     tb1: vec4<u32>,       // springs, terms, incidence offsets, incidence entries
     tb2: vec4<u32>,       // node offsets, node vertices, colour nodes, bodies
@@ -1369,10 +1369,10 @@ fn write_partials(chunk: u32, lid: u32, count: u32) {
 
 // ---- Substep start (cpu_vbd.cpp, choose_start) -----------------------------------------------------
 
-// Vertex i's substep start x_prev, inertial target y and predicted move: the move its speed gives
-// it, and gravity's share as that grows to a third of the base query (cpu_vbd.cpp, step). The first
-// substep of a frame runs it as predict; every other substep's runs in the finish of the one
-// before.
+// Vertex i's substep start x_prev, inertial target y and predicted move: its inertial move when
+// that is at least a third of the base query radius, else zero; while the body moves, the move its
+// speed gives it, and gravity's share as that grows (cpu_vbd.cpp, step). The first substep of a
+// frame runs it as predict; every other substep's runs in the finish of the one before.
 fn predict_vertex(i: u32) {
     let x = xp(i);
     let h = G.g_h.w;
@@ -1382,9 +1382,14 @@ fn predict_vertex(i: u32) {
     if (!frozen(i)) {
         let carried = h * vel(i);
         let gravity = (h * h) * G.g_h.xyz;
-        y = y + carried + gravity;
-        let far = length(carried) / G.ct.x;
-        predicted = min(1.0, 20.0 * far) * carried + min(1.0, 3.0 * far) * gravity;
+        let step_move = carried + gravity;
+        y = y + step_move;
+        if (G.colliders.z != 0u) {
+            let far = length(carried) / G.ct.x;
+            predicted = min(1.0, 20.0 * far) * carried + min(1.0, 3.0 * far) * gravity;
+        } else if (length(step_move) >= G.ct.x / 3.0) {
+            predicted = step_move;
+        }
     }
     S[5u * nv() + i] = vec4<f32>(y, 0.0);
     S[16u * nv() + i] = vec4<f32>(predicted, predq(i).w);

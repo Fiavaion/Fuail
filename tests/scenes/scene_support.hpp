@@ -201,10 +201,10 @@ double carried_strip_gap(fuail::sim::ISolver& solver);
 // and of a second solver that restores the state, and of the first solver put back to it.
 double resumed_run_gap(fuail::sim::ISolver& first, fuail::sim::ISolver& second);
 
-// Two 200 mm calico sheets 1 mm apart with nothing round them, in a vacuum without gravity, pushed
-// off aslant over 8 frames and then left alone for half a second (ADR 0008): how far they went in
-// that time, how far they were due to go, and how far any vertex strayed from its place among the
-// others, m.
+// Two 200 mm calico sheets 1 mm apart beside a body that moves far off, without gravity or air,
+// pushed off aslant over 8 frames and then left alone for half a second (ADR 0008): how far they
+// went in that time, how far they were due to go, and how far any vertex strayed from its place
+// among the others, m.
 struct Carried {
     double went_m = 0.0;
     double due_m = 0.0;

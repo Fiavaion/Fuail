@@ -469,6 +469,7 @@ public:
         const double query_base = std::max(
             2.0 * std::max(largest_thickness, static_cast<double>(settings.min_contact_distance)),
             0.5 * mean_edge_);
+        const bool carried = obstacle_moving();
         Workers& w = *workers_;
         w.run([&](unsigned t) {
             const unsigned count = w.count();
@@ -479,17 +480,23 @@ public:
                     move_obstacle(static_cast<double>(sub) / substeps,
                                   static_cast<double>(sub + 1) / substeps);
                 }
-                // A vertex's reference is the move its speed gives it, so that its bound follows
-                // cloth that is carried along, however slowly, and holds one at rest where it is.
-                // Gravity joins in as the speed grows, in full at a third of the base query: to
-                // cloth held up by contact it would be a pull into what holds it (ADR 0008).
+                // A vertex's reference is its inertial move only when that is fast against the
+                // base query; a slow one, often one in contact, keeps zero, so the bound never
+                // drags it along a prediction the contact forces would stop (ADR 0008). Cloth
+                // that a moving body carries has the move its speed gives it, however slow, or
+                // the bound would hold it back; gravity joins in as the speed grows.
                 for (std::size_t i = v0; i < v1; ++i) {
                     x_prev_[i] = x_[i];
-                    const V move = h * v_[i];
-                    const double far = detail::length(move) / query_base;
-                    const double carried = std::min(1.0, 20.0 * far);
-                    const double falling = std::min(1.0, 3.0 * far);
-                    predicted_[i] = frozen_[i] == 0 ? carried * move + (falling * h * h) * g : V{};
+                    const V move = h * v_[i] + (h * h) * g;
+                    if (frozen_[i] != 0) {
+                        predicted_[i] = V{};
+                    } else if (carried) {
+                        const double far = h * detail::length(v_[i]) / query_base;
+                        predicted_[i] = (std::min(1.0, 20.0 * far) * h) * v_[i] +
+                                        (std::min(1.0, 3.0 * far) * h * h) * g;
+                    } else {
+                        predicted_[i] = detail::length(move) >= query_base / 3.0 ? move : V{};
+                    }
                 }
                 w.sync();
                 if (t == 0 && contact_) {

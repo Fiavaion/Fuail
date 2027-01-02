@@ -285,19 +285,33 @@ Carried carried_layers(sim::ISolver& solver, double speed_m_s) {
     const sim::Vec3d first = centre();
     constexpr float dt = 1.0F / 30.0F;
     constexpr int pushes = 8; // no jolt: 1.2 m/s takes half of gravity
+    // A body that moves, as in a walk, but far off.
+    sim::BodyMesh body;
+    body.positions = {
+        {0.0F, -9.0F, 0.0F}, {0.1F, -9.0F, 0.0F}, {0.0F, -8.9F, 0.0F}, {0.0F, -9.0F, 0.1F}};
+    body.triangles = {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {1, 2, 3}};
+    const auto step = [&] {
+        for (sim::Vec3f& p : body.positions) {
+            p.x += 0.001F;
+        }
+        sim::ColliderSet colliders;
+        colliders.body = std::make_shared<const sim::BodyMesh>(body);
+        solver.setColliders(colliders);
+        solver.step(dt, normal.step);
+    };
     constexpr int frames = 15;
     normal.step.global_damping = 0.0F;
     normal.step.air_damping = 0.0F;
     const auto push = static_cast<float>(speed_m_s / std::numbers::sqrt2) / (pushes * dt);
     normal.step.gravity = {push, push, 0.0F};
     for (int f = 0; f < pushes; ++f) {
-        solver.step(dt, normal.step);
+        step();
     }
     solver.readPositions(x);
     const sim::Vec3d pushed = centre();
     normal.step.gravity = {};
     for (int f = 0; f < frames; ++f) {
-        solver.step(dt, normal.step);
+        step();
     }
     solver.readPositions(x);
     const sim::Vec3d last = centre();
