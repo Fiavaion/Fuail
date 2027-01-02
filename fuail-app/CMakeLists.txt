@@ -116,7 +116,7 @@ if(WIN32)
     set_target_properties(fuail-app PROPERTIES WIN32_EXECUTABLE ON)
     target_link_options(fuail-app PRIVATE /ENTRY:mainCRTStartup)
     target_compile_definitions(fuail-app PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(fuail-app PRIVATE ole32 shell32 uuid windowscodecs)
+    target_link_libraries(fuail-app PRIVATE dwmapi ole32 shell32 uuid windowscodecs)
 elseif(APPLE)
     # Objective-C++, which Clang takes from the .mm extension.
     target_sources(fuail-app PRIVATE src/file_dialog_macos.mm src/image_import_none.cpp)

@@ -12,6 +12,9 @@
 #endif
 #include <GLFW/glfw3.h>
 #include <GLFW/glfw3native.h>
+#if defined(_WIN32)
+#include <dwmapi.h>
+#endif
 
 namespace fuail::app {
 
@@ -39,6 +42,15 @@ WGPUSurface create_surface(WGPUInstance instance, GLFWwindow* window) {
         return nullptr;
     }
     return ImGui_ImplWGPU_CreateWGPUSurfaceHelper(&info);
+}
+
+void darken_title_bar([[maybe_unused]] GLFWwindow* window) {
+#if defined(_WIN32)
+    const BOOL dark = TRUE;
+    // Only a look: where Windows refuses, the bar stays light.
+    DwmSetWindowAttribute(glfwGetWin32Window(window), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
+                          sizeof(dark));
+#endif
 }
 
 } // namespace fuail::app
