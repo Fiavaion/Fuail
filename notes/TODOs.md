@@ -132,7 +132,8 @@ M6 preparation (found while building M4):
 - [ ] At Normal's 5 substeps loose, light cloth falls too slowly and moves as if it were softer: a
       satin circle skirt is 870 mm wide after 5 s, 590 mm with 20 substeps, and a denim strip swings
       at 1.9 Hz where its stiffness gives 2.7. The circle skirt sample asks for 20 substeps itself.
-      Changing Normal would make every drape slower and move every golden: the owner's decision
+      A walk of the calico Skirt block in 20 takes a quarter longer and looks the same. Changing
+      Normal would make every drape slower and move every golden: the owner's decision
 - [ ] Cloth pressed flat searches for contact in every iteration, since vertices beside a crease
       have almost no room to move (ADR 0014): 22 ms a search for 1,300 vertices, 50 a frame. A
       vertex held back again at the same place need not call for another search

@@ -3,7 +3,6 @@
 #include "../scene_support.hpp"
 
 #include <fuail/core/fabric.hpp>
-#include <fuail/core/runway.hpp>
 #include <fuail/core/sim.hpp>
 
 #include <doctest/doctest.h>
@@ -33,13 +32,13 @@ TEST_CASE("FR-SIM-04, FR-MOT-06: two layers carried along at a steady speed keep
 // The lowest swing of a strip held at one end, with no gravity and no air: f = 3.516 / (2 pi L²)
 // sqrt(B / rho) (Euler-Bernoulli), so the stiffness goes as f².
 TEST_CASE(
-    "FR-SIM-02, FR-MOT-06: a calico strip swings at the speed its bending stiffness gives, in "
-    "the substeps a walk takes at least") {
+    "FR-SIM-02, FR-MOT-06: a calico strip swings at the speed its bending stiffness gives, in 20 "
+    "substeps a frame") {
     const fabric::Parameters& calico = fabric::default_fabric().parameters;
     const sim::QualityPreset normal = sim::quality_preset(pattern::Quality::normal);
     scene::Cantilever c = scene::make_cantilever(calico, false, normal.particle_distance_mm);
     sim::StepSettings step = normal.step;
-    step.substeps = motion::Run::least_substeps;
+    step.substeps = 20;
     step.global_damping = 0.0F;
     step.air_damping = 0.0F;
     constexpr double dt = 1.0 / 30.0;

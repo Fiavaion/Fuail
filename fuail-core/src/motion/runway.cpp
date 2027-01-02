@@ -196,8 +196,8 @@ CacheInfo cache_info(const Stage& stage, const sim::ISolver& solver, const sim::
 
 sim::StepSettings Run::at_rate(sim::StepSettings settings, double frame_time) {
     constexpr double usual = 1.0 / 30.0;
-    settings.substeps = static_cast<int>(
-        std::ceil(std::max(settings.substeps, least_substeps) * frame_time / usual - 1e-9));
+    settings.substeps =
+        std::max(1, static_cast<int>(std::ceil(settings.substeps * frame_time / usual - 1e-9)));
     return settings;
 }
 
